@@ -39,11 +39,15 @@ func bootstrapGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []byt
 	var bank banktypes.GenesisState
 	cdc.MustUnmarshalJSON(state[banktypes.ModuleName], &bank)
 	moved := sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewInt(1_000)))
+	payer := -1
 	for i := range bank.Balances {
-		if bank.Balances[i].Coins.AmountOf(shared.NativeDenom).IsPositive() {
-			bank.Balances[i].Coins = bank.Balances[i].Coins.Sub(moved...)
+		if bank.Balances[i].Coins.IsAllGTE(moved) {
+			payer = i
+			break
 		}
 	}
+	require.GreaterOrEqual(t, payer, 0, "an account of the fixture must have the coins")
+	bank.Balances[payer].Coins = bank.Balances[payer].Coins.Sub(moved...)
 	bank.Balances = append(bank.Balances, banktypes.Balance{
 		Address: authtypes.NewModuleAddress(stakebooktypes.BootstrapPoolModuleName).String(), Coins: moved,
 	})
