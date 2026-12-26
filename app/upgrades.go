@@ -180,8 +180,23 @@ func (app *App) plannedUpgrades() []upgrade {
 			name:          ValidatorExitEvidenceUpgradeName,
 			storeUpgrades: &storetypes.StoreUpgrades{Added: []string{evidencetypes.StoreKey}},
 		},
+		// v0.6.19: a record that a block step cannot process is kept to itself.
+		// New working rows live in the existing task and shield stores; no
+		// module version or parameter changes. The plan lists the tasks that
+		// were closed in quarantine without a refund before the list existed.
+		//
+		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): the
+		// rules are not gated by height, and the binaries write different state.
+		{name: RecordIsolationUpgradeName, afterMigrations: func(ctx sdk.Context) error {
+			return app.TaskKeeper.QueueUnrefundedTasks(ctx)
+		}},
 	}
 }
+
+// RecordIsolationUpgradeName is the governance plan name of the upgrade to the
+// binary whose block steps isolate a failing record and which retries the
+// refund of a task that was closed in quarantine without one.
+const RecordIsolationUpgradeName = "v0.6.19-record-isolation"
 
 // ServiceVerdictShieldGuardUpgradeName is the governance plan name of the
 // upgrade to the binary that accepts reference verdicts signed by a service

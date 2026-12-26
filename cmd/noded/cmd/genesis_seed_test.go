@@ -250,7 +250,7 @@ func TestGenesisSeedForMainnetRefusesDevelopmentSettings(t *testing.T) {
 	section := `"app_state":{"` + timelocktypes.ModuleName + `":` + string(cdc.MustMarshalJSON(timelock)) + `,`
 	raw = bytes.Replace(raw, []byte(`"app_state":{`), []byte(section), 1)
 	_, err = applyGenesisSeed(cdc, raw, seed)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "a dispatch must stay open to challenge", "the timelock is accepted and the next section is checked")
 }
 
 func TestGenesisSeedRejectsFaucetAccountWithZeroBalance(t *testing.T) {
@@ -987,6 +987,9 @@ func TestGenesisSeedSlashingParams(t *testing.T) {
 	require.True(t, params.SlashFractionDowntime.IsZero())
 	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0"})
 	require.ErrorContains(t, err, "slash_fraction_double_sign must be positive", "copied from a test network seed")
+
+	_, err = apply("trueopen-testnet-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0"})
+	require.NoError(t, err, "a test network may leave it off")
 
 	for _, bad := range []string{"1.01", "-0.1", "5%"} {
 		_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: bad})

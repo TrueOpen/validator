@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	"github.com/TrueOpen/node/x/timelock/types"
 )
@@ -162,24 +163,23 @@ func (k Keeper) runMessage(ctx sdk.Context, msg sdk.Msg) error {
 	})
 }
 
-// recovered turns a panic of run into an error. All code that depends on the
-// type of a queued message runs in it: a panic that reached the end blocker would
-// undo the removal from the queue, and the operation would take a slot in every
-// later block.
+// recovered turns running out of gas, and a panic that blockstep.Call takes for a
+// failure of run, into an error. All code that depends on the type of a queued
+// message runs in it, so that a message that fails gives up its place in the
+// queue. A panic that may be a fault of this node alone is passed on.
 func recovered(ctx sdk.Context, what string, run func() error) (err error) {
 	defer func() {
-		cause := recover()
-		if cause == nil {
-			return
-		}
-		// The reason is consensus state, and a panic value may print a memory
-		// address, so only a fixed text is stored.
-		if _, outOfGas := cause.(storetypes.ErrorOutOfGas); outOfGas {
+		if cause := recover(); cause != nil {
+			if _, outOfGas := cause.(storetypes.ErrorOutOfGas); !outOfGas {
+				panic(cause)
+			}
 			err = fmt.Errorf("out of gas: the operation limit is %d", ctx.GasMeter().Limit())
-			return
 		}
-		ctx.Logger().Error("timelocked message panicked", "in", what, "panic", cause)
-		err = fmt.Errorf("%s panicked", what)
 	}()
-	return run()
+	err = blockstep.Call(ctx, func(context.Context) error { return run() })
+	if errors.Is(err, blockstep.ErrPanic) {
+		// The reason is consensus state, so it is a fixed text. The log has the panic.
+		return fmt.Errorf("%s panicked", what)
+	}
+	return err
 }

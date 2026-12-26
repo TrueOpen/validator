@@ -369,6 +369,9 @@ func (k Keeper) v1QueuePenalty(ctx context.Context, verifier string, taskID []by
 	if err := k.V1C3.PenaltyDue.Set(ctx, collections.Join(execute, id)); err != nil {
 		return 0, err
 	}
+	if err := k.noteForfeitDay(ctx, penalty); err != nil {
+		return 0, err
+	}
 	return id, k.V1C3.VerifierPenaltyIdx.Set(ctx, collections.Join(raw, id))
 }
 
@@ -405,8 +408,8 @@ func (k Keeper) v1ExecutePenalty(ctx context.Context, id, height uint64) error {
 	if err != nil {
 		return err
 	}
-	if penalty.Kind == types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE {
-		k.forfeitDayReward(ctx, penalty.TaskId, penalty.Verifier, true)
+	if err := k.forfeitCheckerReward(ctx, penalty); err != nil {
+		return err
 	}
 	// The penalty row goes in this transaction, so the step cannot run again:
 	// its replay summary is removed at once (C2 cleanup contract).
@@ -437,6 +440,9 @@ func (k Keeper) v1DropPenalty(ctx context.Context, penalty types.V1VerifierPendi
 		return err
 	}
 	if err := k.V1C3.VerifierPenaltyIdx.Remove(ctx, collections.Join(raw, penalty.PenaltyId)); err != nil {
+		return err
+	}
+	if err := k.Econ.ForfeitDays.Remove(ctx, penalty.PenaltyId); err != nil {
 		return err
 	}
 	return k.V1C3.Penalty.Remove(ctx, penalty.PenaltyId)

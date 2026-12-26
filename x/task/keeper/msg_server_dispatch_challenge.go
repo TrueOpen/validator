@@ -91,6 +91,10 @@ func (m msgServer) ChallengeDispatchDraw(ctx context.Context, req *types.MsgChal
 		if err := m.k.identifyDispatchChallenge(ctx, &row); err != nil {
 			return row, 0, err
 		}
+		record, err = m.k.judgedDraw(ctx, record)
+		if err != nil {
+			return row, 0, err
+		}
 		inputs, err := m.k.dispatchChallengeDrawInputs(ctx, record, core, req.DispatchRound, req.Roster, req.GetFirstRoundRoster(), params)
 		if err != nil {
 			return row, 0, err
@@ -409,6 +413,7 @@ func (m msgServer) ChallengeDispatchDoubleDispatch(ctx context.Context, req *typ
 		if err := m.k.identifyDispatchChallenge(ctx, &row); err != nil {
 			return row, 0, err
 		}
+		m.k.barFromEmission(ctx, id[:], record.BuilderAddress, closeHeight)
 		return m.k.upholdDispatchChallenge(ctx, row, record.SessionId, 0, params, height)
 	})
 	if err != nil {

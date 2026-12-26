@@ -397,6 +397,8 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 		"app/governance_wiring.go": true, // the bond of a new validator
 		"cmd/noded/cmd/testnet.go": true, // the bond of an in-place testnet
 	}
+	// Only the first of these checks the cap and writes the ledger with the coins.
+	issuers := map[string]bool{"x/emission/keeper/mint.go": true, "x/emission/keeper/genesis.go": true}
 	require.NoError(t, filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
@@ -407,8 +409,19 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 		}
 		name := strings.TrimPrefix(filepath.ToSlash(path), "../")
 		ast.Inspect(file, func(node ast.Node) bool {
-			if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "MintCoins" {
+			selector, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch selector.Sel.Name {
+			case "MintCoins":
 				require.True(t, allowed[name], "%s mints coins", name)
+			case "IssueNative":
+				require.True(t, issuers[name], "%s issues the native token", name)
+			case "Set", "Remove":
+				if ledger, ok := selector.X.(*ast.SelectorExpr); ok && ledger.Sel.Name == "MintLedger" {
+					require.True(t, issuers[name], "%s changes the mint ledger", name)
+				}
 			}
 			return true
 		})

@@ -52,6 +52,7 @@ import (
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
@@ -350,7 +351,7 @@ func New(
 		if err := app.trueopenInvariants.runChecks(ctx, invariantDiagnosticChecks); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis invariants: %w", err)
 		}
-		if IsMainnetChainID(req.ChainId) && req.ConsensusParams != nil {
+		if shieldtypes.RequiresMainnetSafeguards(req.ChainId) && req.ConsensusParams != nil {
 			unbonding, err := app.StakingKeeper.UnbondingTime(ctx)
 			if err != nil {
 				return nil, err

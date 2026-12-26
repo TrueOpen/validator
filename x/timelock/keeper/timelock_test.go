@@ -471,7 +471,7 @@ type panickyRouter struct{ baseapp.MessageRouter }
 
 func (r panickyRouter) Handler(msg sdk.Msg) baseapp.MsgServiceHandler {
 	if send, ok := msg.(*banktypes.MsgSend); ok && send.Amount[0].Denom == "broken" {
-		panic(send)
+		panic("no route for " + send.String())
 	}
 	return r.MessageRouter.Handler(msg)
 }
@@ -480,7 +480,7 @@ type panickyCodec struct{ codec.Codec }
 
 func (c panickyCodec) UnpackAny(message *codectypes.Any, target any) error {
 	if bytes.Contains(message.GetValue(), []byte("broken")) {
-		panic(message)
+		panic("unknown type " + message.GetTypeUrl())
 	}
 	return c.Codec.UnpackAny(message, target)
 }
@@ -523,6 +523,19 @@ func TestAPanicBeforeTheMessagesRunLeavesTheQueue(t *testing.T) {
 		})
 	}
 }
+
+// A failed read is a fault of this node. Recording the operation as failed would
+// make its state differ from the others'.
+func TestAStoreFaultIsNotAFailedOperation(t *testing.T) {
+	f := newFixture(t)
+	f.queue(spend("later", 1))
+	f.k.router = faultyRouter{f.k.router}
+	require.PanicsWithValue(t, errStoreFault, func() { f.block(48 * hour) })
+}
+
+type faultyRouter struct{ baseapp.MessageRouter }
+
+func (faultyRouter) Handler(sdk.Msg) baseapp.MsgServiceHandler { panic(errStoreFault) }
 
 func TestAPanicWhileQueueingIsRefused(t *testing.T) {
 	f := newFixture(t)

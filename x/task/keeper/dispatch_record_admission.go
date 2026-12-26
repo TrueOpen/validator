@@ -330,7 +330,8 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	if err := k.recordTaskGasReimbursementIntent(ctx, admission.taskID[:], itemIndex, types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD); err != nil {
 		return err
 	}
-	k.recordDispatchPerformance(ctx, state, admission.order, liability.OrderValue, pool.StakelessAdmission)
+	offDraw := admission.budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 && !admission.followsDraw
+	k.recordDispatchPerformance(ctx, state, admission.order, liability.OrderValue, pool.StakelessAdmission, offDraw)
 	return emitTypedEvent(ctx, &types.EventDispatchRecorded{SessionId: admission.order.SessionId, TaskId: admission.taskID[:], OrderSequence: admission.order.OrderSequence, Builder: state.BuilderAddress, WinnerWorker: state.Winner.OperatorAddress, DispatchRecordHash: state.DispatchRecordHash, DispatchTicketHash: state.DispatchTicketHash, ReferenceHeight: state.ReferenceHeight, ReservedAmount: admission.order.MaxFee, InferDeadline: admission.assignment.InferDeadlineHeight})
 }
 

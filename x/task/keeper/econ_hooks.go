@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"runtime/debug"
 
 	errorsmod "cosmossdk.io/errors"
-	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -77,33 +76,24 @@ func (k Keeper) requireEconHooksInForce(ctx context.Context) error {
 }
 
 // runEconHook runs one call into another economic module in a cache of its own.
-// An error or a panic discards what the call wrote, is logged and leaves an
-// event; it is returned so the caller can go on without the result. It must
-// never fail a task.
+// An error, or a panic that every node meets alike, discards what the call wrote,
+// is logged and leaves an event; it is returned so the caller can go on without
+// the result. It must never fail a task.
 //
-// Running out of gas is not a failure of the hook. It is passed on, because the
-// submitter of a transaction picks the gas limit and could otherwise choose
-// which hooks run.
+// Every other panic is passed on; blockstep.Run tells them apart. A failed read of
+// the store is a fault of this node alone, and going on without the hook would
+// make its state differ from the others'. Running out of gas is not a failure of
+// the hook either: the submitter of a transaction picks the gas limit and could
+// otherwise choose which hooks run.
 func (k Keeper) runEconHook(ctx context.Context, name string, taskID []byte, fn func(context.Context) error) error {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	cacheCtx, write := sdkCtx.CacheContext()
-	failure := types.AttributeValueEconHookError
-	err := func() (err error) {
-		defer func() {
-			switch r := recover().(type) {
-			case nil:
-			case storetypes.ErrorOutOfGas, storetypes.ErrorGasOverflow, storetypes.ErrorNegativeGasConsumed:
-				panic(r)
-			default:
-				failure = types.AttributeValueEconHookPanicked
-				err = fmt.Errorf("panic: %v", r)
-				sdkCtx.Logger().Error("economic hook panicked", "hook", name, "stack", string(debug.Stack()))
-			}
-		}()
-		return fn(sdk.WrapSDKContext(cacheCtx))
-	}()
+	failure := types.AttributeValueEconHookPanicked
+	err := blockstep.Run(ctx, func(ctx context.Context) error {
+		err := fn(ctx)
+		failure = types.AttributeValueEconHookError
+		return err
+	})
 	if err == nil {
-		write()
 		return nil
 	}
 	sdkCtx.Logger().Error("economic hook failed; the task goes on without it",
@@ -154,8 +144,9 @@ func (k Keeper) feeRule5Rates(ctx context.Context, fee types.TaskFeeParamsV1, ve
 }
 
 // checkFeeRule5Params checks a fee rule 5 body against the total rates of
-// x/stakebook, before it is put in force.
-func (k Keeper) checkFeeRule5Params(ctx context.Context, fee types.TaskFeeParamsV1) error {
+// x/stakebook, and its dispatch challenge windows, before it is put in force.
+func (k Keeper) checkFeeRule5Params(ctx context.Context, params types.TaskParamsV1) error {
+	fee := params.Fee
 	if fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
 		return nil
 	}
@@ -165,6 +156,9 @@ func (k Keeper) checkFeeRule5Params(ctx context.Context, fee types.TaskFeeParams
 	}
 	if err := types.ValidateFeeRule5NodeRates(rates.GatewayBps, rates.ValidatorBps, rates.InQuotaBps, rates.OverQuotaBps); err != nil {
 		return errorsmod.Wrap(types.ErrFeeRule5Rates, err.Error())
+	}
+	if err := types.ValidateFeeRule5Windows(params.Dispatch); err != nil {
+		return errorsmod.Wrap(types.ErrFeeRule5Unavailable, err.Error())
 	}
 	return nil
 }
@@ -220,6 +214,10 @@ func (k Keeper) requireGatewayStake(ctx context.Context, params types.TaskParams
 // held for it and how its Worker was chosen. The caller stores the budget.
 func (k Keeper) admitFeeRule5Task(ctx context.Context, admission *dispatchOrderAdmission, state types.DispatchRecordState) error {
 	k.reserveChannelQuota(ctx, admission)
+	_ = k.runEconHook(ctx, "check_draw", admission.taskID[:], func(ctx context.Context) (err error) {
+		admission.followsDraw, err = k.attemptsFollowDraw(ctx, *admission, state)
+		return err
+	})
 	basis, err := k.deriveDispatchBasis(ctx, *admission, state)
 	if err != nil {
 		return err

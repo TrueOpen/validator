@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	sdkmath "cosmossdk.io/math"
 	evidencetypes "cosmossdk.io/x/evidence/types"
@@ -12,6 +11,7 @@ import (
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
@@ -48,39 +48,30 @@ func (k EvidenceSlashingKeeper) SlashWithInfractionReason(ctx context.Context, c
 	if infraction != stakingtypes.Infraction_INFRACTION_DOUBLE_SIGN || !k.stakebook.Enabled(sdkCtx) {
 		return nil
 	}
-	validator, err := k.staking.GetValidatorByConsAddr(ctx, consAddr)
-	if err != nil {
-		return err
-	}
-	operator, err := k.staking.ValidatorAddressCodec().StringToBytes(validator.OperatorAddress)
-	if err != nil {
-		return err
-	}
 	signedAt := doubleSignTime(sdkCtx, consAddr, distributionHeight+sdk.ValidatorUpdateDelay)
-	isolate := func(step string, run func(sdk.Context) error) {
-		cacheCtx, write := sdkCtx.CacheContext()
-		err := func() (err error) {
-			defer func() {
-				if r := recover(); r != nil {
-					err = fmt.Errorf("panic: %v", r)
-				}
-			}()
-			return run(cacheCtx)
-		}()
-		if err != nil {
-			sdkCtx.Logger().Error("double sign: economic penalty failed", "step", step, "validator", validator.OperatorAddress, "error", err.Error())
+	isolate := func(step string, run func(context.Context, sdk.AccAddress) error) {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error {
+			validator, err := k.staking.GetValidatorByConsAddr(ctx, consAddr)
+			if err != nil {
+				return err
+			}
+			operator, err := k.staking.ValidatorAddressCodec().StringToBytes(validator.OperatorAddress)
+			if err != nil {
+				return err
+			}
+			return run(ctx, operator)
+		}); err != nil {
+			sdkCtx.Logger().Error("double sign: economic penalty failed", "step", step, "validator", consAddr.String(), "error", err.Error())
 			sdkCtx.EventManager().EmitEvent(sdk.NewEvent("double_sign_penalty_failed",
-				sdk.NewAttribute("step", step), sdk.NewAttribute("validator", validator.OperatorAddress)))
-			return
+				sdk.NewAttribute("step", step), sdk.NewAttribute("validator", consAddr.String())))
 		}
-		write()
 	}
-	isolate("stake", func(ctx sdk.Context) error {
+	isolate("stake", func(ctx context.Context, operator sdk.AccAddress) error {
 		bps := fraction.MulInt64(10_000).TruncateInt64()
 		_, err := k.stakebook.SlashValidatorStake(ctx, operator, uint32(bps), signedAt)
 		return err
 	})
-	isolate("day_reward", func(ctx sdk.Context) error {
+	isolate("day_reward", func(ctx context.Context, operator sdk.AccAddress) error {
 		_, err := k.emission.ForfeitDayReward(ctx, signedAt/86_400, operator, emissiontypes.RewardRole_REWARD_ROLE_VALIDATOR)
 		// The reward of an older day is minted already and cannot be taken.
 		if errors.Is(err, emissiontypes.ErrDayMatured) || errors.Is(err, emissiontypes.ErrDayNotFound) {

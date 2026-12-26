@@ -63,6 +63,10 @@ type Keeper struct {
 	// carries neither, so an import tries every refund again.
 	RefundHolds    collections.Map[uint64, collections.Pair[uint64, uint64]]
 	RefundFailures collections.Item[collections.Pair[uint64, uint64]]
+	// RefundScanCursor is the queue_id at which a block stopped because it had
+	// passed over maxHeldRefundsScanned held refunds. RefundScanStops counts that.
+	RefundScanCursor collections.Item[uint64]
+	RefundScanStops  collections.Item[uint64]
 }
 
 // NewKeeper creates a new x/shield Keeper.
@@ -110,6 +114,8 @@ func NewKeeper(
 		ReservedPartialWithdrawSlots: collections.NewItem(sb, types.ReservedPartialWithdrawSlotsKey, "reserved_partial_withdraw_slots", collections.Uint64Value),
 		RefundHolds:                  collections.NewMap(sb, types.RefundHoldsPrefix, "refund_holds", collections.Uint64Key, refundHoldCodec),
 		RefundFailures:               collections.NewItem(sb, types.RefundFailuresKey, "refund_failures", refundHoldCodec),
+		RefundScanCursor:             collections.NewItem(sb, types.RefundScanCursorKey, "refund_scan_cursor", collections.Uint64Value),
+		RefundScanStops:              collections.NewItem(sb, types.RefundScanStopsKey, "refund_scan_stops", collections.Uint64Value),
 	}
 
 	schema, err := sb.Build()

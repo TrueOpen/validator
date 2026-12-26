@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
@@ -272,7 +273,7 @@ func (k Keeper) replaceBootstrap(ctx context.Context, day uint64, payee string, 
 	if err != nil {
 		return 0, 0, err
 	}
-	failure := isolated(ctx, func(ctx context.Context) error {
+	failure := blockstep.Run(ctx, func(ctx context.Context) error {
 		if used, err = k.stakebookKeeper.ReplaceBootstrap(ctx, day, types.ModuleName, holder, stakeRole, amount); err != nil {
 			return err
 		}
@@ -289,7 +290,7 @@ func (k Keeper) replaceBootstrap(ctx context.Context, day uint64, payee string, 
 	if !ok {
 		return 0, amount, nil
 	}
-	if failure = isolated(ctx, func(ctx context.Context) (err error) {
+	if failure = blockstep.Run(ctx, func(ctx context.Context) (err error) {
 		waiting, err = reader.BootstrapOf(ctx, holder, stakeRole)
 		return err
 	}); failure != nil {
@@ -309,7 +310,7 @@ func (k Keeper) compoundReward(ctx context.Context, payee string, role types.Rew
 	if err != nil {
 		return 0, err
 	}
-	if failure := isolated(ctx, func(ctx context.Context) (err error) {
+	if failure := blockstep.Run(ctx, func(ctx context.Context) (err error) {
 		if compounded, err = compounder.CompoundReward(ctx, types.ModuleName, holder, stakeRole, amount); err != nil {
 			return err
 		}

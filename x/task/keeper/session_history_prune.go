@@ -326,27 +326,18 @@ func (k Keeper) SweepSessionHistoryPrune(ctx context.Context, currentHeight, lim
 	if limit > localCap {
 		limit = localCap
 	}
-	iter, err := k.SessionHistoryPruneIndex.Iterate(ctx, nil)
-	if err != nil {
-		return SessionHistoryPruneResult{}, err
-	}
-	defer iter.Close()
-
 	remaining := limit
 	result := SessionHistoryPruneResult{}
-	for ; iter.Valid() && remaining > 0; iter.Next() {
-		key, err := iter.Key()
+	var last *types.SessionHeightIndexKey
+	for remaining > 0 {
+		key, _, found, err := nextSweepRow(ctx, k, k.SessionHistoryPruneIndex, last, pairHeight[[]byte], currentHeight)
 		if err != nil {
 			return SessionHistoryPruneResult{}, err
 		}
-		if key.K1() > currentHeight {
+		if !found {
 			break
 		}
-		if _, held, err := sweepRow(ctx, k, k.SessionHistoryPruneIndex, key, currentHeight); err != nil {
-			return SessionHistoryPruneResult{}, err
-		} else if held {
-			continue
-		}
+		last = &key
 		before := remaining
 		done, err := k.compactSessionHistory(ctx, key.K2(), currentHeight, &remaining)
 		if err != nil {
@@ -377,24 +368,14 @@ func (k Keeper) SweepSessionTerminalSummaryPrune(ctx context.Context, currentHei
 	if limit > localCap {
 		limit = localCap
 	}
-	iter, err := k.SessionTerminalSummaryPruneIndex.Iterate(ctx, nil)
-	if err != nil {
-		return SessionTerminalSummaryPruneResult{}, err
-	}
-	defer iter.Close()
 	result := SessionTerminalSummaryPruneResult{}
-	for ; iter.Valid() && result.VisitedCount < limit; iter.Next() {
-		key, err := iter.Key()
+	for result.VisitedCount < limit {
+		key, _, found, err := nextSweepRow(ctx, k, k.SessionTerminalSummaryPruneIndex, nil, pairHeight[[]byte], currentHeight)
 		if err != nil {
 			return SessionTerminalSummaryPruneResult{}, err
 		}
-		if key.K1() > currentHeight {
+		if !found {
 			break
-		}
-		if _, held, err := sweepRow(ctx, k, k.SessionTerminalSummaryPruneIndex, key, currentHeight); err != nil {
-			return SessionTerminalSummaryPruneResult{}, err
-		} else if held {
-			continue
 		}
 		result.VisitedCount++
 		if has, err := k.SessionTerminalSummary.Has(ctx, key.K2()); err != nil {

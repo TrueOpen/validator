@@ -487,23 +487,14 @@ func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, lim
 // batch_settlement_max_workers_per_block per block (one when unset, so a
 // queue can never stand still). Each batch is paid inside its own cache; a
 // failure defers the batch without moving its held amount or blocking other
-// batches.
+// batches. An error of its own, such as a batch that cannot be read, belongs to
+// the head row, which the schedule then holds.
 func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limit uint64) (uint64, error) {
 	var visited uint64
 	for visited < limit {
-		iter, err := k.WorkerBatchQueue.Iterate(ctx, nil)
-		if err != nil {
+		head, _, found, err := nextSweepRow(ctx, k, k.WorkerBatchQueue, nil, tripleHeight[[]byte, uint64], currentHeight)
+		if err != nil || !found {
 			return visited, err
-		}
-		if !iter.Valid() {
-			return visited, iter.Close()
-		}
-		head, err := iter.Key()
-		if closeErr := iter.Close(); err != nil || closeErr != nil {
-			return visited, fmt.Errorf("worker batch queue is unreadable")
-		}
-		if head.K1() > currentHeight {
-			return visited, nil
 		}
 		visited++
 		key := collections.Join(head.K2(), head.K3())
@@ -523,9 +514,9 @@ func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limi
 		if err := k.WorkerBatchQueue.Remove(cache, head); err != nil {
 			return visited, err
 		}
-		if err := blockstep.Call(cache, func(ctx context.Context) error {
+		if payErr := blockstep.Call(cache, func(ctx context.Context) error {
 			return k.settleQueuedWorkerBatch(ctx, key, batch, currentHeight)
-		}); err != nil {
+		}); payErr != nil {
 			retryHeight, overflow := checkedHeightAdd(currentHeight, deadlineSweepFailureRetryBlocksV1)
 			if overflow {
 				return visited, fmt.Errorf("worker batch retry height overflows")
@@ -545,8 +536,10 @@ func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limi
 				return visited, err
 			}
 			writeRetry()
-			sdkCtx.Logger().Error("worker batch payment deferred",
-				"operator", fmt.Sprintf("%x", []byte(key.K1())), "period", key.K2(), "retry_height", retryHeight, "err", err)
+			if err := k.reportSweepRow(ctx, keySetName(k.WorkerBatchQueue), fmt.Sprintf("%x/%d", []byte(key.K1()), key.K2()),
+				0, currentHeight, retryHeight, payErr); err != nil {
+				return visited, err
+			}
 			continue
 		}
 		write()

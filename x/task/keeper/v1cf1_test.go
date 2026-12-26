@@ -956,10 +956,13 @@ func TestCF1ALockBeforeThePanelDrawStillReachesTheReferenceGroup(t *testing.T) {
 	f := newV1C3Fixture(t)
 	cf1StepSampled(f)
 	f.addReference(t, c3Addr(0xe1)) // no independent Verifier: no panel
-	// A full draw queue ahead of the task: V1PanelAssignPerBlock earlier
-	// entries, none of which can be drawn, take every slot of each block.
-	for i := 0; i < types.V1PanelAssignPerBlock; i++ {
-		require.NoError(t, f.keeper.V1C3.AssignQueue.Set(f.ctx, types.NewDeadlineIndexKey(1, bytes32(byte(i)))))
+	// A full draw queue ahead of the task: earlier entries, none of which can be
+	// drawn, take every slot of each block. An entry that fails is held, so each
+	// block needs V1PanelAssignPerBlock of its own.
+	for i := 0; i < 20*types.V1PanelAssignPerBlock; i++ {
+		blocker := bytes32(byte(i))
+		blocker[0] = byte(i >> 8)
+		require.NoError(t, f.keeper.V1C3.AssignQueue.Set(f.ctx, types.NewDeadlineIndexKey(1, blocker)))
 	}
 	f.dispatch(t, 5)
 	f.sample(t)

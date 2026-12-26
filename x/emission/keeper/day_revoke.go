@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -42,7 +43,7 @@ func (k Keeper) RevokeOrderFlow(ctx context.Context, flow types.OrderFlow, atFau
 	if len(atFault) == 0 || (!atFault.Equals(flow.Worker) && !atFault.Equals(flow.Gateway)) {
 		return types.ErrInvalidRequest.Wrap("the one at fault must be the worker or the gateway of the order")
 	}
-	return isolated(ctx, func(ctx context.Context) error { return k.revokeFlow(ctx, flow, atFault) })
+	return blockstep.Run(ctx, func(ctx context.Context) error { return k.revokeFlow(ctx, flow, atFault) })
 }
 
 func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sdk.AccAddress) error {

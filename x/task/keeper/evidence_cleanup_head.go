@@ -33,10 +33,9 @@ import (
 // Why `lower` stays a lower bound:
 //
 //   - observeHead sets it to the first key the schedule itself just read from
-//     the index. Nothing sorts before the first key. It is called only with the
-//     schedule's own context, never from a cache context that could still be
-//     discarded: a row deleted in a discarded cache context would come back
-//     below the bound.
+//     the index. Nothing sorts before the first key. A row deleted
+//     in a cache context that is then discarded comes back below the bound, so
+//     the schedule drops the bound whenever it discards one.
 //   - noteInsert lowers it to any key inserted while the schedule runs, from any
 //     context derived from the schedule's, written or discarded. Every insert
 //     into EvidenceCleanupIndex goes through addDeadlineIndex, which calls it.

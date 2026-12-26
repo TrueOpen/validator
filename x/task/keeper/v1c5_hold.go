@@ -185,20 +185,13 @@ func (k Keeper) v1DeferHeldProbeRoot(ctx context.Context, key collections.Pair[u
 
 // v1PruneProbeRootHolds removes the holds that ended, at most limit per block.
 func (k Keeper) v1PruneProbeRootHolds(ctx context.Context, height uint64, limit int) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, uint64]], error) {
-		return k.V1C5.ProbeRootHoldDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, uint64]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, uint64]) collections.Pair[uint64, uint64] { return key }, height, limit)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
+	return sweepDueRows(ctx, k, k.V1C5.ProbeRootHoldDue, dueBy(pairHeight[uint64], height), height, limit, func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
 		if err := k.V1C5.ProbeRootHoldDue.Remove(ctx, key); err != nil {
 			return err
 		}
 		hold, err := k.V1C5.ProbeRootHold.Get(ctx, key.K2())
 		if errIsNotFound(err) {
-			continue
+			return nil
 		}
 		if err != nil {
 			return err
@@ -208,6 +201,6 @@ func (k Keeper) v1PruneProbeRootHolds(ctx context.Context, height uint64, limit 
 				return err
 			}
 		}
-	}
-	return nil
+		return nil
+	}, nil)
 }

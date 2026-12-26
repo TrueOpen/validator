@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -118,7 +119,7 @@ func (k Keeper) matureRewards(ctx context.Context, budget *uint32) error {
 		}
 		for _, key := range keys {
 			role := types.RewardRole(key.K3())
-			if err := isolated(ctx, func(ctx context.Context) error {
+			if err := blockstep.Run(ctx, func(ctx context.Context) error {
 				_, waiting, err := k.touchReward(ctx, record, key.K2(), role)
 				if err == nil && waiting != 0 {
 					err = fmt.Errorf("%d waits for the bootstrap funds of the payee", waiting)
@@ -264,7 +265,7 @@ func (k Keeper) expireRewards(ctx context.Context, budget *uint32) error {
 		}
 		for _, key := range keys {
 			role := types.RewardRole(key.K3())
-			if err := isolated(ctx, func(ctx context.Context) error { return k.expireRow(ctx, record, key.K2(), role) }); err != nil {
+			if err := blockstep.Run(ctx, func(ctx context.Context) error { return k.expireRow(ctx, record, key.K2(), role) }); err != nil {
 				// The row and its coins stay where they are.
 				k.countFailure(ctx, ledgerFailure{record.Day, "expire reward", key.K2(), role}, err)
 			}
@@ -297,7 +298,7 @@ func (k Keeper) expireRow(ctx context.Context, record types.DayRecord, payee str
 	}
 	if waiting != 0 {
 		// The payee could not take it, so it must not lose it.
-		if err := isolated(ctx, func(ctx context.Context) error { return k.payWaiting(ctx, payee, waiting) }); err != nil {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error { return k.payWaiting(ctx, payee, waiting) }); err != nil {
 			k.countFailure(ctx, ledgerFailure{record.Day, "pay waiting reward", payee, role}, err)
 		} else {
 			left -= waiting

@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -81,7 +82,7 @@ func (k Keeper) closeNextDay(ctx context.Context, today uint64, gate modelGateFu
 	if err != nil {
 		return err
 	}
-	if failure := isolated(ctx, func(ctx context.Context) error {
+	if failure := blockstep.Run(ctx, func(ctx context.Context) error {
 		if limited, err := k.limitConcentration(ctx, record); err != nil || !limited {
 			return err
 		}

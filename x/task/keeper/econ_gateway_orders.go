@@ -20,29 +20,25 @@ import (
 // stake and its start-up funds back only when it has none, so a row left behind
 // would lock them: every place that makes a task final calls closeGatewayOrder.
 //
-// The rows are kept while the live parameters are on fee rule 5. They are derived:
-// genesis carries none, and the fee rule 5 migration and InitGenesis build them
-// from the tasks.
+// The rows are kept on every chain with the native token, whatever its fee rule:
+// a gateway stakes the native token. A chain without it keeps none. The rows are
+// derived: genesis carries none, and InitGenesis, the fee rule 5 migration and the
+// upgrade that adds x/stakebook build them from the tasks.
 //
 // The accept time of a row is the start of the UTC day the order was accepted on,
-// in UNIX seconds: the budget keeps that day (quota_day) and nothing else in the
-// state keeps a time, so only the day gives the same rows after an export and an
-// import. It is never later than the real time, so an order can hold a stake up to
-// a day longer but never release it early. An order accepted before fee rule 5 has
-// no day; its time is 0 and it counts until it is final.
+// in UNIX seconds. It is never later than the real time, so an order can hold a
+// stake up to a day longer but never release it early. When the rows are built from
+// the tasks, the day comes from the budget (quota_day). An order of an older fee rule
+// has none there; its time is then 0 and it counts until it is final.
 type gatewayOrderKey = collections.Triple[types.AddrKey, uint64, types.TaskKey]
 
 // HasOpenGatewayOrders reports whether gateway has an order that is not final and
 // that it accepted before acceptedBefore, in UNIX seconds; the largest uint64 asks
-// for any open order. It reads one row. Before fee rule 5 the rows are not kept and it returns an error, never a
-// wrong "no".
+// for any open order. It reads one row. On a chain without the native token the rows are
+// not kept and it returns an error, never a wrong "no".
 func (k Keeper) HasOpenGatewayOrders(ctx context.Context, gateway sdk.AccAddress, acceptedBefore uint64) (bool, error) {
-	kept, err := k.keepsGatewayOrders(ctx)
-	if err != nil {
-		return false, err
-	}
-	if !kept {
-		return false, types.ErrFeeRule5Unavailable.Wrap("the open orders of a gateway are kept from fee rule 5 on")
+	if !k.keepsGatewayOrders(ctx) {
+		return false, types.ErrFeeRule5Unavailable.Wrap("the open orders of a gateway are kept only with the native token")
 	}
 	iter, err := k.Econ.GatewayOpenOrders.Iterate(ctx, collections.NewPrefixedTripleRange[types.AddrKey, uint64, types.TaskKey](types.AddrKey(gateway)))
 	if err != nil {
@@ -65,16 +61,18 @@ func withoutGas(ctx context.Context) context.Context {
 	return sdk.WrapSDKContext(sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter()))
 }
 
-func (k Keeper) keepsGatewayOrders(ctx context.Context) (bool, error) {
-	params, err := k.Params.Get(withoutGas(ctx))
-	return err == nil && params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV5, err
+func (k Keeper) keepsGatewayOrders(ctx context.Context) bool {
+	return k.hubKeeper.GetHubParams(sdkContextFrom(withoutGas(ctx))).NativeTokenEnabled
 }
 
-// openGatewayOrder records a task a gateway just dispatched.
+// openGatewayOrder records a task a gateway just dispatched. quotaDay is 0 for an
+// order of an older fee rule, which has no day of its own.
 func (k Keeper) openGatewayOrder(ctx context.Context, taskKey types.TaskKey, gateway string, quotaDay uint64) error {
-	kept, err := k.keepsGatewayOrders(ctx)
-	if err != nil || !kept {
-		return err
+	if !k.keepsGatewayOrders(ctx) {
+		return nil
+	}
+	if quotaDay == 0 {
+		quotaDay = econDay(ctx)
 	}
 	return k.setGatewayOrder(ctx, taskKey, gateway, quotaDay)
 }
@@ -164,12 +162,13 @@ func (k Keeper) taskGateway(ctx context.Context, taskKey types.TaskKey) (gateway
 	return record.BuilderAddress, 0, err
 }
 
-// rebuildGatewayOrders writes the rows of every open task, once: at the fee rule 5
-// migration and at genesis.
-func (k Keeper) rebuildGatewayOrders(ctx context.Context) error {
-	kept, err := k.keepsGatewayOrders(ctx)
-	if err != nil || !kept {
-		return err
+// RebuildGatewayOrders writes the missing rows of the open tasks. InitGenesis and the
+// fee rule 5 migration call it. The upgrade that adds x/stakebook to a running chain
+// with the native token must call it too, or the orders in flight do not count. A task
+// that has its rows keeps them, so it is safe to call twice.
+func (k Keeper) RebuildGatewayOrders(ctx context.Context) error {
+	if !k.keepsGatewayOrders(ctx) {
+		return nil
 	}
 	type order struct {
 		task    types.TaskKey
@@ -178,8 +177,11 @@ func (k Keeper) rebuildGatewayOrders(ctx context.Context) error {
 	}
 	var open []order
 	if err := k.walkOpenGatewayOrders(ctx, func(key types.TaskKey, gateway string, day uint64) error {
-		open = append(open, order{bytes.Clone(key), gateway, day})
-		return nil
+		has, err := k.Econ.OpenOrderGateway.Has(ctx, key)
+		if err == nil && !has {
+			open = append(open, order{bytes.Clone(key), gateway, day})
+		}
+		return err
 	}); err != nil {
 		return err
 	}
@@ -195,13 +197,13 @@ func (k Keeper) rebuildGatewayOrders(ctx context.Context) error {
 // that are not final have one, under the gateway that dispatched them, except those
 // force-closed in quarantine.
 func (k Keeper) EnsureGatewayOrdersInvariant(ctx context.Context) error {
-	kept, err := k.keepsGatewayOrders(ctx)
-	if err != nil {
-		return err
-	}
 	open := 0
-	if kept {
+	if k.keepsGatewayOrders(ctx) {
 		if err := k.walkOpenGatewayOrders(ctx, func(key types.TaskKey, gateway string, day uint64) error {
+			if stored, err := k.Econ.OpenOrderGateway.Get(ctx, key); err == nil && day == 0 && len(stored) > 8 {
+				// The task has no day; the row alone tells it.
+				day = binary.BigEndian.Uint64(stored[len(stored)-8:]) / secondsPerDay
+			}
 			row, err := k.gatewayOrderKey(key, gateway, day)
 			if err != nil {
 				return err

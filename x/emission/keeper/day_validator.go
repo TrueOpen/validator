@@ -10,6 +10,7 @@ import (
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -51,7 +52,7 @@ func (k Keeper) openValidatorRows(ctx context.Context) error {
 	}
 	complete := true
 	for _, validator := range validators {
-		if err := isolated(ctx, func(ctx context.Context) error { return k.openValidatorRow(ctx, source, record.Day, validator) }); err != nil {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error { return k.openValidatorRow(ctx, source, record.Day, validator) }); err != nil {
 			complete = false
 			address, _ := k.addressCodec.BytesToString(validator)
 			k.countFailure(ctx, ledgerFailure{record.Day, "open validator row", address, types.RewardRole_REWARD_ROLE_VALIDATOR}, err)
@@ -156,7 +157,7 @@ func (k Keeper) creditBlockSigners(ctx context.Context) error {
 		if vote.BlockIdFlag != cmtproto.BlockIDFlagCommit {
 			continue
 		}
-		if err := isolated(ctx, func(ctx context.Context) error {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error {
 			row, err := k.creditSigner(ctx, source, record.Day, vote.Validator.Address, seen)
 			if err == nil && row != nil {
 				signers = append(signers, *row)
@@ -244,7 +245,7 @@ func (k Keeper) divideCash(ctx context.Context, record types.DayRecord, signers 
 		if err != nil {
 			return err
 		}
-		if err := isolated(ctx, func(ctx context.Context) error { return k.creditCash(ctx, row, equal, stake) }); err != nil {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error { return k.creditCash(ctx, row, equal, stake) }); err != nil {
 			// The part stays in the pool for the next block.
 			k.countFailure(ctx, ledgerFailure{record.Day, "credit fees", row.ValidatorAddress, types.RewardRole_REWARD_ROLE_VALIDATOR}, err)
 			continue

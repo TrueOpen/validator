@@ -48,7 +48,7 @@ func TestSkipMaturityWithoutProofAuthorityDoesNotHaltOrPunish(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, dispatchChallengePending(row.Status))
 				require.Empty(t, row.GetFaultId())
-				_, held, err := sweepRow(f.ctx, f.keeper, f.keeper.DispatchChallengeResponse,
+				_, held, err := sweepRow(f.ctx, f.keeper, collections.Map[types.DeadlineIndexKey, collections.NoValue](f.keeper.DispatchChallengeResponse),
 					types.NewDeadlineIndexKey(opened.Challenge.GetProofDeadlineHeight(), opened.Challenge.ChallengeId), height)
 				require.NoError(t, err)
 				require.True(t, held)

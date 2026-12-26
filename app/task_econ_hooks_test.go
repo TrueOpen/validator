@@ -10,6 +10,8 @@ import (
 	"cosmossdk.io/collections"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
 
@@ -29,6 +31,9 @@ func setV1Tasks(t *testing.T, app *App, state map[string]json.RawMessage) {
 	var task tasktypes.GenesisState
 	app.AppCodec().MustUnmarshalJSON(state[tasktypes.ModuleName], &task)
 	task.Params = task.Params.WithV1Recommended(1).WithFeeRuleV3()
+	task.Params.Dispatch.DispatchChallengeWindowBlocks = tasktypes.RecommendedDispatchChallengeWindowBlocks
+	task.Params.Dispatch.DispatchChallengeResponseBlocks = tasktypes.RecommendedDispatchChallengeResponseBlocks
+	task.Params.Evidence.MaxEvidenceRetentionBlocks = max(task.Params.Evidence.MaxEvidenceRetentionBlocks, tasktypes.RecommendedDispatchChallengeWindowBlocks)
 	state[tasktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&task)
 	var hub hubtypes.GenesisState
 	app.AppCodec().MustUnmarshalJSON(state[hubtypes.ModuleName], &hub)
@@ -219,26 +224,24 @@ func TestFeeRule5StartsOnlyWhenCalled(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(tasktypes.TaskFeeRuleVersionV5), uint64(task.Fee.FeeRuleVersion))
 
-	// The stakebook asks x/task about the open orders of a gateway before it pays
-	// out. Without an answer the matured stake would stay locked.
-	gateway := make(sdk.AccAddress, 20)
-	gateway[0] = 77
-	require.NoError(t, app.StakebookKeeper.GatewayStakes.Set(ctx, gateway.String(), stakebooktypes.GatewayStake{
-		GatewayAddress: gateway.String(), Real: shared.NewAmount(0), Bootstrap: shared.NewAmount(0),
-		Unbonding: []stakebooktypes.UnbondingEntry{{Id: 1, Amount: shared.NewAmount(5), StartTime: 1, MatureTime: 100}},
-	}))
-	withdraw := func() string {
-		res, err := stakebookkeeper.NewMsgServerImpl(app.StakebookKeeper).WithdrawUnbonded(ctx, &stakebooktypes.MsgWithdrawUnbonded{OwnerAddress: gateway.String()})
-		if err != nil {
-			return "0"
-		}
-		return res.Amount.AtomicUnits
+	// The stakebook reads the parts of the protocol fee through the hub the
+	// application gave it. Without them it would refuse every lower rate.
+	stakebook, err := app.StakebookKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	meta, err := app.StakebookKeeper.ParamsMeta.Get(ctx)
+	require.NoError(t, err)
+	lower := func(bps uint32) error {
+		cache, _ := ctx.CacheContext()
+		changed := stakebook
+		changed.FeeInQuotaBps = bps
+		_, err := stakebookkeeper.NewMsgServerImpl(app.StakebookKeeper).UpdateStakebookParams(cache, &stakebooktypes.MsgUpdateStakebookParams{
+			Authority: authtypes.NewModuleAddress(govtypes.ModuleName).String(), ExpectedVersion: meta.ParamsVersion, Params: changed,
+		})
+		return err
 	}
-	order := collections.Join3(tasktypes.AddrKey(gateway), uint64(50), tasktypes.TaskKey(make([]byte, 32)))
-	require.NoError(t, app.TaskKeeper.Econ.GatewayOpenOrders.Set(ctx, order))
-	require.Equal(t, "0", withdraw(), "an order accepted before the stake matured is open")
-	require.NoError(t, app.TaskKeeper.Econ.GatewayOpenOrders.Remove(ctx, order))
-	require.Equal(t, "5", withdraw())
+	parts := tasktypes.RecommendedGatewayFeeBps + tasktypes.RecommendedValidatorFeeBps
+	require.NoError(t, lower(parts))
+	require.ErrorContains(t, lower(parts-1), "is below gateway_fee_bps")
 }
 
 func TestGenesisChecksFeeRule5AcrossModules(t *testing.T) {
