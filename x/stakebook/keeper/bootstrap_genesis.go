@@ -74,13 +74,20 @@ func (k Keeper) checkBootstrapBook(ctx context.Context, gs types.GenesisState) e
 	}
 
 	pool := gs.BootstrapPool
-	previous := types.StakeRole_STAKE_ROLE_UNSPECIFIED
+	previous, frozenByRole := types.StakeRole_STAKE_ROLE_UNSPECIFIED, uint64(0)
 	for _, usage := range pool.RoleUsage {
 		amount, err := shared.ParseAmount(usage.Allocated)
 		if err != nil {
 			return bad("role_usage: %v", err)
 		}
-		if !knownRole(usage.Role) || usage.Role <= previous || amount == 0 || amount != byRole[usage.Role] {
+		frozen, err := shared.ParseAmount(usage.Frozen)
+		if err != nil {
+			return bad("role_usage: %v", err)
+		}
+		if frozenByRole, err = addUnits(frozenByRole, frozen); err != nil {
+			return bad("role_usage: %v", err)
+		}
+		if !knownRole(usage.Role) || usage.Role <= previous || amount == 0 && frozen == 0 || amount != byRole[usage.Role] {
 			return bad("role_usage of role %d does not match its slots", usage.Role)
 		}
 		byRole[usage.Role] = 0
@@ -97,6 +104,9 @@ func (k Keeper) checkBootstrapBook(ctx context.Context, gs types.GenesisState) e
 	}
 	if booked != allocated {
 		return bad("the slots add up to %d, the pool says %d", allocated, booked)
+	}
+	if frozen, err := shared.ParseAmount(pool.Frozen); err != nil || frozen != frozenByRole {
+		return bad("the roles froze %d, the pool says %s", frozenByRole, pool.Frozen.AtomicUnits)
 	}
 	total := allocated
 	for _, part := range []shared.Amount{pool.Available, pool.Frozen} {

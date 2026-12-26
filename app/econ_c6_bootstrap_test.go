@@ -33,7 +33,7 @@ func bootstrapGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []byt
 	}}
 	gs.NextAllocationId = 2
 	gs.BootstrapPool.Available, gs.BootstrapPool.Allocated = shared.NewAmount(600), shared.NewAmount(400)
-	gs.BootstrapPool.RoleUsage = []stakebooktypes.BootstrapRoleUsage{{Role: stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR, Allocated: shared.NewAmount(400)}}
+	gs.BootstrapPool.RoleUsage = []stakebooktypes.BootstrapRoleUsage{{Role: stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR, Allocated: shared.NewAmount(400), Frozen: shared.NewAmount(0)}}
 	state[stakebooktypes.ModuleName] = cdc.MustMarshalJSON(&gs)
 
 	var bank banktypes.GenesisState

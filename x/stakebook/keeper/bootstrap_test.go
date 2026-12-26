@@ -275,7 +275,9 @@ func TestPresetHasNoOperator(t *testing.T) {
 
 func TestPresetLimitsOneGPUAddress(t *testing.T) {
 	const to1 = uint64(1_000_000)
-	for _, entry := range types.DefaultParams().BootstrapRoleCaps {
+	params := types.DefaultParams()
+	require.False(t, params.FrozenReleasesRoleCap)
+	for _, entry := range params.BootstrapRoleCaps {
 		limit, err := shared.ParseAmount(entry.PerAddressCap)
 		require.NoError(t, err)
 		if uint32(entry.Role) == roleGPU {
@@ -283,6 +285,58 @@ func TestPresetLimitsOneGPUAddress(t *testing.T) {
 		} else {
 			require.Zero(t, limit)
 		}
+	}
+}
+
+// TestFrozenFundsUseUpTheRoleCap lends to a new cheat after every slash. The role
+// can lose its own cap and no more, unless governance decides otherwise.
+func TestFrozenFundsUseUpTheRoleCap(t *testing.T) {
+	const roleCap, loan = uint64(1_000), uint64(100)
+	for _, releases := range []bool{false, true} {
+		f := newBootstrapFixture(t, func(gs *types.GenesisState) {
+			gs.Params.FrozenReleasesRoleCap = releases
+			gs.Params.BootstrapRoleCaps[0].Cap = shared.NewAmount(roleCap)
+		})
+		lent := uint64(0)
+		for i := 0; i < 30; i++ {
+			err := f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(i), roleGPU, loan, bootstrapStart+30)
+			if err != nil {
+				require.ErrorIs(t, err, types.ErrBootstrapCap)
+				break
+			}
+			lent += loan
+			_, err = f.k.SlashBootstrap(f.ctx, bootstrapHolder(i), roleGPU, loan, true)
+			require.NoError(t, err)
+			require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
+		}
+		_, allocated, frozen := f.pool(t)
+		require.Zero(t, allocated)
+		require.Equal(t, lent, frozen)
+		if releases {
+			require.Equal(t, 30*loan, lent)
+		} else {
+			require.Equal(t, roleCap, lent)
+		}
+		// Another role is not charged for it, and a change of the parameter counts
+		// what was frozen before.
+		f.lend(t, bootstrapHolder(100), roleValidator, loan, bootstrapStart+30)
+		params, err := f.k.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.FrozenReleasesRoleCap = !releases
+		require.NoError(t, f.k.Params.Set(f.ctx, params))
+		err = f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(101), roleGPU, loan, bootstrapStart+30)
+		if releases {
+			require.ErrorIs(t, err, types.ErrBootstrapCap)
+		} else {
+			require.NoError(t, err)
+		}
+
+		exported, err := f.k.ExportGenesis(f.ctx)
+		require.NoError(t, err)
+		k, ctx, _ := newBootstrapKeeper(t, f.hub.bootstrapFakeBase, f.hub)
+		require.NoError(t, k.InitGenesis(ctx, *exported))
+		exported.BootstrapPool.RoleUsage[0].Frozen = shared.NewAmount(1)
+		require.ErrorContains(t, f.k.checkBootstrapBook(f.ctx, *exported), "the roles froze")
 	}
 }
 
@@ -915,7 +969,9 @@ func TestBootstrapExportAndReimport(t *testing.T) {
 	pool, err := k.BootstrapPool.Get(ctx)
 	require.NoError(t, err)
 	require.Equal(t, shared.NewAmount(0), pool.Allocated)
-	require.Empty(t, pool.RoleUsage)
+	require.Equal(t, []types.BootstrapRoleUsage{{
+		Role: types.StakeRole_STAKE_ROLE_GPU, Allocated: shared.NewAmount(0), Frozen: shared.NewAmount(7),
+	}}, pool.RoleUsage, "only what the slash froze is left")
 }
 
 func TestGenesisRefusesABookThatDoesNotAddUp(t *testing.T) {
