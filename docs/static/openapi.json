@@ -530,7 +530,7 @@
       "type": "object"
     },
     "emission.v1.DayModelFlow": {
-      "description": "DayModelFlow is the qualified net flow of one whitelisted model on one day\n(key (day, model_id, profile_version)), and its part of the day's pools.\n\nThe GPU node and gateway pools are divided in two steps when the day closes.\nFirst over the models: gpu_amount = floor(DayRecord.gpu_amount *\ncounted_amount / DayRecord.qualified_flow), and gateway_amount likewise. Then\ninside each model over its payees by weight (DayPayeeWeight). What a model\nloses to a limit therefore never moves to another model and never stays with\nthe model's own payees: it is missing from qualified_flow, so it lowers the\nday's pay and stays in the bucket.",
+      "description": "DayModelFlow is the qualified net flow of one whitelisted model on one day\n(key (day, model_id, profile_version)), and its part of the day's pools.\n\nThe GPU node and gateway pools are divided in two steps when the day closes.\nFirst over the models: gpu_amount = floor(DayRecord.gpu_amount *\ncounted_amount / DayRecord.qualified_flow), and gateway_amount likewise. Then\ninside each model over its payees by weight (DayPayeeWeight). What a model\nloses to a limit never stays with its own payees: it is missing from\nqualified_flow. While the day's pay is below its largest allowed amount\n(relief_multiple, or the water available), the pay is lower by that part, which\nstays in the bucket. When the remaining flow still reaches that amount, the pay\ndoes not change and the models share it in proportion to their counted flow, so\nthe part goes to them.",
       "properties": {
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount",
@@ -690,8 +690,12 @@
         "validator_top_up": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "validator_total_stake_weight": {
+          "description": "Sum of DayPayeeWeight.stake_weight, as a canonical decimal integer.",
+          "type": "string"
+        },
         "validator_total_weight": {
-          "description": "Sum of the VALIDATOR weights. The GPU node and gateway pools are divided\nover the models first, so their weights are in DayModelFlow.",
+          "description": "Sum of the VALIDATOR weights, in signed blocks. The GPU node and gateway pools are divided\nover the models first, so their weights are in DayModelFlow.",
           "format": "uint64",
           "type": "string"
         },
@@ -761,6 +765,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "forfeit_delegator_rewards": {
+          "description": "Whether double signing also forfeits the delegators' part of the minted reward\nof the day. Intended genesis value false: the economic model document takes the\nvalidator's own stake first and names no forfeit of delegator rewards. It does\nnot change how delegated stake itself is slashed.",
+          "type": "boolean"
+        },
         "gateway_split_parts": {
           "format": "int64",
           "type": "integer"
@@ -816,6 +824,11 @@
         },
         "schema_version": {
           "description": "Parameter body schema version; 1 for this contract.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "validator_equal_share_bps": {
+          "description": "Part of the validators' minted reward and order fee cash that is divided evenly\namong eligible validators and not shared with delegators, in basis points; the\nrest follows the stake, delegations included. At most 10000. The economic model\ndocument sets the totals of both incomes but not this division. Intended\ngenesis value 5000: it keeps an even base for running a node, the stated\npurpose of the daily floor, and lets the rest follow the delegations a validator\ntakes. It is a choice of this design, to be tuned by governance.",
           "format": "int64",
           "type": "integer"
         },
@@ -1155,11 +1168,14 @@
       "type": "object"
     },
     "emission.v1.ValidatorDayReward": {
-      "description": "ValidatorDayReward splits one validator's reward of one day between it and its\ndelegators (key (day, validator_address)). The row is opened when the\nday starts with the values up to total_shares, which then stay fixed, so a\ndelegation counts from the next day on.\n\nEach of the two amounts R, minted and cash, is split the same way:\n  gross     = floor(R * delegated_total / (self_stake + delegated_total))\n  delegator = gross - ceil(gross * commission_bps / 10000)\n  validator = R - delegator\nand a delegator gets floor(delegator * shares / total_shares), with the shares\nof its stakebook DelegationCheckpoint in force on the day.\n\nWhen double signing forfeits the day before it matures, the whole\nminted_amount, the delegators' part included, goes to the vault; cash already\ncredited is not touched.",
+      "description": "ValidatorDayReward is one validator's reward of one day and its split with the\ndelegators (key (day, validator_address)). The row is opened when the day starts\nwith commission_bps, self_stake, delegated_total, total_shares and\nweighted_stake, which then stay fixed, so a delegation counts from the next day\non. A validator is eligible for a block when it has the row and meets the stake\nthreshold; one that joins during the day earns from the next day.\n\nEach of the two incomes P, the minted validator_amount + validator_top_up of the\nday and the order fee cash, is divided in two parts:\n  equal = floor(P * validator_equal_share_bps / 10000)\n  stake = P - equal\nThe equal part is divided by blocks signed, so eligible validators that sign\nalike get the same, and belongs to the validator alone. The stake part is\ndivided by blocks signed * weighted_stake, so delegations raise the validator's\nshare of it. Whether they also raise what the validator keeps for itself depends\non the number of validators, their delegations and its commission.\n  minted_equal_amount = floor(equal * weight / validator_total_weight)\n  minted_amount       = minted_equal_amount +\n                        floor(stake * stake_weight / validator_total_stake_weight)\nCash is divided the same way per block among the signers (ValidatorCashPoolState).\n\nDelegators share in the stake part only. With R = minted_amount -\nminted_equal_amount, and likewise for cash:\n  gross     = floor(R * delegated_total / (self_stake + delegated_total))\n  delegator = gross - ceil(gross * commission_bps / 10000)\nand the validator keeps everything else. delegator_cash is computed from the\nrunning totals of the day and the difference is credited, not from each block\nalone. A delegator gets floor(delegator * shares / total_shares), with the shares\nof its stakebook DelegationCheckpoint in force on the day.\n\nWhen double signing forfeits the day before it matures, minted_amount -\ndelegator_minted goes to the vault. The delegators' part goes with it only when\nforfeit_delegator_rewards was set in the day's DayRecord.params; otherwise they\nclaim it as usual. Cash already credited is not touched.",
       "properties": {
         "cash_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Order fee cash credited during the day; it grows while the day is open."
+        },
+        "cash_equal_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
         },
         "commission_bps": {
           "format": "int64",
@@ -1190,7 +1206,11 @@
         },
         "minted_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "The validator's VALIDATOR reward of the day; zero until the day is closed."
+          "description": "Minted reward of the validator and its delegators together; zero until the day\nis closed."
+        },
+        "minted_equal_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Equal parts inside minted_amount and cash_amount."
         },
         "self_stake": {
           "$ref": "#/definitions/shared.v1.Amount",
@@ -1202,6 +1222,10 @@
         },
         "validator_address": {
           "type": "string"
+        },
+        "weighted_stake": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Stake the validator is weighted by: self_stake plus delegated_total, the latter\ncounted up to the delegation cap."
         }
       },
       "type": "object"
@@ -2601,6 +2625,11 @@
     "hub.v1.EconomicsParamsV1": {
       "description": "EconomicsParamsV1 groups the Hub side of the TO1 economic model.",
       "properties": {
+        "model_deposit_hold_seconds": {
+          "description": "Time a model must have been ACTIVE without interruption, or DELISTED, before its\nregistration deposit can be refunded, in seconds. The economic model document\nasks for free, permissionless registration and does not mention a deposit.\nIntended genesis value 2592000 (30 days): long enough that one deposit cannot\nbe reused for a series of registrations.",
+          "format": "uint64",
+          "type": "string"
+        },
         "model_registration_deposit": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Refundable deposit of a model registration. It is separate from\nmodel_profile_registration_fee, which may be zero."
@@ -3115,6 +3144,11 @@
         "status": {
           "$ref": "#/definitions/hub.v1.ModelProfileStatus"
         },
+        "status_since_time": {
+          "description": "UNIX seconds the model entered its current status at; every change of status\nsets it again. A model registered before this field existed gets the time of\nthe upgrade.",
+          "format": "uint64",
+          "type": "string"
+        },
         "status_source": {
           "$ref": "#/definitions/hub.v1.ModelStatusSource"
         },
@@ -3131,12 +3165,13 @@
     },
     "hub.v1.ModelStatusSource": {
       "default": "MODEL_STATUS_SOURCE_UNSPECIFIED",
-      "description": "ModelStatusSource attributes one model status transition to its trigger.\n\n - MODEL_STATUS_SOURCE_UNSPECIFIED: Never written.\nMODEL_STATUS_SOURCE_UNSPECIFIED identifies the corresponding protocol value.\n - MODEL_STATUS_SOURCE_AUTO_SUPPORT: Derived from the model-wide support aggregate.\n - MODEL_STATUS_SOURCE_GOVERNANCE: Applied by a governance transition.\nMODEL_STATUS_SOURCE_GOVERNANCE identifies the corresponding protocol value.\n - MODEL_STATUS_SOURCE_EMERGENCY: Applied by the emergency freeze path.\nMODEL_STATUS_SOURCE_EMERGENCY identifies the corresponding protocol value.",
+      "description": "ModelStatusSource attributes one model status transition to its trigger.\n\n - MODEL_STATUS_SOURCE_UNSPECIFIED: Never written.\nMODEL_STATUS_SOURCE_UNSPECIFIED identifies the corresponding protocol value.\n - MODEL_STATUS_SOURCE_AUTO_SUPPORT: Derived from the model-wide support aggregate.\n - MODEL_STATUS_SOURCE_GOVERNANCE: Applied by a governance transition.\nMODEL_STATUS_SOURCE_GOVERNANCE identifies the corresponding protocol value.\n - MODEL_STATUS_SOURCE_EMERGENCY: Applied by the emergency freeze path.\nMODEL_STATUS_SOURCE_EMERGENCY identifies the corresponding protocol value.\n - MODEL_STATUS_SOURCE_PROPOSER: Delisted by its proposer.\nMODEL_STATUS_SOURCE_PROPOSER identifies the corresponding protocol value.",
       "enum": [
         "MODEL_STATUS_SOURCE_UNSPECIFIED",
         "MODEL_STATUS_SOURCE_AUTO_SUPPORT",
         "MODEL_STATUS_SOURCE_GOVERNANCE",
-        "MODEL_STATUS_SOURCE_EMERGENCY"
+        "MODEL_STATUS_SOURCE_EMERGENCY",
+        "MODEL_STATUS_SOURCE_PROPOSER"
       ],
       "type": "string"
     },
