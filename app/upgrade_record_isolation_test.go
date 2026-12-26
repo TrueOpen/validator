@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,9 +15,10 @@ import (
 func TestUpgrade_RecordIsolationListsUnrefundedTasks(t *testing.T) {
 	app, valHash := bootUpgradeApp(t)
 	planned := app.plannedUpgrades()
-	last := planned[len(planned)-1]
-	require.Equal(t, RecordIsolationUpgradeName, last.name)
-	require.Nil(t, last.storeUpgrades)
+	index := slices.IndexFunc(planned, func(u upgrade) bool { return u.name == RecordIsolationUpgradeName })
+	require.GreaterOrEqual(t, index, 0)
+	plan := planned[index]
+	require.Nil(t, plan.storeUpgrades)
 	require.True(t, app.UpgradeKeeper.HasHandler(RecordIsolationUpgradeName))
 
 	task := func(id byte) tasktypes.TaskKey {
@@ -36,7 +38,7 @@ func TestUpgrade_RecordIsolationListsUnrefundedTasks(t *testing.T) {
 		require.NoError(t, app.TaskKeeper.TaskCore.Set(ctx, row.key, tasktypes.TaskCoreState{TaskId: row.key, FinalityStatus: row.finality}))
 		require.NoError(t, app.TaskKeeper.V1.AuditMeta.Set(ctx, row.key, tasktypes.TaskAuditMetaState{TaskId: row.key, ForceClosedHeight: row.closed}))
 	}
-	require.NoError(t, last.afterMigrations(ctx))
+	require.NoError(t, plan.afterMigrations(ctx))
 	var listed []tasktypes.DeadlineIndexKey
 	require.NoError(t, app.TaskKeeper.Sweep.UnrefundedTasks.Walk(ctx, nil, func(key tasktypes.DeadlineIndexKey) (bool, error) {
 		listed = append(listed, key)
