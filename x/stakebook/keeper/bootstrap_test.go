@@ -674,7 +674,7 @@ func TestBlacklistWithoutAKnownKey(t *testing.T) {
 	require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
 }
 
-func TestDisabledChainWritesNothing(t *testing.T) {
+func TestDisabledChainKeepsTheBootstrapBook(t *testing.T) {
 	f := newBootstrapFixture(t)
 	holder := bootstrapHolder(1)
 	f.lend(t, holder, roleGPU, 1_000, bootstrapStart+1)
