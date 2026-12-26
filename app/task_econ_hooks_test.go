@@ -277,3 +277,17 @@ func TestEconModulesUpgradeListsTasksWithoutTheirRefund(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, listed)
 }
+
+func TestEconModulesUpgradeRefusesWorkWithoutABond(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2})
+	params, err := app.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.DispatchWeight.WeightRuleVersion = hubtypes.WeightRuleVersionV2
+	params.DispatchWeight.StakelessAdmission = true
+	require.NoError(t, app.HubKeeper.Params.Set(ctx, params))
+	require.ErrorContains(t, app.econModulesUpgrade().afterMigrations(ctx), "economics upgrade refused")
+}

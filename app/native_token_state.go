@@ -15,10 +15,8 @@ import (
 // ensureNativeTokenState checks what no single module can see. A chain without
 // the native token has no uto1 and nothing recorded in the economic modules. A
 // chain with it holds no more uto1 than the mint ledger accounts for, and the
-// stakebook account covers every stake. Work without a bond must be off there: it
-// can never be turned off again, and the economic model cannot start with it. Fee
-// rule 5 needs the native token, and its parts must fit in the total rates of
-// x/stakebook.
+// stakebook account covers every stake. Fee rule 5 needs the native token, and its
+// parts must fit in the total rates of x/stakebook.
 func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 	supply := app.BankKeeper.GetSupply(ctx, shared.NativeDenom).Amount
 	emission, err := app.EmissionKeeper.ExportGenesis(ctx)
@@ -35,13 +33,6 @@ func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 	}
 	feeRule5 := task.Fee.FeeRuleVersion == tasktypes.TaskFeeRuleVersionV5
 	if app.HubKeeper.GetHubParams(ctx).NativeTokenEnabled {
-		hub, err := app.HubKeeper.Params.Get(ctx)
-		if err != nil {
-			return err
-		}
-		if hub.DispatchWeight.StakelessAdmission {
-			return fmt.Errorf("dispatch_weight.stakeless_admission must be false with the native token")
-		}
 		if feeRule5 {
 			inQuota, overQuota, err := app.StakebookKeeper.ChannelFeeRates(ctx)
 			if err != nil {

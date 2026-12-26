@@ -326,7 +326,7 @@ func TestNativeTokenGenesisIsRefusedWhenItDoesNotAddUp(t *testing.T) {
 			gs.Params.DispatchWeight.WeightRuleVersion = hubtypes.WeightRuleVersionV2
 			gs.Params.DispatchWeight.StakelessAdmission = true
 			state[hubtypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
-		}, "stakeless_admission must be false"},
+		}, "stakeless_admission is true"},
 		"no builder payees": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			var gs emissiontypes.GenesisState
 			app.AppCodec().MustUnmarshalJSON(state[emissiontypes.ModuleName], &gs)
