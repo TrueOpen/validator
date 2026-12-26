@@ -2,11 +2,20 @@ package keeper
 
 import (
 	"context"
+	"errors"
+
+	"cosmossdk.io/collections"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/TrueOpen/node/x/timelock/types"
 )
 
-// queryServer answers every query it has no method for with Unimplemented.
+const (
+	defaultOperationsLimit = uint32(50)
+	maxOperationsLimit     = uint32(200)
+)
+
 type queryServer struct {
 	types.UnimplementedQueryServer
 	k Keeper
@@ -24,4 +33,56 @@ func (q *queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (
 		return nil, err
 	}
 	return &types.QueryParamsResponse{Params: params, Meta: meta}, nil
+}
+
+func (q *queryServer) Operation(ctx context.Context, req *types.QueryOperationRequest) (*types.QueryOperationResponse, error) {
+	if req == nil || req.OperationId == 0 {
+		return nil, status.Error(codes.InvalidArgument, "operation_id is required")
+	}
+	operation, err := q.k.Operations.Get(ctx, req.OperationId)
+	if errors.Is(err, collections.ErrNotFound) {
+		return nil, status.Errorf(codes.NotFound, "operation %d not found", req.OperationId)
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryOperationResponse{Operation: operation}, nil
+}
+
+// Operations pages from the newest operation down.
+func (q *queryServer) Operations(ctx context.Context, req *types.QueryOperationsRequest) (*types.QueryOperationsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "empty request")
+	}
+	if _, known := types.OperationStatus_name[int32(req.Status)]; !known {
+		return nil, status.Error(codes.InvalidArgument, "unknown status")
+	}
+	limit := req.Limit
+	if limit == 0 {
+		limit = defaultOperationsLimit
+	}
+	if limit > maxOperationsLimit {
+		return nil, status.Errorf(codes.InvalidArgument, "limit must be at most %d", maxOperationsLimit)
+	}
+	rng := new(collections.Range[uint64]).Descending()
+	if req.StartBefore != 0 {
+		rng = rng.EndExclusive(req.StartBefore)
+	}
+	response := &types.QueryOperationsResponse{}
+	err := q.k.Operations.Walk(ctx, rng, func(_ uint64, operation types.QueuedOperation) (bool, error) {
+		if req.Status != types.OperationStatus_OPERATION_STATUS_UNSPECIFIED && operation.Status != req.Status {
+			return false, nil
+		}
+		if uint64(len(response.Operations)) == uint64(limit) {
+			// One more row matches, so there is a next page.
+			response.Next = response.Operations[limit-1].Id
+			return true, nil
+		}
+		response.Operations = append(response.Operations, operation)
+		return false, nil
+	})
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return response, nil
 }

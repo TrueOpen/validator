@@ -22,12 +22,17 @@ func (gs GenesisState) Validate() error {
 	if gs.NextOperationId == 0 {
 		return fmt.Errorf("next_operation_id must be positive")
 	}
+	seen := make(map[uint64]struct{}, len(gs.Operations))
 	for i, operation := range gs.Operations {
 		if operation.Id == 0 || operation.Id >= gs.NextOperationId {
 			return fmt.Errorf("operations[%d]: id must be in [1, next_operation_id)", i)
 		}
-		if _, known := OperationStatus_name[int32(operation.Status)]; !known || operation.Status == OperationStatus_OPERATION_STATUS_UNSPECIFIED {
-			return fmt.Errorf("operations[%d]: status is invalid", i)
+		if _, duplicate := seen[operation.Id]; duplicate {
+			return fmt.Errorf("operations[%d]: duplicate id %d", i, operation.Id)
+		}
+		seen[operation.Id] = struct{}{}
+		if err := operation.Validate(); err != nil {
+			return fmt.Errorf("operations[%d]: %w", i, err)
 		}
 	}
 	return nil
