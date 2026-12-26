@@ -279,7 +279,13 @@ func (k Keeper) v1UnpaidRoutingFee(ctx context.Context, taskKey types.TaskKey) (
 	if err != nil {
 		return 0, "", err
 	}
-	if budget.RoutingFeePayee == "" || budget.RoutingFeeBpsSnapshot == 0 {
+	// The recording Builder is paid by the routing fee, or under fee rule 5 by
+	// the gateway part of the protocol fee.
+	feeBps := budget.RoutingFeeBpsSnapshot
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		feeBps = budget.GatewayFeeBpsSnapshot
+	}
+	if budget.RoutingFeePayee == "" || feeBps == 0 {
 		return 0, "", nil
 	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
@@ -300,11 +306,11 @@ func (k Keeper) v1UnpaidRoutingFee(ctx context.Context, taskKey types.TaskKey) (
 	if err != nil {
 		return 0, "", err
 	}
-	fee, ok := mulDivFloorRound(gross, uint64(budget.RoutingFeeBpsSnapshot), uint64(types.BasisPointsMaximum))
+	fee, ok := mulDivFloorRound(gross, uint64(feeBps), uint64(types.BasisPointsMaximum))
 	if !ok {
 		return 0, "", errorsmod.Wrap(types.ErrInvariantBroken, "routing fee overflows")
 	}
-	if maximum, err := shared.ParseAmount(budget.RoutingFeeMax); err == nil {
+	if maximum, err := shared.ParseAmount(budget.RoutingFeeMax); err == nil && budget.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
 		fee = min(fee, maximum)
 	}
 	return fee, budget.RoutingFeePayee, nil

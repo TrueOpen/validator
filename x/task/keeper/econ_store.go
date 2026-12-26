@@ -1,0 +1,40 @@
+package keeper
+
+import (
+	"cosmossdk.io/collections"
+	"github.com/cosmos/cosmos-sdk/codec"
+
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+// econStores are the stores of fee rule 5. All of them are empty on a chain
+// whose fee rule is not 5.
+type econStores struct {
+	// DispatchBasis tells how each fee rule 5 task got its Worker. It is written
+	// at admission and removed with the task.
+	DispatchBasis collections.Map[types.TaskKey, types.TaskDispatchBasisState]
+	// RenewalGroups and ImmediatePaid are written by econ_renewal.go and
+	// econ_immediate.go.
+	RenewalGroups collections.Map[types.TaskKey, types.RenewalGroupState]
+	ImmediatePaid collections.Map[collections.Pair[types.AddrKey, uint64], types.ImmediatePaidState]
+	// GatewayOpenOrders and OpenOrderGateway are derived from the tasks; see
+	// econ_gateway_orders.go. OpenOrderGateway holds the gateway followed by the
+	// 8-byte accept time.
+	GatewayOpenOrders collections.KeySet[gatewayOrderKey]
+	OpenOrderGateway  collections.Map[types.TaskKey, []byte]
+	// UnbookedCash is validator cash that is already in the
+	// validator_cash_pool account and that x/emission has not booked yet, because
+	// CreditValidatorCash failed. The next settlement books it.
+	UnbookedCash collections.Item[uint64]
+}
+
+func newEconStores(sb *collections.SchemaBuilder, cdc codec.Codec) econStores {
+	return econStores{
+		DispatchBasis:     collections.NewMap(sb, types.EconDispatchBasisKey, "econ_dispatch_basis", types.Hash32KeyCodec, codec.CollValue[types.TaskDispatchBasisState](cdc)),
+		RenewalGroups:     collections.NewMap(sb, types.EconRenewalGroupKey, "econ_renewal_group", types.Hash32KeyCodec, codec.CollValue[types.RenewalGroupState](cdc)),
+		ImmediatePaid:     collections.NewMap(sb, types.EconImmediatePaidKey, "econ_immediate_paid", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[types.ImmediatePaidState](cdc)),
+		GatewayOpenOrders: collections.NewKeySet(sb, types.EconGatewayOpenOrderKey, "econ_gateway_open_order", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
+		OpenOrderGateway:  collections.NewMap(sb, types.EconOpenOrderGatewayKey, "econ_open_order_gateway", types.Hash32KeyCodec, collections.BytesValue),
+		UnbookedCash:      collections.NewItem(sb, types.EconUnbookedCashKey, "econ_unbooked_cash", collections.Uint64Value),
+	}
+}

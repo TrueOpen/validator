@@ -52,6 +52,9 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if group, changed := types.RuntimeImmutableTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, group)
 	}
+	if err := m.k.checkFeeRule5Params(ctx, req.Params.Fee); err != nil {
+		return nil, err
+	}
 	if err := m.k.validateV1Switch(ctx, req.Params); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}

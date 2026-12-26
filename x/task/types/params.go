@@ -598,6 +598,10 @@ func validateFeeParams(p TaskFeeParamsV1, recorded bool) error {
 		if p.RoutingFeeBps > BasisPointsMaximum || p.ModelRevenueBps > BasisPointsMaximum {
 			return fmt.Errorf("fee.routing_fee_bps and fee.model_revenue_bps must be <= %d", BasisPointsMaximum)
 		}
+	case p.FeeRuleVersion == TaskFeeRuleVersionV5:
+		if err := validateFeeRule5Params(p); err != nil {
+			return err
+		}
 	case p.FeeRuleVersion == TaskFeeRuleVersionV2 && recorded:
 		// Fee rule 2 has no routing fee or model revenue, and its commitment
 		// does not frame the two rates.
@@ -605,7 +609,7 @@ func validateFeeParams(p TaskFeeParamsV1, recorded bool) error {
 			return fmt.Errorf("a fee rule %d body must carry zero routing_fee_bps and model_revenue_bps", TaskFeeRuleVersionV2)
 		}
 	default:
-		return fmt.Errorf("fee.fee_rule_version must be %d", TaskFeeRuleVersionV3)
+		return fmt.Errorf("fee.fee_rule_version must be %d or %d", TaskFeeRuleVersionV3, TaskFeeRuleVersionV5)
 	}
 	if p.FeePolicyVersion != TaskFeePolicyVersionV1 {
 		return fmt.Errorf("fee.fee_policy_version must be %d", TaskFeePolicyVersionV1)
@@ -1425,7 +1429,8 @@ func canonicalIsolatedSessionParamsFields(p IsolatedSessionParamsV1) []shared.Ca
 
 // canonicalTaskFeeParamsFields frames the fee section by the body's own fee
 // rule: a fee rule 2 body frames fields 1-7 only, so a historical body keeps
-// the commitment it was published with, and fee rule 3 appends fields 8-9.
+// the commitment it was published with, fee rule 3 appends fields 8-9 and fee
+// rule 5 fields 8-15.
 func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	fields := shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(p.FeeRuleVersion), shared.Uint32BE(p.MaintenanceRateBps),
@@ -1436,7 +1441,13 @@ func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	if p.FeeRuleVersion == TaskFeeRuleVersionV2 {
 		return fields
 	}
-	return append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(p.RoutingFeeBps), shared.Uint32BE(p.ModelRevenueBps))...)
+	fields = append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(p.RoutingFeeBps), shared.Uint32BE(p.ModelRevenueBps))...)
+	if p.FeeRuleVersion != TaskFeeRuleVersionV5 {
+		return fields
+	}
+	fields = append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(p.GatewayFeeBps), shared.Uint32BE(p.ValidatorFeeBps), shared.Uint64BE(p.RenewalWindowSeconds))...)
+	fields = append(fields, canonicalTaskParamsAmountFields(p.RenewalMaxAmount)...)
+	return append(fields, shared.RawCanonicalFieldsV1(shared.BoolByte(p.ImmediateSettlementEnabled), shared.Uint32BE(p.ImmediateExposureBps))...)
 }
 
 func canonicalChallengeParamsFields(p ChallengeParamsV1) []shared.CanonicalFieldV1 {

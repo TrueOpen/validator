@@ -164,8 +164,7 @@ func (v paramsVector) digestOf(fields [][]byte) string {
 // this binary refuses, so its producers never frame them. Their published
 // preimages and digests are still checked against each other.
 var paramsFixtureUnsupported = map[string]string{
-	"hub_params_v2_economics":   "Hub parameter schema version 4, refused by HubParamsV2.Validate",
-	"task_params_v1_fee_rule_5": "fee rule 5, refused by TaskFeeParamsV1 validation",
+	"hub_params_v2_economics": "Hub parameter schema version 4, refused by HubParamsV2.Validate",
 }
 
 // produced returns the vectors the producers of this binary must reproduce.

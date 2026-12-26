@@ -1,0 +1,318 @@
+package keeper
+
+import (
+	"context"
+	"fmt"
+
+	errorsmod "cosmossdk.io/errors"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+// buildFeeRule5Plan is BuildSettlementPlan for a fee rule 5 task. With G the
+// price of the settled units, or zero when the Worker is not paid:
+//
+//	user pays  = G + protocol fee(G, quota reserved at admission) + gas
+//	G          = Worker net + Verifier payouts + verification pool
+//	refund     = reservation - user pays
+func (k Keeper) buildFeeRule5Plan(
+	ctx context.Context,
+	inputs settlementInputs,
+	facts types.SettlementFactsV1,
+	settlementID []byte,
+	reimbursements []types.TaskGasReimbursementV1,
+	workerGross, reserved uint64,
+) (types.SettlementPlanV1, types.TaskSettlementBillV1, error) {
+	fail := func(err error) (types.SettlementPlanV1, types.TaskSettlementBillV1, error) {
+		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
+	}
+	compute := uint64(0)
+	if facts.Verdict == types.TaskVerdict_TASK_VERDICT_PASS && !inputs.isDisqualified(inputs.Assignment.WinnerWorker) {
+		compute = workerGross
+	}
+	quota, err := shared.ParseAmount(inputs.Budget.QuotaReserved)
+	if err != nil {
+		return fail(fmt.Errorf("quota_reserved: %w", err))
+	}
+	split, err := types.FeeRuleV5Split(compute, quota, types.BudgetFeeRule5Rates(inputs.Budget))
+	if err != nil {
+		return fail(err)
+	}
+	feeMax, err := shared.ParseAmount(inputs.Budget.ProtocolFeeMax)
+	if err != nil {
+		return fail(fmt.Errorf("protocol_fee_max: %w", err))
+	}
+	if split.TotalFee > feeMax {
+		return fail(fmt.Errorf("protocol fee exceeds its admission maximum"))
+	}
+	payouts, slot, err := feeRule5Payouts(inputs, split.Verify)
+	if err != nil {
+		return fail(err)
+	}
+	paidVerifiers, gas := uint64(0), uint64(0)
+	for _, payout := range payouts {
+		gross, err := shared.ParseAmount(payout.Gross)
+		if err != nil {
+			return fail(err)
+		}
+		if paidVerifiers += gross; paidVerifiers > split.Verify {
+			return fail(fmt.Errorf("verifier payouts exceed the verify share"))
+		}
+	}
+	for i, item := range reimbursements {
+		amount, err := shared.ParseAmount(item.ReimbursedAmount)
+		if err != nil {
+			return fail(fmt.Errorf("gas reimbursement %d: %w", i, err))
+		}
+		var ok bool
+		if gas, ok = checkedAddU64(gas, amount); !ok {
+			return fail(fmt.Errorf("gas reimbursement total overflows"))
+		}
+	}
+	spent, ok := checkedAddU64(split.UserPays, gas)
+	if !ok || spent > reserved {
+		return fail(fmt.Errorf("settlement spend exceeds the reserved escrow"))
+	}
+	plan, bill, err := settlementPlanBase(ctx, inputs, facts, settlementID, reimbursements)
+	if err != nil {
+		return fail(err)
+	}
+	plan.WorkerGross, plan.WorkerNet = shared.NewAmount(split.Inference), shared.NewAmount(split.Inference)
+	plan.VerifierSlotGross, plan.VerifierPayouts = shared.NewAmount(slot), payouts
+	plan.RefundAmount = shared.NewAmount(reserved - spent)
+	setPlanFeeRule5(&plan, inputs.Budget, split)
+	plan.VerifyPoolAmount = shared.NewAmount(split.Verify - paidVerifiers)
+	if reserved == mustAmount(inputs.Budget.OriginalReservedAmount) {
+		if err := types.CheckFeeRule5Plan(plan); err != nil {
+			return fail(err)
+		}
+	}
+	return plan, bill, nil
+}
+
+func mustAmount(amount shared.Amount) uint64 {
+	value, err := shared.ParseAmount(amount)
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+// feeRule5Payouts lists what the task itself pays its Verifiers, always within
+// the verify share. A V1 task pays none: its Verifiers are paid by the pool.
+func feeRule5Payouts(inputs settlementInputs, verify uint64) ([]types.VerifierPayoutV1, uint64, error) {
+	payouts := make([]types.VerifierPayoutV1, 0, len(inputs.Round1Cluster))
+	if inputs.V1Draw {
+		return payouts, 0, nil
+	}
+	if rounds := anchorPanelPaidRounds(inputs.Anchor); inputs.AnchorOnly && len(rounds) > 0 {
+		payouts, slot, _, _, _, err := appendAnchorPanelPayouts(payouts, rounds, anchorOverturnedSet(inputs.Anchor), verify, 0, 0, 0, 0, verify)
+		return payouts, slot, err
+	}
+	selected := uint64(inputs.EffectiveResultSelectedCount())
+	if len(inputs.Round1Cluster) == 0 || selected == 0 {
+		return payouts, 0, nil
+	}
+	slot := verify / selected
+	for _, member := range inputs.Round1Cluster {
+		if inputs.isDisqualified(member.VerifierOperatorAddress) {
+			continue
+		}
+		payouts = append(payouts, types.VerifierPayoutV1{
+			OperatorAddress: member.VerifierOperatorAddress, SelectedVerifierIndex: member.SelectedVerifierIndex,
+			Gross: shared.NewAmount(slot), Maintenance: shared.NewAmount(0), Net: shared.NewAmount(slot),
+		})
+	}
+	return payouts, slot, nil
+}
+
+// setPlanFeeRule5 writes the split and the admission snapshots into a plan.
+func setPlanFeeRule5(plan *types.SettlementPlanV1, budget types.TaskBudgetState, split types.FeeRuleV5SplitV1) {
+	plan.WorkerVerifyShareGross, plan.WorkerVerifyShareMaintenance = shared.NewAmount(0), shared.NewAmount(0)
+	plan.UnpaidSeatTotal, plan.RoutingFee, plan.ModelRevenue = shared.NewAmount(0), shared.NewAmount(0), shared.NewAmount(0)
+	plan.ComputeAmount, plan.InQuotaAmount = shared.NewAmount(split.Gross), shared.NewAmount(split.InQuota)
+	plan.FeeInQuotaBps, plan.FeeOverQuotaBps = budget.FeeInQuotaBpsSnapshot, budget.FeeOverQuotaBpsSnapshot
+	plan.ProtocolFee = shared.NewAmount(split.TotalFee)
+	plan.GatewayFeeBps, plan.GatewayFeePayee, plan.GatewayFee = budget.GatewayFeeBpsSnapshot, budget.RoutingFeePayee, shared.NewAmount(split.Gateway)
+	plan.ValidatorFeeBps, plan.ValidatorFee = budget.ValidatorFeeBpsSnapshot, shared.NewAmount(split.Validator)
+	plan.TreasuryFee, plan.VerifyShareBps = shared.NewAmount(split.Treasury), budget.VerifyRatioBpsSnapshot
+	plan.VerifyPoolAmount, plan.ChannelAddress = shared.NewAmount(split.Verify), budget.ChannelAddress
+}
+
+// payFeeRule5Pools moves the parts of a plan that no account can claim: the
+// treasury's and the validators' parts of the protocol fee and what goes to the
+// verification pool.
+func (k Keeper) payFeeRule5Pools(ctx context.Context, plan types.SettlementPlanV1) error {
+	treasury, err := shared.ParseAmount(plan.TreasuryFee)
+	if err != nil {
+		return err
+	}
+	validators, err := shared.ParseAmount(plan.ValidatorFee)
+	if err != nil {
+		return err
+	}
+	pool, err := shared.ParseAmount(plan.VerifyPoolAmount)
+	if err != nil {
+		return err
+	}
+	if treasury != 0 {
+		height, err := currentBlockHeight(ctx)
+		if err != nil {
+			return err
+		}
+		if err := k.hubKeeper.CreditTaskMaintenance(ctx, plan.SettlementId, plan.TreasuryFee, height); err != nil {
+			return errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+		}
+		if err := k.sendFromTaskEscrow(ctx, hubtypes.TreasuryModuleName, treasury); err != nil {
+			return err
+		}
+	}
+	if pool != 0 {
+		balance, err := k.v1PoolDepositFromEscrow(ctx, pool)
+		if err != nil {
+			return err
+		}
+		if err := emitTypedEvent(ctx, &types.EventAuditPoolFunded{
+			TaskId: append([]byte(nil), plan.TaskId...), VerifyShare: plan.VerifyPoolAmount,
+			NetworkFeeShare: shared.NewAmount(0), PoolBalance: shared.NewAmount(balance),
+		}); err != nil {
+			return err
+		}
+	}
+	return k.payValidatorCash(ctx, plan.TaskId, validators)
+}
+
+// reportOrderFinal tells the day ledger about a final task and returns what the
+// settlement row records: the amount that counts for emission and why the rest
+// does not. If any lookup or the ledger itself fails the task earns no emission,
+// the reason stays unset and the event of runEconHook says why. Payment is not
+// affected.
+func (k Keeper) reportOrderFinal(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee) (shared.Amount, types.EmissionExclusionReasonV1) {
+	return k.reportFlow(ctx, core, budget, worker, units, compute, fees, true)
+}
+
+// reportFlow is reportOrderFinal; final is false while the settlement of the task
+// still waits, and then only the Checkers are reported.
+func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee, final bool) (shared.Amount, types.EmissionExclusionReasonV1) {
+	var counted uint64
+	var reason types.EmissionExclusionReasonV1
+	err := k.runEconHook(ctx, "order_final", core.TaskId, func(ctx context.Context) error {
+		basis, err := k.Econ.DispatchBasis.Get(ctx, types.NewTaskKey(core.TaskId))
+		if err != nil {
+			return err
+		}
+		hooks := k.econHooks()
+		if err := hooks.requireWired(); err != nil {
+			return err
+		}
+		stream, err := k.ReadStream(ctx, core.SessionId)
+		if err != nil {
+			return err
+		}
+		flow := types.OrderFlow{
+			TaskID: core.TaskId, Day: econDay(ctx), ModelID: core.ModelId, ProfileVersion: core.ProfileVersion, Basis: basis.Kind,
+		}
+		for _, party := range []struct {
+			name    string
+			address string
+			out     *sdk.AccAddress
+		}{
+			{"payer", econPayer(stream, core.UserAddress), &flow.Payer}, {"gateway", budget.RoutingFeePayee, &flow.Gateway}, {"worker", worker, &flow.Worker},
+		} {
+			raw, _, err := k.canonicalAddress(party.name, party.address)
+			if err != nil {
+				return err
+			}
+			*party.out = raw
+		}
+		if final {
+			if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
+				return err
+			}
+		}
+		verify, ok := mulDivFloorRound(counted, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
+		if !ok {
+			return fmt.Errorf("verify share overflows")
+		}
+		flow.ComputeAmount, flow.InferenceFee = counted, counted-verify
+		for _, fee := range fees {
+			if fee.Gross == 0 {
+				continue
+			}
+			checker, _, err := k.canonicalAddress("checker", fee.Verifier)
+			if err != nil {
+				return err
+			}
+			flow.CheckerFees = append(flow.CheckerFees, types.OrderCheckerFee{Checker: checker, Amount: fee.Gross})
+		}
+		if compute == 0 && len(flow.CheckerFees) == 0 {
+			return nil
+		}
+		return hooks.Ledger.OnOrderFinal(ctx, flow)
+	})
+	if err != nil {
+		return shared.NewAmount(0), types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED
+	}
+	return shared.NewAmount(counted), reason
+}
+
+// emissionAmount applies the per-order emission rules.
+func (k Keeper) emissionAmount(ctx context.Context, hooks EconHooks, flow types.OrderFlow, basis types.TaskDispatchBasisState, budget types.TaskBudgetState, units, compute uint64) (uint64, types.EmissionExclusionReasonV1, error) {
+	// The renewal group is told about every final task, whatever excludes it.
+	withinGroup, err := k.settleRenewal(ctx, basis, compute)
+	if err != nil {
+		return 0, 0, err
+	}
+	if compute == 0 {
+		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_NOT_PAID, nil
+	}
+	listed, err := hooks.Policy.IsWhitelisted(ctx, flow.ModelID, flow.ProfileVersion)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !listed {
+		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED, nil
+	}
+	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
+		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_COMMERCIAL, nil
+	}
+	if basis.RenewalOverLimit || withinGroup == 0 {
+		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_RENEWAL_LIMIT, nil
+	}
+	subsidy, err := hooks.Policy.IsSubsidyPayer(ctx, flow.Payer)
+	if err != nil {
+		return 0, 0, err
+	}
+	if subsidy {
+		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_SUBSIDY_PAYER, nil
+	}
+	counted, reason := compute, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED
+	if withinGroup < counted {
+		counted, reason = withinGroup, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_RENEWAL_LIMIT
+	}
+	if limiter, ok := hooks.Policy.(types.OrderEmissionLimiter); ok {
+		price, err := shared.ParseAmount(budget.PriceBid)
+		if err != nil {
+			return 0, 0, err
+		}
+		limit, err := limiter.LimitOrderAmount(ctx, flow.ModelID, flow.ProfileVersion, price, units, compute)
+		if err != nil {
+			return 0, 0, err
+		}
+		if limit < counted {
+			counted, reason = limit, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_ORDER_LIMIT
+		}
+	}
+	return counted, reason, nil
+}
+
+// reportHeldCheckerFees reports the Checkers paid for a task whose settlement
+// waits for a billing check. The order itself is reported when it settles.
+func (k Keeper) reportHeldCheckerFees(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, fees []V1VerifierFee) {
+	if len(fees) != 0 {
+		k.reportFlow(ctx, core, budget, worker, 0, 0, fees, false)
+	}
+}

@@ -164,9 +164,12 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
 			return err
 		}
+		if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+			k.reportHeldCheckerFees(ctx, core, budget, meta.Worker, outcome.Fees)
+		}
 		return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0)
 	}
-	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, height); err != nil {
+	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, outcome.Fees, height); err != nil {
 		return err
 	}
 	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
@@ -227,8 +230,8 @@ func (k Keeper) v1RecordAuditSubsidy(ctx context.Context, meta types.TaskAuditMe
 
 // v1SettleConcluded closes round 1 on the conclusion, settles the task in
 // this block, finishes the audit record and hands the conclusion to the hooks.
-func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units, height uint64) error {
-	if err := k.v1SettleTask(ctx, taskKey, meta, pay, units, height); err != nil {
+func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
+	if err := k.v1SettleTask(ctx, taskKey, meta, pay, units, fees, height); err != nil {
 		return err
 	}
 	if err := emitTypedEvent(ctx, &types.EventTaskAuditConcluded{
@@ -246,7 +249,7 @@ func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, me
 // units is the task's billing quantity (milliseconds for a speech task); the
 // round and the settlement carry the payable units v1CloseRoundOne derives
 // from it, and SettledUnits keeps the billing quantity.
-func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units, height uint64) error {
+func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
 	payable, err := k.v1CloseRoundOne(ctx, taskKey, *meta, pay, units, height)
 	if err != nil {
 		return err
@@ -255,6 +258,7 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	if err != nil {
 		return err
 	}
+	inputs.CheckerFees = fees
 	if _, err := k.executeLoadedTaskSettlement(ctx, inputs, height); err != nil {
 		return err
 	}
@@ -490,7 +494,7 @@ func (k Keeper) v1ReleaseBillingHold(ctx context.Context, taskKey types.TaskKey,
 	if err := k.v1LeaveTaskQueue(ctx, taskKey, meta, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD); err != nil {
 		return err
 	}
-	return k.v1SettleConcluded(ctx, taskKey, meta, units > 0, units, height)
+	return k.v1SettleConcluded(ctx, taskKey, meta, units > 0, units, nil, height)
 }
 
 // v1TreasuryMaintenance is the part of a V1 plan's maintenance the Treasury

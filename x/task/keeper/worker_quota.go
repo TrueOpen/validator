@@ -79,6 +79,10 @@ func settledOrderValue(plan types.SettlementPlanV1, budget types.TaskBudgetState
 	if !ok {
 		return 0, fmt.Errorf("settled worker gross overflows")
 	}
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		// The verify share is inside the price.
+		return workerGross, nil
+	}
 	verify, ok := mulDivFloorRound(workerGross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
 	if !ok {
 		return 0, fmt.Errorf("settled verify share overflows")

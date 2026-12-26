@@ -42,6 +42,10 @@ const (
 	// account holds exactly what the audit pool ledger records (V1 protocol).
 	// It passes trivially on a chain whose ledger does not exist.
 	InvariantAuditPoolCustody = "audit_pool_custody"
+
+	// InvariantGatewayOrders recounts the open orders of every gateway. A row too
+	// many would lock the gateway's stake, one too few would release it early.
+	InvariantGatewayOrders = "gateway_open_orders"
 )
 
 // The fresh V1 store has no migration surface. The former
@@ -63,6 +67,7 @@ func (k Keeper) InvariantChecks() []InvariantCheck {
 		{InvariantSessionOpenPending, "every stream open_pending_count equals its RESERVED task budget count", k.EnsureSessionOpenPendingInvariant},
 		{InvariantDeadlineIndexNonZeroHeight, "no deadline index row sits at height 0", k.EnsureDeadlineIndexNonZeroHeightInvariant},
 		{InvariantAuditPoolCustody, "audit pool account balance equals the audit pool ledger", k.ensureAuditPoolCustodyIfPresent},
+		{InvariantGatewayOrders, "the open orders of every gateway equal its tasks that are not final", k.EnsureGatewayOrdersInvariant},
 	}
 }
 
