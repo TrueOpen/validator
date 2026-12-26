@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 
 	"cosmossdk.io/collections"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -11,38 +12,79 @@ import (
 	"github.com/TrueOpen/node/x/shared/modulekit"
 )
 
+var vestingByBeneficiaryPrefix = collections.NewPrefix(41)
+
 // VestingStore holds the locked genesis allocations by grant id.
 type VestingStore struct {
 	VestingGrants collections.Map[uint64, types.VestingGrant]
+	// VestingByBeneficiary indexes the grants by the address bytes of their
+	// current beneficiary. It is rebuilt at genesis and not exported.
+	VestingByBeneficiary collections.KeySet[collections.Pair[[]byte, uint64]]
 }
 
 func newVestingStore(sb *collections.SchemaBuilder, cdc codec.Codec) VestingStore {
 	return VestingStore{
 		VestingGrants: collections.NewMap(sb, types.VestingGrantsPrefix, "vesting_grants", collections.Uint64Key, codec.CollValue[types.VestingGrant](cdc)),
+		VestingByBeneficiary: collections.NewKeySet(sb, vestingByBeneficiaryPrefix, "vesting_by_beneficiary",
+			collections.PairKeyCodec(collections.BytesKey, collections.Uint64Key)),
 	}
 }
 
-func (s VestingStore) importVesting(ctx context.Context, gs types.GenesisState) error {
-	return modulekit.ImportRows(ctx, "vesting_grants", s.VestingGrants, gs.VestingGrants,
-		func(v types.VestingGrant) uint64 { return v.Id })
+// vestingBank is the part of the bank the genesis check reads. It is asked for
+// here because types.BankKeeper does not carry it.
+type vestingBank interface {
+	GetBalance(ctx context.Context, addr sdk.AccAddress, denom string) sdk.Coin
+	BlockedAddr(addr sdk.AccAddress) bool
+}
+
+// importVesting writes the grants and refuses a vesting account that does not
+// hold exactly what they still have to pay.
+func (k Keeper) importVesting(ctx context.Context, gs types.GenesisState) error {
+	outstanding, err := types.VestingOutstanding(gs.VestingGrants)
+	if err != nil {
+		return err
+	}
+	if err := modulekit.ImportRows(ctx, "vesting_grants", k.VestingGrants, gs.VestingGrants,
+		func(v types.VestingGrant) uint64 { return v.Id }); err != nil {
+		return err
+	}
+	bank, ok := k.bankKeeper.(vestingBank)
+	if !ok {
+		if len(gs.VestingGrants) == 0 {
+			return nil
+		}
+		return fmt.Errorf("vesting_grants cannot be checked: the bank keeper of x/emission reports no balances")
+	}
+	for i, grant := range gs.VestingGrants {
+		if err := grant.Validate(); err != nil {
+			return fmt.Errorf("vesting_grants[%d]: %w", i, err)
+		}
+		beneficiary, err := k.addressCodec.StringToBytes(grant.BeneficiaryAddress)
+		if err != nil {
+			return fmt.Errorf("vesting_grants[%d]: beneficiary_address: %w", i, err)
+		}
+		// Such an account can neither be paid nor sign a change of address.
+		if bank.BlockedAddr(beneficiary) {
+			return fmt.Errorf("vesting_grants[%d]: beneficiary_address cannot receive coins", i)
+		}
+		if grant.PendingBeneficiaryAddress != "" {
+			if _, err := k.addressCodec.StringToBytes(grant.PendingBeneficiaryAddress); err != nil {
+				return fmt.Errorf("vesting_grants[%d]: pending_beneficiary_address: %w", i, err)
+			}
+		}
+		if err := k.VestingByBeneficiary.Set(ctx, collections.Join(beneficiary, grant.Id)); err != nil {
+			return err
+		}
+	}
+	balance := bank.GetBalance(ctx, k.authKeeper.GetModuleAddress(types.VestingModuleName), types.NativeDenom).Amount
+	if !balance.IsUint64() || balance.Uint64() != outstanding {
+		return fmt.Errorf("the %s account holds %s %s, but the grants have %d left to pay",
+			types.VestingModuleName, balance, types.NativeDenom, outstanding)
+	}
+	return nil
 }
 
 func (s VestingStore) exportVesting(ctx context.Context, gs *types.GenesisState) (err error) {
 	gs.VestingGrants, err = modulekit.ExportRows(ctx, "vesting_grants", s.VestingGrants)
 	return err
-}
-
-// ClaimVestedFor releases what beneficiary may take from the grant.
-func (k Keeper) ClaimVestedFor(context.Context, sdk.AccAddress, uint64) (uint64, error) {
-	return 0, types.ErrNotImplemented
-}
-
-// ProposeBeneficiaryFor is the first step of moving a grant to next.
-func (k Keeper) ProposeBeneficiaryFor(context.Context, sdk.AccAddress, uint64, sdk.AccAddress) error {
-	return types.ErrNotImplemented
-}
-
-// AcceptBeneficiaryFor is the second step, taken by next.
-func (k Keeper) AcceptBeneficiaryFor(context.Context, sdk.AccAddress, uint64) error {
-	return types.ErrNotImplemented
 }
