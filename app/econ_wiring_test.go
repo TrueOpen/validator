@@ -2,7 +2,6 @@ package app
 
 import (
 	"testing"
-	"time"
 
 	"cosmossdk.io/collections"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -13,7 +12,6 @@ import (
 
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
-	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )

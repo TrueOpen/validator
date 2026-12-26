@@ -97,6 +97,7 @@ func TestBeginBlockContainsExactlyExpectedModules(t *testing.T) {
 		"distribution": true,
 		"emission":     true,
 		"slashing":     true,
+		"evidence":     true,
 		"hub":          true,
 		"task":         true,
 		"staking":      true,
