@@ -29,7 +29,7 @@ func TestBootstrapFundsAndTheOperatorLine(t *testing.T) {
 	require.True(t, meets(), "raising the threshold does not reach back")
 
 	f.host.money["emission"] = 1_000
-	used, err := f.k.ReplaceBootstrap(f.ctx, "emission", opAddr(1), uint32(opValidator), 40)
+	used, err := f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", opAddr(1), uint32(opValidator), 40)
 	require.NoError(t, err)
 	require.Equal(t, uint64(40), used)
 	require.True(t, meets(), "a reward took the place of bootstrap funds")

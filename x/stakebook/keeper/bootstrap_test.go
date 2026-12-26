@@ -37,8 +37,9 @@ const (
 	roleGateway   = uint32(types.StakeRole_STAKE_ROLE_GATEWAY)
 	roleChannel   = uint32(types.StakeRole_STAKE_ROLE_CHANNEL)
 
-	bootstrapStart    = uint64(20_000)
-	bootstrapPoolSize = uint64(1_000_000)
+	bootstrapStart     = uint64(20_000)
+	bootstrapPoolSize  = uint64(1_000_000)
+	bootstrapRewardDay = uint64(19_993)
 )
 
 // bootstrapFakeBase has only what the skeleton gives the keeper: no duties, no credit.
@@ -337,17 +338,25 @@ func TestRewardReplacement(t *testing.T) {
 		// Open work does not matter: the total behind the holder stays the same.
 		f.hub.busy[string(holder)] = true
 
-		used, err := f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, 300)
+		used, err := f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", holder, role, 300)
 		require.NoError(t, err)
 		require.Equal(t, uint64(300), used)
 		require.Equal(t, uint64(700), f.held(t, holder, role))
+		var day string
+		for _, event := range f.ctx.EventManager().Events() {
+			if event.Type == "stakebook.v1.EventBootstrapReplaced" {
+				attribute, _ := event.GetAttribute("day")
+				day = attribute.Value
+			}
+		}
+		require.Equal(t, `"19993"`, day)
 
-		used, err = f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, 900)
+		used, err = f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", holder, role, 900)
 		require.NoError(t, err)
 		require.Equal(t, uint64(700), used, "200 stay with the holder's claimable rewards")
 		require.Zero(t, f.held(t, holder, role))
 
-		used, err = f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, 900)
+		used, err = f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", holder, role, 900)
 		require.NoError(t, err)
 		require.Zero(t, used)
 
@@ -384,9 +393,9 @@ func TestReplacementThatFailsChangesNothing(t *testing.T) {
 	f.hub.refuse = true
 	require.ErrorContains(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1, bootstrapStart+30), "the hub refuses")
 	require.ErrorContains(t, f.k.RecallBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1), "the hub refuses")
-	_, err := f.k.ReplaceBootstrap(f.ctx, "emission", bootstrapHolder(1), roleGPU, 10)
+	_, err := f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", bootstrapHolder(1), roleGPU, 10)
 	require.ErrorContains(t, err, "the bond has ended")
-	_, err = f.k.ReplaceBootstrap(f.ctx, "empty", bootstrapHolder(2), roleGateway, 10)
+	_, err = f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "empty", bootstrapHolder(2), roleGateway, 10)
 	require.ErrorContains(t, err, "insufficient funds")
 	require.Equal(t, before, f.dump())
 	require.Equal(t, money, f.hub.modules["emission"])
@@ -689,7 +698,7 @@ func TestDisabledChainKeepsTheBootstrapBook(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrDisabled)
 	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 1, bootstrapStart+9), types.ErrDisabled)
 	require.ErrorIs(t, f.k.RecallBootstrapFor(f.ctx, f.operator, holder, roleGPU, 1), types.ErrDisabled)
-	_, err = f.k.ReplaceBootstrap(f.ctx, "emission", holder, roleGPU, 1)
+	_, err = f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", holder, roleGPU, 1)
 	require.ErrorIs(t, err, types.ErrDisabled)
 	_, err = f.k.ReplaceBootstrapByDeposit(f.ctx, holder, roleGPU, 1)
 	require.ErrorIs(t, err, types.ErrDisabled)
@@ -710,7 +719,7 @@ func TestBootstrapExportAndReimport(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		f.lend(t, bootstrapHolder(i), uint32(i%4)+1, 100+uint64(i), bootstrapStart+1+uint64(i%3))
 	}
-	_, err := f.k.ReplaceBootstrap(f.ctx, "emission", bootstrapHolder(1), roleValidator, 50)
+	_, err := f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", bootstrapHolder(1), roleValidator, 50)
 	require.NoError(t, err)
 	_, err = f.k.SlashBootstrap(f.ctx, bootstrapHolder(4), roleGPU, 7, true)
 	require.NoError(t, err)
@@ -842,7 +851,7 @@ func TestRandomBook(t *testing.T) {
 				if role == roleChannel {
 					continue
 				}
-				used, err := f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, amount)
+				used, err := f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", holder, role, amount)
 				require.NoError(t, err)
 				require.Equal(t, min(amount, before), used)
 				replaced += used
