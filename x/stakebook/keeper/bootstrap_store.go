@@ -83,7 +83,7 @@ func (s BootstrapStore) exportBootstrap(ctx context.Context, gs *types.GenesisSt
 }
 
 // ReplaceBootstrap turns matured rewards into the holder's own stake.
-func (k Keeper) ReplaceBootstrap(context.Context, string, sdk.AccAddress, uint32, uint64) (uint64, error) {
+func (k Keeper) ReplaceBootstrap(context.Context, uint64, string, sdk.AccAddress, uint32, uint64) (uint64, error) {
 	return 0, types.ErrNotImplemented
 }
 
