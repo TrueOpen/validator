@@ -340,6 +340,10 @@ func New(
 		}
 		return response, nil
 	})
+	// Refuse proposals that would run an economic message without the delay. It
+	// goes in first, so the check for mixed proposals below still answers first.
+	app.installProposalTimelockGuard()
+
 	// Reject proposals that mix builder-domain and standard-domain messages, so
 	// what a proposal does is unambiguous from what it contains. This is the
 	// only place the domain classification is enforced — the tally is x/gov's

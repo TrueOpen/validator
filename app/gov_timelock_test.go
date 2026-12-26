@@ -173,13 +173,12 @@ func TestProposalTimelockDecorator(t *testing.T) {
 	require.ErrorContains(t, err, "no params")
 }
 
-// TestProposalTimelockGuardReadsTheHubSchema installs the guard the way the
-// application does and drives it with a decoded transaction.
+// TestProposalTimelockGuardReadsTheHubSchema drives the guard app.New installs
+// with a decoded transaction. It fails when app.New does not install it.
 func TestProposalTimelockGuardReadsTheHubSchema(t *testing.T) {
 	db := dbm.NewMemDB()
 	t.Cleanup(func() { _ = db.Close() })
 	app := New(log.NewNopLogger(), db, nil, false, smokeAppOptions(), baseapp.SetChainID(SimAppChainID))
-	app.installProposalTimelockGuard()
 	require.NoError(t, app.LoadLatestVersion())
 	state, valHash := minimalGenesisMap(t, app)
 	require.NoError(t, initChain(app, state))

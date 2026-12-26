@@ -7,6 +7,19 @@ import (
 	"cosmossdk.io/collections"
 	govkeeper "github.com/cosmos/cosmos-sdk/x/gov/keeper"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
+	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
+)
+
+// The economic modules reach these keepers through a type assertion or an
+// optional input. A changed signature would drop the connection without an
+// error, so it must not compile.
+var (
+	_ emissiontypes.HubPoolKeeper = hubkeeper.Keeper{}
+	_ custodytypes.TimelockKeeper = timelockkeeper.Keeper{}
 )
 
 // wireEconModules connects the economic modules to keepers depinject cannot
