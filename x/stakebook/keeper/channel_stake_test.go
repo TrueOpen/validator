@@ -95,6 +95,41 @@ func TestDepositBeneficiary(t *testing.T) {
 	require.Equal(t, uint64(1_000), f.balance(holder))
 }
 
+// TestCustodyAccountsCannotDeposit covers both addresses of a deposit. A custody
+// account has no unbonding action.
+func TestCustodyAccountsCannotDeposit(t *testing.T) {
+	f := newFixture(t)
+	owner, custody := f.account(1, 1_000), f.account(2, 1_000)
+	raw, err := f.k.addressCodec.StringToBytes(custody)
+	require.NoError(t, err)
+	f.host.custody[string(raw)] = true
+	before := f.store()
+
+	_, err = f.deposit(owner, custody, 100)
+	require.ErrorIs(t, err, types.ErrInvalidAddress)
+	require.ErrorContains(t, err, "beneficiary_address")
+	for _, role := range []types.StakeRole{
+		channel, types.StakeRole_STAKE_ROLE_GPU, types.StakeRole_STAKE_ROLE_GATEWAY, types.StakeRole_STAKE_ROLE_VALIDATOR,
+	} {
+		_, err = f.msgs.DepositRealStake(f.ctx, &types.MsgDepositRealStake{DepositorAddress: custody, Role: role, Amount: shared.NewAmount(100)})
+		require.ErrorIs(t, err, types.ErrInvalidAddress, role)
+		require.ErrorContains(t, err, "depositor_address")
+	}
+	_, err = f.deposit(custody, owner, 100)
+	require.ErrorIs(t, err, types.ErrInvalidAddress)
+
+	f.k.SetVotingReaders(nil, nil)
+	_, err = f.deposit(owner, "", 100)
+	require.ErrorIs(t, err, types.ErrNotImplemented, "an app that did not connect custody refuses deposits")
+	require.Equal(t, before, f.store())
+	require.Equal(t, uint64(1_000), f.balance(owner))
+	require.Equal(t, uint64(1_000), f.balance(custody))
+
+	f.k.SetVotingReaders(f.host, f.host)
+	_, err = f.deposit(owner, "", 100)
+	require.NoError(t, err)
+}
+
 func TestStakeMessageRefusals(t *testing.T) {
 	f := newFixture(t)
 	owner := f.account(1, 100)
