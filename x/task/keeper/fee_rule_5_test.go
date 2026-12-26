@@ -94,7 +94,7 @@ func (s *econStub) ForfeitDayReward(_ context.Context, day uint64, payee sdk.Acc
 	if err := s.call("ForfeitDayReward"); err != nil {
 		return err
 	}
-	s.forfeited = append(s.forfeited, fmt.Sprint(day, " ", payee, " ", checker))
+	s.forfeited = append(s.forfeited, fmt.Sprint(day, " ", payee.String(), " ", checker))
 	return nil
 }
 func (s *econStub) CreditValidatorCash(_ context.Context, amount uint64) error {
