@@ -13,6 +13,9 @@ import (
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
 
+// blacklistReasonDoubleSign is written into the blacklist entry.
+const blacklistReasonDoubleSign = "double sign paid with bootstrap funds"
+
 // slashJob is what a slash still has to take from delegators that left the
 // validator after the fault. Each of them loses floor(amount * Loss / Pool), the
 // same part as those who stayed.
@@ -61,11 +64,13 @@ func (k Keeper) anySlashJob(ctx context.Context) (bool, error) {
 // validator's own stake with its bootstrap funds, its own unbonding stake that
 // has not matured, the delegated total, and what delegators moved away after
 // faultTime and has not matured. It is taken from the validator first, in the
-// order real stake, unbonding stake, bootstrap funds. Only what these do not
+// order real stake, unbonding stake, bootstrap funds. A validator whose bootstrap
+// funds are hit is blacklisted from them for good. Only what these do not
 // cover is taken from the delegators, all at the same rate. A share keeps its
 // number and loses value, so those who stayed are charged in one row.
 //
-// Those who left have a row each. They are charged by applySlashJobs from the end
+// The amount is final here, whatever anybody does later. Those who left have a row
+// each. They are charged by applySlashJobs from the end
 // of this block on, a bounded number per block, and their entries cannot be
 // withdrawn until then. The result is the amount taken now, without that part.
 // An error means that nothing changed. The consensus set is not touched.
@@ -166,6 +171,10 @@ func (k Keeper) slashValidator(ctx context.Context, validator sdk.AccAddress, fr
 		} else if frozen != fromBootstrap {
 			return 0, types.ErrOperatorBook.Wrapf("the bootstrap slot gave %d of %d", frozen, fromBootstrap)
 		}
+		// It also touches the slots of other roles, which must not stop the slash.
+		eachRow(ctx, "blacklist from bootstrap funds", []string{address}, func(ctx context.Context, _ string) error {
+			return bootstrap.barFromBootstrap(ctx, validator, blacklistReasonDoubleSign)
+		})
 	}
 	if err := k.paySecurityFund(ctx, fromReal+fromUnbonding+fromDelegated); err != nil {
 		return 0, err
@@ -187,42 +196,6 @@ func (k Keeper) emitValidatorSlash(ctx context.Context, validator string, real, 
 		DelegatedAmount: shared.NewAmount(delegated), BootstrapFrozenAmount: shared.NewAmount(bootstrap),
 		DestinationAddress: fund,
 	})
-}
-
-// departedSince sums what delegators moved away from the validator after a time
-// and has not matured.
-func (k Keeper) departedSince(ctx context.Context, validator string, after, now uint64) (uint64, error) {
-	from := new(collections.Range[departureKey]).StartExclusive(collections.Join3(validator, after, ^uint64(0)))
-	iter, err := k.Departures.Iterate(ctx, from)
-	if err != nil {
-		return 0, err
-	}
-	defer iter.Close()
-	total := uint64(0)
-	for ; iter.Valid(); iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			return 0, err
-		}
-		if key.K1() != validator {
-			break
-		}
-		entry, err := iter.Value()
-		if err != nil {
-			continue // unreadable: it cannot be charged, and must not save the validator
-		}
-		if entry.MatureTime <= now {
-			continue
-		}
-		amount, err := shared.ParseAmount(entry.Amount)
-		if err != nil {
-			return 0, err
-		}
-		if total, err = sumUnits(total, amount); err != nil {
-			return 0, err
-		}
-	}
-	return total, nil
 }
 
 func (k Keeper) setSlashJob(ctx context.Context, validator string, job slashJob) error {

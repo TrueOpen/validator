@@ -161,8 +161,9 @@ func (k Keeper) requestOperatorUnbond(ctx context.Context, owner sdk.AccAddress,
 // delegation entries and returns their sum. It moves no coins and emits no
 // event; the caller pays everything in one transfer. Entries that must wait are
 // left out and are no error: those of a gateway with an unfinished order that it
-// accepted before the entry matured, and
-// those a slash that is still being applied has yet to reach.
+// accepted before the entry matured, and those a slash that is still being applied
+// has yet to reach. A row that cannot be handled is reported and does not hold
+// up the others.
 func (k Keeper) withdrawOperatorUnbonded(ctx context.Context, owner sdk.AccAddress) (amount uint64, entries uint32, err error) {
 	address, err := k.addressCodec.BytesToString(owner)
 	if err != nil {
@@ -172,87 +173,133 @@ func (k Keeper) withdrawOperatorUnbonded(ctx context.Context, owner sdk.AccAddre
 	if err != nil {
 		return 0, 0, err
 	}
-	// pay splits the entries into those that stay and those that are paid.
-	pay := func(all []types.UnbondingEntry, due func(types.UnbondingEntry) bool) ([]types.UnbondingEntry, bool, error) {
-		sum, err := entriesTotal(all, due)
+	// take pays the due entries of one row and saves the others.
+	take := func(name string, row func(ctx context.Context) (all []types.UnbondingEntry, due func(types.UnbondingEntry) bool, save func(kept []types.UnbondingEntry) error, err error)) {
+		// No recover here: a transaction that runs out of gas must fail.
+		cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
+		all, due, save, err := row(cacheCtx)
+		if err == nil {
+			var sum uint64
+			var kept []types.UnbondingEntry
+			for _, entry := range all {
+				if entry.MatureTime > now || !due(entry) {
+					kept = append(kept, entry)
+				}
+			}
+			if len(kept) == len(all) {
+				return
+			}
+			if sum, err = entriesTotal(all, func(entry types.UnbondingEntry) bool { return entry.MatureTime <= now && due(entry) }); err == nil {
+				sum, err = sumUnits(amount, sum)
+			}
+			if err == nil {
+				err = save(kept)
+			}
+			if err == nil {
+				write()
+				amount = sum
+				entries += uint32(len(all) - len(kept))
+				return
+			}
+		}
+		reportSkipped(ctx, "withdraw unbonded stake", name, err)
+	}
+
+	take("gateway/"+address, func(ctx context.Context) ([]types.UnbondingEntry, func(types.UnbondingEntry) bool, func([]types.UnbondingEntry) error, error) {
+		book, err := k.loadGateway(ctx, address)
+		free := map[uint64]bool{} // only looked up by id
+		for _, entry := range book.row.Unbonding {
+			free[entry.Id] = entry.MatureTime <= now && k.gatewayFinished(ctx, owner, entry.MatureTime)
+		}
+		return book.row.Unbonding, func(entry types.UnbondingEntry) bool { return free[entry.Id] },
+			func(kept []types.UnbondingEntry) error {
+				book.row.Unbonding = kept
+				return k.saveGateway(ctx, book)
+			}, err
+	})
+	take("validator/"+address, func(ctx context.Context) ([]types.UnbondingEntry, func(types.UnbondingEntry) bool, func([]types.UnbondingEntry) error, error) {
+		book, _, err := k.loadValidator(ctx, address)
 		if err != nil {
-			return nil, false, err
+			return nil, nil, nil, err
 		}
-		var kept []types.UnbondingEntry
-		for _, entry := range all {
-			if !due(entry) {
-				kept = append(kept, entry)
-			}
-		}
-		paid := len(all) - len(kept)
-		entries += uint32(paid)
-		amount, err = sumUnits(amount, sum)
-		return kept, paid > 0, err
-	}
-	matured := func(entry types.UnbondingEntry) bool { return entry.MatureTime <= now }
-
-	gateway, err := k.loadGateway(ctx, address)
-	if err != nil {
-		return 0, 0, err
-	}
-	free := map[uint64]bool{} // only looked up by id
-	for _, entry := range gateway.row.Unbonding {
-		if matured(entry) {
-			free[entry.Id] = k.gatewayFinished(ctx, owner, entry.MatureTime)
-		}
-	}
-	if kept, paid, err := pay(gateway.row.Unbonding, func(entry types.UnbondingEntry) bool {
-		return matured(entry) && free[entry.Id]
-	}); err != nil {
-		return 0, 0, err
-	} else if paid {
-		gateway.row.Unbonding = kept
-		if err := k.saveGateway(ctx, gateway); err != nil {
-			return 0, 0, err
-		}
-	}
-
-	validator, found, err := k.loadValidator(ctx, address)
-	if err != nil {
-		return 0, 0, err
-	}
-	if found {
-		if kept, paid, err := pay(validator.row.Unbonding, matured); err != nil {
-			return 0, 0, err
-		} else if paid {
-			validator.row.Unbonding = kept
-			if err := k.saveValidator(ctx, validator); err != nil {
-				return 0, 0, err
-			}
-		}
-	}
+		return book.row.Unbonding, func(types.UnbondingEntry) bool { return true },
+			func(kept []types.UnbondingEntry) error {
+				book.row.Unbonding = kept
+				return k.saveValidator(ctx, book)
+			}, nil
+	})
 
 	iter, err := k.DelegationUnbondings.Iterate(ctx, collections.NewPrefixedPairRange[string, string](address))
 	if err != nil {
 		return 0, 0, err
 	}
-	rows, err := iter.Values()
+	keys, err := iter.Keys()
 	if err != nil {
 		return 0, 0, err
 	}
-	for _, row := range rows {
-		job, pending, err := k.slashJobOf(ctx, row.ValidatorAddress)
-		if err != nil {
-			return 0, 0, err
-		}
-		kept, paid, err := pay(row.Entries, func(entry types.UnbondingEntry) bool {
-			return matured(entry) && !(pending && job.reaches(entry.Id, entry.StartTime, entry.MatureTime))
-		})
-		if err != nil {
-			return 0, 0, err
-		}
-		if paid {
-			if err := k.saveUnbondings(ctx, row, kept); err != nil {
-				return 0, 0, err
+	for _, key := range keys {
+		take("delegation/"+address+"/"+key.K2(), func(ctx context.Context) ([]types.UnbondingEntry, func(types.UnbondingEntry) bool, func([]types.UnbondingEntry) error, error) {
+			row, err := k.DelegationUnbondings.Get(ctx, key)
+			if err != nil {
+				return nil, nil, nil, err
 			}
-		}
+			held, err := k.heldBySlash(ctx, address, key.K2())
+			return row.Entries, func(entry types.UnbondingEntry) bool { return !held(entry) },
+				func(kept []types.UnbondingEntry) error { return k.saveUnbondings(ctx, row, kept) }, err
+		})
 	}
 	return amount, entries, nil
+}
+
+// heldBySlash tells which unbonding entries of one delegation a slash that is
+// still being applied may charge: one of this validator, or one of a validator
+// the delegator came from, whose part may by now be in these entries.
+func (k Keeper) heldBySlash(ctx context.Context, delegator, validator string) (func(types.UnbondingEntry) bool, error) {
+	none := func(types.UnbondingEntry) bool { return false }
+	if pending, err := k.anySlashJob(ctx); err != nil || !pending {
+		return none, err
+	}
+	own, pending, err := k.slashJobOf(ctx, validator)
+	if err != nil {
+		return none, err
+	}
+	iter, err := k.RedelegationsByDest.Iterate(ctx, collections.NewSuperPrefixedTripleRange[string, string, uint64](delegator, validator))
+	if err != nil {
+		return none, err
+	}
+	keys, err := iter.Keys()
+	if err != nil {
+		return none, err
+	}
+	type claim struct{ after, slashTime uint64 }
+	var claims []claim
+	for _, key := range keys {
+		moved, err := k.Redelegations.Get(ctx, key.K3())
+		if unreadable(err) {
+			continue // no slash can follow it
+		}
+		if err != nil {
+			return none, err
+		}
+		job, found, err := k.slashJobOf(ctx, moved.SourceValidatorAddress)
+		if err != nil {
+			return none, err
+		}
+		if found && job.reaches(moved.Id, moved.StartTime, moved.MatureTime) {
+			claims = append(claims, claim{moved.Id, job.SlashTime})
+		}
+	}
+	return func(entry types.UnbondingEntry) bool {
+		if pending && own.reaches(entry.Id, entry.StartTime, entry.MatureTime) {
+			return true
+		}
+		for _, claim := range claims {
+			if entry.Id > claim.after && entry.MatureTime > claim.slashTime {
+				return true
+			}
+		}
+		return false
+	}, nil
 }
 
 // gatewayFinished reports that every order the gateway accepted before the given
@@ -289,16 +336,22 @@ func (k Keeper) GatewayMayDispatch(ctx context.Context, gateway sdk.AccAddress) 
 	return k.gatewayMeets(ctx, gateway, book)
 }
 
+// usableBootstrap is the part of the held bootstrap funds that has not expired.
+func (k Keeper) usableBootstrap(ctx context.Context, holder sdk.AccAddress, role types.StakeRole, held uint64) (uint64, error) {
+	if held == 0 {
+		return 0, nil
+	}
+	funds, err := k.operatorBootstrap()
+	if err != nil {
+		return 0, err
+	}
+	return funds.UsableBootstrapOf(ctx, holder, uint32(role))
+}
+
 func (k Keeper) gatewayMeets(ctx context.Context, gateway sdk.AccAddress, book gatewayBook) (bool, error) {
-	usable := uint64(0)
-	if book.bootstrap > 0 {
-		funds, err := k.operatorBootstrap()
-		if err != nil {
-			return false, err
-		}
-		if usable, err = funds.UsableBootstrapOf(ctx, gateway, uint32(types.StakeRole_STAKE_ROLE_GATEWAY)); err != nil {
-			return false, err
-		}
+	usable, err := k.usableBootstrap(ctx, gateway, types.StakeRole_STAKE_ROLE_GATEWAY, book.bootstrap)
+	if err != nil {
+		return false, err
 	}
 	return k.meetsThreshold(ctx, book.row.GatewayAddress, types.StakeRole_STAKE_ROLE_GATEWAY, book.real, usable)
 }

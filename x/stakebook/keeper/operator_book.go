@@ -271,13 +271,25 @@ func (k Keeper) unbondingRow(ctx context.Context, delegator, validator string) (
 
 // saveUnbondings replaces the entries of one row and keeps Departures in step.
 func (k Keeper) saveUnbondings(ctx context.Context, row types.DelegationUnbonding, entries []types.UnbondingEntry) error {
+	before := map[uint64]types.UnbondingEntry{} // only looked up by id
 	for _, entry := range row.Entries {
-		if err := k.Departures.Remove(ctx, collections.Join3(row.ValidatorAddress, entry.StartTime, entry.Id)); err != nil {
+		before[entry.Id] = entry
+	}
+	kept := map[uint64]bool{}
+	for _, entry := range entries {
+		kept[entry.Id] = true
+		if before[entry.Id] == entry {
+			continue
+		}
+		if err := k.setDeparture(ctx, unbondingDeparture(row.DelegatorAddress, row.ValidatorAddress, entry)); err != nil {
 			return err
 		}
 	}
-	for _, entry := range entries {
-		if err := k.setDeparture(ctx, unbondingDeparture(row.DelegatorAddress, row.ValidatorAddress, entry)); err != nil {
+	for _, entry := range row.Entries {
+		if kept[entry.Id] {
+			continue
+		}
+		if err := k.removeDeparture(ctx, collections.Join3(row.ValidatorAddress, entry.StartTime, entry.Id)); err != nil {
 			return err
 		}
 	}
@@ -289,8 +301,9 @@ func (k Keeper) saveUnbondings(ctx context.Context, row types.DelegationUnbondin
 	return k.DelegationUnbondings.Set(ctx, key, row)
 }
 
-// carriedRedelegations returns the unmatured redelegations into one delegation,
-// oldest first, and the sum of the shares they still have there.
+// carriedRedelegations returns the redelegations into one delegation that are not
+// matured or that a slash still being applied has yet to reach, oldest first, and
+// the sum of the shares they still have there.
 func (k Keeper) carriedRedelegations(ctx context.Context, delegator, validator string, now uint64) ([]types.RedelegationEntry, *big.Int, error) {
 	iter, err := k.RedelegationsByDest.Iterate(ctx, collections.NewSuperPrefixedTripleRange[string, string, uint64](delegator, validator))
 	if err != nil {
@@ -311,7 +324,13 @@ func (k Keeper) carriedRedelegations(ctx context.Context, delegator, validator s
 			return nil, nil, err
 		}
 		if entry.MatureTime <= now {
-			continue
+			job, pending, err := k.slashJobOf(ctx, entry.SourceValidatorAddress)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !pending || !job.reaches(entry.Id, entry.StartTime, entry.MatureTime) {
+				continue
+			}
 		}
 		shares, err := parseShares(entry.DestinationShares)
 		if err != nil {

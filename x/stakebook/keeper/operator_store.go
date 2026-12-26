@@ -12,8 +12,9 @@ import (
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
 
-// Prefixes 56-62 of the operator range; 55 and 63 are free.
+// Prefixes 55-62 of the operator range; 63 is free.
 var (
+	departureSumsPrefix       = collections.NewPrefix(55)
 	departuresPrefix          = collections.NewPrefix(56)
 	redelegationsByDestPrefix = collections.NewPrefix(57)
 	redelegationQueuePrefix   = collections.NewPrefix(58)
@@ -51,6 +52,8 @@ type OperatorStore struct {
 	// unbonding has no destination validator. Only amount and the times of a
 	// redelegation are kept current here.
 	Departures collections.Map[departureKey, types.RedelegationEntry]
+	// DepartureSums adds up the amounts of Departures (operator_departures.go).
+	DepartureSums collections.Map[departureSumKey, uint64]
 	// RedelegationsByDest is keyed by delegator, destination and id.
 	RedelegationsByDest collections.KeySet[collections.Triple[string, string, uint64]]
 	// RedelegationQueue is keyed by mature time and id.
@@ -67,7 +70,7 @@ type OperatorStore struct {
 	// not exported: a new chain begins at the first row.
 	ExitCursor collections.Item[string]
 	// OperatorFloors is the threshold a gateway or validator met, by address and
-	// role (operator_floor.go). It is not exported.
+	// role (operator_floor.go).
 	OperatorFloors collections.Map[roleKey, uint64]
 
 	links *operatorLinks
@@ -89,6 +92,8 @@ func newOperatorStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCod
 
 		Departures: collections.NewMap(sb, departuresPrefix, "departures",
 			collections.TripleKeyCodec(addressKey, collections.Uint64Key, collections.Uint64Key), codec.CollValue[types.RedelegationEntry](cdc)),
+		DepartureSums: collections.NewMap(sb, departureSumsPrefix, "departure_sums",
+			collections.QuadKeyCodec(addressKey, collections.Uint64Key, collections.Uint32Key, collections.Uint64Key), collections.Uint64Value),
 		RedelegationsByDest: collections.NewKeySet(sb, redelegationsByDestPrefix, "redelegations_by_destination",
 			collections.TripleKeyCodec(addressKey, addressKey, collections.Uint64Key)),
 		RedelegationQueue: collections.NewKeySet(sb, redelegationQueuePrefix, "redelegation_queue",
@@ -146,7 +151,7 @@ func (s OperatorStore) importOperators(ctx context.Context, gs types.GenesisStat
 			return err
 		}
 	}
-	if err := s.importFloors(ctx, gs); err != nil {
+	if err := s.importFloors(ctx, gs.OperatorFloors); err != nil {
 		return err
 	}
 	for i, entry := range gs.Redelegations {
@@ -185,6 +190,9 @@ func (s OperatorStore) exportOperators(ctx context.Context, gs *types.GenesisSta
 	if gs.Redelegations, err = modulekit.ExportRows(ctx, "redelegations", s.Redelegations); err != nil {
 		return err
 	}
+	if gs.OperatorFloors, err = s.exportFloors(ctx); err != nil {
+		return err
+	}
 	gs.AutoCompoundSettings, err = modulekit.ExportRows(ctx, "auto_compound_settings", s.AutoCompoundSettings)
 	return err
 }
@@ -198,10 +206,6 @@ func unbondingDeparture(delegator, validator string, entry types.UnbondingEntry)
 
 func departureKeyOf(entry types.RedelegationEntry) departureKey {
 	return collections.Join3(entry.SourceValidatorAddress, entry.StartTime, entry.Id)
-}
-
-func (s OperatorStore) setDeparture(ctx context.Context, entry types.RedelegationEntry) error {
-	return s.Departures.Set(ctx, departureKeyOf(entry), entry)
 }
 
 // setRedelegation writes the entry and its index rows.
@@ -222,7 +226,7 @@ func (s OperatorStore) removeRedelegation(ctx context.Context, entry types.Redel
 	if err := s.Redelegations.Remove(ctx, entry.Id); err != nil {
 		return err
 	}
-	if err := s.Departures.Remove(ctx, departureKeyOf(entry)); err != nil {
+	if err := s.removeDeparture(ctx, departureKeyOf(entry)); err != nil {
 		return err
 	}
 	if err := s.RedelegationsByDest.Remove(ctx, collections.Join3(entry.DelegatorAddress, entry.DestinationValidatorAddress, entry.Id)); err != nil {

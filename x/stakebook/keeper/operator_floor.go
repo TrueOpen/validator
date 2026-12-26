@@ -15,9 +15,8 @@ import (
 // stays at or above that line. While that line is below the current threshold
 // the operator can add stake or take out all of it, but not a part.
 //
-// GatewayStake and ValidatorStake have no field for the line, so OperatorFloors
-// is not exported. An imported chain starts from the current threshold: an
-// operator that was below it has to meet it.
+// A genesis file that is written by hand must list the line of every operator that
+// is to keep it: import adds no rows of its own.
 
 // noteOperatorFloor brings the line of an operator up to date with its stake.
 // Whoever writes a stake row without saveGateway or saveValidator calls it.
@@ -112,36 +111,32 @@ func (k Keeper) leaveFloor(ctx context.Context, address string, role types.Stake
 	return k.OperatorFloors.Remove(ctx, collections.Join(address, uint32(role)))
 }
 
-// importFloors gives every operator at or above the threshold that line.
-func (s OperatorStore) importFloors(ctx context.Context, gs types.GenesisState) error {
-	threshold, err := operatorThreshold(gs.Params)
-	if err != nil {
-		return err
-	}
-	set := func(address string, role types.StakeRole, real, bootstrap shared.Amount) error {
-		own, err := shared.ParseAmount(real)
+func (s OperatorStore) importFloors(ctx context.Context, rows []types.OperatorFloor) error {
+	for i, row := range rows {
+		if row.Role != types.StakeRole_STAKE_ROLE_GATEWAY && row.Role != types.StakeRole_STAKE_ROLE_VALIDATOR {
+			return types.ErrOperatorBook.Wrapf("operator_floors[%d]: role %d has no threshold", i, row.Role)
+		}
+		floor, err := shared.ParseAmount(row.Amount)
 		if err != nil {
-			return err
+			return types.ErrOperatorBook.Wrapf("operator_floors[%d]: %v", i, err)
 		}
-		lent, err := shared.ParseAmount(bootstrap)
-		if err != nil {
+		key := collections.Join(row.Address, uint32(row.Role))
+		if found, err := s.OperatorFloors.Has(ctx, key); err != nil {
 			return err
+		} else if found {
+			return types.ErrOperatorBook.Wrapf("operator_floors[%d]: duplicate row", i)
 		}
-		stake, err := sumUnits(own, lent)
-		if err != nil || stake == 0 || stake < threshold {
-			return err
-		}
-		return s.OperatorFloors.Set(ctx, collections.Join(address, uint32(role)), threshold)
-	}
-	for _, row := range gs.GatewayStakes {
-		if err := set(row.GatewayAddress, types.StakeRole_STAKE_ROLE_GATEWAY, row.Real, row.Bootstrap); err != nil {
-			return err
-		}
-	}
-	for _, row := range gs.ValidatorStakes {
-		if err := set(row.ValidatorAddress, types.StakeRole_STAKE_ROLE_VALIDATOR, row.SelfReal, row.SelfBootstrap); err != nil {
+		if err := s.OperatorFloors.Set(ctx, key, floor); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s OperatorStore) exportFloors(ctx context.Context) (rows []types.OperatorFloor, err error) {
+	err = s.OperatorFloors.Walk(ctx, nil, func(key roleKey, floor uint64) (bool, error) {
+		rows = append(rows, types.OperatorFloor{Address: key.K1(), Role: types.StakeRole(key.K2()), Amount: shared.NewAmount(floor)})
+		return false, nil
+	})
+	return rows, err
 }

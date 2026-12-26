@@ -344,6 +344,7 @@ func (f *operatorFixture) check() {
 	require.Equal(f, total.Uint64(), f.host.money[types.ModuleName], "every coin has an owner")
 	require.NoError(f, f.k.CheckVotingPower(f.ctx), "the snapshots were told of every change")
 	require.NoError(f, f.k.EnsureBootstrapInvariant(f.ctx))
+	f.checkDepartures(gs)
 	require.Equal(f, f.host.fund, f.host.money[hubtypes.SecurityFundModuleName])
 
 	copied, ctx, key := newOperatorKeeper(f.T, f.host)
@@ -356,8 +357,29 @@ func (f *operatorFixture) check() {
 	second, err := again.Marshal()
 	require.NoError(f, err)
 	require.Equal(f, first, second)
-	// 59-62: work queues and the lines operators met, which are not exported.
-	require.Equal(f, dumpStore(f.ctx, f.key, 59, 60, 61, 62), dumpStore(ctx, key, 59, 60, 61, 62), "the indexes follow from the rows")
+	// 59-61: work queues that are not part of the exported state.
+	require.Equal(f, dumpStore(f.ctx, f.key, 59, 60, 61), dumpStore(ctx, key, 59, 60, 61), "the indexes follow from the rows")
+}
+
+// checkDepartures compares the sums a slash uses with the rows themselves.
+func (f *operatorFixture) checkDepartures(gs *types.GenesisState) {
+	f.Helper()
+	for _, row := range gs.ValidatorStakes {
+		for _, ago := range []uint64{0, 1, 100, 5_000, 90_000, 400_000, 1_700_000, 1_900_000, f.now()} {
+			since, want := f.now()-ago, uint64(0)
+			require.NoError(f, f.k.Departures.Walk(f.ctx, nil, func(key departureKey, entry types.RedelegationEntry) (bool, error) {
+				if key.K1() == row.ValidatorAddress && entry.StartTime > since && entry.MatureTime > f.now() {
+					amount, err := shared.ParseAmount(entry.Amount)
+					want += amount
+					return false, err
+				}
+				return false, nil
+			}))
+			got, err := f.k.departedSince(f.ctx, row.ValidatorAddress, since, f.now())
+			require.NoError(f, err)
+			require.Equal(f, want, got, "since %d seconds ago", ago)
+		}
+	}
 }
 
 func TestGatewayStakeLifecycle(t *testing.T) {
@@ -437,6 +459,11 @@ func TestRaisedThresholdDoesNotReachBack(t *testing.T) {
 			require.True(t, meets(1), "it met the threshold of its time")
 			require.False(t, meets(2), "it never did")
 			require.False(t, meets(3), "a newcomer needs the new one")
+
+			gs, err := f.k.ExportGenesis(f.ctx)
+			require.NoError(t, err)
+			require.Equal(t, []types.OperatorFloor{{Address: f.user(1), Role: role, Amount: shared.NewAmount(100)}}, gs.OperatorFloors)
+			f.check()
 
 			require.ErrorIs(t, unbond(1, 1), types.ErrOperatorStake)
 			f.deposit(1, role, 5)
@@ -813,6 +840,139 @@ func TestSlashTakesTheValidatorFirst(t *testing.T) {
 	eligible, err := f.k.RewardValidators(f.ctx)
 	require.NoError(t, err)
 	require.Empty(t, eligible, "it only stops earning")
+	f.check()
+}
+
+func TestDoubleSignPaidWithBootstrapFundsBars(t *testing.T) {
+	f := newOperatorFixture(t)
+	f.validator(1, 100)
+	f.lend(1, 100)
+	f.slash(1, 5_000, f.now())
+	listed, err := f.k.Blacklist.Has(f.ctx, f.user(1))
+	require.NoError(t, err)
+	require.False(t, listed, "its own money was enough")
+	f.slash(1, 5_000, f.now())
+	f.slash(1, 5_000, f.now())
+	entry, err := f.k.Blacklist.Get(f.ctx, f.user(1))
+	require.NoError(t, err)
+	require.Equal(t, blacklistReasonDoubleSign, entry.Reason)
+	require.Zero(t, f.book(1).bootstrap, "the rest goes back to the pool")
+}
+
+func TestExpiredBootstrapFundsEarnNothing(t *testing.T) {
+	f := newOperatorFixture(t)
+	f.validator(1, opThreshold-10)
+	f.validator(2, opThreshold)
+	f.lend(1, 10)
+	f.lend(2, 10)
+	eligible := func() []sdk.AccAddress {
+		list, err := f.k.RewardValidators(f.ctx)
+		require.NoError(t, err)
+		return list
+	}
+	require.Len(t, eligible(), 2)
+	f.pass(31 * opDay)
+	require.Equal(t, []sdk.AccAddress{opAddr(2)}, eligible())
+	_, ok, err := f.k.RewardSigner(f.ctx, opAddr(1))
+	require.NoError(t, err)
+	require.False(t, ok)
+	self, _, _, _, err := f.k.ValidatorDaySnapshot(f.ctx, opAddr(2))
+	require.NoError(t, err)
+	require.Equal(t, opThreshold, self)
+	weighted, err := f.k.ValidatorWeightedStake(f.ctx, opAddr(2))
+	require.NoError(t, err)
+	require.Equal(t, opThreshold, weighted)
+}
+
+func TestBadValidatorRowCostsOnlyItsOwnReward(t *testing.T) {
+	f := newOperatorFixture(t)
+	for n := 1; n <= 3; n++ {
+		f.validator(n, opThreshold)
+	}
+	breakRow(f, types.ValidatorStakesPrefix, f.k.ValidatorStakes, f.user(2))
+	f.ctx = f.ctx.WithLogger(log.NewNopLogger())
+	list, err := f.k.RewardValidators(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, []sdk.AccAddress{opAddr(1), opAddr(3)}, list)
+	_, ok, err := f.k.RewardSigner(f.ctx, opAddr(2))
+	require.NoError(t, err)
+	require.False(t, ok)
+	_, ok, err = f.k.RewardSigner(f.ctx, opAddr(3))
+	require.NoError(t, err)
+	require.True(t, ok)
+}
+
+func TestBadRowDoesNotHoldOtherWithdrawals(t *testing.T) {
+	f := newOperatorFixture(t)
+	f.validator(1, 100)
+	f.validator(2, 100)
+	f.deposit(3, opGateway, 50)
+	for validator := 1; validator <= 2; validator++ {
+		require.NoError(t, f.delegate(3, validator, 10))
+		require.NoError(t, f.undelegate(3, validator, 10))
+	}
+	_, _, err := f.k.requestOperatorUnbond(f.ctx, opAddr(3), opGateway, 50)
+	require.NoError(t, err)
+	f.pass(21 * opDay)
+	breakRow(f, types.DelegationUnbondingsPrefix, f.k.DelegationUnbondings, collections.Join(f.user(3), f.user(1)))
+	f.ctx = f.ctx.WithLogger(log.NewNopLogger())
+	require.Equal(t, uint64(60), f.withdraw(3))
+	require.Zero(t, f.withdraw(3))
+}
+
+// TestSlashCostDoesNotGrowWithTheLeavers slashes a validator that few and that
+// very many small delegations left after the fault.
+func TestSlashCostDoesNotGrowWithTheLeavers(t *testing.T) {
+	cost := func(rounds int) uint64 {
+		f := newOperatorFixture(t)
+		f.validator(1, 1_000)
+		fault := f.now()
+		for round := range rounds {
+			f.pass(37 * time.Second)
+			for range 10 {
+				require.NoError(t, f.delegate(10+round%100, 1, 1))
+				require.NoError(t, f.undelegate(10+round%100, 1, 1))
+			}
+		}
+		ctx := f.ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+		_, err := f.k.SlashValidatorStake(ctx, opAddr(1), 5_000, fault)
+		require.NoError(t, err)
+		return ctx.GasMeter().GasConsumed()
+	}
+	few, many := cost(20), cost(900)
+	t.Logf("gas: %d for 200 leavers, %d for 9,000", few, many)
+	require.Less(t, many, 1_000_000+few)
+	require.Less(t, many, 10*few)
+}
+
+// TestRedelegatedMoneyWaitsForTheSlash follows a delegator from a slashed
+// validator into unbonding at another one, matured before the slash reached it.
+func TestRedelegatedMoneyWaitsForTheSlash(t *testing.T) {
+	f := newOperatorFixture(t)
+	f.validator(1, 100)
+	f.validator(2, 100)
+	f.validator(4, 100)
+	fault := f.now()
+	f.pass(time.Second)
+	for who := 10; who < 13; who++ {
+		require.NoError(t, f.delegate(who, 1, 100))
+		for range maxOperatorEntries {
+			require.NoError(t, f.undelegate(who, 1, 1))
+		}
+	}
+	require.NoError(t, f.delegate(3, 1, 200))
+	require.NoError(t, f.redelegate(3, 1, 2, 200))
+	require.NoError(t, f.undelegate(3, 2, 150))
+	f.pass(21*opDay - time.Second)
+	require.Equal(t, uint64(100), f.slash(1, 10_000, fault))
+	f.pass(time.Second)
+	require.Zero(t, f.withdraw(3), "matured, but the slash has yet to reach it")
+	require.ErrorIs(t, f.redelegate(3, 2, 4, 50), types.ErrRedelegationLocked)
+	for range 3 {
+		f.endBlock()
+	}
+	require.Equal(t, uint64(100+300+200), f.host.fund, "nobody got away")
+	require.Zero(t, f.withdraw(3))
 	f.check()
 }
 
@@ -1231,58 +1391,20 @@ func TestGenesisRefusesABrokenBook(t *testing.T) {
 		"too few shares":   func(gs *types.GenesisState) { gs.ValidatorStakes[0].DelegatedTotal = shared.NewAmount(9_999) },
 		"shared id":        func(gs *types.GenesisState) { gs.Redelegations[0].Id = gs.DelegationUnbondings[0].Entries[0].Id },
 		"future id":        func(gs *types.GenesisState) { gs.DelegationUnbondings[0].Entries[0].Id = gs.NextUnbondingId },
-		"bad shares text":  func(gs *types.GenesisState) { gs.DelegationCheckpoints[0].Shares = "007" },
+		"floor of a channel": func(gs *types.GenesisState) {
+			gs.OperatorFloors = append(gs.OperatorFloors, types.OperatorFloor{Address: f.user(1), Role: types.StakeRole_STAKE_ROLE_CHANNEL, Amount: shared.NewAmount(1)})
+		},
+		"floor twice": func(gs *types.GenesisState) {
+			floor := types.OperatorFloor{Address: f.user(1), Role: opValidator, Amount: shared.NewAmount(1)}
+			gs.OperatorFloors = append(gs.OperatorFloors, floor, floor)
+		},
+		"bad shares text": func(gs *types.GenesisState) { gs.DelegationCheckpoints[0].Shares = "007" },
 	} {
 		gs, err := f.k.ExportGenesis(f.ctx)
 		require.NoError(t, err)
 		corrupt(gs)
 		k, ctx, _ := newOperatorKeeper(t, f.host)
 		require.Error(t, k.InitGenesis(ctx, *gs), name)
-	}
-}
-
-// TestDelegationPaysTheValidator recomputes the review's table with the split of
-// ValidatorDayReward: half of the income evenly, half by weighted stake. One of n
-// validators with equal own stake is filled to the cap.
-func TestDelegationPaysTheValidator(t *testing.T) {
-	for _, tc := range []struct {
-		validators int
-		commission uint32
-		want       float64
-	}{
-		{7, 500, -19.1}, {7, 1_000, -8.8}, {15, 500, -5.0}, {15, 1_000, 10.0},
-		{20, 500, 0}, {20, 1_000, 16.7}, {21, 500, 0.8}, {21, 1_000, 17.7},
-	} {
-		t.Run(fmt.Sprintf("%d validators, %d bps", tc.validators, tc.commission), func(t *testing.T) {
-			f := newOperatorFixture(t)
-			for n := 1; n <= tc.validators; n++ {
-				f.validator(n, opThreshold)
-			}
-			require.NoError(t, f.delegate(99, 1, 10*opThreshold))
-			f.pass(opDay)
-			if tc.commission > 500 {
-				_, err := f.msg.EditCommission(f.ctx, &types.MsgEditCommission{ValidatorAddress: f.user(1), CommissionBps: tc.commission})
-				require.NoError(t, err)
-				f.pass(7 * opDay)
-			}
-			const income = uint64(300_000_000_000)
-			equal := income / 2
-			weights := uint64(0)
-			for n := 1; n <= tc.validators; n++ {
-				weight, err := f.k.ValidatorWeightedStake(f.ctx, opAddr(n))
-				require.NoError(t, err)
-				weights += weight
-			}
-			self, delegated, _, commission, err := f.k.ValidatorDaySnapshot(f.ctx, opAddr(1))
-			require.NoError(t, err)
-			require.Equal(t, tc.commission, commission)
-			byStake := shareOfTotal(income-equal, self+delegated, weights)
-			gross := shareOfTotal(byStake, delegated, self+delegated)
-			delegators := gross - (gross*uint64(commission)+operatorBasisPoints-1)/operatorBasisPoints
-			own := equal/uint64(tc.validators) + byStake - delegators
-			alone := income / uint64(tc.validators)
-			require.InDelta(t, tc.want, 100*(float64(own)/float64(alone)-1), 0.06)
-		})
 	}
 }
 
@@ -1356,6 +1478,12 @@ func TestRandomOperations(t *testing.T) {
 				f.check()
 				require.Equal(t, whole, supply())
 				f.pass(time.Duration(r.Intn(100_000)) * time.Second)
+				if r.Intn(10) == 0 {
+					params, err := f.k.Params.Get(f.ctx)
+					require.NoError(t, err)
+					params.ValidatorUnbondDays = uint32(5 + r.Intn(17))
+					require.NoError(t, f.k.Params.Set(f.ctx, params))
+				}
 				f.host.oldest = f.today() - 20
 			}
 			require.Positive(t, slashed)

@@ -42,13 +42,16 @@ func (k Keeper) consensusValidators() (types.ConsensusValidators, error) {
 // in their own files. Each is looked up when it is needed. All but the voting
 // recorder fail closed while the other side is missing.
 
-// operatorBootstrap is the bootstrap book. The first two calls also change the
+// operatorBootstrap is the bootstrap book. The calls that change it also write the
 // bootstrap field of the holder's stake row, so a caller reads the row after them.
 type operatorBootstrap interface {
 	ReplaceBootstrapByDeposit(ctx context.Context, holder sdk.AccAddress, role uint32, deposited uint64) (uint64, error)
 	freezeBootstrap(ctx context.Context, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error)
 	// UsableBootstrapOf leaves out expired funds that wait to be taken back.
 	UsableBootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
+	// barFromBootstrap blacklists the address and its key for good and takes back
+	// what is left in its slots of every role.
+	barFromBootstrap(ctx context.Context, holder sdk.AccAddress, reason string) error
 }
 
 // realStakeRecorder keeps the voting power snapshots.

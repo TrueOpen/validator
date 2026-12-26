@@ -28,7 +28,7 @@ const (
 // The functions from here to RewardSigner are what x/emission reads.
 
 // ValidatorDaySnapshot returns the stake that earns today. selfStake includes
-// bootstrap funds and totalShares is a canonical decimal integer. delegated and
+// bootstrap funds that have not expired and totalShares is a canonical decimal integer. delegated and
 // totalShares leave out what delegators changed today, so they go with the shares
 // SharesOn returns for the day even when the day is opened late.
 func (k Keeper) ValidatorDaySnapshot(ctx context.Context, validator sdk.AccAddress) (selfStake, delegated uint64, totalShares string, commissionBps uint32, err error) {
@@ -43,6 +43,9 @@ func (k Keeper) ValidatorDaySnapshot(ctx context.Context, validator sdk.AccAddre
 	if err := k.undoToday(ctx, book); err != nil {
 		return 0, 0, "", 0, err
 	}
+	if book.bootstrap, err = k.usableBootstrapOf(ctx, book); err != nil {
+		return 0, 0, "", 0, err
+	}
 	selfStake, err = book.self()
 	return selfStake, book.delegated, book.shares.String(), commissionAt(book.row, params, now), err
 }
@@ -55,6 +58,9 @@ func (k Keeper) ValidatorWeightedStake(ctx context.Context, validator sdk.AccAdd
 		return 0, err
 	}
 	if err := k.undoToday(ctx, book); err != nil {
+		return 0, err
+	}
+	if book.bootstrap, err = k.usableBootstrapOf(ctx, book); err != nil {
 		return 0, err
 	}
 	self, err := book.self()
@@ -92,17 +98,19 @@ func (k Keeper) undoToday(ctx context.Context, book *validatorBook) error {
 	}
 	shares := new(big.Int).Set(book.shares)
 	for _, delegator := range delegators {
+		// One bad row must not cost everybody else the day. x/emission never pays
+		// out more than the day has.
 		current, err := k.delegationShares(ctx, delegator, validator)
 		if err != nil {
-			return err
+			continue
 		}
 		text, err := k.sharesOn(ctx, delegator, validator, today)
 		if err != nil {
-			return err
+			continue
 		}
 		earning, err := parseShares(text)
 		if err != nil {
-			return err
+			continue
 		}
 		shares.Add(shares, earning).Sub(shares, current)
 	}
@@ -137,7 +145,9 @@ func (k Keeper) validatorNow(ctx context.Context, validator sdk.AccAddress) (*va
 }
 
 // RewardValidators lists the bonded validators that meet the stake threshold
-// now, by consensus power and address. The consensus set bounds the list.
+// now, by consensus power and address. The consensus set bounds the list. A
+// validator whose rows cannot be read is reported and left out: it must not cost
+// the others their day.
 func (k Keeper) RewardValidators(ctx context.Context) ([]sdk.AccAddress, error) {
 	if !k.Enabled(ctx) {
 		return nil, nil
@@ -153,8 +163,15 @@ func (k Keeper) RewardValidators(ctx context.Context) ([]sdk.AccAddress, error) 
 	var eligible []sdk.AccAddress
 	for _, validator := range bonded {
 		address, ok, err := k.rewardEligible(ctx, validator)
+		if err == nil && ok {
+			// x/emission reads these next and gives up the day when one fails.
+			if _, _, _, _, err = k.ValidatorDaySnapshot(ctx, address); err == nil {
+				_, err = k.ValidatorWeightedStake(ctx, address)
+			}
+		}
 		if err != nil {
-			return nil, err
+			reportSkipped(ctx, "list reward validators", validator.GetOperator(), err)
+			continue
 		}
 		if ok {
 			eligible = append(eligible, address)
@@ -164,7 +181,8 @@ func (k Keeper) RewardValidators(ctx context.Context) ([]sdk.AccAddress, error) 
 }
 
 // RewardSigner maps a consensus address to its validator and tells whether the
-// validator meets the stake threshold now. An unknown address has no validator.
+// validator meets the stake threshold now. An unknown address has no validator,
+// and one whose rows cannot be read is reported and not eligible.
 func (k Keeper) RewardSigner(ctx context.Context, consAddress []byte) (sdk.AccAddress, bool, error) {
 	if !k.Enabled(ctx) {
 		return nil, false, nil
@@ -180,7 +198,12 @@ func (k Keeper) RewardSigner(ctx context.Context, consAddress []byte) (sdk.AccAd
 	if err != nil {
 		return nil, false, err
 	}
-	return k.rewardEligible(ctx, validator)
+	address, ok, err := k.rewardEligible(ctx, validator)
+	if err != nil {
+		reportSkipped(ctx, "credit block signer", validator.GetOperator(), err)
+		return nil, false, nil
+	}
+	return address, ok, nil
 }
 
 func (k Keeper) rewardEligible(ctx context.Context, validator stakingtypes.Validator) (sdk.AccAddress, bool, error) {
@@ -193,8 +216,26 @@ func (k Keeper) rewardEligible(ctx context.Context, validator stakingtypes.Valid
 	if err != nil {
 		return nil, false, err
 	}
-	ok, err := k.meetsThreshold(ctx, book.row.ValidatorAddress, types.StakeRole_STAKE_ROLE_VALIDATOR, book.real, book.bootstrap)
+	ok, err := k.validatorMeets(ctx, book)
 	return address, ok, err
+}
+
+// validatorMeets compares the own stake with the threshold for rewards. Expired
+// bootstrap funds do not count.
+func (k Keeper) validatorMeets(ctx context.Context, book *validatorBook) (bool, error) {
+	usable, err := k.usableBootstrapOf(ctx, book)
+	if err != nil {
+		return false, err
+	}
+	return k.meetsThreshold(ctx, book.row.ValidatorAddress, types.StakeRole_STAKE_ROLE_VALIDATOR, book.real, usable)
+}
+
+func (k Keeper) usableBootstrapOf(ctx context.Context, book *validatorBook) (uint64, error) {
+	holder, err := k.addressCodec.StringToBytes(book.row.ValidatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	return k.usableBootstrap(ctx, holder, types.StakeRole_STAKE_ROLE_VALIDATOR, book.bootstrap)
 }
 
 // RetireValidator starts the unbonding of all real stake of a validator that left
@@ -267,16 +308,19 @@ func eachRowOr[K any](ctx context.Context, name string, rows []K, work, drop fun
 			modulekit.RunSteps(ctx, []modulekit.Step{step}, func(_ context.Context, _ string, err error) { failed(err) })
 		}
 		report := func(err error) {
-			sdkCtx := sdk.UnwrapSDKContext(ctx)
-			sdkCtx.Logger().Error("operator row skipped", "module", types.ModuleName, "step", name, "row", rowName(row), "err", err)
-			sdkCtx.EventManager().EmitEvent(sdk.NewEvent(eventOperatorRowSkipped,
-				sdk.NewAttribute("step", name), sdk.NewAttribute("row", rowName(row))))
+			reportSkipped(ctx, name, rowName(row), err)
 		}
 		run(work, func(err error) {
 			report(err)
 			run(drop, report)
 		})
 	}
+}
+
+func reportSkipped(ctx context.Context, step, row string, err error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	sdkCtx.Logger().Error("operator row skipped", "module", types.ModuleName, "step", step, "row", row, "err", err)
+	sdkCtx.EventManager().EmitEvent(sdk.NewEvent(eventOperatorRowSkipped, sdk.NewAttribute("step", step), sdk.NewAttribute("row", row)))
 }
 
 // rowName writes a key the same way on every node.

@@ -41,7 +41,7 @@ func (q *queryServer) validatorView(ctx context.Context, book *validatorBook, pa
 	if err != nil {
 		return types.ValidatorView{}, err
 	}
-	meets, err := q.k.meetsThreshold(ctx, book.row.ValidatorAddress, types.StakeRole_STAKE_ROLE_VALIDATOR, book.real, book.bootstrap)
+	meets, err := q.k.validatorMeets(ctx, book)
 	if err != nil {
 		return types.ValidatorView{}, err
 	}
