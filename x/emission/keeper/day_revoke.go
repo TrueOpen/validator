@@ -23,6 +23,12 @@ import (
 // earned the GPU node and the gateway is taken out of those two rewards. After
 // that only the one at fault owes its part, and its next rewards pay for it.
 // All of it goes to the vault.
+//
+// The two moments differ on purpose. An order that does not stand produces no
+// emission, so before the mint neither side is given any for it. That is no
+// penalty, and the honest side loses nothing it was paid. After the mint the
+// honest side keeps what it was paid in good faith, and only the one judged to
+// have cheated pays back.
 func (k Keeper) RevokeOrderFlow(ctx context.Context, flow types.OrderFlow, atFault sdk.AccAddress) error {
 	if !k.Enabled(ctx) {
 		return types.ErrDisabled
