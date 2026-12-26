@@ -5,6 +5,7 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 )
 
@@ -32,4 +33,23 @@ type EmissionKeeper interface {
 type StakebookKeeper interface {
 	AllocateBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64) error
 	RecallBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error
+}
+
+// BootstrapReader is the part of x/stakebook that tells how much a slot holds. A
+// recall may succeed and still leave the funds where open work needs them, so
+// only the difference says what came back.
+type BootstrapReader interface {
+	BootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
+}
+
+// BuilderPayeeKeeper lets a custody account act on the daily builder emission it
+// is paid.
+type BuilderPayeeKeeper interface {
+	ProposeBuilderPayeeFor(ctx context.Context, payee sdk.AccAddress, category emissiontypes.BuilderCategory, next sdk.AccAddress) error
+	AcceptBuilderPayeeFor(ctx context.Context, next sdk.AccAddress, category emissiontypes.BuilderCategory) error
+}
+
+// TimelockKeeper lets a custody account act as the timelock's canceller.
+type TimelockKeeper interface {
+	CancelTimelockedFor(ctx context.Context, canceller string, operationID uint64, reason string) error
 }
