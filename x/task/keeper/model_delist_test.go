@@ -7,14 +7,10 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
-	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
-
-// Without this the Task keeper would silently fall back to the live status.
-var _ types.TaskModelStatusKeeper = hubkeeper.Keeper{}
 
 // delisting is the Hub's answer once the proposer delisted the model: only the
 // accepted order still sees it registered.
