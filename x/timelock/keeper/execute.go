@@ -86,7 +86,8 @@ func (k Keeper) executeOperation(ctx context.Context, key queueKey, gasLimit uin
 	}
 	// A message type this binary no longer knows would also make the row
 	// impossible to export, so x/gov drops such messages, and so does this.
-	if err := operation.UnpackInterfaces(k.cdc); err != nil {
+	unpack := func() error { return operation.UnpackInterfaces(k.cdc) }
+	if err := recovered(sdk.UnwrapSDKContext(ctx), "decoding the messages", unpack); err != nil {
 		reportFailure(ctx, fmt.Sprintf("operation %d", id), err)
 		operation.Messages = nil
 		return k.recordFailure(ctx, operation, 0, "the messages cannot be decoded")
@@ -122,7 +123,7 @@ func (k Keeper) recordFailure(ctx context.Context, operation types.QueuedOperati
 // runMessages checks the messages again, since the binary may have changed
 // while they waited, and hands them to the same router x/gov uses.
 func (k Keeper) runMessages(ctx sdk.Context, operation types.QueuedOperation) (uint32, error) {
-	messages, index, err := k.unpackMessages(operation.Messages)
+	messages, index, err := k.unpackMessages(ctx, operation.Messages)
 	if err != nil {
 		return index, err
 	}
@@ -149,26 +150,36 @@ func (k Keeper) refuseUnimplemented(ctx context.Context, messages []sdk.Msg, gas
 	return 0, nil
 }
 
-func (k Keeper) runMessage(ctx sdk.Context, msg sdk.Msg) (err error) {
+func (k Keeper) runMessage(ctx sdk.Context, msg sdk.Msg) error {
+	return recovered(ctx, sdk.MsgTypeURL(msg), func() error {
+		result, err := k.router.Handler(msg)(ctx, msg)
+		if err != nil {
+			return err
+		}
+		// The handler collects its events apart from the context it is given.
+		ctx.EventManager().EmitEvents(result.GetEvents())
+		return nil
+	})
+}
+
+// recovered turns a panic of run into an error. All code that depends on the
+// type of a queued message runs in it: a panic that reached the end blocker would
+// undo the removal from the queue, and the operation would take a slot in every
+// later block.
+func recovered(ctx sdk.Context, what string, run func() error) (err error) {
 	defer func() {
-		recovered := recover()
-		if recovered == nil {
+		cause := recover()
+		if cause == nil {
 			return
 		}
 		// The reason is consensus state, and a panic value may print a memory
 		// address, so only a fixed text is stored.
-		if _, outOfGas := recovered.(storetypes.ErrorOutOfGas); outOfGas {
+		if _, outOfGas := cause.(storetypes.ErrorOutOfGas); outOfGas {
 			err = fmt.Errorf("out of gas: the operation limit is %d", ctx.GasMeter().Limit())
 			return
 		}
-		ctx.Logger().Error("timelocked message panicked", "type", sdk.MsgTypeURL(msg), "panic", recovered)
-		err = fmt.Errorf("%s panicked", sdk.MsgTypeURL(msg))
+		ctx.Logger().Error("timelocked message panicked", "in", what, "panic", cause)
+		err = fmt.Errorf("%s panicked", what)
 	}()
-	result, err := k.router.Handler(msg)(ctx, msg)
-	if err != nil {
-		return err
-	}
-	// The handler collects its events apart from the context it is given.
-	ctx.EventManager().EmitEvents(result.GetEvents())
-	return nil
+	return run()
 }

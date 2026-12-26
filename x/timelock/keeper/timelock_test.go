@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"bytes"
 	"math"
 	"math/rand"
 	"sort"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
+	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
@@ -460,6 +463,74 @@ func TestExecutionChecksTheMessagesAgain(t *testing.T) {
 	next, err := f.k.NextOperationID.Get(f.ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), next, "nothing was queued from inside an operation")
+}
+
+// panickyRouter and panickyCodec stand for a later binary in which the check or
+// the decoding of a message that is already queued panics.
+type panickyRouter struct{ baseapp.MessageRouter }
+
+func (r panickyRouter) Handler(msg sdk.Msg) baseapp.MsgServiceHandler {
+	if send, ok := msg.(*banktypes.MsgSend); ok && send.Amount[0].Denom == "broken" {
+		panic(send)
+	}
+	return r.MessageRouter.Handler(msg)
+}
+
+type panickyCodec struct{ codec.Codec }
+
+func (c panickyCodec) UnpackAny(message *codectypes.Any, target any) error {
+	if bytes.Contains(message.GetValue(), []byte("broken")) {
+		panic(message)
+	}
+	return c.Codec.UnpackAny(message, target)
+}
+
+// A panic before the messages run must not keep the operation at the head of the
+// queue, where a full block of them would stop every later operation.
+func TestAPanicBeforeTheMessagesRunLeavesTheQueue(t *testing.T) {
+	const send = "/cosmos.bank.v1beta1.MsgSend"
+	for name, tc := range map[string]struct {
+		upgrade func(*Keeper)
+		index   uint32
+		reason  string
+	}{
+		"check":  {func(k *Keeper) { k.router = panickyRouter{k.router} }, 1, "checking " + send + " panicked"},
+		"decode": {func(k *Keeper) { k.cdc = panickyCodec{k.cdc} }, 0, "the messages cannot be decoded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			perBlock := int(f.params().MaxExecutionsPerBlock)
+			var broken []uint64
+			for range perBlock {
+				broken = append(broken, f.queue(spend("good", 1), spend("broken", 2)))
+			}
+			later := f.queue(spend("good", 3))
+			tc.upgrade(&f.k)
+
+			f.block(48 * hour)
+			require.Len(t, f.queueKeys(), 1, "only the later operation still waits")
+			for _, id := range broken {
+				operation := f.operation(id)
+				require.Equal(t, failed, operation.Status)
+				require.Equal(t, tc.index, operation.FailedMessageIndex)
+				require.Equal(t, tc.reason, operation.FailureReason)
+				require.NoError(t, operation.Validate())
+			}
+			f.block(1)
+			require.Equal(t, executed, f.status(later))
+			require.Equal(t, []uint64{3}, f.ran())
+			require.Empty(t, f.queueKeys())
+		})
+	}
+}
+
+func TestAPanicWhileQueueingIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.k.router = panickyRouter{f.k.router}
+	f.server = NewMsgServerImpl(f.k)
+	_, err := f.tryQueue(spend("broken", 1))
+	require.ErrorIs(t, err, types.ErrInvalidOperation)
+	require.Empty(t, f.queueKeys())
 }
 
 func TestQueries(t *testing.T) {

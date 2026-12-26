@@ -29,6 +29,7 @@ import (
 	govv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
@@ -91,7 +92,7 @@ func (app *App) installProposalTimelockGuard() {
 // network starts with a short delay, so that a parameter change does not take
 // two days. A mainnet keeps the default.
 func (app *App) shortenTestnetTimelock(ctx sdk.Context) error {
-	if timelocktypes.RequiresMainnetDelay(ctx.ChainID()) {
+	if shieldtypes.RequiresMainnetSafeguards(ctx.ChainID()) {
 		return nil
 	}
 	params, err := app.TimelockKeeper.Params.Get(ctx)

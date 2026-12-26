@@ -10,7 +10,7 @@ import (
 func TestDelayFloorDependsOnTheChain(t *testing.T) {
 	params := DefaultParams()
 	params.DelaySeconds = MainnetMinDelaySeconds - 1
-	for _, chainID := range []string{"trueopen-1", "trueopen-mainnet-1", "unknown", ""} {
+	for _, chainID := range []string{"trueopen-1", "trueopen-mainnet-1", "unknown", "", "trueopen-testnet-", "trueopen-testnet-X"} {
 		require.ErrorContains(t, params.ValidateForChain(chainID), "delay_seconds", chainID)
 		require.NoError(t, DefaultParams().ValidateForChain(chainID))
 	}
