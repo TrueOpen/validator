@@ -517,6 +517,13 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 		} else {
 			batchWrite()
 		}
+		// The gateway has nothing left to do for the task, so its stake is not
+		// held for it; walkOpenGatewayOrders leaves the task out as well. Its
+		// channel quota needs no release: that only works on the day of the
+		// reservation, and a repair that settles the task still reads the budget.
+		_ = k.runEconHook(ctx, "close_gateway_order", taskKey, func(ctx context.Context) error {
+			return k.closeGatewayOrder(ctx, taskKey)
+		})
 	} else {
 		settleWrite()
 		meta, refunded = settled, true
