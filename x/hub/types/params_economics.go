@@ -32,6 +32,12 @@ func validateEconomicsParams(p HubParamsV2) error {
 	if p.Economics == nil {
 		return fmt.Errorf("Hub schema_version %d requires economics", HubParamsSchemaVersionV4)
 	}
+	// Slot admission without a bond ranks nodes by their own bond alone and lets
+	// idle ones go, bootstrap funds or not. Where no bond is needed there is
+	// nothing for bootstrap funds to back, so the two never run together.
+	if p.DispatchWeight.StakelessAdmission {
+		return fmt.Errorf("economics and dispatch_weight.stakeless_admission exclude each other")
+	}
 	e := *p.Economics
 	deposit, err := AmountToUint64(e.ModelRegistrationDeposit, true)
 	if err != nil {

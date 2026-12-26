@@ -1259,7 +1259,7 @@ func (k Keeper) requireSupportScopeFor(ctx context.Context, operatorAddress stri
 		return types.ModelState{}, err
 	}
 	open := exists && isParentModelOpenForProfile(model.Status)
-	if exists && !open && refresh {
+	if exists && !open && refresh && model.StatusSource == types.ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER {
 		if open, err = k.EconDelistedModel.Has(ctx, modelID); err != nil {
 			return types.ModelState{}, err
 		}

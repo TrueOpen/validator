@@ -12,6 +12,7 @@ var (
 	EconModelOpenOrdersKey       = MustVersionedStorePrefix("econ_model_open_orders", CurrentStoreSchemaVersion)
 	EconUnattributedOrderKey     = MustVersionedStorePrefix("econ_unattributed_order", CurrentStoreSchemaVersion)
 	EconDelistedModelKey         = MustVersionedStorePrefix("econ_delisted_model", CurrentStoreSchemaVersion)
+	EconDelistedModelCursorKey   = MustVersionedStorePrefix("econ_delisted_model_cursor", CurrentStoreSchemaVersion)
 	EconTreasurySpendRecordKey   = MustVersionedStorePrefix("econ_treasury_spend_record", CurrentStoreSchemaVersion)
 	EconTreasurySpendYearKey     = MustVersionedStorePrefix("econ_treasury_spend_year", CurrentStoreSchemaVersion)
 	EconTreasurySpendSequenceKey = MustVersionedStorePrefix("econ_treasury_spend_sequence", CurrentStoreSchemaVersion)
