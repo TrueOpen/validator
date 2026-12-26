@@ -27,41 +27,47 @@ func (k Keeper) validatorStakes() (types.ValidatorStakeKeeper, bool) {
 }
 
 // openValidatorRows writes the stake every validator has at the start of the
-// day. It runs again on the next block when it fails, and never for a later day.
+// day. A validator whose row cannot be written is tried again on the next block,
+// never for a later day, and does not hold back the others.
 func (k Keeper) openValidatorRows(ctx context.Context) error {
 	due, err := optional(ctx, k.ValidatorRowsDue)
 	if err != nil || due == nil {
 		return err
 	}
-	if err := k.ValidatorRowsDue.Remove(ctx); err != nil {
-		return err
-	}
 	source, ok := k.validatorStakes()
 	if !ok {
-		return nil
+		return k.ValidatorRowsDue.Remove(ctx)
 	}
 	record, err := k.openDay(ctx)
 	if err != nil {
 		return err
 	}
 	if record.Day != *due {
-		return nil
+		return k.ValidatorRowsDue.Remove(ctx)
 	}
 	validators, err := source.RewardValidators(ctx)
 	if err != nil {
 		return err
 	}
+	complete := true
 	for _, validator := range validators {
-		if err := k.openValidatorRow(ctx, source, record.Day, validator); err != nil {
-			return err
+		if err := isolated(ctx, func(ctx context.Context) error { return k.openValidatorRow(ctx, source, record.Day, validator) }); err != nil {
+			complete = false
+			k.countFailure(ctx, record.Day, "open the row of validator "+validator.String(), err)
 		}
 	}
-	return nil
+	if !complete {
+		return nil
+	}
+	return k.ValidatorRowsDue.Remove(ctx)
 }
 
 func (k Keeper) openValidatorRow(ctx context.Context, source types.ValidatorStakeKeeper, day uint64, validator sdk.AccAddress) error {
 	address, err := k.addressCodec.BytesToString(validator)
 	if err != nil {
+		return err
+	}
+	if has, err := k.ValidatorDayRewards.Has(ctx, collections.Join(day, address)); err != nil || has {
 		return err
 	}
 	self, delegated, shares, commission, err := source.ValidatorDaySnapshot(ctx, validator)
@@ -87,12 +93,13 @@ func (k Keeper) openValidatorRow(ctx context.Context, source types.ValidatorStak
 	}); err != nil {
 		return err
 	}
-	if err := k.DayPayeeWeights.Set(ctx, validatorWeightKey(day, address), types.DayPayeeWeight{
+	weight := types.DayPayeeWeight{
 		Day: day, ModelId: noModel.K1(), PayeeAddress: address, Role: types.RewardRole_REWARD_ROLE_VALIDATOR, StakeWeight: "0",
-	}); err != nil {
+	}
+	if err := k.DayPayeeWeights.Set(ctx, validatorWeightKey(day, address), weight); err != nil {
 		return err
 	}
-	return k.indexPayee(ctx, day, address, types.RewardRole_REWARD_ROLE_VALIDATOR)
+	return k.indexPayee(ctx, weight)
 }
 
 // CreditValidatorCash books the validators' part of an order fee. The caller has
@@ -148,39 +155,58 @@ func (k Keeper) creditBlockSigners(ctx context.Context) error {
 		if vote.BlockIdFlag != cmtproto.BlockIDFlagCommit {
 			continue
 		}
-		validator, eligible, err := source.RewardSigner(ctx, vote.Validator.Address)
-		if err != nil {
+		if err := isolated(ctx, func(ctx context.Context) error {
+			row, err := k.creditSigner(ctx, source, record.Day, vote.Validator.Address, seen)
+			if err == nil && row != nil {
+				signers = append(signers, *row)
+			}
 			return err
+		}); err != nil {
+			k.countFailure(ctx, record.Day, fmt.Sprintf("count the signature of %X", vote.Validator.Address), err)
 		}
-		if !eligible {
-			continue
-		}
-		address, err := k.addressCodec.BytesToString(validator)
-		if err != nil {
-			return err
-		}
-		if seen[address] {
-			continue
-		}
-		seen[address] = true
-		row, err := k.ValidatorDayRewards.Get(ctx, collections.Join(record.Day, address))
-		if errors.Is(err, collections.ErrNotFound) {
-			continue // joined during the day
-		}
-		if err != nil {
-			return err
-		}
-		weight, err := k.DayPayeeWeights.Get(ctx, validatorWeightKey(record.Day, address))
-		if err != nil {
-			return err
-		}
-		weight.Weight++
-		if err := k.DayPayeeWeights.Set(ctx, validatorWeightKey(record.Day, address), weight); err != nil {
-			return err
-		}
-		signers = append(signers, row)
 	}
 	return k.divideCash(ctx, record, signers)
+}
+
+// creditSigner counts one signature. It returns nil for a signer that has no
+// part in the rewards of the day.
+func (k Keeper) creditSigner(ctx context.Context, source types.ValidatorStakeKeeper, day uint64, consAddress []byte, seen map[string]bool) (*types.ValidatorDayReward, error) {
+	validator, eligible, err := source.RewardSigner(ctx, consAddress)
+	if err != nil || !eligible {
+		return nil, err
+	}
+	address, err := k.addressCodec.BytesToString(validator)
+	if err != nil || seen[address] {
+		return nil, err
+	}
+	seen[address] = true
+	row, err := k.ValidatorDayRewards.Get(ctx, collections.Join(day, address))
+	if errors.Is(err, collections.ErrNotFound) {
+		return nil, nil // joined during the day
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := checkValidatorRow(row); err != nil {
+		return nil, err
+	}
+	weight, err := k.DayPayeeWeights.Get(ctx, validatorWeightKey(day, address))
+	if err != nil {
+		return nil, err
+	}
+	weight.Weight++
+	return &row, k.DayPayeeWeights.Set(ctx, validatorWeightKey(day, address), weight)
+}
+
+// checkValidatorRow refuses a row the division cannot use.
+func checkValidatorRow(row types.ValidatorDayReward) error {
+	if _, err := shared.ParseAmount(row.WeightedStake); err != nil {
+		return fmt.Errorf("weighted stake of %s: %w", row.ValidatorAddress, err)
+	}
+	if _, err := delegatorPartOf(row, zeroAmount, zeroAmount); err != nil {
+		return fmt.Errorf("stake of %s: %w", row.ValidatorAddress, err)
+	}
+	return nil
 }
 
 func (k Keeper) divideCash(ctx context.Context, record types.DayRecord, signers []types.ValidatorDayReward) error {
@@ -217,8 +243,10 @@ func (k Keeper) divideCash(ctx context.Context, record types.DayRecord, signers 
 		if err != nil {
 			return err
 		}
-		if err := k.creditCash(ctx, row, equal, stake); err != nil {
-			return err
+		if err := isolated(ctx, func(ctx context.Context) error { return k.creditCash(ctx, row, equal, stake) }); err != nil {
+			// The part stays in the pool for the next block.
+			k.countFailure(ctx, record.Day, "credit fees to "+row.ValidatorAddress, err)
+			continue
 		}
 		paid += equal + stake
 	}
@@ -326,8 +354,13 @@ func (k Keeper) loadValidatorWeights(ctx context.Context, day uint64) (validator
 		if errors.Is(err, collections.ErrNotFound) {
 			continue
 		}
+		if err == nil {
+			err = checkValidatorRow(row)
+		}
 		if err != nil {
-			return loaded, err
+			// One unusable row must not hold back the day of everybody else.
+			k.announceFailure(ctx, day, 0, failureReason(fmt.Errorf("validator %s is left out: %w", row.ValidatorAddress, err)))
+			continue
 		}
 		stake, err := shared.ParseAmount(row.WeightedStake)
 		if err != nil {

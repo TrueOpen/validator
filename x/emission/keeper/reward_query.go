@@ -87,12 +87,20 @@ func (q *queryServer) Rewards(ctx context.Context, req *types.QueryRewardsReques
 	} else if !errors.Is(err, collections.ErrNotFound) {
 		return nil, err
 	}
+	debt, err := k.rewardDebt(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	// A debt of the payee is taken from its own rewards first; those it has as a
+	// delegator are not touched.
+	totals.claimable -= min(debt, totals.own)
 	response.TotalClaimable, response.TotalPending = shared.NewAmount(totals.claimable), shared.NewAmount(totals.pending)
 	response.ClaimableCash = shared.NewAmount(totals.cash)
 	return response, nil
 }
 
-type rewardTotals struct{ claimable, pending, cash uint64 }
+// own is the part of claimable that is not a delegator's.
+type rewardTotals struct{ claimable, own, pending, cash uint64 }
 
 // appendRow leaves out rows that hold nothing.
 func appendRow(rows []types.RewardRow, row types.RewardRow) []types.RewardRow {
@@ -102,16 +110,42 @@ func appendRow(rows []types.RewardRow, row types.RewardRow) []types.RewardRow {
 	return append(rows, row)
 }
 
-func newRewardRow(record types.DayRecord, role types.RewardRole) types.RewardRow {
+func (k Keeper) newRewardRow(ctx context.Context, record types.DayRecord, role types.RewardRole) (types.RewardRow, error) {
+	matureTime, expiryTime, err := k.rewardTimes(ctx, record)
 	return types.RewardRow{
 		Day: record.Day, Role: role, State: types.RewardState_REWARD_STATE_PENDING,
-		MatureTime: dayStart(matureDay(record)), ExpiryTime: dayStart(expiryDay(record)),
+		MatureTime: matureTime, ExpiryTime: expiryTime,
 		Amount: zeroAmount, CashAmount: zeroAmount, ConvertedAmount: zeroAmount, CompoundedAmount: zeroAmount, ClaimedAmount: zeroAmount,
+	}, err
+}
+
+// rewardTimes returns when a reward matures and expires if the chain runs
+// without a halt from now on. A halt moves both back.
+func (k Keeper) rewardTimes(ctx context.Context, record types.DayRecord) (mature, expiry uint64, err error) {
+	latest, _, err := k.latestDay(ctx)
+	if err != nil {
+		return 0, 0, err
 	}
+	delay, claim := uint64(record.Params.RewardDelayDays), uint64(record.Params.ClaimExpiryDays)
+	ran, err := k.clockSince(ctx, clockRunning, clockRunning, record.Day)
+	if err != nil {
+		return 0, 0, err
+	}
+	matureDay := shared.SaturatingAddUint64(latest.Day, delay)
+	matureDay -= min(matureDay, ran)
+	if record.Status != types.DayStatus_DAY_STATUS_MATURED {
+		matureDay = max(matureDay, latest.Day)
+		return dayStart(matureDay), dayStart(shared.SaturatingAddUint64(matureDay, claim)), nil
+	}
+	left, err := k.daysToExpire(ctx, record)
+	return dayStart(matureDay), dayStart(shared.SaturatingAddUint64(latest.Day, left)), err
 }
 
 func (k Keeper) rewardRow(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole, totals *rewardTotals) (types.RewardRow, error) {
-	row := newRewardRow(record, role)
+	row, err := k.newRewardRow(ctx, record, role)
+	if err != nil {
+		return row, err
+	}
 	if role == types.RewardRole_REWARD_ROLE_VALIDATOR {
 		reward, err := k.ValidatorDayRewards.Get(ctx, collections.Join(record.Day, payee))
 		if err != nil {
@@ -145,7 +179,7 @@ func (k Keeper) rewardRow(ctx context.Context, record types.DayRecord, payee str
 	row.State = types.RewardState_REWARD_STATE_CLAIMABLE
 	balance, err := k.RewardBalances.Get(ctx, collections.Join3(record.Day, payee, uint32(role)))
 	if errors.Is(err, collections.ErrNotFound) {
-		totals.claimable += sum.amount
+		totals.claimable, totals.own = totals.claimable+sum.amount, totals.own+sum.amount
 		return row, nil
 	}
 	if err != nil {
@@ -156,7 +190,7 @@ func (k Keeper) rewardRow(ctx context.Context, record types.DayRecord, payee str
 	if err != nil {
 		return row, err
 	}
-	totals.claimable += left
+	totals.claimable, totals.own = totals.claimable+left, totals.own+left
 	switch {
 	case left != 0:
 	case balance.ClaimedAmount == zeroAmount:
@@ -169,7 +203,10 @@ func (k Keeper) rewardRow(ctx context.Context, record types.DayRecord, payee str
 
 // delegatorRow adds up what the address earned as a delegator of any validator.
 func (k Keeper) delegatorRow(ctx context.Context, record types.DayRecord, delegations []delegationClaim, delegator sdk.AccAddress, totals *rewardTotals) (types.RewardRow, error) {
-	row := newRewardRow(record, types.RewardRole_REWARD_ROLE_DELEGATOR)
+	row, err := k.newRewardRow(ctx, record, types.RewardRole_REWARD_ROLE_DELEGATOR)
+	if err != nil {
+		return row, err
+	}
 	var all, due delegatorDay
 	for _, delegation := range delegations {
 		part, err := k.delegatorShareOf(ctx, record, delegation, delegator)

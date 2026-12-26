@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,8 @@ type ledgerStakes struct {
 	// replacedDays are the reward days bootstrap funds were replaced for.
 	replacedDays []uint64
 	snapshotErr  bool
+	// badSnapshot names validators whose snapshot fails.
+	badSnapshot map[string]bool
 }
 
 func (s *ledgerStakes) slot(holder sdk.AccAddress, role uint32) string {
@@ -127,7 +130,14 @@ func (s *ledgerStakes) ReplaceBootstrap(ctx context.Context, day uint64, source 
 	return used, s.bank.move(ctx, source, "stake", used)
 }
 
-func (s *ledgerStakes) CompoundReward(ctx context.Context, source string, _ sdk.AccAddress, _ uint32, amount uint64) (uint64, error) {
+func (s *ledgerStakes) BootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error) {
+	return s.bank.get(ctx, s.slot(holder, role)), nil
+}
+
+func (s *ledgerStakes) CompoundReward(ctx context.Context, source string, holder sdk.AccAddress, _ uint32, amount uint64) (uint64, error) {
+	if s.replaceErr[holder.String()] {
+		return 0, errors.New("the bond takes no credit")
+	}
 	used := amount * s.compoundBps / 10_000
 	return used, s.bank.move(ctx, source, "stake", used)
 }
@@ -163,6 +173,9 @@ func (s *ledgerStakes) RewardSigner(_ context.Context, cons []byte) (sdk.AccAddr
 func (s *ledgerStakes) ValidatorDaySnapshot(_ context.Context, validator sdk.AccAddress) (uint64, uint64, string, uint32, error) {
 	if s.snapshotErr {
 		return 0, 0, "", 0, errors.New("no snapshot")
+	}
+	if s.badSnapshot[validator.String()] {
+		return 0, 0, "", 0, errors.New("a broken book")
 	}
 	info := s.find(validator)
 	return info.self, info.delegated, fmt.Sprint(info.delegated), info.commission, nil
@@ -239,15 +252,16 @@ func ledgerGenesis() *types.GenesisState {
 func newStore(t testing.TB) *ledgerFixture {
 	key, bankKey := storetypes.NewKVStoreKey(types.StoreKey), storetypes.NewKVStoreKey("test_bank")
 	// A plain database store: the unsaved part of an IAVL tree is sorted again
-	// for every iterator, which makes long runs quadratic.
+	// for every iterator, which makes long runs quadratic. Such a store has no
+	// prefix, so each needs its own database.
 	db := dbm.NewMemDB()
 	stores := store.NewCommitMultiStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
 	stores.MountStoreWithDB(key, storetypes.StoreTypeDB, db)
-	stores.MountStoreWithDB(bankKey, storetypes.StoreTypeDB, db)
+	stores.MountStoreWithDB(bankKey, storetypes.StoreTypeDB, dbm.NewMemDB())
 	require.NoError(t, stores.LoadLatestVersion())
 	ctx := sdk.NewContext(stores, cmtproto.Header{}, false, log.NewNopLogger())
 	bank := &ledgerBank{key: bankKey, refuse: map[string]bool{}}
-	stakes := &ledgerStakes{bank: bank, replaceErr: map[string]bool{}}
+	stakes := &ledgerStakes{bank: bank, replaceErr: map[string]bool{}, badSnapshot: map[string]bool{}}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()),
 		addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()), address.Module("gov")[:20], bank, bank, bank, stakes)
 	return &ledgerFixture{t: t, k: k, ctx: ctx, bank: bank, stakes: stakes, gate: countAll}
@@ -287,10 +301,22 @@ func (f *ledgerFixture) blockSignedBy(day uint64, signers ...*stakeInfo) sdk.Con
 		votes = append(votes, abci.VoteInfo{Validator: abci.Validator{Address: info.cons, Power: 1}, BlockIdFlag: cmtproto.BlockIDFlagCommit})
 	}
 	ctx := f.at(day, uint64(f.ctx.BlockHeight())%secondsPerDay).WithVoteInfos(votes)
+	f.keepRunning(ctx)
 	require.NoError(f.t, f.k.advanceDays(ctx, f.gate))
 	require.NoError(f.t, f.k.processRewards(ctx))
 	f.last = ctx
 	return ctx
+}
+
+// keepRunning stands for the blocks between two blocks of a test on the same or
+// the next day. A larger step is a halt.
+func (f *ledgerFixture) keepRunning(ctx sdk.Context) {
+	last, err := f.k.clock(ctx, clockLastBlock, 0)
+	require.NoError(f.t, err)
+	now := uint64(ctx.BlockTime().Unix())
+	if last != 0 && now/secondsPerDay <= last/secondsPerDay+1 {
+		require.NoError(f.t, f.k.setClock(ctx, clockLastBlock, 0, now-1))
+	}
 }
 
 func (f *ledgerFixture) order(model, gateway, worker byte, amount uint64, checkers ...types.CheckerFee) types.OrderFlow {
@@ -344,6 +370,18 @@ func sum(t testing.TB, amounts ...shared.Amount) (total uint64) {
 		total += units(t, amount)
 	}
 	return total
+}
+
+// failures returns the reasons of the failure events of the last block.
+func (f *ledgerFixture) failures() (reasons []string) {
+	for _, event := range f.last.EventManager().Events() {
+		if strings.HasSuffix(event.Type, "EventDaySettlementFailed") {
+			reason, ok := event.GetAttribute("reason")
+			require.True(f.t, ok)
+			reasons = append(reasons, reason.Value)
+		}
+	}
+	return reasons
 }
 
 // checkBooks proves that every coin in the module accounts is owed to somebody,

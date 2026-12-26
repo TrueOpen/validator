@@ -116,3 +116,32 @@ func TestValidatorRowsAreRetriedOnTheirDay(t *testing.T) {
 	require.Equal(t, uint64(2), f.record(testGenesisDay).ValidatorTotalWeight)
 	f.checkBooks()
 }
+
+// TestOneBadValidatorCostsNobodyElse gives one validator a book that cannot be
+// read, then a row that cannot be divided.
+func TestOneBadValidatorCostsNobodyElse(t *testing.T) {
+	f := newLedger(t)
+	f.addValidator(100, 1_000, 0, 500)
+	broken := f.addValidator(101, 1_000, 0, 500)
+	f.stakes.badSnapshot[broken.validator.String()] = true
+	f.block(testGenesisDay)
+	require.Contains(t, f.failures()[0], broken.validator.String())
+	f.cash(1_000)
+	f.block(testGenesisDay)
+	require.Equal(t, uint64(1_000), units(t, f.validatorRow(testGenesisDay, 100).CashAmount))
+
+	delete(f.stakes.badSnapshot, broken.validator.String())
+	f.block(testGenesisDay)
+	f.block(testGenesisDay)
+	require.Empty(t, f.failures())
+	row := f.validatorRow(testGenesisDay, 101)
+	row.TotalShares = "broken"
+	require.NoError(t, f.k.ValidatorDayRewards.Set(f.last, collections.Join(testGenesisDay, who(101).String()), row))
+	f.block(testGenesisDay)
+	require.Len(t, f.failures(), 1)
+	f.block(testGenesisDay + 1)
+	record := f.record(testGenesisDay)
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, record.Status)
+	require.Equal(t, uint64(5), record.ValidatorTotalWeight)
+	require.Equal(t, uint64(300_000*to1), units(t, f.validatorRow(testGenesisDay, 100).MintedAmount))
+}

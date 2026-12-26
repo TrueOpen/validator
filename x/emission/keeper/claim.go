@@ -79,8 +79,10 @@ type claimed struct {
 	remaining uint32
 }
 
-// claimDays walks the unexpired closed days. The number of them is bounded by
-// the maturity delay and the claim period.
+// claimDays walks the unexpired closed days. Every reward and every delegation
+// is handled on its own: one that cannot be paid stays as it is for a later
+// claim, is announced by an event, and does not stop the rest. It is neither in
+// days nor in remaining.
 func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address string, maxDays uint32) (claimed, error) {
 	var sum claimed
 	first, last, err := k.claimableDays(ctx)
@@ -103,51 +105,63 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 		if err != nil {
 			return sum, err
 		}
-		matured := record.Status == types.DayStatus_DAY_STATUS_MATURED
-		dueToday := uint64(0)
-		if matured {
+		var due []types.RewardRole
+		if record.Status == types.DayStatus_DAY_STATUS_MATURED {
 			for _, role := range roles[day] {
-				left, err := k.unclaimedReward(ctx, day, address, role)
-				if err != nil {
-					return sum, err
+				// An unreadable row counts as due, so that taking it reports why.
+				if left, err := k.unclaimedReward(ctx, day, address, role); err != nil || left != 0 {
+					due = append(due, role)
 				}
-				dueToday += left
 			}
 		}
-		parts := make([]delegatorDay, len(delegations))
-		for i, delegation := range delegations {
-			if parts[i], err = k.delegatorDayOf(ctx, record, delegation, claimer); err != nil {
-				return sum, err
+		parts, delegated := make([]delegatorDay, len(delegations)), false
+		for i := range delegations {
+			if delegations[i].stopped {
+				continue
 			}
-			dueToday += parts[i].minted + parts[i].cash
+			if err := isolated(ctx, func(ctx context.Context) (err error) {
+				parts[i], err = k.delegatorDayOf(ctx, record, delegations[i], claimer)
+				return err
+			}); err != nil {
+				parts[i] = delegatorDay{}
+				k.stopDelegation(ctx, day, &delegations[i], err)
+			}
+			delegated = delegated || parts[i] != delegatorDay{}
 		}
 		if sum.days == maxDays {
-			if dueToday != 0 {
+			if len(due) != 0 || delegated {
 				sum.remaining++
 			}
 			continue
 		}
-		if dueToday != 0 {
-			sum.days++
-			if matured {
-				for _, role := range roles[day] {
-					amount, err := k.takeReward(ctx, record, address, role)
-					if err != nil {
-						return sum, err
-					}
-					sum.minted += amount
-				}
+		paid := false
+		for _, role := range due {
+			var amount uint64
+			if err := isolated(ctx, func(ctx context.Context) (err error) {
+				amount, err = k.takeReward(ctx, record, address, role)
+				return err
+			}); err != nil {
+				k.announceFailure(ctx, day, 0, failureReason(fmt.Errorf("%s: %w", rewardRowName("claim", address, role), err)))
+				continue
 			}
-			for i := range delegations {
-				if err := k.takeDelegatorDay(ctx, day, delegations[i].cursor.ValidatorAddress, parts[i]); err != nil {
-					return sum, err
-				}
-				sum.minted += parts[i].minted
-				sum.cash += parts[i].cash
-			}
+			sum.minted, paid = sum.minted+amount, true
 		}
 		for i := range delegations {
-			delegations[i].pass(day, matured)
+			if delegations[i].stopped {
+				continue
+			}
+			if err := isolated(ctx, func(ctx context.Context) error {
+				return k.takeDelegatorDay(ctx, day, delegations[i].cursor.ValidatorAddress, parts[i])
+			}); err != nil {
+				k.stopDelegation(ctx, day, &delegations[i], err)
+				continue
+			}
+			sum.minted, sum.cash = sum.minted+parts[i].minted, sum.cash+parts[i].cash
+			paid = paid || parts[i] != delegatorDay{}
+			delegations[i].pass(day, record.Status == types.DayStatus_DAY_STATUS_MATURED)
+		}
+		if paid {
+			sum.days++
 		}
 	}
 	if sum.days == 0 {
@@ -159,6 +173,13 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 		}
 	}
 	return sum, nil
+}
+
+// stopDelegation leaves the days from day on for a later claim: the position of
+// a delegator is a single day, so none can be skipped.
+func (k Keeper) stopDelegation(ctx context.Context, day uint64, delegation *delegationClaim, failure error) {
+	delegation.stopped = true
+	k.announceFailure(ctx, day, 0, failureReason(fmt.Errorf("claim %s at %s: %w", delegation.cursor.DelegatorAddress, delegation.cursor.ValidatorAddress, failure)))
 }
 
 // claimableDays returns the first day that is not expired and the last closed
@@ -195,14 +216,25 @@ func (k Keeper) unclaimedReward(ctx context.Context, day uint64, payee string, r
 	return rewardLeft(row)
 }
 
+// takeReward claims what is left of a row, except a part that has to wait. It
+// fails when nothing but such a part is left.
 func (k Keeper) takeReward(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) (uint64, error) {
-	row, err := k.touchReward(ctx, record, payee, role, true)
+	row, waiting, err := k.touchReward(ctx, record, payee, role)
 	if err != nil {
 		return 0, err
 	}
 	left, err := rewardLeft(row)
-	if err != nil || left == 0 {
+	if err != nil {
 		return 0, err
+	}
+	if waiting != 0 {
+		if waiting >= left {
+			return 0, fmt.Errorf("%d waits until the bootstrap funds of the payee are replaced or taken back", left)
+		}
+		left -= waiting
+	}
+	if left == 0 {
+		return 0, nil
 	}
 	if err := addToAmount(&row.ClaimedAmount, left); err != nil {
 		return 0, err
@@ -229,6 +261,8 @@ func (k Keeper) takeValidatorCash(ctx context.Context, address string) (uint64, 
 type delegationClaim struct {
 	validator sdk.AccAddress
 	cursor    types.RewardClaimCursor
+	// stopped is set when a day of it could not be claimed.
+	stopped bool
 }
 
 // pass moves the position behind a day that was handled.

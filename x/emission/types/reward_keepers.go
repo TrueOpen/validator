@@ -50,3 +50,9 @@ type SupplyReader interface {
 	// the liquidity allocation.
 	LiquidityCustodyBalance(ctx context.Context) (uint64, error)
 }
+
+// BootstrapReader tells how much of a holder's stake is bootstrap funds. It is
+// asked when a reward cannot replace them, to hold back no more than that.
+type BootstrapReader interface {
+	BootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
+}

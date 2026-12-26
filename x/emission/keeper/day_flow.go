@@ -111,7 +111,7 @@ func (k Keeper) addPayeeWeight(ctx context.Context, model *types.DayModelFlow, p
 	row, err := k.DayPayeeWeights.Get(ctx, key)
 	if errors.Is(err, collections.ErrNotFound) {
 		row = types.DayPayeeWeight{Day: model.Day, ModelId: model.ModelId, ProfileVersion: model.ProfileVersion, PayeeAddress: address, Role: role}
-		err = k.indexPayee(ctx, model.Day, address, role)
+		err = k.indexPayee(ctx, row)
 	}
 	if err != nil {
 		return err

@@ -16,13 +16,15 @@ import (
 const (
 	maturitySweep = types.RewardSweepKind_REWARD_SWEEP_KIND_MATURITY
 	expirySweep   = types.RewardSweepKind_REWARD_SWEEP_KIND_EXPIRY
+
+	stepMature = "mature rewards"
+	stepExpire = "expire rewards"
 )
 
 // processRewards mints the days that are due and walks their reward rows. Both
 // sweeps go day by day and share one limit of rows per block.
 func (k Keeper) processRewards(ctx context.Context) error {
-	today, ok := ledgerDay(ctx)
-	if !ok {
+	if _, ok := ledgerDay(ctx); !ok {
 		return nil
 	}
 	params, err := k.Params.Get(ctx)
@@ -31,9 +33,9 @@ func (k Keeper) processRewards(ctx context.Context) error {
 	}
 	budget := params.MaxRewardRowsPerBlock
 	modulekit.RunSteps(ctx, []modulekit.Step{
-		{Name: "mature rewards", Run: func(ctx context.Context) error { return k.matureRewards(ctx, today, &budget) }},
-		{Name: "expire rewards", Run: func(ctx context.Context) error { return k.expireRewards(ctx, today, &budget) }},
-	}, k.logFailedStep)
+		{Name: stepMature, Run: func(ctx context.Context) error { return k.matureRewards(ctx, &budget) }},
+		{Name: stepExpire, Run: func(ctx context.Context) error { return k.expireRewards(ctx, &budget) }},
+	}, k.onFailedStep)
 	return nil
 }
 
@@ -77,7 +79,7 @@ func nextSweepDay(state types.RewardSweepState) types.RewardSweepState {
 // matureRewards mints each day once its delay has passed and then touches every
 // reward row of it, so that bootstrap funds are replaced without anybody
 // claiming.
-func (k Keeper) matureRewards(ctx context.Context, today uint64, budget *uint32) error {
+func (k Keeper) matureRewards(ctx context.Context, budget *uint32) error {
 	state, err := k.sweepState(ctx, maturitySweep)
 	if err != nil {
 		return err
@@ -96,7 +98,11 @@ func (k Keeper) matureRewards(ctx context.Context, today uint64, budget *uint32)
 			if err != nil {
 				return err
 			}
-			if today < matureDay(record) || (summing != nil && summing.Day == record.Day) {
+			wait, err := k.daysToMature(ctx, record)
+			if err != nil {
+				return err
+			}
+			if wait != 0 || (summing != nil && summing.Day == record.Day) {
 				return nil
 			}
 			if record, err = k.mintDay(ctx, record); err != nil {
@@ -112,10 +118,15 @@ func (k Keeper) matureRewards(ctx context.Context, today uint64, budget *uint32)
 		}
 		for _, key := range keys {
 			role := types.RewardRole(key.K3())
-			if err := k.touchInCache(ctx, record, key.K2(), role); err != nil {
-				// The payee can still claim, which tries again. The others
-				// must not wait for it.
-				sdk.UnwrapSDKContext(ctx).Logger().Error("a matured reward could not be settled", "module", types.ModuleName, "day", record.Day, "payee", key.K2(), "role", role, "err", err)
+			if err := isolated(ctx, func(ctx context.Context) error {
+				_, waiting, err := k.touchReward(ctx, record, key.K2(), role)
+				if err == nil && waiting != 0 {
+					err = fmt.Errorf("%d waits for the bootstrap funds of the payee", waiting)
+				}
+				return err
+			}); err != nil {
+				// A claim tries again. The others must not wait for it.
+				k.countFailure(ctx, record.Day, rewardRowName("settle", key.K2(), role), err)
 			}
 			state.LastPayeeAddress, state.LastRole = key.K2(), role
 			*budget--
@@ -139,18 +150,8 @@ func (k Keeper) matureRewards(ctx context.Context, today uint64, budget *uint32)
 	return nil
 }
 
-func (k Keeper) touchInCache(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) (err error) {
-	cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("panic: %v", recovered)
-		}
-	}()
-	if _, err := k.touchReward(cacheCtx, record, payee, role, true); err != nil {
-		return err
-	}
-	write()
-	return nil
+func rewardRowName(action, payee string, role types.RewardRole) string {
+	return fmt.Sprintf("%s %s of %s", action, role, payee)
 }
 
 // pruneDispatchFlows removes rows only the closing of the day reads.
@@ -217,6 +218,13 @@ func (k Keeper) mintDay(ctx context.Context, record types.DayRecord) (types.DayR
 	if err := k.moveToVault(ctx, types.ModuleName, unowned); err != nil {
 		return record, err
 	}
+	full, err := k.clockSince(ctx, clockFull, 0, record.Day)
+	if err != nil {
+		return record, err
+	}
+	if err := k.setClock(ctx, clockMatured, record.Day, full); err != nil {
+		return record, err
+	}
 	record.Status, record.MaturedHeight = types.DayStatus_DAY_STATUS_MATURED, uint64(sdk.UnwrapSDKContext(ctx).BlockHeight())
 	if err := k.DayRecords.Set(ctx, record.Day, record); err != nil {
 		return record, err
@@ -236,7 +244,7 @@ func (k Keeper) mintDay(ctx context.Context, record types.DayRecord) (types.DayR
 
 // expireRewards moves what nobody claimed to the vault and removes the rows of
 // the day. The day record and the model rows stay.
-func (k Keeper) expireRewards(ctx context.Context, today uint64, budget *uint32) error {
+func (k Keeper) expireRewards(ctx context.Context, budget *uint32) error {
 	state, err := k.sweepState(ctx, expirySweep)
 	if err != nil {
 		return err
@@ -253,21 +261,26 @@ func (k Keeper) expireRewards(ctx context.Context, today uint64, budget *uint32)
 		if err != nil {
 			return err
 		}
-		if today < expiryDay(record) {
-			return nil
+		if wait, err := k.daysToExpire(ctx, record); err != nil || wait != 0 {
+			return err
 		}
 		keys, err := k.sweptPayees(ctx, state, *budget)
 		if err != nil {
 			return err
 		}
 		for _, key := range keys {
-			if err := k.expireRow(ctx, record, key.K2(), types.RewardRole(key.K3())); err != nil {
-				return err
+			role := types.RewardRole(key.K3())
+			if err := isolated(ctx, func(ctx context.Context) error { return k.expireRow(ctx, record, key.K2(), role) }); err != nil {
+				// The row and its coins stay where they are.
+				k.countFailure(ctx, record.Day, rewardRowName("expire", key.K2(), role), err)
 			}
-			state.LastPayeeAddress, state.LastRole = key.K2(), types.RewardRole(key.K3())
+			state.LastPayeeAddress, state.LastRole = key.K2(), role
 			*budget--
 		}
 		if *budget != 0 {
+			if err := k.dropClock(ctx, state.Day); err != nil {
+				return err
+			}
 			state = nextSweepDay(state)
 			spendRow(budget)
 		}
@@ -279,13 +292,25 @@ func (k Keeper) expireRewards(ctx context.Context, today uint64, budget *uint32)
 }
 
 func (k Keeper) expireRow(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) error {
-	balance, err := k.touchReward(ctx, record, payee, role, false)
+	balance, waiting, err := k.touchReward(ctx, record, payee, role)
 	if err != nil {
 		return err
 	}
 	left, err := rewardLeft(balance)
 	if err != nil {
 		return err
+	}
+	if balance.ClaimedAmount != zeroAmount {
+		// The payee has claimed this row; what is left of it had to wait.
+		waiting = left
+	}
+	if waiting != 0 {
+		// The payee could not take it, so it must not lose it.
+		if err := isolated(ctx, func(ctx context.Context) error { return k.payWaiting(ctx, payee, waiting) }); err != nil {
+			k.countFailure(ctx, record.Day, rewardRowName("pay the waiting part to", payee, role), err)
+		} else {
+			left -= waiting
+		}
 	}
 	if err := k.expireToVault(ctx, types.ModuleName, record.Day, payee, role, left); err != nil {
 		return err
@@ -303,6 +328,9 @@ func (k Keeper) expireRow(ctx context.Context, record types.DayRecord, payee str
 		if err := k.DayPayeeWeights.Remove(ctx, key); err != nil {
 			return err
 		}
+		if err := k.PayeeModels.Remove(ctx, collections.Join4(record.Day, payee, uint32(role), key.K2())); err != nil {
+			return err
+		}
 	}
 	if err := k.RewardBalances.Remove(ctx, collections.Join3(record.Day, payee, uint32(role))); err != nil {
 		return err
@@ -311,6 +339,23 @@ func (k Keeper) expireRow(ctx context.Context, record types.DayRecord, payee str
 		return err
 	}
 	return k.DayPayees.Remove(ctx, collections.Join3(record.Day, payee, uint32(role)))
+}
+
+func (k Keeper) payWaiting(ctx context.Context, payee string, amount uint64) error {
+	holder, err := k.addressCodec.StringToBytes(payee)
+	if err != nil {
+		return err
+	}
+	if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ModuleName, holder, ledgerCoins(amount)); err != nil {
+		return err
+	}
+	source, err := k.moduleAddress(types.ModuleName)
+	if err != nil {
+		return err
+	}
+	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventRewardClaimed{
+		ClaimerAddress: payee, Amount: shared.NewAmount(amount), CashAmount: zeroAmount, DaysClaimed: 1, SourceAddress: source,
+	})
 }
 
 // expireDelegators moves the unclaimed minted rewards and fees of a validator's

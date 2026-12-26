@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"strings"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -90,7 +91,7 @@ func TestRewardsReplaceBootstrapFunds(t *testing.T) {
 	f.send(f.order(1, 10, 20, 15_000)) // the gateway pool is 2% of it: 300
 	f.block(testGenesisDay + 1)
 	f.send(f.order(1, 10, 20, 45_000))
-	f.block(testGenesisDay + 7)
+	f.run(testGenesisDay+2, testGenesisDay+7)
 	first := f.balance(types.RewardRole_REWARD_ROLE_GATEWAY, testGenesisDay, who(10))
 	require.Equal(t, uint64(300), units(t, first.ConvertedAmount))
 	require.Equal(t, uint64(700), f.bank.get(f.last, f.stakes.slot(who(10), 3)))
@@ -118,24 +119,216 @@ func TestCompoundingTakesWhatBootstrapLeaves(t *testing.T) {
 	f.checkBooks()
 }
 
-// TestOneBadRowHoldsNobodyBack lets the stakebook fail for one payee.
-func TestOneBadRowHoldsNobodyBack(t *testing.T) {
+// TestExitingNodeKeepsItsRewards lets a bond that is being withdrawn refuse
+// credit while bootstrap funds are behind it. The gateway reward has nothing to
+// replace and is paid in the same claim.
+func TestExitingNodeKeepsItsRewards(t *testing.T) {
 	f := newLedger(t)
-	f.stakes.replaceErr[who(20).String()] = true
+	node := who(20)
+	f.stakes.compoundBps = 10_000
+	f.stakes.replaceErr[node.String()] = true
 	f.bank.refuse[who(200).String()] = true
 	f.block(testGenesisDay)
-	f.send(f.order(1, 10, 20, 1_000*to1))
+	f.bank.set(f.last, f.stakes.slot(node, 1), 100)
+	f.send(f.order(1, 20, 20, 1_000*to1))
 	f.send(f.order(1, 10, 21, 1_000*to1))
-	f.run(testGenesisDay+1, testGenesisDay+7)
-	require.NotZero(t, units(t, f.claim(who(21), 1).Amount))
-	_, err := NewMsgServerImpl(f.k).ClaimRewards(f.last, &types.MsgClaimRewards{ClaimerAddress: who(20).String(), MaxDays: 1})
-	require.ErrorContains(t, err, "no stake book")
-	vault, err := f.k.OverflowVault.Get(f.last)
-	require.NoError(t, err)
-	require.Equal(t, uint64(2_000*to1*33/100/8+2_000*to1*33/100*2/33), units(t, vault.Balance), "the team part and the unowned validator part")
-	delete(f.stakes.replaceErr, who(20).String())
-	require.NotZero(t, units(t, f.claim(who(20), 1).Amount))
+	f.block(testGenesisDay + 1)
+	f.send(f.order(1, 20, 20, 100)) // earns less than the bootstrap funds
+	f.run(testGenesisDay+2, testGenesisDay+7)
+	require.Contains(t, f.failures()[0], "goes to the vault")
+	require.Contains(t, f.failures()[1], "waits for the bootstrap funds")
+	require.NotZero(t, f.record(testGenesisDay).FailedAttempts)
+	f.block(testGenesisDay + 8)
 	f.checkBooks()
+
+	earned, err := f.k.earnedReward(f.last, testGenesisDay, node.String(), types.RewardRole_REWARD_ROLE_INFERENCE)
+	require.NoError(t, err)
+	small, err := f.k.earnedReward(f.last, testGenesisDay+1, node.String(), types.RewardRole_REWARD_ROLE_INFERENCE)
+	require.NoError(t, err)
+	require.NotZero(t, small.amount)
+	paid := f.claim(node, 90)
+	require.Equal(t, uint32(2), paid.DaysClaimed)
+	gateway := uint64(20*to1 + 2)
+	require.Equal(t, earned.amount-100+gateway, units(t, paid.Amount), "all but the part that replaces bootstrap funds")
+	f.checkBooks()
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, f.claim(node, 90).Status)
+	f.checkBooks()
+
+	taken, _ := f.last.CacheContext()
+	f.bank.set(taken, f.stakes.slot(node, 1), 0)
+	rest, err := NewMsgServerImpl(f.k).ClaimRewards(taken, &types.MsgClaimRewards{ClaimerAddress: node.String(), MaxDays: 90})
+	require.NoError(t, err)
+	require.Equal(t, 100+small.amount, units(t, rest.Amount), "paid once the bootstrap funds were taken back")
+
+	back, _ := f.last.CacheContext()
+	delete(f.stakes.replaceErr, node.String())
+	rest, err = NewMsgServerImpl(f.k).ClaimRewards(back, &types.MsgClaimRewards{ClaimerAddress: node.String(), MaxDays: 90})
+	require.NoError(t, err)
+	require.Zero(t, units(t, rest.Amount), "a bond that takes credit again gets it")
+	require.Zero(t, f.bank.get(back, f.stakes.slot(node, 1)))
+
+	// Neither happened within the claim period.
+	f.stakes.replaceErr[node.String()] = true
+	before := f.bank.get(f.last, node.String())
+	f.run(testGenesisDay+9, testGenesisDay+98)
+	require.Equal(t, before+100+small.amount, f.bank.get(f.last, node.String()), "the waiting part does not expire into the vault")
+	f.checkBooks()
+}
+
+// TestHaltTakesNoClaimTime stops the chain for longer than the claim period.
+func TestHaltTakesNoClaimTime(t *testing.T) {
+	f := newLedger(t)
+	f.run(testGenesisDay, testGenesisDay+1)
+	f.send(f.order(1, 10, 20, 1_000*to1)) // day 1
+	f.run(testGenesisDay+2, testGenesisDay+7)
+	f.send(f.order(1, 10, 21, 1_000*to1)) // day 7
+	const halt = 200
+	resumed := testGenesisDay + 7 + halt
+	for i := 0; i < halt+10; i++ {
+		f.block(resumed)
+	}
+	require.Equal(t, types.DayStatus_DAY_STATUS_MATURED, f.record(testGenesisDay+1).Status)
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(testGenesisDay+7).Status)
+	_, err := f.k.ForfeitDayReward(f.last, testGenesisDay+7, who(99), types.RewardRole_REWARD_ROLE_INFERENCE)
+	require.NoError(t, err, "the days to find a cheat are not used up either")
+	rewards, err := NewQueryServerImpl(f.k).Rewards(f.last, &types.QueryRewardsRequest{Address: who(21).String()})
+	require.NoError(t, err)
+	require.Equal(t, (resumed+6)*secondsPerDay, rewards.Rewards[0].MatureTime)
+	require.Equal(t, (resumed+96)*secondsPerDay, rewards.Rewards[0].ExpiryTime)
+
+	f.run(resumed+1, resumed+5)
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(testGenesisDay+7).Status)
+	f.block(resumed + 6)
+	require.Equal(t, types.DayStatus_DAY_STATUS_MATURED, f.record(testGenesisDay+7).Status)
+	// Day 1 matured on the day the chain came back, which does not count.
+	f.run(resumed+7, resumed+90)
+	require.NotZero(t, units(t, f.claim(who(20), 90).Amount))
+	f.run(resumed+91, resumed+95)
+	require.NotZero(t, units(t, f.claim(who(21), 90).Amount))
+	f.checkBooks()
+}
+
+// TestShortHaltAddsADay stops the chain for 22 minutes inside a day.
+func TestShortHaltAddsADay(t *testing.T) {
+	expiresOn := func(halt uint64) uint64 {
+		f := newLedger(t)
+		f.block(testGenesisDay)
+		f.send(f.order(1, 10, 20, 1_000*to1))
+		for day := testGenesisDay + 1; ; day++ {
+			f.block(day)
+			if day == testGenesisDay+30 {
+				f.last = f.at(day, 5_000)
+				require.NoError(t, f.k.setClock(f.last, clockLastBlock, 0, uint64(f.last.BlockTime().Unix())-halt))
+				require.NoError(t, f.k.advanceDays(f.last, f.gate))
+			}
+			if oldest, err := f.k.OldestClaimableDay(f.last); err != nil || oldest > testGenesisDay {
+				require.NoError(t, err)
+				return day
+			}
+		}
+	}
+	require.Equal(t, testGenesisDay+97, expiresOn(600))
+	require.Equal(t, testGenesisDay+98, expiresOn(22*60))
+}
+
+// TestFailuresOfClosedDaysAreAnnounced breaks each step that works on closed
+// days and looks for the event and the count.
+func TestFailuresOfClosedDaysAreAnnounced(t *testing.T) {
+	setup := func() *ledgerFixture {
+		f := newLedger(t)
+		params := types.DefaultParams()
+		params.ClaimExpiryDays = 1
+		require.NoError(t, f.k.Params.Set(f.ctx, params))
+		f.block(testGenesisDay)
+		f.send(f.order(1, 10, 20, 1_000*to1))
+		f.send(f.order(1, 10, 21, 1_000*to1))
+		return f
+	}
+	t.Run("remainder", func(t *testing.T) {
+		f := setup()
+		f.block(testGenesisDay + 1)
+		require.NoError(t, f.k.RemainderCursor.Set(f.last, types.DayPayeeWeight{Day: testGenesisDay, Weight: 1 << 60}))
+		f.block(testGenesisDay + 2)
+		require.Contains(t, f.failures()[0], stepRemainder)
+		require.Equal(t, uint32(1), f.record(testGenesisDay).FailedAttempts)
+		require.Contains(t, f.record(testGenesisDay).LastFailureReason, "gives out")
+		require.NoError(t, f.k.RemainderCursor.Set(f.last, types.DayPayeeWeight{Day: testGenesisDay}))
+		f.block(testGenesisDay + 2)
+		f.block(testGenesisDay + 2)
+		require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(testGenesisDay+1).Status)
+	})
+	t.Run("mint", func(t *testing.T) {
+		f := setup()
+		f.run(testGenesisDay+1, testGenesisDay+6)
+		f.bank.refuse[types.OverflowVaultModuleName] = true
+		f.bank.refuse[who(200).String()] = true
+		f.block(testGenesisDay + 7)
+		require.Contains(t, strings.Join(f.failures(), "|"), stepMature)
+		require.NotZero(t, f.record(testGenesisDay).FailedAttempts)
+		require.Zero(t, f.bank.get(f.last, "supply"))
+		f.bank.refuse = map[string]bool{}
+		f.block(testGenesisDay + 7)
+		require.Equal(t, types.DayStatus_DAY_STATUS_MATURED, f.record(testGenesisDay).Status)
+		f.checkBooks()
+	})
+	t.Run("expiry", func(t *testing.T) {
+		f := setup()
+		f.run(testGenesisDay+1, testGenesisDay+7)
+		key := collections.Join3(testGenesisDay, who(20).String(), uint32(types.RewardRole_REWARD_ROLE_INFERENCE))
+		row, err := f.k.RewardBalances.Get(f.last, key)
+		require.NoError(t, err)
+		row.ClaimedAmount = shared.NewAmount(1 << 60)
+		require.NoError(t, f.k.RewardBalances.Set(f.last, key, row))
+		f.block(testGenesisDay + 8)
+		require.Contains(t, strings.Join(f.failures(), "|"), who(20).String())
+		require.Contains(t, f.record(testGenesisDay).LastFailureReason, "is used")
+		has, err := f.k.RewardBalances.Has(f.last, key)
+		require.NoError(t, err)
+		require.True(t, has, "the unusable row stays")
+		key = collections.Join3(testGenesisDay, who(21).String(), uint32(types.RewardRole_REWARD_ROLE_INFERENCE))
+		has, err = f.k.RewardBalances.Has(f.last, key)
+		require.NoError(t, err)
+		require.False(t, has, "the others expire")
+		oldest, err := f.k.OldestClaimableDay(f.last)
+		require.NoError(t, err)
+		require.Equal(t, testGenesisDay+1, oldest)
+	})
+}
+
+// TestOneBadDayStopsNoOtherClaim corrupts one row and one delegation day.
+func TestOneBadDayStopsNoOtherClaim(t *testing.T) {
+	f := newLedger(t)
+	bad := f.addValidator(101, 1_000, 3_000, 500)
+	good := f.addValidator(102, 1_000, 3_000, 500)
+	holder := who(20)
+	bad.shares[holder.String()], good.shares[holder.String()] = "3000", "3000"
+	for day := testGenesisDay; day < testGenesisDay+3; day++ {
+		f.block(day)
+		f.block(day)
+		f.send(f.order(1, 10, 20, 1_000*to1))
+	}
+	f.run(testGenesisDay+3, testGenesisDay+9)
+	key := collections.Join3(testGenesisDay, holder.String(), uint32(types.RewardRole_REWARD_ROLE_INFERENCE))
+	row, err := f.k.RewardBalances.Get(f.last, key)
+	require.NoError(t, err)
+	row.ClaimedAmount = shared.NewAmount(1 << 60)
+	require.NoError(t, f.k.RewardBalances.Set(f.last, key, row))
+	bad.shares[holder.String()] = "not a number"
+
+	paid := f.claim(holder, 90)
+	require.Equal(t, uint32(3), paid.DaysClaimed)
+	want := uint64(0)
+	for i := uint64(0); i < 3; i++ {
+		want += units(t, f.validatorRow(testGenesisDay+i, 102).DelegatorMinted)
+		if i != 0 {
+			want += units(t, f.balance(types.RewardRole_REWARD_ROLE_INFERENCE, testGenesisDay+i, holder).Amount)
+		}
+	}
+	require.Equal(t, want, units(t, paid.Amount))
+	require.Len(t, f.failures(), 2)
+
+	bad.shares[holder.String()] = "3000"
+	require.Equal(t, 3*units(t, f.validatorRow(testGenesisDay, 101).DelegatorMinted), units(t, f.claim(holder, 90).Amount), "nothing of the other delegation is lost")
 }
 
 func TestSweepIsBoundedPerBlock(t *testing.T) {
@@ -319,9 +512,11 @@ func TestParamsUpdateAppliesFromTheNextDay(t *testing.T) {
 			m.ValidatorFloor = &zero
 		}, types.ErrInvalidParams},
 		"floor too large": {func(m *types.MsgUpdateEmissionParams) {
-			huge := shared.NewAmount(types.MaxSupplySideMint + 1)
+			huge := shared.NewAmount(13_440_000*to1 + 1)
 			m.ValidatorFloor = &huge
 		}, types.ErrInvalidParams},
+		"delay":        {func(m *types.MsgUpdateEmissionParams) { m.Params.RewardDelayDays = 6 }, types.ErrInvalidParams},
+		"claim period": {func(m *types.MsgUpdateEmissionParams) { m.Params.ClaimExpiryDays = 29 }, types.ErrInvalidParams},
 	} {
 		request := message()
 		tc.mutate(request)
@@ -411,11 +606,12 @@ func TestBuilderPayeeChangesInTwoSteps(t *testing.T) {
 	}
 	current, next, stranger := who(200).String(), who(210).String(), who(211).String()
 	require.ErrorIs(t, propose(stranger, next, team), types.ErrNotPayee)
-	require.ErrorIs(t, propose(current, current, team), types.ErrInvalidRequest)
 	require.ErrorIs(t, propose(current, "x", team), types.ErrInvalidRequest)
 	require.ErrorIs(t, propose(current, next, 0), types.ErrInvalidRequest)
 	require.ErrorIs(t, accept(next), types.ErrNotPayee)
 	require.NoError(t, propose(current, stranger, team))
+	require.NoError(t, propose(current, current, team), "withdraws it")
+	require.ErrorIs(t, accept(stranger), types.ErrNotPayee)
 	require.NoError(t, propose(current, next, team))
 	require.ErrorIs(t, accept(stranger), types.ErrNotPayee, "the later proposal replaced the first")
 

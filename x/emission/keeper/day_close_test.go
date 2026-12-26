@@ -515,6 +515,7 @@ func TestExportAndImport(t *testing.T) {
 	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
 	next := testGenesisDay + 20
 	message := &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params}
+	message.Params.ClaimExpiryDays = 30
 	floor := shared.NewAmount(123 * to1)
 	message.ValidatorFloor = &floor
 	_, err := NewMsgServerImpl(f.k).UpdateEmissionParams(f.last, message)
@@ -523,6 +524,15 @@ func TestExportAndImport(t *testing.T) {
 	copied := newStore(t)
 	importInto(t, f, copied)
 	requireSameExport(t, f, copied)
+	// The import restarts the claim periods. With the same clock both go on
+	// alike.
+	unexpired, err := copied.k.daysToExpire(copied.last, copied.record(testGenesisDay+10))
+	require.NoError(t, err)
+	require.Equal(t, uint64(5), unexpired)
+	require.NoError(t, copied.k.DayClock.Clear(copied.last, nil))
+	require.NoError(t, f.k.DayClock.Walk(f.last, nil, func(key collections.Pair[uint32, uint64], value uint64) (bool, error) {
+		return false, copied.k.DayClock.Set(copied.last, key, value)
+	}))
 	randomDays(f, rand.New(rand.NewSource(10)), next, 15)
 	randomDays(copied, rand.New(rand.NewSource(10)), next, 15)
 	// The import sums the remainder of the newest closed day again, which can
