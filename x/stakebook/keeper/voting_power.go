@@ -59,8 +59,8 @@ func (k Keeper) OnServiceBondChanged(ctx context.Context, operator sdk.AccAddres
 // shares, power zero) and DELEGATED_TO_VALIDATOR for the validator (delegated
 // total and total shares). A slash of the delegated total needs only the second.
 //
-// It writes at most 3 rows, whatever the number of stakers: the checkpoint, the
-// total, and one prune queue row.
+// Whatever the number of stakers, it writes at most 3 rows: the checkpoint, the
+// total and a prune queue row. A stake that goes to zero writes one more.
 func (k Keeper) onRealStakeChanged(ctx context.Context, holder sdk.AccAddress, source types.VotingPowerSource, validator string, power uint64, shares string) error {
 	if !k.Enabled(ctx) {
 		return nil

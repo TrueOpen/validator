@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"time"
 
 	"cosmossdk.io/collections"
 	corestore "cosmossdk.io/core/store"
@@ -123,6 +124,7 @@ func newBlankVotingFixture(t testing.TB, height int64) *votingFixture {
 	t.Helper()
 	key := storetypes.NewKVStoreKey(types.StoreKey)
 	ctx := testutil.DefaultContextWithDB(t, key, storetypes.NewTransientStoreKey("voting")).Ctx.WithBlockHeight(height)
+	ctx, _ = ctx.CacheContext() // block work runs on a cache of the store
 	host := &votingHost{enabled: true, custody: map[string]bool{}, ended: map[uint64]bool{}}
 	writes := &votingWriteCounter{KVStoreService: runtime.NewKVStoreService(key)}
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
@@ -653,11 +655,13 @@ func TestVotingCostPerChange(t *testing.T) {
 		f := newVotingFixture(t)
 		f.activate()
 		v := voterAddr(1)
+		started := time.Now()
 		f.pool(v, uint64(delegators)*1_000, fmt.Sprint(delegators*1_000))
 		for i := range delegators {
 			f.delegate(voterAddr(10+i), v, "1000")
 			f.stake(voterAddr(10+i), srcChannel, 5)
 		}
+		t.Logf("%d stake changes in one block took %s", 2*delegators, time.Since(started))
 		cost := func(what string, wantSets int, run func()) {
 			f.writes.reset()
 			run()
