@@ -10,6 +10,7 @@ import (
 	"cosmossdk.io/core/store"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/codec"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	"github.com/TrueOpen/node/x/timelock/types"
@@ -62,10 +63,11 @@ func NewKeeper(
 	return k
 }
 
-// checkParams adds to the stateless rules that the canceller is an account of
-// this chain. With another address prefix nobody could ever cancel.
-func (k Keeper) checkParams(params types.TimelockParamsV1) error {
-	if err := params.Validate(); err != nil {
+// checkParams adds to the stateless rules the minimum delay of this chain, and
+// that the canceller is one of its accounts. With another address prefix nobody
+// could ever cancel.
+func (k Keeper) checkParams(ctx context.Context, params types.TimelockParamsV1) error {
+	if err := params.ValidateForChain(sdk.UnwrapSDKContext(ctx).ChainID()); err != nil {
 		return err
 	}
 	if params.CancellerAddress == "" {
@@ -81,7 +83,7 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	if err := gs.Validate(); err != nil {
 		return err
 	}
-	if err := k.checkParams(gs.Params); err != nil {
+	if err := k.checkParams(ctx, gs.Params); err != nil {
 		return err
 	}
 	if err := k.Params.Set(ctx, gs.Params); err != nil {

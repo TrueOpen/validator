@@ -63,7 +63,10 @@ func TestQueueRefusals(t *testing.T) {
 		"legacy content":     {[]sdk.Msg{spend("good", 1), legacy}, "message 1: a legacy proposal content"},
 		"another signer":     {[]sdk.Msg{banktypes.NewMsgSend(somebody, somebody, sdk.NewCoins(sdk.NewInt64Coin("good", 1)))}, "only signer"},
 		"cancel by somebody": {[]sdk.Msg{&types.MsgCancelTimelocked{CancellerAddress: brake.String(), OperationId: 1, Reason: "x"}}, "only signer"},
-		"no handler":         {[]sdk.Msg{&govv1.MsgUpdateParams{Authority: govAddress.String()}}, "no handler"},
+		"not implemented": {[]sdk.Msg{spend("good", 1), &banktypes.MsgMultiSend{
+			Inputs: []banktypes.Input{{Address: govAddress.String()}},
+		}}, "message 1: /cosmos.bank.v1beta1.MsgMultiSend is not implemented"},
+		"no handler": {[]sdk.Msg{&govv1.MsgUpdateParams{Authority: govAddress.String()}}, "no handler"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := f.tryQueue(tc.messages...)
@@ -80,6 +83,7 @@ func TestQueueRefusals(t *testing.T) {
 		require.ErrorIs(t, err, types.ErrInvalidAuthority)
 	}
 	require.Empty(t, f.queueKeys())
+	require.Empty(t, f.ran(), "trying a message leaves nothing")
 	next, err := f.k.NextOperationID.Get(f.ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), next, "a refused operation takes no id")
@@ -582,4 +586,22 @@ func TestRandomSequences(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, exported.Validate())
 	}
+}
+
+func TestMainnetKeepsItsMinimumDelay(t *testing.T) {
+	genesis := types.DefaultGenesis()
+	f := newFixtureOn(t, "trueopen-1", *genesis)
+	shorter := f.paramsUpdate(func(p *types.TimelockParamsV1) { p.DelaySeconds = 48*hour - 1 })
+	_, err := f.server.UpdateTimelockParams(f.ctx, shorter)
+	require.ErrorIs(t, err, types.ErrInvalidParams)
+	id := f.queue(shorter)
+	f.block(48 * hour)
+	require.Equal(t, failed, f.status(id))
+	require.Equal(t, 48*hour, f.params().DelaySeconds)
+	_, err = f.server.UpdateTimelockParams(f.ctx, f.paramsUpdate(func(p *types.TimelockParamsV1) { p.DelaySeconds = 49 * hour }))
+	require.NoError(t, err)
+
+	genesis.Params.DelaySeconds = hour
+	require.ErrorContains(t, f.k.InitGenesis(f.ctx, *genesis), "delay_seconds")
+	require.NoError(t, newFixtureOn(t, "trueopen-testnet-1", *genesis).params().Validate())
 }
