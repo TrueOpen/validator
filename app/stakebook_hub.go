@@ -26,6 +26,7 @@ type StakebookHub struct {
 var (
 	_ stakebooktypes.HubKeeper        = StakebookHub{}
 	_ stakebooktypes.ServiceBondHub   = StakebookHub{}
+	_ stakebooktypes.ServiceBondCover = StakebookHub{}
 	_ stakebooktypes.GatewayOrderView = StakebookHub{}
 )
 
@@ -60,6 +61,10 @@ func (h StakebookHub) CreditServiceBond(ctx context.Context, holder sdk.AccAddre
 
 func (h StakebookHub) HasOpenServiceDuties(ctx context.Context, holder sdk.AccAddress) (bool, error) {
 	return h.withTask().HasOpenServiceDuties(ctx, holder)
+}
+
+func (h StakebookHub) RealBondCoversDuties(ctx context.Context, holder sdk.AccAddress) (bool, error) {
+	return h.withTask().RealBondCoversDuties(ctx, holder)
 }
 
 func (h StakebookHub) OnBootstrapChanged(ctx context.Context, holder sdk.AccAddress) error {
