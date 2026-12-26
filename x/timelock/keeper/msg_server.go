@@ -52,7 +52,7 @@ func (m *msgServer) UpdateTimelockParams(ctx context.Context, req *types.MsgUpda
 	if req.ExpectedVersion != meta.ParamsVersion {
 		return nil, types.ErrParamsVersionMismatch.Wrapf("expected %d, current %d", req.ExpectedVersion, meta.ParamsVersion)
 	}
-	if err := m.k.checkParams(req.Params); err != nil {
+	if err := m.k.checkParams(ctx, req.Params); err != nil {
 		return nil, types.ErrInvalidParams.Wrap(err.Error())
 	}
 	version, overflow := shared.CheckedAddUint64(meta.ParamsVersion, 1)

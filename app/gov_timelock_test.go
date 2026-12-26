@@ -270,15 +270,25 @@ func TestTimelockedProposalsRunOnTheRealChain(t *testing.T) {
 		castVote(t, app, ctx, proposal.Id, voter, govv1.OptionYes)
 	}
 	pass(setSend("first"))
-	pass(setSend("second"), &hubtypes.MsgTreasurySpend{
-		Authority: authority, RecipientAddress: voter.String(), Amount: shared.NewAmount(1),
-		PurposeCode: hubtypes.TreasuryPurposeCode_TREASURY_PURPOSE_CODE_INFRASTRUCTURE, Memo: "m",
-	})
+	pass(setSend("second"), &timelocktypes.MsgUpdateTimelockParams{ExpectedVersion: 99, Params: timelocktypes.DefaultParams(), Authority: authority})
 	pass(setSend("third"))
+	// These two need a later binary, so they are refused before the wait.
+	pass(setSend("fourth"), &hubtypes.MsgTreasurySpend{Authority: authority})
+	pass(&hubtypes.MsgReplaceBuilderSet{Authority: authority})
 	params, err := app.GovKeeper.Params.Get(chain.context())
 	require.NoError(t, err)
 	response := chain.block(*params.VotingPeriod + time.Second)
 	require.Equal(t, 3, countEvents(response, "timelock.v1.EventOperationQueued"))
+	for id, status := range map[uint64]govv1.ProposalStatus{
+		3: govv1.ProposalStatus_PROPOSAL_STATUS_PASSED, 4: govv1.ProposalStatus_PROPOSAL_STATUS_FAILED, 5: govv1.ProposalStatus_PROPOSAL_STATUS_FAILED,
+	} {
+		proposal, err := app.GovKeeper.Proposals.Get(chain.context(), id)
+		require.NoError(t, err)
+		require.Equal(t, status, proposal.Status, proposal.FailedReason)
+		if status == govv1.ProposalStatus_PROPOSAL_STATUS_FAILED {
+			require.Contains(t, proposal.FailedReason, "not implemented by this binary")
+		}
+	}
 	require.False(t, stored(app, chain.context(), "first"), "a passed proposal does not act at once")
 
 	exported, err := app.ExportAppStateAndValidators(false, nil, nil)
@@ -339,4 +349,21 @@ func TestCancelTimelockedMatchesPinnedWire(t *testing.T) {
 	digest, err := web3TypedDataHash(typed)
 	require.NoError(t, err)
 	require.Equal(t, vector.Digest, hex.EncodeToString(digest))
+}
+
+func TestShortenTestnetTimelock(t *testing.T) {
+	app := bootAppMinimal(t)
+	for _, tc := range []struct {
+		chainID string
+		want    uint64
+	}{
+		{"trueopen-1", timelocktypes.MainnetMinDelaySeconds},
+		{"trueopen-testnet-1", timelocktypes.RecommendedTestnetDelaySeconds},
+	} {
+		ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: tc.chainID, Height: 2})
+		require.NoError(t, app.shortenTestnetTimelock(ctx))
+		params, err := app.TimelockKeeper.Params.Get(ctx)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, params.DelaySeconds)
+	}
 }

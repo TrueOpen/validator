@@ -118,6 +118,9 @@ func (k Keeper) queueOperation(ctx context.Context, packed []*codectypes.Any) (t
 	if err != nil {
 		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
 	}
+	if index, err = k.refuseUnimplemented(ctx, messages, params.MaxOperationGas); err != nil {
+		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
+	}
 	protected, err := k.onlyReplacesCanceller(ctx, messages, params)
 	if err != nil {
 		return none, err

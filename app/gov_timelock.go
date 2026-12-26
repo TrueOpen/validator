@@ -87,6 +87,21 @@ func (app *App) installProposalTimelockGuard() {
 	})
 }
 
+// shortenTestnetTimelock is for the upgrade that adds the timelock store: a test
+// network starts with a short delay, so that a parameter change does not take
+// two days. A mainnet keeps the default.
+func (app *App) shortenTestnetTimelock(ctx sdk.Context) error {
+	if timelocktypes.RequiresMainnetDelay(ctx.ChainID()) {
+		return nil
+	}
+	params, err := app.TimelockKeeper.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	params.DelaySeconds = timelocktypes.RecommendedTestnetDelaySeconds
+	return app.TimelockKeeper.Params.Set(ctx, params)
+}
+
 // AnteHandle implements the ante decorator contract.
 func (d ProposalTimelockDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	if tx != nil {

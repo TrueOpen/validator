@@ -8,6 +8,8 @@ import (
 	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	"github.com/TrueOpen/node/x/timelock/types"
@@ -127,6 +129,21 @@ func (k Keeper) runMessages(ctx sdk.Context, operation types.QueuedOperation) (u
 	for i, msg := range messages {
 		if err := k.runMessage(ctx, msg); err != nil {
 			return uint32(i), err
+		}
+	}
+	return 0, nil
+}
+
+// refuseUnimplemented refuses a message whose handler is not part of this binary,
+// so that it does not wait only to fail. It tries every message in a cache it
+// throws away and looks at nothing but the Unimplemented code: whatever else goes
+// wrong now may be right when the operation is due.
+func (k Keeper) refuseUnimplemented(ctx context.Context, messages []sdk.Msg, gasLimit uint64) (uint32, error) {
+	meter := storetypes.NewGasMeter(gasLimit)
+	for i, msg := range messages {
+		cacheCtx, _ := sdk.UnwrapSDKContext(ctx).CacheContext()
+		if err := k.runMessage(cacheCtx.WithGasMeter(meter), msg); status.Code(err) == codes.Unimplemented {
+			return uint32(i), fmt.Errorf("%s is not implemented by this binary", sdk.MsgTypeURL(msg))
 		}
 	}
 	return 0, nil

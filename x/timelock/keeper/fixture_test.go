@@ -90,8 +90,13 @@ func newFixture(t *testing.T) *fixture {
 
 func newFixtureFrom(t *testing.T, genesis types.GenesisState) *fixture {
 	t.Helper()
+	return newFixtureOn(t, "trueopen-localnet-1", genesis)
+}
+
+func newFixtureOn(t *testing.T, chainID string, genesis types.GenesisState) *fixture {
+	t.Helper()
 	keys := storetypes.NewKVStoreKeys(types.StoreKey, "effects")
-	ctx := testutil.DefaultContextWithKeys(keys, nil, nil).WithBlockHeight(10).WithBlockTime(genesisTime)
+	ctx := testutil.DefaultContextWithKeys(keys, nil, nil).WithChainID(chainID).WithBlockHeight(10).WithBlockTime(genesisTime)
 	registry := codectestutil.CodecOptions{AccAddressPrefix: "trueopen", ValAddressPrefix: "trueopenvaloper"}.NewInterfaceRegistry()
 	types.RegisterInterfaces(registry)
 	banktypes.RegisterInterfaces(registry)
