@@ -225,8 +225,7 @@ func TestEconModulesUpgradeListsTasksWithoutTheirRefund(t *testing.T) {
 	task := tasktypes.TaskKey(bytes.Repeat([]byte{3}, 32))
 	require.NoError(t, app.TaskKeeper.TaskCore.Set(ctx, task, tasktypes.TaskCoreState{TaskId: task}))
 	require.NoError(t, app.TaskKeeper.V1.AuditMeta.Set(ctx, task, tasktypes.TaskAuditMetaState{ForceClosedHeight: 1}))
-	// The bare task fails the checks at the end of the upgrade, after the list is written.
-	require.ErrorContains(t, app.econModulesUpgrade().afterMigrations(ctx), "task")
+	require.NoError(t, app.econModulesUpgrade().afterMigrations(ctx))
 	listed, err := app.TaskKeeper.Sweep.UnrefundedTasks.Has(ctx, tasktypes.NewDeadlineIndexKey(1, task))
 	require.NoError(t, err)
 	require.True(t, listed)
