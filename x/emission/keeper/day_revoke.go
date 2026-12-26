@@ -70,12 +70,13 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 		return err
 	}
 	open := record.Status == types.DayStatus_DAY_STATUS_OPEN
-	// Exclusions belong to a day that has ended. They are computed again without
-	// the order.
-	today, ended := ledgerDay(ctx)
-	limited := open && ended && flow.Day < today
-	if limited {
-		if err := k.limitDispatchGroup(ctx, record, flow, &model, true); err != nil {
+	// Exclusions belong to a day that has ended. Its next block computes all of them
+	// again, without the order.
+	if today, ok := ledgerDay(ctx); open && ok && flow.Day < today {
+		if err := k.takeBackExclusions(ctx, flow, &model); err != nil {
+			return err
+		}
+		if err := k.ConcentrationCursor.Remove(ctx); err != nil {
 			return err
 		}
 	}
@@ -110,11 +111,6 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 	}
 	if err := k.subtractDispatchFlow(ctx, flow); err != nil {
 		return err
-	}
-	if limited {
-		if err := k.limitDispatchGroup(ctx, record, flow, &model, false); err != nil {
-			return err
-		}
 	}
 	return k.DayModelFlows.Set(ctx, modelRow, model)
 }
@@ -182,6 +178,9 @@ func (k Keeper) subtractDispatchFlow(ctx context.Context, flow types.OrderFlow) 
 		return err
 	}
 	if err := subtractAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
+		return err
+	}
+	if err := k.addWorkerDayFlow(ctx, flow.Day, worker, flow.ComputeAmount, 0); err != nil {
 		return err
 	}
 	return k.DayDispatchFlows.Set(ctx, key, row)

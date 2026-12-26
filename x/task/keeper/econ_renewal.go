@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -31,23 +32,20 @@ func (k Keeper) renewalLimits(ctx context.Context, key types.TaskKey) (window, a
 
 // admitRenewal is called once for every admitted fee rule 5 task, drawn anchors
 // included, after its basis is known. A drawn task opens its group. A renewal
-// joins the group of its anchor with its largest amount, unless the group was
-// already past a limit, which it reports.
+// joins the group of its anchor, unless the group is past a limit already, which it
+// reports. Nothing is set aside for orders in flight: the limit is applied again
+// when they settle.
 func (k Keeper) admitRenewal(ctx context.Context, admission dispatchOrderAdmission, state types.DispatchRecordState, basis types.TaskDispatchBasisState) (overLimit bool, err error) {
 	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
 		return false, nil
 	}
 	now := uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0))
-	largest, err := shared.ParseAmount(admission.core.OrderValue)
-	if err != nil {
-		return false, err
-	}
 	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN {
 		return false, k.Econ.RenewalGroups.Set(ctx, types.NewTaskKey(admission.taskID[:]), types.RenewalGroupState{
 			AnchorTaskId: bytes.Clone(admission.taskID[:]), WorkerAddress: state.Winner.OperatorAddress,
 			ModelId: bytes.Clone(admission.core.ModelId), ProfileVersion: admission.core.ProfileVersion,
 			PayerAddress: admission.core.UserAddress, SessionId: bytes.Clone(admission.core.SessionId),
-			StartTime: now, Used: shared.NewAmount(largest),
+			StartTime: now, Used: shared.NewAmount(0),
 		})
 	}
 	window, limit, err := k.renewalLimits(ctx, types.NewTaskKey(admission.taskID[:]))
@@ -70,17 +68,13 @@ func (k Keeper) admitRenewal(ctx context.Context, admission dispatchOrderAdmissi
 	if now > shared.SaturatingAddUint64(group.StartTime, window) || used >= limit {
 		return true, nil
 	}
-	group.Used = shared.NewAmount(shared.SaturatingAddUint64(used, largest))
 	group.RenewalCount++
 	return false, k.Econ.RenewalGroups.Set(ctx, key, group)
 }
 
 // settleRenewal is called once for every final fee rule 5 task, with zero for a
-// refunded one. It replaces the largest amount the group counted at admission by
-// what the task counts for, and returns that: the part of compute the rest of the
-// group leaves within the amount limit. The group never counts for more than the
-// limit, and an order loses nothing to the part of another one that is not
-// counted either.
+// refunded one. It returns the part of compute that is within what the settled
+// tasks of the group left of the amount limit, and adds it to them.
 func (k Keeper) settleRenewal(ctx context.Context, basis types.TaskDispatchBasisState, compute uint64) (withinLimit uint64, err error) {
 	anchor := basis.AnchorTaskIdOrZero32
 	switch {
@@ -109,12 +103,21 @@ func (k Keeper) settleRenewal(ctx context.Context, basis types.TaskDispatchBasis
 	if err != nil {
 		return 0, err
 	}
-	core, err := k.TaskCore.Get(ctx, task)
-	if err != nil {
-		return 0, err
-	}
-	others := used - min(used, mustAmount(core.OrderValue))
-	withinLimit = min(compute, limit-min(limit, others))
-	group.Used = shared.NewAmount(shared.SaturatingAddUint64(others, withinLimit))
+	withinLimit = min(compute, limit-min(limit, used))
+	group.Used = shared.NewAmount(shared.SaturatingAddUint64(used, withinLimit))
 	return withinLimit, k.Econ.RenewalGroups.Set(ctx, key, group)
+}
+
+// removeFeeRule5Rows removes what a fee rule 5 task and the group it opened left.
+// A task of another fee rule has no basis, and is not charged gas for the question:
+// a chain on such a rule does not notice it.
+func (k Keeper) removeFeeRule5Rows(ctx context.Context, key types.TaskKey) error {
+	unmetered := sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
+	if has, err := k.Econ.DispatchBasis.Has(unmetered, key); err != nil || !has {
+		return err
+	}
+	if err := k.Econ.DispatchBasis.Remove(ctx, key); err != nil {
+		return err
+	}
+	return k.Econ.RenewalGroups.Remove(ctx, key)
 }

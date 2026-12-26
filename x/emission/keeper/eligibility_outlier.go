@@ -2,9 +2,12 @@ package keeper
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"strconv"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -46,8 +49,8 @@ func (k Keeper) LimitOrder(ctx context.Context, order types.OrderSize) (uint64, 
 	return limits.Limit(order), nil
 }
 
-// orderLimits returns the limits of a model for the open day. They are the
-// percentile of the days before, and never below the reference values of the
+// orderLimits returns the limits of a model for the open day; see
+// types.NewOrderLimits. With too few samples they are the reference values of the
 // whitelist entry.
 func (k Keeper) orderLimits(ctx context.Context, record types.DayRecord, entry types.WhitelistEntry) (types.OrderLimits, error) {
 	key := collections.Join(record.Day, whitelistKey(entry))
@@ -62,56 +65,57 @@ func (k Keeper) orderLimits(ctx context.Context, record types.DayRecord, entry t
 	if err != nil {
 		return types.OrderLimits{}, err
 	}
-	limits := types.OrderLimits{UnitPrice: price, Quantity: entry.ReferenceQuantity}
-	prices, quantities, complete, err := k.windowSamples(ctx, record, whitelistKey(entry))
+	prices, quantities, err := k.windowSamples(ctx, record, whitelistKey(entry))
 	if err != nil {
 		return types.OrderLimits{}, err
 	}
-	if complete {
-		if value, samples := types.SamplePercentile(prices, record.Params.OutlierPercentileBps); samples >= types.OutlierMinSamples {
-			limits.UnitPrice = max(limits.UnitPrice, value)
-		}
-		if value, samples := types.SamplePercentile(quantities, record.Params.OutlierPercentileBps); samples >= types.OutlierMinSamples {
-			limits.Quantity = max(limits.Quantity, value)
-		}
+	// Every order adds one sample to each histogram.
+	var percentile types.OrderLimits
+	unitPrice, samples := types.SamplePercentile(prices, record.Params.OutlierPercentileBps)
+	quantity, _ := types.SamplePercentile(quantities, record.Params.OutlierPercentileBps)
+	if samples >= types.OutlierMinSamples {
+		percentile = types.OrderLimits{UnitPrice: unitPrice, Quantity: quantity}
+	} else {
+		sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(types.EventTypeOrderLimitReference,
+			sdk.NewAttribute(types.AttributeKeyDay, strconv.FormatUint(record.Day, 10)),
+			sdk.NewAttribute(types.AttributeKeyModelID, hex.EncodeToString(entry.ModelId)),
+			sdk.NewAttribute(types.AttributeKeyProfileVersion, strconv.FormatUint(uint64(entry.ProfileVersion), 10))))
 	}
+	limits := types.NewOrderLimits(types.OrderLimits{UnitPrice: price, Quantity: entry.ReferenceQuantity}, percentile)
 	return limits, k.OrderLimits.Set(ctx, key, collections.Join(limits.UnitPrice, limits.Quantity))
 }
 
 // windowSamples joins the samples of the outlier_window_days before the day of
-// record. It is not complete when a day has none.
-func (k Keeper) windowSamples(ctx context.Context, record types.DayRecord, model ModelKey) (prices, quantities []types.SampleCount, complete bool, err error) {
-	for back := uint64(1); back <= uint64(record.Params.OutlierWindowDays); back++ {
-		if back > record.Day {
-			return nil, nil, false, nil
-		}
+// record. A day may have none.
+func (k Keeper) windowSamples(ctx context.Context, record types.DayRecord, model ModelKey) (prices, quantities []types.SampleCount, err error) {
+	for back := uint64(1); back <= min(uint64(record.Params.OutlierWindowDays), record.Day); back++ {
 		day := record.Day - back
 		samples, err := k.DayModelSamples.Get(ctx, collections.Join(day, model))
 		if errors.Is(err, collections.ErrNotFound) {
-			return nil, nil, false, nil
+			continue
 		}
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		// The width the samples of that day were counted with.
 		earlier, err := k.DayRecords.Get(ctx, day)
 		if errors.Is(err, collections.ErrNotFound) {
-			return nil, nil, false, nil
+			continue
 		}
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		dayPrices, err := types.BucketCounts(samples.UnitPriceBuckets, earlier.Params.OutlierBucketWidthBps)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		dayQuantities, err := types.BucketCounts(samples.QuantityBuckets, earlier.Params.OutlierBucketWidthBps)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		prices, quantities = append(prices, dayPrices...), append(quantities, dayQuantities...)
 	}
-	return prices, quantities, true, nil
+	return prices, quantities, nil
 }
 
 // sampleOrder counts an order in the histograms of the day, up to a number of

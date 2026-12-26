@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"errors"
 
 	"cosmossdk.io/collections"
 	collcodec "cosmossdk.io/collections/codec"
@@ -20,10 +21,12 @@ type (
 )
 
 // EligibilityStore holds what the limits on the flow of a day are computed from,
-// next to the samples of DayStore. Genesis has no field for these rows. Without
-// them a node has no known share and is not limited, until the pool was read on
-// every day of the window again.
+// next to the samples of DayStore. Nothing is written before orders earn emission.
+// Genesis has no field for these rows: WorkerDayFlows is built again from the
+// flows, the shares from the next read of the pool.
 type EligibilityStore struct {
+	// WorkerDayFlows is what all gateways sent a node for all models on a day.
+	WorkerDayFlows collections.Map[collections.Pair[uint64, string], uint64]
 	// WorkerShares is the largest part of a model's dispatch weight a node had on
 	// a day, out of types.ShareDenominator.
 	WorkerShares collections.Map[workerShareKey, uint64]
@@ -40,6 +43,8 @@ func newEligibilityStore(sb *collections.SchemaBuilder, addressCodec address.Cod
 	addressKey := shared.AddressStringKeyCodec{AddressCodec: addressCodec}
 	dayModel := collections.PairKeyCodec(collections.Uint64Key, modelKeyCodec)
 	return EligibilityStore{
+		WorkerDayFlows: collections.NewMap(sb, types.WorkerDayFlowsPrefix, "worker_day_flows",
+			collections.PairKeyCodec(collections.Uint64Key, addressKey), collections.Uint64Value),
 		WorkerShares: collections.NewMap(sb, types.WorkerSharesPrefix, "worker_shares",
 			collections.TripleKeyCodec(collections.Uint64Key, modelKeyCodec, collections.StringKey), collections.Uint64Value),
 		ShareTotals: collections.NewMap(sb, types.ShareTotalsPrefix, "share_totals", dayModel, collections.Uint64Value),
@@ -48,6 +53,32 @@ func newEligibilityStore(sb *collections.SchemaBuilder, addressCodec address.Cod
 		OrderLimits: collections.NewMap(sb, types.OrderLimitsPrefix, "order_limits", dayModel,
 			collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key))),
 	}
+}
+
+func (s EligibilityStore) importEligibility(ctx context.Context, gs types.GenesisState) error {
+	for _, row := range gs.DayDispatchFlows {
+		amount, err := shared.ParseAmount(row.Amount)
+		if err != nil {
+			return err
+		}
+		if err := s.addWorkerDayFlow(ctx, row.Day, row.WorkerAddress, 0, amount); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addWorkerDayFlow replaces the part before of a node's flow of the day by after.
+func (s EligibilityStore) addWorkerDayFlow(ctx context.Context, day uint64, worker string, before, after uint64) error {
+	key := collections.Join(day, worker)
+	flow, err := s.WorkerDayFlows.Get(ctx, key)
+	if err != nil && !errors.Is(err, collections.ErrNotFound) {
+		return err
+	}
+	if flow, err = replacePart(flow, before, after); err != nil {
+		return err
+	}
+	return s.WorkerDayFlows.Set(ctx, key, flow)
 }
 
 // pruneEligibility removes the rows no later day reads.
@@ -66,6 +97,9 @@ func (k Keeper) pruneEligibility(ctx context.Context) error {
 	}
 	// The next day to close is the last one of its ShareWindowDays days.
 	next := bucket.Day + 1
+	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1() < next }); err != nil {
+		return err
+	}
 	if err := pruneDays(ctx, k.WorkerShares, func(key workerShareKey) bool { return key.K1()+types.ShareWindowDays <= next }); err != nil {
 		return err
 	}

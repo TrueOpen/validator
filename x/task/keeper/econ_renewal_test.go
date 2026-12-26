@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -53,7 +54,7 @@ func (f *renewalFixture) setAnchor(largest uint64) types.TaskDispatchBasisState 
 	core.OrderValue = shared.NewAmount(largest)
 	require.NoError(f.t, f.keeper.TaskCore.Set(f.ctx, key, core))
 	group := f.group()
-	group.Used, group.RenewalCount = shared.NewAmount(largest), 0
+	group.Used, group.RenewalCount = shared.NewAmount(0), 0
 	require.NoError(f.t, f.keeper.Econ.RenewalGroups.Set(f.ctx, key, group))
 	basis, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, key)
 	require.NoError(f.t, err)
@@ -96,7 +97,7 @@ func TestDrawnOrderOpensItsGroup(t *testing.T) {
 	require.Equal(t, types.RenewalGroupState{
 		AnchorTaskId: f.anchor, WorkerAddress: f.worker, ModelId: core.ModelId, ProfileVersion: core.ProfileVersion,
 		PayerAddress: core.UserAddress, SessionId: core.SessionId, StartTime: uint64(sdk.UnwrapSDKContext(f.ctx).BlockTime().Unix()),
-		Used: core.OrderValue,
+		Used: shared.NewAmount(0),
 	}, f.group())
 	basis, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, types.NewTaskKey(f.anchor))
 	require.NoError(t, err)
@@ -118,31 +119,87 @@ func TestRenewalGroupAmountLimit(t *testing.T) {
 	first, over := f.renew(limit / 4)
 	require.False(t, over)
 	second, over := f.renew(limit)
-	require.False(t, over, "the group was below the limit")
-	third, over := f.renew(1)
-	require.True(t, over)
-	require.Equal(t, uint32(2), uint32(f.group().RenewalCount))
-	require.Zero(t, f.settle(third, 1))
-	total := f.settle(second, limit)
-	require.Equal(t, uint64(limit/4), total, "the others may still need their largest amounts")
-	total += f.settle(anchor, limit/2)
-	total += f.settle(first, limit/4)
-	require.Equal(t, uint64(limit), total)
+	require.False(t, over)
+	total := f.settle(second, limit-10) + f.settle(anchor, limit/2)
+	require.Equal(t, uint64(limit), total, "the second one has what the first left")
+	require.Zero(t, f.settle(first, limit/4))
 	require.Equal(t, uint64(limit), f.used())
+	last, over := f.renew(1)
+	require.True(t, over)
+	require.Zero(t, f.settle(last, 1))
+	require.Equal(t, uint32(2), uint32(f.group().RenewalCount))
 }
 
-// Orders use less than their largest amount. What they leave is free again.
-func TestRenewalGroupFreesWhatWasNotUsed(t *testing.T) {
+// An order in flight takes nothing from one that settles before it.
+func TestRenewalInFlightSetsNothingAside(t *testing.T) {
 	const limit = types.RecommendedRenewalMaxAmount
 	f := newRenewalFixture(t)
-	require.Equal(t, uint64(10), f.settle(f.setAnchor(limit), 10))
-	require.Equal(t, uint64(10), f.used())
-	for i := uint64(1); i <= 5; i++ {
-		basis, over := f.renew(limit / 2)
-		require.False(t, over)
-		require.Equal(t, uint64(100), f.settle(basis, 100))
-		require.Equal(t, 10+100*i, f.used())
+	anchor := f.setAnchor(limit)
+	renewal, over := f.renew(limit - 10)
+	require.False(t, over)
+	require.Equal(t, uint64(100), f.settle(anchor, 100))
+	require.Equal(t, uint64(50), f.settle(renewal, 50))
+	require.Equal(t, uint64(150), f.used())
+}
+
+// renewedEntry is an entry of the next order of the session whose ticket keeps the
+// Worker of the drawn order.
+func (f *renewalFixture) renewedEntry(sequence uint64) *types.DispatchEntryV1 {
+	t := f.t
+	t.Helper()
+	entry := f.entry(t, f.feeRule5Order(t, sequence, 0), f.hub.builders[0])
+	key := f.hub.keys[f.hub.builders[0]]
+	ticket, record := entry.WinnerTicket, entry.Record
+	ticket.StickyAnchorSequence, ticket.StickyRunCount = 0, uint32(sequence)+1
+	signDispatchTestMaterial(t, dispatchTicketMessageName, ticket, key, func(signature []byte) { ticket.BuilderServiceSignature = signature })
+	hash, err := dispatchMaterialDigest(dispatchTicketMessageName, ticket)
+	require.NoError(t, err)
+	entry.Accept.DispatchTicketHash = hash[:]
+	signDispatchTestMaterial(t, dispatchAcceptMessageName, entry.Accept, f.hub.keys[f.worker], func(signature []byte) { entry.Accept.ServiceSignature = signature })
+	record.StickyAnchorSequence, record.StickyRunCount, record.DispatchTicketHash = 0, uint32(sequence)+1, hash[:]
+	record.Rounds[0].Attempts[0].DispatchTicketHash = hash[:]
+	signDispatchTestMaterial(t, dispatchRecordMessageName, record, key, func(signature []byte) { record.BuilderServiceSignature = signature })
+	return entry
+}
+
+// A recorded renewal carries the answer of its group, through the message server.
+func TestRecordedRenewalPastTheLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*renewalFixture)
+		over   bool
+	}{
+		"within both limits": {func(*renewalFixture) {}, false},
+		"the amount is used up": {func(f *renewalFixture) {
+			group := f.group()
+			group.Used = shared.NewAmount(types.RecommendedRenewalMaxAmount)
+			require.NoError(f.t, f.keeper.Econ.RenewalGroups.Set(f.ctx, types.NewTaskKey(f.anchor), group))
+		}, true},
+		"the time is over": {func(f *renewalFixture) {
+			f.wait(time.Duration(types.RecommendedRenewalWindowSeconds+1) * time.Second)
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRenewalFixture(t)
+			tc.change(f)
+			entry := f.renewedEntry(1)
+			result, err := f.recordEntry(entry)
+			require.NoError(t, err)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status, result.String())
+			basis, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, entry.Record.TaskId)
+			require.NoError(t, err)
+			require.Equal(t, renewalKind, basis.Kind)
+			require.Equal(t, f.anchor, basis.AnchorTaskIdOrZero32)
+			require.Equal(t, tc.over, basis.RenewalOverLimit)
+		})
 	}
+}
+
+// Removing a task of another fee rule costs what it did without fee rule 5.
+func TestFeeRule5CleanupIsFreeForOtherTasks(t *testing.T) {
+	f := newRenewalFixture(t)
+	ctx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewGasMeter(1 << 40))
+	require.NoError(t, f.keeper.removeFeeRule5Rows(ctx, types.NewTaskKey(bytes32(0x77))))
+	require.Zero(t, ctx.GasMeter().GasConsumed())
 }
 
 func TestRenewalWindow(t *testing.T) {

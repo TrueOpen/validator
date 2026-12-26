@@ -1,10 +1,12 @@
 package keeper
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
 	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +18,10 @@ import (
 func (f *ledgerFixture) weigh(weights map[byte]uint64) {
 	f.t.Helper()
 	day, _ := ledgerDay(f.last)
+	// Shares are kept only while there is some flow.
+	flow := collections.Join4(uint64(0), who(1).String(), modelKey(testModel(1), 1), who(1).String())
+	require.NoError(f.t, f.k.DayDispatchFlows.Set(f.last, flow, types.DayDispatchFlow{Amount: shared.NewAmount(0)}))
+	defer func() { require.NoError(f.t, f.k.DayDispatchFlows.Remove(f.last, flow)) }()
 	var workers []workerWeight
 	for b := byte(0); b < 255; b++ {
 		if weights[b] != 0 {
@@ -96,9 +102,9 @@ func TestConcentrationLimitAtTheClose(t *testing.T) {
 	f.send(f.order(1, 21, 10, 100_000*to1))
 	f.block(day + 1)
 
-	// x = 0.3 * (x + 100000)
+	// A tenth of the 1,000,000 sent is more than 0.3 * (x + 100000).
 	kept := 900_000*to1 - f.excluded(day, 20, 10)
-	require.InDelta(t, 42_857.14*float64(to1), float64(kept), float64(to1))
+	require.InDelta(t, float64(100_000*to1), float64(kept), float64(to1))
 	require.Zero(t, f.excluded(day, 20, 11))
 	for _, worker := range []byte{10, 11, 12} {
 		require.Zero(t, f.excluded(day, 21, worker), "honest dispatch is not limited")
@@ -179,38 +185,146 @@ func TestConcentrationShareWindow(t *testing.T) {
 	}
 }
 
+// The exempt amount is one for a node and a day, however many gateways and models
+// its flow is spread over, and each part of the flow has its part of it.
+func TestExemptAmountIsOnePerNode(t *testing.T) {
+	f := newLedger(t)
+	day := testGenesisDay
+	f.block(day)
+	sent, excluded := uint64(0), uint64(0)
+	for model := byte(1); model <= 3; model++ {
+		for gateway := byte(20); gateway < 27; gateway++ {
+			// The pool was read on every day and never had node 10.
+			for back := uint64(0); back < types.ShareWindowDays; back++ {
+				require.NoError(t, f.k.ShareTotals.Set(f.last, collections.Join(day-back, modelKey(testModel(model), 1)), 1))
+			}
+			f.send(f.order(model, gateway, 10, uint64(gateway)*100*to1))
+			sent += uint64(gateway) * 100 * to1
+		}
+	}
+	f.block(day + 1)
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(day).Status)
+	require.NoError(t, f.k.DayDispatchFlows.Walk(f.last, collections.NewPrefixedQuadRange[uint64, string, ModelKey, string](day), func(_ dispatchFlowKey, row types.DayDispatchFlow) (bool, error) {
+		excluded += units(t, row.ExcludedAmount)
+		return false, nil
+	}))
+	require.InDelta(t, float64(3_000*to1), float64(sent-excluded), 21)
+
+	// The sums are built again from the flows of a genesis file.
+	gs, err := f.k.ExportGenesis(f.last)
+	require.NoError(t, err)
+	imported := newStore(t)
+	require.NoError(t, imported.k.InitGenesis(imported.ctx, *gs))
+	whole, err := imported.k.WorkerDayFlows.Get(imported.ctx, collections.Join(day, who(10).String()))
+	require.NoError(t, err)
+	require.Equal(t, sent, whole)
+}
+
+// A chain whose orders earn no emission keeps no shares.
+func TestNoSharesBeforeTheFirstFlow(t *testing.T) {
+	f := newLedger(t)
+	f.block(testGenesisDay)
+	require.NoError(t, f.k.recordWorkerShares(f.last, testGenesisDay, modelKey(testModel(1), 1), []workerWeight{{who(10).String(), 1}}))
+	has, err := f.k.ShareTotals.Has(f.last, collections.Join(testGenesisDay, modelKey(testModel(1), 1)))
+	require.NoError(t, err)
+	require.False(t, has)
+}
+
 // An order revoked between the limit and the close leaves the day as if it had
-// never been there.
+// never been there, for every gateway of the node.
 func TestRevokedOrderIsLimitedAgain(t *testing.T) {
-	closed := func(revoke bool) *ledgerFixture {
+	limit := func(f *ledgerFixture) {
+		for done := false; !done; {
+			var err error
+			done, err = f.k.limitConcentration(f.last, f.record(testGenesisDay))
+			require.NoError(t, err)
+		}
+		f.checkExclusions(testGenesisDay)
+	}
+	limited := func(revoke bool) *ledgerFixture {
 		f := newLedger(t)
 		f.block(testGenesisDay)
-		f.weigh(map[byte]uint64{10: 10, 11: 90})
-		extra := f.order(1, 20, 11, 50_000*to1)
+		f.weigh(map[byte]uint64{10: 1, 11: 999_999})
+		extra := f.order(1, 20, 10, 50_000*to1)
 		f.send(f.order(1, 20, 10, 900_000*to1))
 		f.send(f.order(1, 20, 11, 100_000*to1))
+		f.send(f.order(1, 21, 10, 100_000*to1))
 		if revoke {
 			f.send(extra)
 		}
-		// The gate fails, so the day waits with its exclusions.
+		// The day has ended and is not closed yet.
 		f.last = f.at(testGenesisDay+1, 5)
-		require.NoError(t, f.k.openDays(f.last, testGenesisDay+1))
-		done, err := f.k.limitConcentration(f.last, f.record(testGenesisDay))
-		require.NoError(t, err)
-		require.True(t, done)
-		f.checkExclusions(testGenesisDay)
+		limit(f)
 		if revoke {
-			before := f.excluded(testGenesisDay, 20, 10)
+			before := f.excluded(testGenesisDay, 21, 10)
 			require.NoError(t, f.k.RevokeOrderFlow(f.last, extra, who(20)))
-			require.Greater(t, f.excluded(testGenesisDay, 20, 10), before)
 			f.checkExclusions(testGenesisDay)
+			limit(f)
+			require.Less(t, f.excluded(testGenesisDay, 21, 10), before, "the exempt amount moved")
 		}
 		return f
 	}
-	want, got := closed(false), closed(true)
-	require.Equal(t, want.model(testGenesisDay).ConcentrationExcludedAmount, got.model(testGenesisDay).ConcentrationExcludedAmount)
+	want, got := limited(false), limited(true)
+	require.NotZero(t, want.excluded(testGenesisDay, 20, 10))
+	require.Equal(t, want.model(testGenesisDay), got.model(testGenesisDay))
 	require.Equal(t, want.weight(testGenesisDay, 10, inferenceRole), got.weight(testGenesisDay, 10, inferenceRole))
-	require.Equal(t, want.weight(testGenesisDay, 20, gatewayRole), got.weight(testGenesisDay, 20, gatewayRole))
+	for gateway := byte(20); gateway <= 21; gateway++ {
+		require.Equal(t, want.weight(testGenesisDay, gateway, gatewayRole), got.weight(testGenesisDay, gateway, gatewayRole))
+		require.Equal(t, want.excluded(testGenesisDay, gateway, 10), got.excluded(testGenesisDay, gateway, 10))
+	}
+}
+
+// A store that cannot be read stops the block. Going on without the limit or the
+// close would give this node a state of its own.
+func TestConcentrationLimitPassesAStoreFaultOn(t *testing.T) {
+	f := newLedger(t)
+	f.block(testGenesisDay)
+	f.weigh(map[byte]uint64{10: 1, 11: 99})
+	f.send(f.order(1, 20, 10, 900_000*to1))
+	fault := errors.New("read failed")
+	broken := f.at(testGenesisDay+1, 5)
+	store := &faultyStore{MultiStore: broken.MultiStore(), fault: fault}
+	broken = broken.WithMultiStore(store)
+	require.PanicsWithValue(t, fault, func() { _ = f.k.closeNextDay(broken, testGenesisDay+1, f.gate) })
+	store.fault = nil
+	require.NoError(t, f.k.closeNextDay(broken, testGenesisDay+1, f.gate))
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(testGenesisDay).Status)
+	require.NotZero(t, f.excluded(testGenesisDay, 20, 10))
+}
+
+// faultyStore panics with fault when a share of a node is read, as a store does
+// whose database fails.
+type faultyStore struct {
+	storetypes.MultiStore
+	fault error
+}
+
+func (s *faultyStore) CacheMultiStore() storetypes.CacheMultiStore {
+	return faultyCache{cacheStores: s.MultiStore.CacheMultiStore(), source: s}
+}
+
+// cacheStores is embedded under a name that is not one of its methods.
+type cacheStores = storetypes.CacheMultiStore
+
+type faultyCache struct {
+	cacheStores
+	source *faultyStore
+}
+
+func (s faultyCache) GetKVStore(key storetypes.StoreKey) storetypes.KVStore {
+	return faultyKV{KVStore: s.cacheStores.GetKVStore(key), source: s.source}
+}
+
+type faultyKV struct {
+	storetypes.KVStore
+	source *faultyStore
+}
+
+func (s faultyKV) Get(key []byte) []byte {
+	if s.source.fault != nil && bytes.HasPrefix(key, types.WorkerSharesPrefix) {
+		panic(s.source.fault)
+	}
+	return s.KVStore.Get(key)
 }
 
 // A day with more rows than one block takes is limited over several, one gateway
@@ -256,6 +370,7 @@ func TestConcentrationLimitInParts(t *testing.T) {
 func TestPoolReadRecordsWorkerShares(t *testing.T) {
 	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
 	host.snapshot(1, threeNodes(300, 1))
+	require.NoError(t, k.DayDispatchFlows.Set(ctx, collections.Join4(gateDay, gateAddress(t, k, who(1)), modelKey(gateModelID(1), 1), gateAddress(t, k, who(2))), types.DayDispatchFlow{Amount: shared.NewAmount(1)}))
 	require.NoError(t, k.sampleModelGates(ctx))
 	key := modelKey(gateModelID(1), 1)
 	for _, slot := range []uint32{0, 1, 40} {
@@ -292,26 +407,41 @@ func newOutlierLedger(t *testing.T) *ledgerFixture {
 	return f
 }
 
-// The reference values hold until every day of the window has samples. Then the
-// percentile of the seven days before does, and never less than the reference.
+// The reference values hold until the days of the window have enough samples
+// together. Then twice the percentile quantity counts, and the percentile price up
+// to three times the reference. A day without samples changes nothing.
 func TestOrderLimitFollowsTheWindow(t *testing.T) {
 	f := newOutlierLedger(t)
-	for day := testGenesisDay; day < testGenesisDay+7; day++ {
-		f.block(day)
-		require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000), "day %d", day)
-		for payer := byte(2); payer < 22; payer++ {
-			f.limit(payer, 200, 5_000, 1)
+	reference := func() (found bool) {
+		for _, event := range f.last.EventManager().Events() {
+			found = found || event.Type == types.EventTypeOrderLimitReference
 		}
+		return found
 	}
-	f.block(testGenesisDay + 7)
-	require.Equal(t, uint64(1_000), f.limit(1, 200, 5_000, 1_000))
-	half := f.limit(1, 200, 10_000, 1_000)
+	f.block(testGenesisDay)
+	require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000))
+	require.True(t, reference())
+	for payer := byte(2); payer < 202; payer++ {
+		f.limit(payer, 200, 5_000, 1)
+	}
+	require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000), "the orders of a day do not move its limit")
+
+	f.block(testGenesisDay + 1)
+	require.Equal(t, uint64(1_000), f.limit(1, 200, 10_000, 1_000))
+	require.False(t, reference())
+	half := f.limit(1, 200, 20_000, 1_000)
 	require.GreaterOrEqual(t, half, uint64(500))
 	require.LessOrEqual(t, half, uint64(526), "a bucket is five percent wide")
+	for payer := byte(2); payer < 202; payer++ {
+		f.limit(payer, 1_000_000, 5_000, 1)
+	}
+	f.block(testGenesisDay + 2)
+	require.Equal(t, uint64(500), f.limit(1, 600, 1_000, 1_000), "three times the reference price is the most")
 
-	// A day without any sample leaves the reference values.
-	f.block(testGenesisDay + 8)
-	f.block(testGenesisDay + 9)
+	f.run(testGenesisDay+3, testGenesisDay+8)
+	require.Equal(t, uint64(1_000), f.limit(1, 200, 10_000, 1_000), "the last day of the window that has samples")
+	f.run(testGenesisDay+10, testGenesisDay+16)
+	f.block(testGenesisDay + 17)
 	require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000))
 }
 

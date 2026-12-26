@@ -8,6 +8,8 @@ import (
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 // Store prefixes 64-79 belong to the limits on what counts for emission.
@@ -16,6 +18,7 @@ var (
 	ShareTotalsPrefix      = collections.NewPrefix(65)
 	ConcentrationCursorKey = collections.NewPrefix(66)
 	OrderLimitsPrefix      = collections.NewPrefix(67)
+	WorkerDayFlowsPrefix   = collections.NewPrefix(68)
 )
 
 const (
@@ -33,14 +36,24 @@ const (
 	// node left the pool.
 	ShareWindowDays = uint64(3)
 
-	// concentrationRounds bounds LimitConcentration. Each round can only lower the
-	// result, so stopping early counts more, never less.
-	concentrationRounds = 64
+	// EventTypeOrderLimitReference reports a model whose order limits of a day are
+	// the reference values of its whitelist entry, for lack of samples.
+	EventTypeOrderLimitReference = "order_limit_reference"
+
+	// The next three belong into EmissionParamsV1, which has no fields for them yet.
 
 	// OutlierMinSamples is how many samples the days of the window need together
-	// before their percentile is used. It belongs into EmissionParamsV1, which has
-	// no field for it yet.
+	// before their percentile is used.
 	OutlierMinSamples = uint64(100)
+	// OutlierQuantityMultiple times the percentile is the quantity limit.
+	OutlierQuantityMultiple = uint64(2)
+	// OutlierPriceCapMultiple times the reference price bounds the price limit.
+	OutlierPriceCapMultiple = uint64(3)
+
+	// MinReferenceOrder and MaxReferenceOrder bound what an order of the reference
+	// price and quantity costs.
+	MinReferenceOrder = UTO1PerTO1 / 10
+	MaxReferenceOrder = 3_000 * UTO1PerTO1
 	// minOutlierBucketWidthBps bounds the steps to find a bucket to a few thousand.
 	minOutlierBucketWidthBps = uint32(100)
 )
@@ -48,6 +61,8 @@ const (
 // WorkerFlow is what one gateway sent one node for one model on one day.
 type WorkerFlow struct {
 	Amount uint64
+	// Exempt counts in any case.
+	Exempt uint64
 	// Share is the node's part of the weight of the model's pool, out of
 	// ShareDenominator.
 	Share uint64
@@ -58,42 +73,53 @@ type WorkerFlow struct {
 // LimitConcentration returns how much of each flow counts. A node counts for at
 // most
 //
-//	max(exempt, multipleBps / 10000 * share * total)
+//	max(exempt, share * sent, multipleBps / 10000 * share * total)
 //
-// where total is what counts of all the flows together, not what was sent. The
-// result is the largest one that satisfies this, up to
-// concentrationRounds. A multiple of zero disables the limit.
-func LimitConcentration(flows []WorkerFlow, multipleBps uint32, exempt uint64) ([]uint64, error) {
-	counted, total := make([]uint64, len(flows)), uint64(0)
+// where sent is all the flows together and total is what counts of them. The result
+// is the largest one that satisfies this. A multiple of zero disables the limit.
+func LimitConcentration(flows []WorkerFlow, multipleBps uint32) ([]uint64, error) {
+	counted, floors, sent := make([]uint64, len(flows)), make([]uint64, len(flows)), uint64(0)
 	for i, flow := range flows {
 		if flow.Share > ShareDenominator {
 			return nil, fmt.Errorf("weight share %d exceeds %d", flow.Share, ShareDenominator)
 		}
 		counted[i] = flow.Amount
-		sum, carry := bits.Add64(total, flow.Amount, 0)
+		sum, carry := bits.Add64(sent, flow.Amount, 0)
 		if carry != 0 {
 			return nil, fmt.Errorf("the flows overflow")
 		}
-		total = sum
+		sent = sum
 	}
 	if multipleBps == 0 {
 		return counted, nil
 	}
-	for round := 0; round < concentrationRounds; round++ {
-		next := uint64(0)
+	for i, flow := range flows {
+		floors[i] = max(flow.Exempt, mulDivSaturating(sent, flow.Share, ShareDenominator))
+	}
+	// count fills in what counts when total does, and returns the sum.
+	count := func(total uint64) (sum uint64) {
 		for i, flow := range flows {
 			if !flow.Unlimited {
 				// share * multiple is below 2^62.
 				limit := mulDivSaturating(total, flow.Share*uint64(multipleBps), ShareDenominator*uint64(maxBasisPoints))
-				counted[i] = min(flow.Amount, max(exempt, limit))
+				counted[i] = min(flow.Amount, max(floors[i], limit))
 			}
-			next += counted[i]
+			sum += counted[i]
 		}
-		if next == total {
-			break
-		}
-		total = next
+		return sum
 	}
+	// No limit rises faster than total, so count(total) >= total holds up to one
+	// value and not above it.
+	low, high := uint64(0), sent
+	for low < high {
+		middle := high - (high-low)/2
+		if count(middle) >= middle {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	count(low)
 	return counted, nil
 }
 
@@ -151,6 +177,29 @@ type OrderSize struct {
 
 // OrderLimits are the largest unit price and quantity that count in full.
 type OrderLimits struct{ UnitPrice, Quantity uint64 }
+
+// NewOrderLimits returns the limits for the percentiles of the days before, or for
+// none. The reference values of the whitelist entry count in full in any case.
+func NewOrderLimits(reference, percentile OrderLimits) OrderLimits {
+	return OrderLimits{
+		UnitPrice: min(max(reference.UnitPrice, percentile.UnitPrice), mulDivSaturating(reference.UnitPrice, OutlierPriceCapMultiple, 1)),
+		Quantity:  max(reference.Quantity, mulDivSaturating(percentile.Quantity, OutlierQuantityMultiple, 1)),
+	}
+}
+
+// ValidateReference checks that the reference values describe an ordinary order:
+// they are the limits of a model without samples.
+func (e WhitelistEntry) ValidateReference() error {
+	price, err := shared.ParseAmount(e.ReferenceUnitPrice)
+	if err != nil {
+		return fmt.Errorf("reference_unit_price: %w", err)
+	}
+	// A price is per million units.
+	if cost := mulDivSaturating(price, e.ReferenceQuantity, 1_000_000); cost < MinReferenceOrder || cost > MaxReferenceOrder {
+		return fmt.Errorf("an order of the reference price and quantity costs %d, which is not in [%d, %d]", cost, MinReferenceOrder, MaxReferenceOrder)
+	}
+	return nil
+}
 
 // Limit truncates an amount to the limits: a price or a quantity above its limit
 // counts as if it were at the limit.

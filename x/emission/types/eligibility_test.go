@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 const (
@@ -18,7 +20,11 @@ func percent(value uint64) uint64 { return value * ShareDenominator / 100 }
 
 func countedOf(t *testing.T, multiple uint32, exempt uint64, flows ...WorkerFlow) []uint64 {
 	t.Helper()
-	counted, err := LimitConcentration(flows, multiple, exempt)
+	flows = append([]WorkerFlow(nil), flows...)
+	for i := range flows {
+		flows[i].Exempt = exempt
+	}
+	counted, err := LimitConcentration(flows, multiple)
 	require.NoError(t, err)
 	require.Len(t, counted, len(flows))
 	return counted
@@ -41,7 +47,7 @@ func TestLimitConcentration(t *testing.T) {
 		"a third of the weight is never limited": {
 			[]WorkerFlow{{Amount: 1_000_000, Share: ShareDenominator/3 + 1}}, []uint64{1_000_000},
 		},
-		"alone below a third keeps the exempt amount": {[]WorkerFlow{{Amount: 1_000_000, Share: percent(20)}}, []uint64{testExempt}},
+		"alone below a third keeps its share": {[]WorkerFlow{{Amount: 1_000_000, Share: percent(20)}}, []uint64{200_000}},
 		"no weight keeps the exempt amount": {
 			[]WorkerFlow{{Amount: 10_000, Share: 0}, {Amount: 90_000, Share: percent(100)}}, []uint64{testExempt, 90_000},
 		},
@@ -49,9 +55,13 @@ func TestLimitConcentration(t *testing.T) {
 		"an unknown share is not limited": {
 			[]WorkerFlow{{Amount: 1_000_000, Unlimited: true}}, []uint64{1_000_000},
 		},
-		// x = 0.3 * (x + 100000)
-		"what does not count does not raise the limit": {
-			[]WorkerFlow{{Amount: 900_000, Share: percent(10)}, {Amount: 100_000, Share: percent(90)}}, []uint64{42_857, 100_000},
+		// The share of what was sent is more than 0.3 * (x + 100000).
+		"the share of what was sent counts": {
+			[]WorkerFlow{{Amount: 900_000, Share: percent(10)}, {Amount: 100_000, Share: percent(90)}}, []uint64{100_000, 100_000},
+		},
+		// x = 0.3 * (x + 500000)
+		"what does not count does not raise the multiple": {
+			[]WorkerFlow{{Amount: 500_000, Share: percent(10)}, {Amount: 500_000, Share: percent(90)}}, []uint64{214_285, 500_000},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -59,15 +69,15 @@ func TestLimitConcentration(t *testing.T) {
 		})
 	}
 	require.Equal(t, []uint64{5_000}, countedOf(t, 0, 0, WorkerFlow{Amount: 5_000}), "a multiple of zero disables the limit")
-	_, err := LimitConcentration([]WorkerFlow{{Amount: math.MaxUint64}, {Amount: 1}}, testMultiple, 0)
+	_, err := LimitConcentration([]WorkerFlow{{Amount: math.MaxUint64}, {Amount: 1}}, testMultiple)
 	require.Error(t, err)
-	_, err = LimitConcentration([]WorkerFlow{{Share: ShareDenominator + 1}}, testMultiple, 0)
+	_, err = LimitConcentration([]WorkerFlow{{Share: ShareDenominator + 1}}, testMultiple)
 	require.Error(t, err)
 	require.Equal(t, []uint64{math.MaxUint64}, countedOf(t, 1_000_000, 0, WorkerFlow{Amount: math.MaxUint64, Share: ShareDenominator}))
 }
 
-// Every result is within its own limit, up to the rounds that were left out, and
-// neither dividing a node nor adding flow of others lowers what counts in total.
+// Every result is its own limit, more flow never lowers what counts in total, and
+// dividing a node does not raise it.
 func TestLimitConcentrationProperties(t *testing.T) {
 	random := rand.New(rand.NewSource(14))
 	for run := 0; run < 2_000; run++ {
@@ -78,15 +88,18 @@ func TestLimitConcentrationProperties(t *testing.T) {
 			left -= flows[i].Share
 		}
 		counted := countedOf(t, testMultiple, testExempt, flows...)
-		sum := total(counted)
+		sum, sent := total(counted), uint64(0)
+		for _, flow := range flows {
+			sent += flow.Amount
+		}
 		for i, flow := range flows {
 			require.LessOrEqual(t, counted[i], flow.Amount)
-			limit := max(testExempt, mulDivFloor(sum, 3*flow.Share, ShareDenominator))
-			require.GreaterOrEqual(t, counted[i], min(flow.Amount, limit), "nothing within the limit is cut")
+			limit := max(testExempt, mulDivFloor(sent, flow.Share, ShareDenominator), mulDivFloor(sum, 3*flow.Share, ShareDenominator))
+			require.InDelta(t, float64(min(flow.Amount, limit)), float64(counted[i]), float64(3*len(flows)+1))
 		}
 		more := append([]WorkerFlow(nil), flows...)
 		more[0].Amount += 1_000
-		require.GreaterOrEqual(t, total(countedOf(t, testMultiple, testExempt, more...)), sum)
+		require.GreaterOrEqual(t, total(countedOf(t, testMultiple, testExempt, more...))+uint64(3*len(more)), sum, "up to rounding")
 
 		split := append([]WorkerFlow(nil), flows...)
 		half := split[0]
@@ -94,7 +107,7 @@ func TestLimitConcentrationProperties(t *testing.T) {
 		split[0].Amount -= half.Amount
 		split[0].Share -= half.Share
 		split = append(split, half)
-		require.LessOrEqual(t, total(countedOf(t, testMultiple, 0, split...)), total(countedOf(t, testMultiple, 0, flows...))+uint64(len(split)),
+		require.LessOrEqual(t, total(countedOf(t, testMultiple, 0, split...)), total(countedOf(t, testMultiple, 0, flows...))+uint64(3*len(split)),
 			"dividing a node gains nothing beyond rounding")
 	}
 }
@@ -142,6 +155,19 @@ func TestLimitConcentrationLeavesHonestDispatchAlone(t *testing.T) {
 	}
 }
 
+// With few nodes taking orders each still counts for its share of what was sent, so
+// what counts falls with the part that takes orders and does not vanish.
+func TestLimitConcentrationWithFewNodesOnline(t *testing.T) {
+	for online, want := range map[int]uint64{100: 100, 50: 100, 34: 100, 30: 30, 20: 20, 10: 10, 1: 1} {
+		flows := make([]WorkerFlow, online)
+		for i := range flows {
+			flows[i] = WorkerFlow{Amount: 44_100_000_000 / uint64(online), Share: percent(1)}
+		}
+		sent := flows[0].Amount * uint64(online)
+		require.InDelta(t, float64(want), 100*float64(total(countedOf(t, testMultiple, 0, flows...)))/float64(sent), 0.01, "%d of 100", online)
+	}
+}
+
 func TestExcludedInference(t *testing.T) {
 	for _, tc := range [][4]uint64{{0, 98, 100, 0}, {100, 98, 100, 98}, {50, 98, 100, 49}, {1, 98, 100, 1}, {0, 0, 0, 0}, {math.MaxUint64, math.MaxUint64, math.MaxUint64, math.MaxUint64}} {
 		got, err := ExcludedInference(tc[0], tc[1], tc[2])
@@ -162,6 +188,26 @@ func TestOrderLimits(t *testing.T) {
 	require.Equal(t, uint64(500), limits.Limit(OrderSize{UnitPrice: 200, Units: 1_000, Amount: 1_000}))
 	require.Equal(t, uint64(250), limits.Limit(OrderSize{UnitPrice: 200, Units: 2_000, Amount: 1_000}))
 	require.Zero(t, OrderLimits{}.Limit(OrderSize{UnitPrice: 1, Units: 1, Amount: 5}))
+
+	reference := OrderLimits{UnitPrice: 100, Quantity: 1_000}
+	require.Equal(t, reference, NewOrderLimits(reference, OrderLimits{}))
+	require.Equal(t, reference, NewOrderLimits(reference, OrderLimits{UnitPrice: 1, Quantity: 1}), "never below the reference")
+	require.Equal(t, OrderLimits{UnitPrice: 200, Quantity: 4_000}, NewOrderLimits(reference, OrderLimits{UnitPrice: 200, Quantity: 2_000}))
+	require.Equal(t, uint64(300), NewOrderLimits(reference, OrderLimits{UnitPrice: 10_000}).UnitPrice)
+	require.Equal(t, uint64(math.MaxUint64), NewOrderLimits(reference, OrderLimits{Quantity: math.MaxUint64}).Quantity)
+}
+
+func TestValidateReference(t *testing.T) {
+	for _, tc := range []struct {
+		price, quantity uint64
+		ok              bool
+	}{
+		{1, 1, false}, {MinReferenceOrder, 1_000_000, true}, {MinReferenceOrder - 1, 1_000_000, false},
+		{MaxReferenceOrder, 1_000_000, true}, {MaxReferenceOrder + 1, 1_000_000, false}, {math.MaxUint64, math.MaxUint64, false},
+	} {
+		err := WhitelistEntry{ReferenceUnitPrice: shared.NewAmount(tc.price), ReferenceQuantity: tc.quantity}.ValidateReference()
+		require.Equal(t, tc.ok, err == nil, "%d %d: %v", tc.price, tc.quantity, err)
+	}
 }
 
 func TestHistogramBuckets(t *testing.T) {

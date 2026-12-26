@@ -148,6 +148,8 @@ func TestSetWhitelistEntryRefusals(t *testing.T) {
 	stranger := gateAddress(t, k, address.Module("stranger")[:20])
 	dated := gateEntry(1, 1, 1, 1)
 	dated.EffectiveDay = gateDay + 1
+	tiny := gateEntry(1, 1, 1, 1)
+	tiny.ReferenceQuantity = 1
 	for name, tc := range map[string]struct {
 		request *types.MsgSetWhitelistEntry
 		want    error
@@ -156,6 +158,7 @@ func TestSetWhitelistEntryRefusals(t *testing.T) {
 		"stranger":      {&types.MsgSetWhitelistEntry{Authority: stranger, Entry: gateEntry(1, 1, 1, 1)}, types.ErrInvalidAuthority},
 		"no authority":  {&types.MsgSetWhitelistEntry{Entry: gateEntry(1, 1, 1, 1)}, types.ErrInvalidAuthority},
 		"invalid entry": {&types.MsgSetWhitelistEntry{Authority: authority}, types.ErrInvalidWhitelistEntry},
+		"reference":     {&types.MsgSetWhitelistEntry{Authority: authority, Entry: tiny}, types.ErrInvalidWhitelistEntry},
 		"effective day": {&types.MsgSetWhitelistEntry{Authority: authority, Entry: dated}, types.ErrInvalidWhitelistEntry},
 	} {
 		t.Run(name, func(t *testing.T) {

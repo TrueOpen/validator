@@ -153,6 +153,9 @@ func (m *msgServer) SetWhitelistEntry(ctx context.Context, req *types.MsgSetWhit
 	if err := entry.Validate(); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidWhitelistEntry, err.Error())
 	}
+	if err := entry.ValidateReference(); err != nil {
+		return nil, errorsmod.Wrap(types.ErrInvalidWhitelistEntry, err.Error())
+	}
 	if entry.EffectiveDay != 0 {
 		return nil, errorsmod.Wrap(types.ErrInvalidWhitelistEntry, "effective_day is set by the chain and must be zero")
 	}

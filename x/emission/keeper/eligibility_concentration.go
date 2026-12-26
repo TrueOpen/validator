@@ -26,8 +26,12 @@ type workerWeight struct {
 }
 
 // recordWorkerShares keeps the largest share of the pool each node had on the
-// day. samplePool calls it for every read.
+// day. samplePool calls it for every read. Nothing is kept before the first order
+// that earns emission.
 func (k Keeper) recordWorkerShares(ctx context.Context, day uint64, model ModelKey, workers []workerWeight) error {
+	if earning, err := k.hasDispatchFlow(ctx); err != nil || !earning {
+		return err
+	}
 	total := uint64(0)
 	for _, worker := range workers {
 		total = shared.SaturatingAddUint64(total, worker.weight)
@@ -52,6 +56,14 @@ func (k Keeper) recordWorkerShares(ctx context.Context, day uint64, model ModelK
 		}
 	}
 	return k.ShareTotals.Set(ctx, collections.Join(day, model), total)
+}
+
+func (k Keeper) hasDispatchFlow(ctx context.Context) (found bool, err error) {
+	err = k.DayDispatchFlows.Walk(ctx, nil, func(dispatchFlowKey, types.DayDispatchFlow) (bool, error) {
+		found = true
+		return true, nil
+	})
+	return found, err
 }
 
 // shareWindow lists the days the shares of day are taken from, and tells for how
@@ -151,23 +163,20 @@ func sameDispatchGroup(a, b types.DayDispatchFlow) bool {
 	return a.GatewayAddress == b.GatewayAddress && string(a.ModelId) == string(b.ModelId) && a.ProfileVersion == b.ProfileVersion
 }
 
-// limitDispatchGroup takes the exclusions of the gateway and the model of an order
-// back, or computes them.
-func (k Keeper) limitDispatchGroup(ctx context.Context, record types.DayRecord, order types.OrderFlow, model *types.DayModelFlow, takeBack bool) error {
+// takeBackExclusions clears the exclusions of the gateway and the model of an order.
+// The caller stores the model.
+func (k Keeper) takeBackExclusions(ctx context.Context, order types.OrderFlow, model *types.DayModelFlow) error {
 	gateway, err := k.addressCodec.BytesToString(order.Gateway)
 	if err != nil {
 		return err
 	}
 	var group []types.DayDispatchFlow
-	if err := k.DayDispatchFlows.Walk(ctx, collections.NewSuperPrefixedQuadRange3[uint64, string, ModelKey, string](record.Day, gateway, modelKey(order.ModelID, order.ProfileVersion)),
+	if err := k.DayDispatchFlows.Walk(ctx, collections.NewSuperPrefixedQuadRange3[uint64, string, ModelKey, string](order.Day, gateway, modelKey(order.ModelID, order.ProfileVersion)),
 		func(_ dispatchFlowKey, row types.DayDispatchFlow) (bool, error) {
 			group = append(group, row)
 			return false, nil
 		}); err != nil {
 		return err
-	}
-	if !takeBack {
-		return k.limitGroup(ctx, record, group, model)
 	}
 	for _, row := range group {
 		if err := k.setExcluded(ctx, row, 0, model); err != nil {
@@ -195,6 +204,15 @@ func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, group []
 		if flows[i].Amount, err = shared.ParseAmount(row.Amount); err != nil {
 			return err
 		}
+		// The exempt amount of a node is one for the day. Each gateway and model has
+		// the part of it that it has of the node's flow.
+		whole, err := k.WorkerDayFlows.Get(ctx, collections.Join(record.Day, row.WorkerAddress))
+		if err != nil {
+			return err
+		}
+		if flows[i].Exempt, err = types.ShareOf(exempt, flows[i].Amount, whole); err != nil {
+			return err
+		}
 		share, known, err := k.workerShare(ctx, days, read, key, row.WorkerAddress)
 		if err != nil {
 			return err
@@ -202,7 +220,7 @@ func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, group []
 		flows[i].Share, flows[i].Unlimited = share, !known
 		sent += flows[i].Amount
 	}
-	counted, err := types.LimitConcentration(flows, record.Params.ConcentrationMultipleBps, exempt)
+	counted, err := types.LimitConcentration(flows, record.Params.ConcentrationMultipleBps)
 	if err != nil {
 		return err
 	}
