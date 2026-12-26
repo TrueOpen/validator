@@ -14,8 +14,8 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-// EconHooks are the other economic modules as fee rule 5 sees them. Gateway is
-// optional; without any of the others no fee rule 5 order is admitted.
+// EconHooks are the other economic modules as fee rule 5 sees them. All of them are
+// required: see CheckEconHooks.
 type EconHooks struct {
 	Quota   types.ChannelQuotaKeeper
 	Ledger  types.OrderLedgerKeeper
@@ -26,7 +26,8 @@ type EconHooks struct {
 type econHookSlot struct{ hooks EconHooks }
 
 // SetEconHooks binds the hooks on every Keeper copy that shares the slot. The
-// app calls it once, after injection and before the first block.
+// app calls it once, after injection and before the first block, and then
+// CheckEconHooks.
 func (k Keeper) SetEconHooks(hooks EconHooks) {
 	if k.econHookSlot == nil {
 		panic("task keeper econHookSlot is nil")
@@ -42,10 +43,37 @@ func (k Keeper) econHooks() EconHooks {
 }
 
 func (h EconHooks) requireWired() error {
-	if h.Quota == nil || h.Ledger == nil || h.Policy == nil {
-		return errorsmod.Wrap(types.ErrFeeRule5Unavailable, "the economic modules are not bound")
+	for _, hook := range []struct {
+		name    string
+		missing bool
+	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}} {
+		if hook.missing {
+			return errorsmod.Wrapf(types.ErrFeeRule5Unavailable, "the economic hook %s is not bound", hook.name)
+		}
 	}
 	return nil
+}
+
+// CheckEconHooks fails unless every economic hook is bound. An app that can run fee
+// rule 5 calls it while it starts and does not start on an error.
+func (k Keeper) CheckEconHooks() error { return k.econHooks().requireWired() }
+
+// requireEconHooksInForce stops the first block of a binary that lacks a hook on a
+// chain that is on fee rule 5, in case the app did not call CheckEconHooks. The
+// parameters are read only when a hook is missing.
+func (k Keeper) requireEconHooksInForce(ctx context.Context) error {
+	missing := k.CheckEconHooks()
+	if missing == nil {
+		return nil
+	}
+	params, err := k.Params.Get(ctx)
+	if errIsNotFound(err) || err == nil && params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return missing
 }
 
 // runEconHook runs one call into another economic module in a cache of its own.
@@ -166,9 +194,12 @@ func (k Keeper) feeRule5OrderCosts(ctx context.Context, order types.TaskOrderV3,
 // it to dispatch. A failing check lets the records through: the Worker of an
 // order has accepted it already.
 func (k Keeper) requireGatewayStake(ctx context.Context, params types.TaskParamsV1, gateway string) error {
-	hook := k.econHooks().Gateway
-	if hook == nil || params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
 		return nil
+	}
+	hook := k.econHooks().Gateway
+	if hook == nil {
+		return k.CheckEconHooks()
 	}
 	allowed := true
 	err := k.runEconHook(ctx, "gateway_may_dispatch", nil, func(ctx context.Context) error {

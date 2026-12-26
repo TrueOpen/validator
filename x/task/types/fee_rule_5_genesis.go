@@ -19,6 +19,11 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 	if gs.FeeRule_5 != nil {
 		rows = *gs.FeeRule_5
 	}
+	if rows.UnbookedValidatorCash.AtomicUnits != "" {
+		if _, err := shared.ParseAmount(rows.UnbookedValidatorCash); err != nil {
+			return fmt.Errorf("fee rule 5 unbooked_validator_cash: %w", err)
+		}
+	}
 	bases := map[string]struct{}{}
 	for _, row := range rows.DispatchBases {
 		tid, err := requireHash32("dispatch basis task_id", row.TaskId)

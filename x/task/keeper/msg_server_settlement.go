@@ -720,7 +720,7 @@ func (k Keeper) applySettlementPlan(
 		if err != nil {
 			return types.TaskSettlementState{}, err
 		}
-		settlement.EmissionAmount, settlement.EmissionExclusionReason = k.reportOrderFinal(ctx, inputs.Core, inputs.Budget,
+		settlement.EmissionAmount, settlement.EmissionExclusionReason, settlement.EmissionDay = k.reportOrderFinal(ctx, inputs.Core, inputs.Budget,
 			inputs.Assignment.WinnerWorker, plan.GeneratedTokenCount, compute, inputs.CheckerFees)
 	}
 	if inputs.Assignment.WinnerWorker != "" {

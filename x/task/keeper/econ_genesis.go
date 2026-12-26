@@ -6,12 +6,18 @@ import (
 
 	"cosmossdk.io/collections"
 
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
 // initFeeRule5Genesis imports the fee rule 5 rows; nothing is written for a
 // genesis without them.
 func (k Keeper) initFeeRule5Genesis(ctx context.Context, genesis types.GenesisState) error {
+	if genesis.Params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		if err := k.CheckEconHooks(); err != nil {
+			return err
+		}
+	}
 	if genesis.FeeRule_5 == nil {
 		return nil
 	}
@@ -34,7 +40,25 @@ func (k Keeper) initFeeRule5Genesis(ctx context.Context, genesis types.GenesisSt
 			return err
 		}
 	}
-	return nil
+	unbooked, err := feeRule5Unbooked(genesis.FeeRule_5)
+	if err != nil {
+		return err
+	}
+	if unbooked != 0 {
+		if err := k.Econ.UnbookedCash.Set(ctx, unbooked); err != nil {
+			return err
+		}
+	}
+	return k.rebuildRevocations(ctx, genesis.FeeRule_5.DispatchBases)
+}
+
+// feeRule5Unbooked reads unbooked_validator_cash; a genesis written before the
+// field existed has none.
+func feeRule5Unbooked(rows *types.FeeRule5GenesisState) (uint64, error) {
+	if rows.UnbookedValidatorCash.AtomicUnits == "" {
+		return 0, nil
+	}
+	return shared.ParseAmount(rows.UnbookedValidatorCash)
 }
 
 func (k Keeper) exportFeeRule5Genesis(ctx context.Context, genesis *types.GenesisState) error {
@@ -53,12 +77,8 @@ func (k Keeper) exportFeeRule5Genesis(ctx context.Context, genesis *types.Genesi
 	if err != nil && !errIsNotFound(err) {
 		return err
 	}
-	if unbooked != 0 {
-		// The genesis has no field for it. The coins are in the export, as the
-		// part of the validator_cash_pool balance x/emission has not booked.
-		sdkContextFrom(ctx).Logger().Error("validator cash is not booked yet and the export cannot carry the amount", "unbooked", unbooked)
-	}
-	if len(rows.DispatchBases)+len(rows.RenewalGroups)+len(rows.ImmediatePaid) != 0 {
+	rows.UnbookedValidatorCash = shared.NewAmount(unbooked)
+	if len(rows.DispatchBases)+len(rows.RenewalGroups)+len(rows.ImmediatePaid) != 0 || unbooked != 0 {
 		genesis.FeeRule_5 = &rows
 	}
 	return nil

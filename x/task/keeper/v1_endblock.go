@@ -32,6 +32,7 @@ func (k Keeper) v1Step(ctx context.Context, name string, step func(context.Conte
 //	billing hold expiries   V1DueItemsPerBlock
 //	audit pool top-up       1
 //	arrears payouts         max_arrears_payouts_per_block
+//	revoked order flows     revocationsPerBlock
 //	pruned tree nodes       max_fenwick_prune_nodes_per_block
 func (k Keeper) v1EndBlock(ctx context.Context) error {
 	if _, found, err := k.v1Clock(ctx); err != nil || !found {
@@ -67,6 +68,7 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 	k.v1Step(ctx, "billing_holds", func(c context.Context) error { return k.v1ExpireBillingHolds(c, height, types.V1DueItemsPerBlock) })
 	k.v1Step(ctx, "pool_top_up", func(c context.Context) error { return k.v1PoolTopUp(c, height, params) })
 	k.v1Step(ctx, "arrears", func(c context.Context) error { return k.v1PoolPayArrears(c, height, arrears) })
+	k.v1Step(ctx, "revocations", func(c context.Context) error { return k.processRevocations(c, height) })
 	k.v1Step(ctx, "prune", func(c context.Context) error {
 		return k.v1PruneWorkerPeriods(c, height, prune, params.Verification.BatchSettlementPeriodBlocks)
 	})

@@ -26,15 +26,19 @@ type econStores struct {
 	// validator_cash_pool account and that x/emission has not booked yet, because
 	// CreditValidatorCash failed. The next settlement books it.
 	UnbookedCash collections.Item[uint64]
+	// PendingRevocations holds (due height, task) of the tasks whose dispatch basis
+	// was overturned and EndBlock has not handled yet; see econ_revoke.go.
+	PendingRevocations collections.KeySet[collections.Pair[uint64, types.TaskKey]]
 }
 
 func newEconStores(sb *collections.SchemaBuilder, cdc codec.Codec) econStores {
 	return econStores{
-		DispatchBasis:     collections.NewMap(sb, types.EconDispatchBasisKey, "econ_dispatch_basis", types.Hash32KeyCodec, codec.CollValue[types.TaskDispatchBasisState](cdc)),
-		RenewalGroups:     collections.NewMap(sb, types.EconRenewalGroupKey, "econ_renewal_group", types.Hash32KeyCodec, codec.CollValue[types.RenewalGroupState](cdc)),
-		ImmediatePaid:     collections.NewMap(sb, types.EconImmediatePaidKey, "econ_immediate_paid", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[types.ImmediatePaidState](cdc)),
-		GatewayOpenOrders: collections.NewKeySet(sb, types.EconGatewayOpenOrderKey, "econ_gateway_open_order", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
-		OpenOrderGateway:  collections.NewMap(sb, types.EconOpenOrderGatewayKey, "econ_open_order_gateway", types.Hash32KeyCodec, collections.BytesValue),
-		UnbookedCash:      collections.NewItem(sb, types.EconUnbookedCashKey, "econ_unbooked_cash", collections.Uint64Value),
+		DispatchBasis:      collections.NewMap(sb, types.EconDispatchBasisKey, "econ_dispatch_basis", types.Hash32KeyCodec, codec.CollValue[types.TaskDispatchBasisState](cdc)),
+		RenewalGroups:      collections.NewMap(sb, types.EconRenewalGroupKey, "econ_renewal_group", types.Hash32KeyCodec, codec.CollValue[types.RenewalGroupState](cdc)),
+		ImmediatePaid:      collections.NewMap(sb, types.EconImmediatePaidKey, "econ_immediate_paid", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[types.ImmediatePaidState](cdc)),
+		GatewayOpenOrders:  collections.NewKeySet(sb, types.EconGatewayOpenOrderKey, "econ_gateway_open_order", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
+		OpenOrderGateway:   collections.NewMap(sb, types.EconOpenOrderGatewayKey, "econ_open_order_gateway", types.Hash32KeyCodec, collections.BytesValue),
+		UnbookedCash:       collections.NewItem(sb, types.EconUnbookedCashKey, "econ_unbooked_cash", collections.Uint64Value),
+		PendingRevocations: collections.NewKeySet(sb, types.EconPendingRevocationKey, "econ_pending_revocation", collections.PairKeyCodec(collections.Uint64Key, types.Hash32KeyCodec)),
 	}
 }

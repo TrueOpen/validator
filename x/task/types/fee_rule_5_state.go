@@ -342,6 +342,9 @@ func validateFeeRule5Settlement(state TaskSettlementState) error {
 	if v["emission_amount"] > v["compute_amount"] {
 		return fmt.Errorf("emission_amount exceeds compute_amount")
 	}
+	if v["emission_amount"] != 0 && state.EmissionDay == 0 {
+		return fmt.Errorf("a settlement with an emission_amount needs its emission_day")
+	}
 	if _, known := EmissionExclusionReasonV1_name[int32(state.EmissionExclusionReason)]; !known {
 		return fmt.Errorf("emission_exclusion_reason is unknown")
 	}

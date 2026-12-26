@@ -187,18 +187,18 @@ func (k Keeper) payFeeRule5Pools(ctx context.Context, plan types.SettlementPlanV
 }
 
 // reportOrderFinal tells the day ledger about a final task and returns what the
-// settlement row records: the amount that counts for emission and why the rest
-// does not. If any lookup or the ledger itself fails the task earns no emission,
+// settlement row records: the amount that counts for emission, why the rest does
+// not, and the day it was reported on (zero when the ledger was not told). If any lookup or the ledger itself fails the task earns no emission,
 // the reason stays unset and the event of runEconHook says why. Payment is not
 // affected.
-func (k Keeper) reportOrderFinal(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee) (shared.Amount, types.EmissionExclusionReasonV1) {
+func (k Keeper) reportOrderFinal(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee) (shared.Amount, types.EmissionExclusionReasonV1, uint64) {
 	return k.reportFlow(ctx, core, budget, worker, units, compute, fees, true)
 }
 
 // reportFlow is reportOrderFinal; final is false while the settlement of the task
 // still waits, and then only the Checkers are reported.
-func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee, final bool) (shared.Amount, types.EmissionExclusionReasonV1) {
-	var counted uint64
+func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee, final bool) (shared.Amount, types.EmissionExclusionReasonV1, uint64) {
+	var counted, day uint64
 	var reason types.EmissionExclusionReasonV1
 	err := k.runEconHook(ctx, "order_final", core.TaskId, func(ctx context.Context) error {
 		basis, err := k.Econ.DispatchBasis.Get(ctx, types.NewTaskKey(core.TaskId))
@@ -213,32 +213,18 @@ func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget
 		if err != nil {
 			return err
 		}
-		flow := types.OrderFlow{
-			TaskID: core.TaskId, Day: econDay(ctx), ModelID: core.ModelId, ProfileVersion: core.ProfileVersion, Basis: basis.Kind,
-		}
-		for _, party := range []struct {
-			name    string
-			address string
-			out     *sdk.AccAddress
-		}{
-			{"payer", econPayer(stream, core.UserAddress), &flow.Payer}, {"gateway", budget.RoutingFeePayee, &flow.Gateway}, {"worker", worker, &flow.Worker},
-		} {
-			raw, _, err := k.canonicalAddress(party.name, party.address)
-			if err != nil {
-				return err
-			}
-			*party.out = raw
+		flow, err := k.orderFlow(core, budget, econPayer(stream, core.UserAddress), worker, econDay(ctx), basis.Kind)
+		if err != nil {
+			return err
 		}
 		if final {
 			if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
 				return err
 			}
 		}
-		verify, ok := mulDivFloorRound(counted, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
-		if !ok {
-			return fmt.Errorf("verify share overflows")
+		if err := setFlowAmount(&flow, budget, counted); err != nil {
+			return err
 		}
-		flow.ComputeAmount, flow.InferenceFee = counted, counted-verify
 		for _, fee := range fees {
 			if fee.Gross == 0 {
 				continue
@@ -252,12 +238,42 @@ func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget
 		if compute == 0 && len(flow.CheckerFees) == 0 {
 			return nil
 		}
+		day = flow.Day
 		return hooks.Ledger.OnOrderFinal(ctx, flow)
 	})
 	if err != nil {
-		return shared.NewAmount(0), types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED
+		return shared.NewAmount(0), types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED, 0
 	}
-	return shared.NewAmount(counted), reason
+	return shared.NewAmount(counted), reason, day
+}
+
+// orderFlow fills in whose order a flow is, without the amounts.
+func (k Keeper) orderFlow(core types.TaskCoreState, budget types.TaskBudgetState, payer, worker string, day uint64, basis types.DispatchBasisKindV1) (types.OrderFlow, error) {
+	flow := types.OrderFlow{TaskID: core.TaskId, Day: day, ModelID: core.ModelId, ProfileVersion: core.ProfileVersion, Basis: basis}
+	for _, party := range []struct {
+		name    string
+		address string
+		out     *sdk.AccAddress
+	}{
+		{"payer", payer, &flow.Payer}, {"gateway", budget.RoutingFeePayee, &flow.Gateway}, {"worker", worker, &flow.Worker},
+	} {
+		raw, _, err := k.canonicalAddress(party.name, party.address)
+		if err != nil {
+			return flow, err
+		}
+		*party.out = raw
+	}
+	return flow, nil
+}
+
+// setFlowAmount sets the compute amount a flow counts for and the Worker's part.
+func setFlowAmount(flow *types.OrderFlow, budget types.TaskBudgetState, counted uint64) error {
+	verify, ok := mulDivFloorRound(counted, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
+	if !ok {
+		return fmt.Errorf("verify share overflows")
+	}
+	flow.ComputeAmount, flow.InferenceFee = counted, counted-verify
+	return nil
 }
 
 // emissionAmount applies the per-order emission rules.
@@ -284,7 +300,11 @@ func (k Keeper) emissionAmount(ctx context.Context, hooks EconHooks, flow types.
 	if !listed {
 		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED, nil
 	}
-	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
+	overturned, err := k.anchorOverturned(ctx, basis)
+	if err != nil {
+		return 0, 0, err
+	}
+	if overturned || basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
 		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_COMMERCIAL, nil
 	}
 	if basis.RenewalOverLimit || withinGroup == 0 {
