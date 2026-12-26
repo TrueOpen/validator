@@ -23,8 +23,8 @@ import (
 //     code 0, and the client waits for a transaction no node has.
 //
 // Until then a transaction is refused here instead. ErrMempoolIsFull is
-// the SDK's "not now, the same transaction may pass later" answer, which
-// clients already retry; the account sequence is not consumed.
+// the SDK's "not now, the same transaction may pass later" answer; the account
+// sequence is not consumed.
 //
 // Not consensus: CheckTx only decides what this node's mempool takes.
 func (app *App) CheckTx(req *abci.RequestCheckTx) (*abci.ResponseCheckTx, error) {
