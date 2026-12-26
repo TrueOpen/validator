@@ -35,6 +35,15 @@ func TestBankTransfersAreBookedForCustody(t *testing.T) {
 		return row.Received.AtomicUnits, row.Paid.AtomicUnits
 	}
 
+	isCustody, err := app.CustodyKeeper.IsCustodyAccount(ctx, account)
+	require.NoError(t, err)
+	require.True(t, isCustody)
+	for _, other := range []sdk.AccAddress{holder, custodytypes.CustodyAddress(1_000), nil} {
+		isCustody, err = app.CustodyKeeper.IsCustodyAccount(ctx, other)
+		require.NoError(t, err)
+		require.False(t, isCustody)
+	}
+
 	// The fixture says 7 were received at genesis.
 	require.NoError(t, app.BankKeeper.SendCoins(ctx, holder, account, coins(100)))
 	received, paid := totals()

@@ -141,6 +141,15 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	return gs, nil
 }
 
+// IsCustodyAccount reports whether addr is the address of a custody account.
+// x/stakebook asks it to leave their stake out of the voting power.
+func (k Keeper) IsCustodyAccount(ctx context.Context, addr sdk.AccAddress) (bool, error) {
+	if len(addr) == 0 {
+		return false, nil
+	}
+	return k.CustodyByAddress.Has(ctx, addr)
+}
+
 func (k Keeper) custody(ctx context.Context, id uint64) (types.Custody, error) {
 	custody, err := k.Custodies.Get(ctx, id)
 	if errors.Is(err, collections.ErrNotFound) {
