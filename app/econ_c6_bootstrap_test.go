@@ -1,0 +1,88 @@
+package app
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	sdkmath "cosmossdk.io/math"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	"github.com/stretchr/testify/require"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
+)
+
+// bootstrapGenesis is nativeTokenGenesis with 1,000 uto1 in the pool account,
+// 400 of them lent to the validator of that fixture.
+func bootstrapGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []byte) {
+	t.Helper()
+	state, valHash := nativeTokenGenesis(t, app)
+	cdc := app.AppCodec()
+
+	var gs stakebooktypes.GenesisState
+	cdc.MustUnmarshalJSON(state[stakebooktypes.ModuleName], &gs)
+	validator := gs.ValidatorStakes[0].ValidatorAddress
+	gs.Params.BootstrapOperatorAddress = gs.ChannelStakes[0].ChannelAddress
+	gs.ValidatorStakes[0].SelfBootstrap = shared.NewAmount(400)
+	gs.BootstrapSlots = []stakebooktypes.BootstrapSlot{{
+		Address: validator, Role: stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR, Amount: shared.NewAmount(400), ExpiryDay: 20_700, AllocationId: 1,
+	}}
+	gs.NextAllocationId = 2
+	gs.BootstrapPool.Available, gs.BootstrapPool.Allocated = shared.NewAmount(600), shared.NewAmount(400)
+	gs.BootstrapPool.RoleUsage = []stakebooktypes.BootstrapRoleUsage{{Role: stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR, Allocated: shared.NewAmount(400)}}
+	state[stakebooktypes.ModuleName] = cdc.MustMarshalJSON(&gs)
+
+	var bank banktypes.GenesisState
+	cdc.MustUnmarshalJSON(state[banktypes.ModuleName], &bank)
+	moved := sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewInt(1_000)))
+	for i := range bank.Balances {
+		if bank.Balances[i].Coins.AmountOf(shared.NativeDenom).IsPositive() {
+			bank.Balances[i].Coins = bank.Balances[i].Coins.Sub(moved...)
+		}
+	}
+	bank.Balances = append(bank.Balances, banktypes.Balance{
+		Address: authtypes.NewModuleAddress(stakebooktypes.BootstrapPoolModuleName).String(), Coins: moved,
+	})
+	state[banktypes.ModuleName] = cdc.MustMarshalJSON(&bank)
+	return state, valHash
+}
+
+func TestBootstrapFundsInTheApplication(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := bootstrapGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 2)
+	exported, err := app.ExportAppStateAndValidators(false, nil, nil)
+	require.NoError(t, err)
+	modules := map[string]json.RawMessage{}
+	require.NoError(t, json.Unmarshal(exported.AppState, &modules))
+	require.JSONEq(t, string(state[stakebooktypes.ModuleName]), string(modules[stakebooktypes.ModuleName]))
+
+	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 3, Time: time.Unix(20_600*86_400, 0)})
+	k := app.StakebookKeeper
+	require.NoError(t, k.EnsureBootstrapInvariant(ctx))
+	var gs stakebooktypes.GenesisState
+	app.AppCodec().MustUnmarshalJSON(state[stakebooktypes.ModuleName], &gs)
+	operator := sdk.MustAccAddressFromBech32(gs.Params.BootstrapOperatorAddress)
+	validator := sdk.MustAccAddressFromBech32(gs.BootstrapSlots[0].Address)
+	role := uint32(stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR)
+	require.NoError(t, k.AllocateBootstrapFor(ctx, operator, validator, role, 100, 20_800))
+	taken, err := k.SlashBootstrap(ctx, validator, role, 50, true)
+	require.NoError(t, err)
+	require.Equal(t, uint64(50), taken)
+	require.NoError(t, k.EnsureBootstrapInvariant(ctx))
+}
+
+func TestBootstrapPoolMustMatchItsAccount(t *testing.T) {
+	app := newTestApp(t)
+	state, _ := bootstrapGenesis(t, app)
+	var gs stakebooktypes.GenesisState
+	app.AppCodec().MustUnmarshalJSON(state[stakebooktypes.ModuleName], &gs)
+	gs.BootstrapPool.Available = shared.NewAmount(601)
+	state[stakebooktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+	require.ErrorContains(t, initChain(app, state), "bootstrap book does not add up")
+}
