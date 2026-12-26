@@ -45,6 +45,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgDelistModel{}, "trueopen/x/hub/MsgDelistModel"},
 	{&MsgTreasurySpend{}, "trueopen/x/hub/MsgTreasurySpend"},
 	{&MsgReplaceBuilderSet{}, "trueopen/x/hub/MsgReplaceBuilderSet"},
+	{&MsgRegisterBondFunder{}, "trueopen/x/hub/MsgRegisterBondFunder"},
 }
 
 // RegisterInterfaces registers all Hub-owned transaction messages.
