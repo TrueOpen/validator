@@ -105,7 +105,7 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.initFeeRule5Genesis(cache, genesis); err != nil {
 		return err
 	}
-	if err := k.rebuildGatewayOrders(cache); err != nil {
+	if err := k.RebuildGatewayOrders(cache); err != nil {
 		return err
 	}
 	if err := k.QueueUnrefundedTasks(cache); err != nil {

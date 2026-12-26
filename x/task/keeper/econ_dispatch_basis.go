@@ -68,6 +68,10 @@ func (k Keeper) deriveDispatchBasis(ctx context.Context, admission dispatchOrder
 		TaskId: bytes.Clone(admission.taskID[:]), Kind: types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN,
 		AnchorTaskIdOrZero32: make([]byte, types.Hash32Len),
 	}
+	if barred, err := k.barredFromEmission(ctx, admission.taskID[:], state.BuilderAddress); err != nil || barred {
+		basis.Kind = types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL
+		return basis, err
+	}
 	if state.StickyRunCount == 1 {
 		drawn := false
 		if err := k.runEconHook(ctx, "check_draw", admission.taskID[:], func(ctx context.Context) (err error) {

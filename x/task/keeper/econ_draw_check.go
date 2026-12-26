@@ -43,6 +43,42 @@ func (k Keeper) dispatchPoolOf(ctx context.Context, pools dispatchPools, record 
 	return pool, nil
 }
 
+// withoutUnclaimedSticky returns the record as the draw is judged under fee rule 5.
+// A gateway may leave the last winner where the draw put it, for instance because
+// it is busy: the plain draw favors nobody. Only a promotion the record claims has
+// to be one the chain allows.
+func withoutUnclaimedSticky(record types.DispatchRecordState) types.DispatchRecordState {
+	if !record.StickyApplied {
+		record.StickySnapshot = &types.DispatchStickySnapshotV1{}
+	}
+	return record
+}
+
+// drawClaim returns the record a draw challenge judges, or an error if there is
+// nothing to challenge.
+//
+// Under fee rule 5 a gateway may order the Workers in another way than the draw, for
+// a warm cache or to use a Worker with billing anomalies less. The chain sees that in
+// the ranks when the order is recorded, and the order is COMMERCIAL: paid, without
+// emission. That is all that follows from it. A draw challenge is for an order that
+// claims a draw or a renewal and does not follow the rosters. The other kinds of
+// dispatch challenge do not depend on the order of the Workers.
+//
+// A task without a basis is on an older fee rule and is judged as before.
+func (k Keeper) drawClaim(ctx context.Context, record types.DispatchRecordState) (types.DispatchRecordState, error) {
+	basis, err := k.Econ.DispatchBasis.Get(ctx, types.NewTaskKey(record.TaskId))
+	if errIsNotFound(err) {
+		return record, nil
+	}
+	if err != nil {
+		return record, err
+	}
+	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
+		return record, invalidDispatchChallengeProof("the order is commercial and claims no draw")
+	}
+	return withoutUnclaimedSticky(record), nil
+}
+
 // checkRecordedDraw reports whether the attempts of a record follow the draw. The
 // signatures on the ticket and the accept do not show that. The chain draws again
 // from the VRF output it verified and the frozen weights: every member asked must
@@ -60,18 +96,14 @@ func (k Keeper) checkRecordedDraw(ctx context.Context, admission dispatchOrderAd
 	if err != nil {
 		return false, err
 	}
-	// Whether the last winner was on the first roster decides its promotion. It
-	// was, if the record says it was promoted or if it won.
-	var first []dispatch.RosterMember
-	if last := record.StickySnapshot.GetLastRecordWinner(); last != "" && (record.StickyApplied || record.Winner.OperatorAddress == last) {
-		first = pool.members
-	}
-	order, sticky, err := dispatchExpectedOrder(sdkContextFrom(ctx).ChainID(), record, first, pool.members, pool.classes, params, admission.order.OrderSequence)
+	// The rosters are not here, so a promotion the record claims is checked against
+	// the pool only.
+	order, sticky, err := dispatchExpectedOrder(sdkContextFrom(ctx).ChainID(), withoutUnclaimedSticky(record), pool.members, pool.members, pool.classes, params, admission.order.OrderSequence)
 	if err != nil {
 		return false, err
 	}
 	if sticky != record.StickyApplied || sticky && record.Winner.OperatorAddress == record.StickySnapshot.GetLastRecordWinner() {
-		// The second case is a kept Worker recorded as drawn.
+		// The second case is a promoted Worker recorded as drawn.
 		return false, nil
 	}
 	for _, round := range record.Rounds {

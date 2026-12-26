@@ -17,6 +17,9 @@ func (k Keeper) initFeeRule5Genesis(ctx context.Context, genesis types.GenesisSt
 		if err := k.CheckEconHooks(); err != nil {
 			return err
 		}
+		if err := types.ValidateFeeRule5Windows(genesis.Params.Dispatch); err != nil {
+			return err
+		}
 	}
 	if genesis.FeeRule_5 == nil {
 		return nil
