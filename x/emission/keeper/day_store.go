@@ -31,9 +31,11 @@ type DayStore struct {
 	PayeeModels collections.KeySet[collections.Quad[uint64, string, uint32, ModelKey]]
 	// DayClock counts the days the chain ran, by kind and day (day_clock.go).
 	DayClock collections.Map[collections.Pair[uint32, uint64], uint64]
-	// RewardDebts is what a payee owes for revoked orders. It is not derived: the
-	// export has to carry it once the genesis file has a field for it.
-	RewardDebts collections.Map[string, uint64]
+	// RewardDebts is what a payee owes for revoked orders, by payee, day and role.
+	// Day and role name the one reward the amount is taken from; under day 0 and
+	// role 0 it is taken from any. The rows are not derived: the export has to
+	// carry them once the genesis file has a field for them.
+	RewardDebts collections.Map[collections.Triple[string, uint64, uint32], uint64]
 	// ValidatorRowsDue is the day whose ValidatorDayReward rows are not open yet.
 	ValidatorRowsDue collections.Item[uint64]
 	// RemainderCursor is set while the rounding remainder of the last closed day
@@ -76,7 +78,8 @@ func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec ad
 			collections.TripleKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key)),
 		PayeeModels: collections.NewKeySet(sb, payeeModelsPrefix, "payee_models",
 			collections.QuadKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key, modelKeyCodec)),
-		RewardDebts: collections.NewMap(sb, rewardDebtsPrefix, "reward_debts", addressKey, collections.Uint64Value),
+		RewardDebts: collections.NewMap(sb, rewardDebtsPrefix, "reward_debts",
+			collections.TripleKeyCodec(addressKey, collections.Uint64Key, collections.Uint32Key), collections.Uint64Value),
 		DayClock: collections.NewMap(sb, dayClockPrefix, "day_clock",
 			collections.PairKeyCodec(collections.Uint32Key, collections.Uint64Key), collections.Uint64Value),
 		ValidatorRowsDue: collections.NewItem(sb, validatorRowsDueKey, "validator_rows_due", collections.Uint64Value),

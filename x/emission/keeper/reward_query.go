@@ -87,7 +87,7 @@ func (q *queryServer) Rewards(ctx context.Context, req *types.QueryRewardsReques
 	} else if !errors.Is(err, collections.ErrNotFound) {
 		return nil, err
 	}
-	debt, err := k.rewardDebt(ctx, address)
+	debt, err := k.rewardDebt(ctx, address, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +167,11 @@ func (k Keeper) rewardRow(ctx context.Context, record types.DayRecord, payee str
 	if err != nil {
 		return row, err
 	}
+	revoked, err := k.rewardDebt(ctx, payee, record.Day, role)
+	if err != nil {
+		return row, err
+	}
+	sum.amount -= min(sum.amount, revoked)
 	row.Amount = shared.NewAmount(sum.amount)
 	if sum.amount == 0 && sum.forfeited != 0 {
 		row.Amount, row.State = shared.NewAmount(sum.forfeited), types.RewardState_REWARD_STATE_FORFEITED
