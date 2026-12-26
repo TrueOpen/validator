@@ -72,9 +72,10 @@ type ServiceBondState struct {
 	NormalActionCountSinceJail uint32            `protobuf:"varint,10,opt,name=normal_action_count_since_jail,json=normalActionCountSinceJail,proto3" json:"normal_action_count_since_jail,omitempty"`
 	LastStakeHeight            uint64            `protobuf:"varint,11,opt,name=last_stake_height,json=lastStakeHeight,proto3" json:"last_stake_height,omitempty"`
 	LastUnstakeHeight          uint64            `protobuf:"varint,12,opt,name=last_unstake_height,json=lastUnstakeHeight,proto3" json:"last_unstake_height,omitempty"`
-	// Accounts that funded the bond: the signer of the first stake message and
-	// of later top-ups from other accounts, at most four. A Verifier whose bond
-	// shares a funder with a Worker's bond is not drawn to audit that Worker.
+	// Accounts that funded the bond, ascending, at most four, recorded with
+	// MsgRegisterBondFunder. Operators that share a funder count as one entity: a
+	// Verifier whose bond shares a funder with a Worker's bond is not drawn to audit
+	// that Worker. Cleared when the operator exits.
 	BondFunderAddresses []string `protobuf:"bytes,13,rep,name=bond_funder_addresses,json=bondFunderAddresses,proto3" json:"bond_funder_addresses,omitempty"`
 	// The operator is not a Worker dispatch candidate while this is set. It may
 	// finish tasks already assigned and may still be drawn as a Verifier.
