@@ -130,6 +130,7 @@ func (f *fixture) requireRoundTrip() {
 	exported, err := f.k.ExportGenesis(f.ctx)
 	require.NoError(f.t, err)
 	second := newFixtureWithHub(f.t, f.host, f.host)
+	second.ctx = second.ctx.WithBlockHeight(f.ctx.BlockHeight() + 1) // a new chain starts above the exported heights
 	require.NoError(f.t, second.k.InitGenesis(second.ctx, *exported))
 	require.Equal(f.t, f.store(), second.store())
 	again, err := second.k.ExportGenesis(second.ctx)
