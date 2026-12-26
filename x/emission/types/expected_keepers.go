@@ -31,6 +31,7 @@ type HubKeeper interface {
 type StakebookKeeper interface {
 	// ReplaceBootstrap turns up to amount of holder's matured reward, held by
 	// sourceModule, into the holder's own stake while bootstrap funds are left,
-	// and returns the part it used. role is a stakebook StakeRole.
-	ReplaceBootstrap(ctx context.Context, sourceModule string, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error)
+	// and returns the part it used. day is the UTC day the reward was earned.
+	// role is a stakebook StakeRole.
+	ReplaceBootstrap(ctx context.Context, day uint64, sourceModule string, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error)
 }
