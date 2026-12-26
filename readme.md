@@ -4,7 +4,7 @@
 > **Do not run `main` on a testnet node until the `v0.6.16-service-verdict-shield-guard` upgrade
 > has completed.** Since commit `e57036a`, `main` carries state machine changes that are not gated
 > by height. A node that runs them before the upgrade height computes a different app hash and
-> stops following the chain, or halts it. Until then testnet nodes stay on `ee52752e`.
+> stops following the chain, or halts it. Until then a testnet node keeps the program it runs now.
 > This notice is removed once the upgrade is done.
 
 The TrueOpen validator is the chain node.
