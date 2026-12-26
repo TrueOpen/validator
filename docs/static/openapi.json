@@ -626,16 +626,28 @@
         "foundation_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "full_days": {
+          "format": "uint64",
+          "type": "string"
+        },
         "gateway_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "gpu_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "halted": {
+          "description": "Whether a halt touched this day.",
+          "type": "boolean"
+        },
         "investor_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "last_failure_reason": {
+          "type": "string"
+        },
+        "matured_full_days": {
+          "format": "uint64",
           "type": "string"
         },
         "matured_height": {
@@ -666,6 +678,11 @@
         "remainder_carried": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Rounding remainder of both division steps, carried into the next day's GPU\nnode pool."
+        },
+        "running_days": {
+          "description": "Days the chain ran, so that a halt shortens neither the wait before the day's\nrewards are minted nor the period to claim them. running_days counts the days\nup to and including this one that had a block; the wait uses it. full_days\ncounts the days before this one that no halt touched; the claim period uses\nit, from matured_full_days, its value on the day of the minting.",
+          "format": "uint64",
+          "type": "string"
         },
         "status": {
           "$ref": "#/definitions/emission.v1.DayStatus"
@@ -741,6 +758,15 @@
     "emission.v1.EmissionParamsV1": {
       "description": "EmissionParamsV1 is the governed parameter root of the daily TO1 emission.\n\nThe total supply cap, the 30 day decay and the builder ratios are not\nparameters: they fix the total supply, so no message can change them. An\nupdate applies from the next UTC day; every closed day keeps the values it\nwas computed with in DayRecord.params. The daily floor of the validator pool\ndecays, so its current value is BucketState.validator_floor and\nMsgUpdateEmissionParams replaces it separately.",
       "properties": {
+        "beneficiary_change_delay_seconds": {
+          "description": "Change of a vesting beneficiary: how long after the proposal it can be\naccepted, and how long after the proposal it lapses. The second is the\nlarger one.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "beneficiary_change_expiry_seconds": {
+          "format": "uint64",
+          "type": "string"
+        },
         "bucket_cap_days": {
           "description": "Bucket capacity in days of the current standard daily amount.",
           "format": "int64",
@@ -966,6 +992,10 @@
           "description": "next is the start_before of the following page; zero at the end.",
           "format": "uint64",
           "type": "string"
+        },
+        "outstanding_debt": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "RewardDebt of the address, not taken off the amounts above."
         },
         "rewards": {
           "items": {
@@ -1241,7 +1271,7 @@
       "type": "string"
     },
     "emission.v1.VestingGrant": {
-      "description": "VestingGrant is one locked genesis allocation. The schedule is fixed at\ngenesis; only the beneficiary can change, in two steps.",
+      "description": "VestingGrant is one locked genesis allocation. The schedule is fixed at\ngenesis; only the beneficiary can change, in two steps with a waiting time\nbetween them. What is released before the change belongs to the beneficiary of\nthat time.",
       "properties": {
         "beneficiary_address": {
           "type": "string"
@@ -1263,6 +1293,15 @@
         },
         "pending_beneficiary_address": {
           "description": "Empty when no change is pending.",
+          "type": "string"
+        },
+        "pending_effective_time": {
+          "description": "UNIX seconds from which the pending beneficiary may accept, and from which\nthe proposal is void. Both are fixed when the proposal is made and are zero\nwhen no change is pending.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "pending_expiry_time": {
+          "format": "uint64",
           "type": "string"
         },
         "released": {
@@ -6411,10 +6450,14 @@
       "type": "object"
     },
     "stakebook.v1.BootstrapRoleUsage": {
-      "description": "BootstrapRoleUsage is the allocated amount of one role.",
+      "description": "BootstrapRoleUsage is what one role takes of its cap.",
       "properties": {
         "allocated": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "frozen": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Total that slashes of this role froze. It is not part of allocated, and\ncounts against the role's cap unless\nStakebookParamsV1.frozen_releases_role_cap is set."
         },
         "role": {
           "$ref": "#/definitions/stakebook.v1.StakeRole"
@@ -6708,7 +6751,7 @@
       "type": "object"
     },
     "stakebook.v1.QueryChannelSlotResponse": {
-      "description": "QueryChannelSlotResponse returns the channel's state for the current UTC day.",
+      "description": "QueryChannelSlotResponse returns the channel's state for the current UTC day.\nBoth lists are in the order of the address bytes, not of the text. A page can\nhold fewer rows than the limit, or none, and still have a following page: only\nan empty next value ends a list.",
       "properties": {
         "day": {
           "format": "uint64",
@@ -6728,7 +6771,7 @@
           "type": "string"
         },
         "payers": {
-          "description": "Ascending by payer address.",
+          "description": "Ascending by the bytes of the payer address.",
           "items": {
             "$ref": "#/definitions/stakebook.v1.PayerBinding",
             "type": "object"
@@ -6736,7 +6779,7 @@
           "type": "array"
         },
         "proposals": {
-          "description": "Ascending by payer address.",
+          "description": "Ascending by the bytes of the payer address.",
           "items": {
             "$ref": "#/definitions/stakebook.v1.PayerProposal",
             "type": "object"
@@ -6830,11 +6873,11 @@
           "$ref": "#/definitions/stakebook.v1.PayerBinding"
         },
         "next": {
-          "description": "next is the start_after of the following page; empty at the end.",
+          "description": "next is the start_after of the following page; empty at the end. A page can\nhold fewer rows than the limit and still have a following page.",
           "type": "string"
         },
         "proposals": {
-          "description": "Ascending by channel address.",
+          "description": "Ascending by the bytes of the channel address.",
           "items": {
             "$ref": "#/definitions/stakebook.v1.PayerProposal",
             "type": "object"
@@ -7099,6 +7142,10 @@
         "fee_over_quota_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "frozen_releases_role_cap": {
+          "description": "Whether bootstrap funds a slash froze leave their role's cap. False: they\nkeep taking a part of it, so slashed funds cannot be allocated again.",
+          "type": "boolean"
         },
         "gateway_unbond_days": {
           "description": "At least 14; 21 is the intended value, the same as for validators.",
@@ -12701,6 +12748,11 @@
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Fee rule 5: what the task counted for emission before the daily model rules,\nand why a part or all of it did not. Both are fixed when the task is final,\nso a later whitelist change does not rewrite them. They are not part of the\nsettlement plan and no hash covers them."
         },
+        "emission_day": {
+          "description": "UTC day (floor(unix seconds / 86400)) the order was reported to emission.v1\non; zero when it was not reported. No hash covers it either.",
+          "format": "uint64",
+          "type": "string"
+        },
         "emission_exclusion_reason": {
           "$ref": "#/definitions/task.v1.EmissionExclusionReasonV1"
         },
@@ -17745,7 +17797,7 @@
             "type": "string"
           },
           {
-            "description": "limit caps the page (default 50, maximum 200).",
+            "description": "limit caps the page (default 50; a value above 200 means 200).",
             "format": "int64",
             "in": "query",
             "name": "limit",
@@ -17852,7 +17904,7 @@
             "type": "string"
           },
           {
-            "description": "limit caps each of the two lists (default 50, maximum 200).",
+            "description": "limit caps each of the two lists (default 50; a value above 200 means 200).",
             "format": "int64",
             "in": "query",
             "name": "limit",
@@ -17929,7 +17981,7 @@
             "type": "string"
           },
           {
-            "description": "limit caps the page (default 50, maximum 200).",
+            "description": "limit caps the page (default 50; a value above 200 means 200).",
             "format": "int64",
             "in": "query",
             "name": "limit",
@@ -18029,7 +18081,7 @@
             "type": "string"
           },
           {
-            "description": "limit caps the page (default 50, maximum 200).",
+            "description": "limit caps the page (default 50; a value above 200 means 200).",
             "format": "int64",
             "in": "query",
             "name": "limit",
@@ -18132,7 +18184,7 @@
             "type": "string"
           },
           {
-            "description": "limit caps the page (default 50, maximum 200).",
+            "description": "limit caps the page (default 50; a value above 200 means 200).",
             "format": "int64",
             "in": "query",
             "name": "limit",
