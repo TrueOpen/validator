@@ -18,6 +18,10 @@ func (m *msgServer) RefundModelRegistrationDeposit(context.Context, *types.MsgRe
 	return nil, errNeedsHubSchemaV4
 }
 
+func (m *msgServer) DelistModel(context.Context, *types.MsgDelistModel) (*types.MsgDelistModelResponse, error) {
+	return nil, errNeedsHubSchemaV4
+}
+
 func (m *msgServer) TreasurySpend(context.Context, *types.MsgTreasurySpend) (*types.MsgTreasurySpendResponse, error) {
 	return nil, errNeedsHubSchemaV4
 }
