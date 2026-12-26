@@ -4704,7 +4704,7 @@
           "type": "array"
         },
         "bond_funder_addresses": {
-          "description": "Accounts that funded the bond: the signer of the first stake message and\nof later top-ups from other accounts, at most four. A Verifier whose bond\nshares a funder with a Worker's bond is not drawn to audit that Worker.",
+          "description": "Accounts that funded the bond, ascending, at most four, recorded with\nMsgRegisterBondFunder. Operators that share a funder count as one entity: a\nVerifier whose bond shares a funder with a Worker's bond is not drawn to audit\nthat Worker. Cleared when the operator exits.",
           "items": {
             "type": "string"
           },
@@ -6714,12 +6714,21 @@
           "format": "uint64",
           "type": "string"
         },
+        "next_payers": {
+          "description": "next_payers is the payers_start_after of the following page; empty at the end.",
+          "type": "string"
+        },
+        "next_proposals": {
+          "description": "next_proposals is the proposals_start_after of the following page; empty at\nthe end.",
+          "type": "string"
+        },
         "next_reset_time": {
           "description": "UNIX seconds of the next UTC day.",
           "format": "uint64",
           "type": "string"
         },
         "payers": {
+          "description": "Ascending by payer address.",
           "items": {
             "$ref": "#/definitions/stakebook.v1.PayerBinding",
             "type": "object"
@@ -6727,6 +6736,7 @@
           "type": "array"
         },
         "proposals": {
+          "description": "Ascending by payer address.",
           "items": {
             "$ref": "#/definitions/stakebook.v1.PayerProposal",
             "type": "object"
@@ -6819,7 +6829,12 @@
         "binding": {
           "$ref": "#/definitions/stakebook.v1.PayerBinding"
         },
+        "next": {
+          "description": "next is the start_after of the following page; empty at the end.",
+          "type": "string"
+        },
         "proposals": {
+          "description": "Ascending by channel address.",
           "items": {
             "$ref": "#/definitions/stakebook.v1.PayerProposal",
             "type": "object"
@@ -17821,6 +17836,28 @@
             "name": "channel_address",
             "required": true,
             "type": "string"
+          },
+          {
+            "description": "payers_start_after resumes the payers after this address (exclusive); empty\nstarts at the beginning.",
+            "in": "query",
+            "name": "payers_start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "proposals_start_after resumes the proposals after this payer address\n(exclusive); empty starts at the beginning.",
+            "in": "query",
+            "name": "proposals_start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps each of the two lists (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
           }
         ],
         "responses": {
@@ -17983,6 +18020,21 @@
             "name": "payer_address",
             "required": true,
             "type": "string"
+          },
+          {
+            "description": "start_after resumes the proposals after this channel address (exclusive);\nempty starts at the beginning.",
+            "in": "query",
+            "name": "start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
           }
         ],
         "responses": {
