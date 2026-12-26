@@ -5,8 +5,16 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/stakebook/types"
+)
+
+// x/emission asks this keeper for these at run time and pays nobody, without an
+// error, when one does not fit. A change of either side must fail to compile.
+var (
+	_ emissiontypes.ValidatorStakeKeeper = Keeper{}
+	_ emissiontypes.RewardCompounder     = Keeper{}
 )
 
 // operatorLinks are the views the application sets after every keeper exists.
@@ -34,11 +42,13 @@ func (k Keeper) consensusValidators() (types.ConsensusValidators, error) {
 // in their own files. Each is looked up when it is needed. All but the voting
 // recorder fail closed while the other side is missing.
 
-// operatorBootstrap is the bootstrap book. Both calls also change the bootstrap
-// field of the holder's stake row, so a caller reads the row after them.
+// operatorBootstrap is the bootstrap book. The first two calls also change the
+// bootstrap field of the holder's stake row, so a caller reads the row after them.
 type operatorBootstrap interface {
 	ReplaceBootstrapByDeposit(ctx context.Context, holder sdk.AccAddress, role uint32, deposited uint64) (uint64, error)
 	freezeBootstrap(ctx context.Context, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error)
+	// UsableBootstrapOf leaves out expired funds that wait to be taken back.
+	UsableBootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
 }
 
 // realStakeRecorder keeps the voting power snapshots.
