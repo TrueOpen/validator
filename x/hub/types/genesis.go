@@ -1331,7 +1331,11 @@ func validateSupportGenesis(
 			}
 			continue
 		}
-		if _, sweeping := deactivating[modelID]; sweeping && (model.Status == ModelStatusFrozen || model.Status == ModelStatusDelisted) {
+		// A model its proposer delisted keeps its support rows until its last
+		// accepted order is final, so it reads like one whose sweep is running.
+		_, sweeping := deactivating[modelID]
+		sweeping = sweeping && (model.Status == ModelStatusFrozen || model.Status == ModelStatusDelisted)
+		if sweeping || model.StatusSource == ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER {
 			if state.SupportActive {
 				ceiling, err := SupportVoteWeightCeiling(model.SupportMinStake, gs.Params.Support)
 				if err != nil || state.ActiveSupportStakeSnapshot < model.SupportMinStake || state.ActiveSupportStakeSnapshot > ceiling {
@@ -1354,6 +1358,16 @@ func validateSupportGenesis(
 		}, GenesisEpoch, gs.Params.Support)
 		if err != nil {
 			return fmt.Errorf("model support %s: %w", key, err)
+		}
+		if gs.Params.EconomicsEnabled() && state.SupportActive && IsLiveServiceBondStatus(bond.Status) && bond.JailCount == 0 {
+			// The snapshot may count bootstrap funds, which this document does not
+			// hold; the stakebook's does. It must still lie in the range a weight
+			// can take, and not below the operator's own bond.
+			ceiling, err := SupportVoteWeightCeiling(model.SupportMinStake, gs.Params.Support)
+			if err != nil || state.ActiveSupportStakeSnapshot < max(weight, model.SupportMinStake) || state.ActiveSupportStakeSnapshot > ceiling {
+				return fmt.Errorf("model support %s active_support_stake_snapshot %d is out of range", key, state.ActiveSupportStakeSnapshot)
+			}
+			weight, eligible = state.ActiveSupportStakeSnapshot, IsModelProfileStatusOpen(model.Status)
 		}
 		if !eligible {
 			if state.SupportActive || state.ActiveSupportStakeSnapshot != 0 {

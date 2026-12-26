@@ -137,13 +137,13 @@ func (m msgServer) StakeService(ctx context.Context, req *types.MsgStakeService)
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid amount is required")
 	}
 	_, registering := req.Action.Action.(*types.ServiceStakeActionV1_Register)
-	stakeless, err := m.k.stakelessAdmission(ctx)
+	// Stakeless admission, or bootstrap funds, register a node without a bond; a
+	// top-up always moves a positive amount.
+	zeroAllowed, err := m.k.zeroBondAllowed(ctx, operator)
 	if err != nil {
 		return nil, err
 	}
-	// Stakeless admission registers a node without a bond; a top-up always
-	// moves a positive amount.
-	if amount == 0 && !(registering && stakeless) {
+	if amount == 0 && !(registering && zeroAllowed) {
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid positive amount is required")
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
@@ -272,11 +272,11 @@ func (m msgServer) BeginServiceUnstake(ctx context.Context, req *types.MsgBeginS
 	cacheCtx, commit := sdkCtx.CacheContext()
 	if amount == 0 {
 		// A node without a bond exits at once; there is no unbonding row.
-		stakeless, err := m.k.stakelessAdmission(ctx)
+		zeroAllowed, err := m.k.zeroBondAllowed(ctx, operator)
 		if err != nil {
 			return nil, err
 		}
-		if !stakeless {
+		if !zeroAllowed {
 			return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid positive amount is required")
 		}
 		exited, err := m.k.exitZeroBondService(sdk.WrapSDKContext(cacheCtx), operator, sdkContextHeight(cacheCtx))
@@ -295,7 +295,7 @@ func (m msgServer) BeginServiceUnstake(ctx context.Context, req *types.MsgBeginS
 	}
 	commit()
 	return &types.MsgBeginServiceUnstakeResponse{
-		UnbondingId: append([]byte(nil), unbonding.UnbondingId...), MatureHeight: unbonding.MatureHeight,
+		UnbondingId: append([]byte(nil), unbonding.UnbondingId...), MatureHeight: unbonding.MatureHeight, MatureTime: unbonding.MatureTime,
 		RemainingActiveBond: shared.NewAmount(bond.ActiveBond), Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
 	}, nil
 }

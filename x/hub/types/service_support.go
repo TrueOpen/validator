@@ -1,6 +1,7 @@
 package types
 
 import (
+	"bytes"
 	"fmt"
 	"math/bits"
 
@@ -53,6 +54,9 @@ func (s ServiceBondState) Validate() error {
 		return fmt.Errorf("service bond effective_active_bond exceeds active_bond")
 	}
 	if err := validateDispatchPause(s); err != nil {
+		return err
+	}
+	if err := validateBondFloorSnapshots(s.BondFloorSnapshots); err != nil {
 		return err
 	}
 	// reserved_liability is deliberately NOT bounded here. A layer-1
@@ -130,8 +134,12 @@ func (s UnbondingState) Validate() error {
 	if _, err := requireCanonicalNonEmpty("unbonding operator_address", s.OperatorAddress); err != nil {
 		return err
 	}
-	if s.Amount == 0 || s.RequestHeight == 0 || s.MatureHeight <= s.RequestHeight {
+	if s.Amount == 0 || s.RequestHeight == 0 {
 		return fmt.Errorf("unbonding amount and heights are invalid")
+	}
+	// A row matures at a height or, since Hub schema_version 4, at a time.
+	if s.MatureHeight == 0 && s.MatureTime == 0 || s.MatureHeight != 0 && (s.MatureTime != 0 || s.MatureHeight <= s.RequestHeight) {
+		return fmt.Errorf("unbonding amount and heights are invalid: it must mature either at a later height or at a time")
 	}
 	if s.Status != UnbondingStatusOpen && s.Status != UnbondingStatusMature {
 		return fmt.Errorf("unbonding status must be OPEN or MATURE")
@@ -140,6 +148,29 @@ func (s UnbondingState) Validate() error {
 		return fmt.Errorf("unbonding slash amounts exceed remaining principal")
 	}
 	return nil
+}
+
+// Matured reports whether the row may be withdrawn at a height and block time.
+func (s UnbondingState) Matured(height, unixSeconds uint64) bool {
+	if s.MatureHeight != 0 {
+		return height >= s.MatureHeight
+	}
+	return unixSeconds >= s.MatureTime
+}
+
+// UnbondingMaturesBefore orders rows by maturity. Rows of the older rule, by
+// height, come before rows by time.
+func UnbondingMaturesBefore(a, b UnbondingState) bool {
+	if aByTime, bByTime := a.MatureHeight == 0, b.MatureHeight == 0; aByTime != bByTime {
+		return bByTime
+	}
+	if a.MatureHeight != b.MatureHeight {
+		return a.MatureHeight < b.MatureHeight
+	}
+	if a.MatureTime != b.MatureTime {
+		return a.MatureTime < b.MatureTime
+	}
+	return bytes.Compare(a.UnbondingId, b.UnbondingId) < 0
 }
 
 func (s UnbondingReceiptState) Validate() error {
@@ -313,6 +344,9 @@ type SupportEligibilityInputs struct {
 	Model      ModelState
 	Capability ModelCapabilityState
 	Support    ModelSupportState
+	// Bootstrap is the usable bootstrap funds behind the operator; they count
+	// like its own bond.
+	Bootstrap uint64
 }
 
 // SupportVoteWeight returns (support_vote_weight, eligible) for one support row.
@@ -349,7 +383,7 @@ func SupportVoteWeight(in SupportEligibilityInputs, currentEpoch uint64, params 
 	if !IsLiveServiceBondStatus(in.Bond.Status) || in.Bond.JailCount != 0 {
 		return 0, false, nil
 	}
-	effective := EffectiveActiveBond(in.Bond, currentEpoch)
+	effective := saturatingAddU64(EffectiveActiveBond(in.Bond, currentEpoch), in.Bootstrap)
 	if effective < in.Model.SupportMinStake {
 		return 0, false, nil
 	}

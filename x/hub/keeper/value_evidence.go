@@ -39,6 +39,9 @@ func (k Keeper) RecordVerifierValueEvidence(ctx context.Context, fact shared.Ver
 		return types.RoleFaultState{}, err
 	}
 	row := types.RoleFaultState{FaultId: id, TaskId: bytes.Clone(fact.TaskId), OperatorAddress: canonical, Duty: fact.FaultedDuty, FaultClass: fact.FaultClass, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: bytes.Clone(fact.EvidenceDigest), RecordedHeight: sdkWrappedContextHeight(ctx), Status: types.RoleFaultStatus_ROLE_FAULT_STATUS_CONFIRMED}
+	if row.RecordedTime, err = k.faultRecordedTime(ctx); err != nil {
+		return types.RoleFaultState{}, err
+	}
 	if err = row.Validate(); err != nil {
 		return types.RoleFaultState{}, err
 	}

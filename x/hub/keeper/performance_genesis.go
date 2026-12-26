@@ -334,7 +334,7 @@ func (k Keeper) rebuildUnstakedIdleIndex(ctx context.Context, params types.HubPa
 	iter.Close()
 	for _, bond := range bonds {
 		live := types.IsLiveServiceBondStatus(bond.Status) || bond.Status == types.ServiceBondStatusJailed
-		if live && bond.ActiveBond == 0 && !params.DispatchWeight.StakelessAdmission {
+		if live && bond.ActiveBond == 0 && !params.DispatchWeight.StakelessAdmission && !params.EconomicsEnabled() {
 			return fmt.Errorf("live service bond %s is zero without stakeless admission", bond.OperatorAddress)
 		}
 		if err := k.syncUnstakedIdleIndex(ctx, params, bond); err != nil {

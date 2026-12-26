@@ -372,6 +372,12 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	if err := run("delisted_models", params.Support.MaxModelSupportDeactivateItemsPerBlock, func(stepCtx context.Context, visitedLimit, _ uint64) (uint64, uint64, error) {
+		visited, err := k.ProcessDelistedModels(stepCtx, visitedLimit)
+		return visited, 0, err
+	}); err != nil {
+		return err
+	}
 	if err := run("model_support_deactivations", params.Support.MaxModelSupportDeactivateItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
 		return k.ProcessModelSupportDeactivations(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
@@ -384,6 +390,12 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}
 	if err := run("unbonding_maturities", params.Service.MaxUnbondingMaturityItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
 		return k.ProcessUnbondingMaturities(stepCtx, height, visitedLimit, bytesLimit)
+	}); err != nil {
+		return err
+	}
+	if err := run("unbonding_maturity_times", params.Service.MaxUnbondingMaturityItemsPerBlock, func(stepCtx context.Context, visitedLimit, _ uint64) (uint64, uint64, error) {
+		visited, err := k.ProcessUnbondingMaturityTimes(stepCtx, blockSeconds(stepCtx), visitedLimit)
+		return visited, 0, err
 	}); err != nil {
 		return err
 	}
@@ -691,6 +703,48 @@ func (k Keeper) ProcessUnbondingMaturities(ctx context.Context, currentHeight, v
 	}
 	visited, consumed := budget.result()
 	return visited, consumed, nil
+}
+
+// ProcessUnbondingMaturityTimes marks the rows that mature by block time. Like
+// the height queue it isolates each row; a row that cannot be read leaves the
+// queue. That blocks nobody: a withdrawal checks the time, not this mark.
+func (k Keeper) ProcessUnbondingMaturityTimes(ctx context.Context, now, limit uint64) (uint64, error) {
+	keys, err := dueTripleKeys(ctx, k.EconUnbondingMaturityTime, now, limit)
+	if err != nil {
+		return 0, err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range keys {
+		cacheCtx, write := sdkCtx.CacheContext()
+		if err := k.matureUnbondingByTime(sdk.WrapSDKContext(cacheCtx), key); err != nil {
+			sdkCtx.Logger().Error("unbonding row could not be marked mature", "operator", key.K2(), "mature_time", key.K1(), "err", err)
+		} else {
+			write()
+		}
+		if err := k.EconUnbondingMaturityTime.Remove(ctx, key); err != nil {
+			return uint64(len(keys)), err
+		}
+	}
+	return uint64(len(keys)), nil
+}
+
+func (k Keeper) matureUnbondingByTime(ctx context.Context, key types.UnbondingMaturityTimeKeyTriple) error {
+	stateKey := types.NewUnbondingKey(key.K2(), key.K3())
+	state, err := k.ReadUnbondingValue(ctx, stateKey)
+	if err != nil {
+		return err
+	}
+	if state.MatureTime != key.K1() || state.Status != types.UnbondingStatusOpen {
+		return fmt.Errorf("the row does not match its queue entry")
+	}
+	if err := k.UnbondingByOperatorStatusIndex.Remove(ctx, types.NewUnbondingByOperatorStatusKey(key.K2(), state.Status, state.MatureHeight, key.K3())); err != nil {
+		return err
+	}
+	state.Status = types.UnbondingStatusMature
+	if err := k.WriteUnbondingValue(ctx, stateKey, state); err != nil {
+		return err
+	}
+	return k.UnbondingByOperatorStatusIndex.Set(ctx, types.NewUnbondingByOperatorStatusKey(key.K2(), state.Status, state.MatureHeight, key.K3()))
 }
 
 func (k Keeper) ProcessModelSupportPrunes(ctx context.Context, currentEpoch, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {

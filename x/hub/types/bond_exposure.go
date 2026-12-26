@@ -56,21 +56,6 @@ func EffectiveActiveBond(bond ServiceBondState, currentEpoch uint64) uint64 {
 	return bond.ActiveBond
 }
 
-// AvailableBond is the effective bond that is not already committed to an open
-// task-liability reservation. It is the single quantity that candidate
-// eligibility and unstake gating must both consult.
-//
-// Reserved liability may legitimately exceed the effective bond immediately
-// after a slash lowered active_bond while reservations were still open, so the
-// available capacity saturates at zero without releasing those reservations.
-func AvailableBond(bond ServiceBondState, currentEpoch uint64) uint64 {
-	effective := EffectiveActiveBond(bond, currentEpoch)
-	if bond.ReservedLiability >= effective {
-		return 0
-	}
-	return effective - bond.ReservedLiability
-}
-
 // RequiredTaskLiability returns the complete Phase 0 exposure for one accepted
 // duty. The order-value leg rounds up so the reservation never under-covers the
 // business value; the objective-slash leg rounds down by contract.

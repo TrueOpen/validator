@@ -192,18 +192,33 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 		return types.TaskLiabilityReservationState{}, err
 	}
 	currentEpoch := epochForHeight(req.Height, epochLength)
-	effectiveBond := types.EffectiveActiveBond(bond, currentEpoch)
-	availableBond := types.AvailableBond(bond, currentEpoch)
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return types.TaskLiabilityReservationState{}, err
+	}
+	// The order was admitted on usable bootstrap funds; a slot that expired since
+	// still counts for it until it is taken back.
+	bootstrap, err := k.bootstrapBehind(ctx, operator)
+	if err != nil {
+		return types.TaskLiabilityReservationState{}, err
+	}
+	realBond := types.EffectiveActiveBond(bond, currentEpoch)
+	effectiveBond, availableBond, err := backedServiceBond(bond, currentEpoch, bootstrap)
+	if err != nil {
+		return types.TaskLiabilityReservationState{}, err
+	}
+	bondMatches := effectiveBond == req.ActiveBondSnapshot
+	if !bondMatches && k.economics.bootstrap != nil && params.EconomicsEnabled() {
+		// Bootstrap funds come and go without a new bond_version. bond_version
+		// pins the real bond, so the difference can only be theirs.
+		bondMatches = realBond <= req.ActiveBondSnapshot
+	}
 	// JAILED reserves like a live bond: a jailed candidate the Task side admitted
 	// at a reduced jail factor still has to take the duty, and the RELEASED branch
 	// below is the only caller that advances the jail-clear counter. Tombstone is
 	// already rejected above.
 	if !types.IsCandidateEligibleBondStatus(bond.Status) || !bondReservable(bond, effectiveBond, stakeless) {
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("service bond is not reservable")
-	}
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return types.TaskLiabilityReservationState{}, err
 	}
 	if stakeless && effectiveBond == 0 && node.ActiveTaskLiabilityCount >= params.DispatchWeight.UnstakedInflightCap {
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("node without a bond is at the in-flight duty cap")
@@ -229,7 +244,7 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	// verifier assignment path escalated that into a FinalizeBlock error that
 	// halted consensus. The identity facts (bond_version, the epoch-effective
 	// active bond and the required-liability derivation) stay pinned.
-	if bond.BondVersion != req.BondVersionSnapshot || effectiveBond != req.ActiveBondSnapshot ||
+	if bond.BondVersion != req.BondVersionSnapshot || !bondMatches ||
 		requiredLiability != req.RequiredTaskLiability ||
 		availableBond < req.RequiredTaskLiability {
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("current service bond does not match or cover the frozen liability fact")
@@ -239,7 +254,7 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("profile min_stake does not match the frozen liability fact")
 	}
 	frozenCapabilityVersion, err := k.validateTaskLiabilityCapability(
-		ctx, operator, req.Duty, req.ModelID, req.ProfileVersion,
+		ctx, taskID, operator, req.Duty, req.ModelID, req.ProfileVersion,
 		req.CapabilityVersionSnapshot, req.SupportVersionSnapshot, currentEpoch, effectiveBond, bond.Status,
 		req.AuditPanel, stakeless,
 	)
@@ -289,6 +304,11 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	if err := k.TaskLiabilityByTaskIndex.Set(ctx, types.NewTaskLiabilityByTaskKey(taskID, req.Duty, operator)); err != nil {
 		return types.TaskLiabilityReservationState{}, err
 	}
+	if req.Duty == shared.DutyWorker {
+		if err := k.attributeAcceptedOrder(ctx, taskID, req.ModelID); err != nil {
+			return types.TaskLiabilityReservationState{}, err
+		}
+	}
 	return reservation, nil
 }
 
@@ -323,6 +343,7 @@ func bondReservable(bond types.ServiceBondState, effectiveBond uint64, stakeless
 
 func (k Keeper) validateTaskLiabilityCapability(
 	ctx context.Context,
+	taskID shared.Hash32Key,
 	operatorAddress string,
 	duty shared.Duty,
 	modelID []byte,
@@ -332,8 +353,21 @@ func (k Keeper) validateTaskLiabilityCapability(
 	auditPanel, stakeless bool,
 ) (uint64, error) {
 	model, err := k.GetModel(ctx, modelID)
-	if err != nil || (model.Status != types.ModelStatusRegistered && model.Status != types.ModelStatusActive) {
+	if err != nil {
 		return 0, fmt.Errorf("model is not accepting task liability")
+	}
+	if !types.IsModelProfileStatusOpen(model.Status) {
+		// A Worker reserves while its order is accepted, which a delisted model
+		// refuses; checks of an order accepted before still go through.
+		served := false
+		if duty == shared.DutyVerifier {
+			if served, err = k.servesAcceptedOrder(ctx, model, taskID); err != nil {
+				return 0, err
+			}
+		}
+		if !served {
+			return 0, fmt.Errorf("model is not accepting task liability")
+		}
 	}
 	profile, err := k.GetProfile(ctx, modelID, profileVersion)
 	if err != nil || profile.Status != types.ModelStatusRegistered {
@@ -727,11 +761,11 @@ func (k Keeper) closeTaskLiabilityReservation(
 	}
 
 	bond.ReservedLiability -= reservation.ReservedAmount
-	stakeless, err := k.stakelessAdmission(ctx)
+	mayLive, err := k.zeroBondMayLive(ctx, bond)
 	if err != nil {
 		return ApplyServiceSlashResult{}, err
 	}
-	applyPostSlashBondStatus(&bond, stakeless)
+	applyPostSlashBondStatus(&bond, mayLive)
 	if identityLive {
 		node.ActiveTaskLiabilityCount--
 	}
