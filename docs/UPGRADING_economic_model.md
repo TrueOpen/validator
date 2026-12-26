@@ -46,3 +46,15 @@ gas compared; that is evidence, not proof for every transaction.
 - Orders in flight at the upgrade hold back the support cleanup of every delisted
   model until the last of them is final, since Hub does not know their models.
   Nothing else waits for them.
+
+## Before turning fee rule 5 on
+
+Fee rule 5 lets orders earn emission. The upgrade above leaves it off, a vote
+cannot change `fee.fee_rule_version`, and a mainnet genesis with it is refused
+while `feeRule5Ready` in `app/mainnet_genesis_econ.go` is false. Only an upgrade
+handler that calls `MigrateFeeRuleV5` can start it on a running chain. Set
+`feeRule5Ready` to true only when the limits on concentrated orders are in force
+and every other point of the release checklist is done.
+
+Until then a gateway's matured stake stays locked on a chain with the native token,
+because x/task lists a gateway's open orders only under fee rule 5.

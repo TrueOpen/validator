@@ -9,11 +9,16 @@ import (
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // mainnetGenesisMint is what a mainnet with the native token issues at genesis.
 const mainnetGenesisMint = 3_780_000_000 * emissiontypes.UTO1PerTO1
+
+// feeRule5Ready says whether orders on a chain with real value may earn emission.
+// See docs/UPGRADING_economic_model.md for what has to be done first.
+const feeRule5Ready = false
 
 // checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the
 // timelock and the native token. The balances are compared with the mint ledger
@@ -29,6 +34,15 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 	}
 	if err := timelock.ValidateMainnetGenesis(); err != nil {
 		return fmt.Errorf("genesis of chain %q: %w", chainID, err)
+	}
+	if raw, ok := modules[tasktypes.ModuleName]; ok && !feeRule5Ready {
+		var task tasktypes.GenesisState
+		if err := cdc.UnmarshalJSON(raw, &task); err != nil {
+			return fmt.Errorf("decode task genesis: %w", err)
+		}
+		if task.Params.Fee.FeeRuleVersion == tasktypes.TaskFeeRuleVersionV5 {
+			return fmt.Errorf("genesis of chain %q starts fee rule %d, which is not ready", chainID, tasktypes.TaskFeeRuleVersionV5)
+		}
 	}
 	if !hub.Params.Phase0.NativeTokenEnabled {
 		return nil

@@ -12,11 +12,13 @@ import (
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	cdc := newTestApp(t).appCodec
+	var taskGenesis *tasktypes.GenesisState
 	check := func(chainID string, change func(*hubtypes.GenesisState, *timelocktypes.GenesisState, *emissiontypes.GenesisState), drop ...string) error {
 		hub, timelock, emission := hubtypes.DefaultGenesis(), timelocktypes.DefaultGenesis(), emissiontypes.DefaultGenesis()
 		hub.Params.Beacon.VrfRequiredFromHeight = 1
@@ -26,6 +28,9 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		change(hub, timelock, emission)
 		modules := map[string]json.RawMessage{
 			hubtypes.ModuleName: cdc.MustMarshalJSON(hub), timelocktypes.ModuleName: cdc.MustMarshalJSON(timelock), emissiontypes.ModuleName: cdc.MustMarshalJSON(emission),
+		}
+		if taskGenesis != nil {
+			modules[tasktypes.ModuleName] = cdc.MustMarshalJSON(taskGenesis)
 		}
 		for _, name := range drop {
 			delete(modules, name)
@@ -46,6 +51,14 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1
 	}), "delay_seconds")
 	require.Error(t, check("trueopen-1", same, emissiontypes.ModuleName))
+
+	task := tasktypes.DefaultGenesis()
+	taskGenesis = task
+	require.NoError(t, check("trueopen-1", same))
+	task.Params = task.Params.WithFeeRuleV5()
+	require.ErrorContains(t, check("trueopen-1", same), "fee rule 5, which is not ready")
+	require.NoError(t, check("trueopen-testnet-1", same), "a chain without real value may try it")
+	taskGenesis = nil
 	for _, change := range []func(*emissiontypes.MintLedger){
 		func(l *emissiontypes.MintLedger) { l.GenesisMinted = shared.NewAmount(nativeGenesisSupply - 1) },
 		func(l *emissiontypes.MintLedger) { l.SupplySideMinted = shared.NewAmount(1) },

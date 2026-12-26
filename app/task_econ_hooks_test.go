@@ -178,9 +178,9 @@ func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
 	require.Len(t, tasktypes.DispatchBasisKindV1_name, 4, "a new kind needs its emission counterpart")
 }
 
-// Without the hooks MigrateFeeRuleV5 refuses, so this also fails when the
-// application stops connecting them.
-func TestActivateEconomicsStartsFeeRule5(t *testing.T) {
+// The upgrade must not start fee rule 5 by itself. A later upgrade starts it, which
+// also fails when the application stops connecting the hooks.
+func TestFeeRule5StartsOnlyWhenCalled(t *testing.T) {
 	app := newTestApp(t)
 	state, _ := nativeTokenGenesis(t, app)
 	setV1Tasks(t, app, state)
@@ -193,7 +193,11 @@ func TestActivateEconomicsStartsFeeRule5(t *testing.T) {
 	require.Equal(t, hubtypes.HubParamsSchemaVersionV4, hub.SchemaVersion)
 	task, err := app.TaskKeeper.Params.Get(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint32(tasktypes.TaskFeeRuleVersionV5), uint32(task.Fee.FeeRuleVersion))
+	require.Equal(t, uint64(tasktypes.TaskFeeRuleVersionV3), uint64(task.Fee.FeeRuleVersion))
+	require.NoError(t, app.TaskKeeper.MigrateFeeRuleV5(ctx))
+	task, err = app.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(tasktypes.TaskFeeRuleVersionV5), uint64(task.Fee.FeeRuleVersion))
 
 	// The stakebook asks x/task about the open orders of a gateway before it pays
 	// out. Without an answer the matured stake would stay locked.
@@ -290,4 +294,9 @@ func TestEconModulesUpgradeRefusesWorkWithoutABond(t *testing.T) {
 	params.DispatchWeight.StakelessAdmission = true
 	require.NoError(t, app.HubKeeper.Params.Set(ctx, params))
 	require.ErrorContains(t, app.econModulesUpgrade().afterMigrations(ctx), "economics upgrade refused")
+}
+
+func TestFeeRule5NeedsTheOrderLimits(t *testing.T) {
+	_, limited := any(taskEmissionPolicy{}).(tasktypes.OrderEmissionLimiter)
+	require.True(t, limited || !feeRule5Ready, "fee rule 5 is declared ready without limits on concentrated orders")
 }
