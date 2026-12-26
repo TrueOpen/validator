@@ -160,21 +160,43 @@ func (v paramsVector) digestOf(fields [][]byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// paramsFixtureUnsupported names the released vectors whose parameter bodies
+// this binary refuses, so its producers never frame them. Their published
+// preimages and digests are still checked against each other.
+var paramsFixtureUnsupported = map[string]string{
+	"hub_params_v2_economics":   "Hub parameter schema version 4, refused by HubParamsV2.Validate",
+	"task_params_v1_fee_rule_5": "fee rule 5, refused by TaskFeeParamsV1 validation",
+}
+
+// produced returns the vectors the producers of this binary must reproduce.
+func (f paramsFixture) produced() []paramsVector {
+	vectors := make([]paramsVector, 0, len(f.Vectors))
+	for _, vector := range f.Vectors {
+		if _, unsupported := paramsFixtureUnsupported[vector.Name]; !unsupported {
+			vectors = append(vectors, vector)
+		}
+	}
+	return vectors
+}
+
 // TestParamsFixtureGoldenVectors pins each vector's ordered preimage and digest
 // and checks the registry row that owns it. The three outer positions are the
 // whole of DomainRegistryV1[...].Fields: params is one of them, not 116.
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	// One vector per params domain, plus the fee rule 2 body and schema v2
-	// isolated-session body of the Task domain.
+	// One vector per params domain, plus the economics body of the Hub domain and
+	// the fee rule 2, isolated-session and fee rule 5 bodies of the Task domain.
 	names := make([]string, 0, len(fixture.Vectors))
 	for _, vector := range fixture.Vectors {
 		names = append(names, vector.Name)
 	}
-	require.Equal(t, []string{"hub_params_v2", "task_params_v1", "task_params_v1_fee_rule_2", "task_params_v1_isolated_session", "shield_params_v1"}, names)
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[1]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[2]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[3]))
+	require.Equal(t, []string{
+		"hub_params_v2", "hub_params_v2_economics", "task_params_v1", "task_params_v1_fee_rule_2",
+		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "shield_params_v1",
+	}, names)
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[2]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[3]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[4]))
 
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {
@@ -247,7 +269,7 @@ func paramsFixtureFeeRule(t *testing.T, vector paramsVector) uint64 {
 // side of the comparison is the params encoder under test.
 func TestParamsFixtureNestedOrderMatchesProtoFieldNumbers(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	for _, vector := range fixture.Vectors {
+	for _, vector := range fixture.produced() {
 		t.Run(vector.Name, func(t *testing.T) {
 			descriptor := paramsMessageDescriptor(t, vector.ProtoMessage)
 			message := paramsDynamicFromFields(t, descriptor, vector.Fields[2], vector.Name+".params")
@@ -272,7 +294,7 @@ func TestParamsFixtureNestedOrderMatchesProtoFieldNumbers(t *testing.T) {
 // have to agree.
 func TestParamsFixtureMatchesProductionHelpers(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	for _, vector := range fixture.Vectors {
+	for _, vector := range fixture.produced() {
 		t.Run(vector.Name, func(t *testing.T) {
 			got := paramsProducerDigest(t, vector, vector.ChainID, vector.ParamsVersion)
 			require.Equal(t, vector.DigestHex, got)
@@ -291,7 +313,7 @@ func TestParamsFixtureMatchesProductionHelpers(t *testing.T) {
 // other, one of the two requirements below would be unsatisfiable.
 func TestParamsFixtureCatchesAnAdjacentLeafSwap(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	for _, vector := range fixture.Vectors {
+	for _, vector := range fixture.produced() {
 		t.Run(vector.Name, func(t *testing.T) {
 			preferredLeft := ""
 			if vector.Domain == shared.DomainTaskParamsV1 {
@@ -350,7 +372,7 @@ func TestParamsFixtureRejectsEveryFieldBitFlip(t *testing.T) {
 // replay rows cover the two scope fields, which is the whole of the scope.
 func TestParamsFixtureTamperAndReplayVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	for _, vector := range fixture.Vectors {
+	for _, vector := range fixture.produced() {
 		t.Run(vector.Name, func(t *testing.T) {
 			base := vector.encodeFields(t)
 			require.NotEmpty(t, vector.Tamper)
@@ -609,7 +631,9 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 // paramsFramedFieldCount is how many leading fields, in field-number order,
 // the canonical encoding frames for this message body. Every message frames
 // all of its fields except a fee rule 2 TaskFeeParamsV1, which frames fields
-// 1-7 so that a historical body keeps the commitment it was published with.
+// 1-7 so that a historical body keeps the commitment it was published with, a
+// fee rule 3 one, which frames fields 1-9, and a HubParamsV2 below schema
+// version 4, which omits its economics group.
 func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message protoreflect.Message) int {
 	// The V1 protocol fields of these three groups are framed only by a
 	// TaskParamsV1 body at schema version 3 or higher: the rule depends on the
@@ -643,6 +667,14 @@ func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message p
 		version := descriptor.Fields().ByName("fee_rule_version")
 		if message.Get(version).Uint() == tasktypes.TaskFeeRuleVersionV2 {
 			return 7
+		}
+		if message.Get(version).Uint() == tasktypes.TaskFeeRuleVersionV3 {
+			return 9
+		}
+	case "hub.v1.HubParamsV2":
+		// Field 18 (economics) belongs to schema version 4 and higher.
+		if message.Get(descriptor.Fields().ByName("schema_version")).Uint() < 4 {
+			return 17
 		}
 	}
 	return descriptor.Fields().Len()

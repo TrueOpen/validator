@@ -88,6 +88,9 @@ func DevShieldJoinSplitV2VKBytes() []byte {
 // canonical lowercase suffixes are treated as non-mainnet; EVERY other ChainID
 // (including empty strings, whitespace, "cosmos-1", "trueopen_1", "mainnet",
 // "trueopen-testnet-1", "trueopen-golden-1", and custom names) returns true.
+//
+// It decides whether development keys and tools are allowed. Whether a chain
+// holds real value is RequiresMainnetSafeguards; the public testnet differs.
 func IsMainnetChainID(chainID string) bool {
 	if chainID == "" || strings.TrimSpace(chainID) != chainID {
 		return true
@@ -108,6 +111,21 @@ func IsMainnetChainID(chainID string) bool {
 		}
 	}
 	return true
+}
+
+// publicTestnetChainIDPrefix names the public testnet. IsMainnetChainID counts
+// it as mainnet, so that no development key can be installed there.
+const publicTestnetChainIDPrefix = "trueopen-testnet-"
+
+// RequiresMainnetSafeguards reports whether chainID belongs to a chain with real
+// value: neither an allowlisted test chain nor the public testnet, which has a
+// faucet. Any unknown name counts as mainnet.
+//
+// Rules that protect funds use this function. IsMainnetChainID is only for
+// deciding about development keys and tools.
+func RequiresMainnetSafeguards(chainID string) bool {
+	suffix, testnet := strings.CutPrefix(chainID, publicTestnetChainIDPrefix)
+	return IsMainnetChainID(chainID) && !(testnet && isCanonicalTestChainIDSuffix(suffix))
 }
 
 func isCanonicalTestChainIDSuffix(s string) bool {

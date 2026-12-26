@@ -133,6 +133,9 @@ func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerN
 // budget's fee rule: zero or empty under fee rule 2, and under fee rule 3 the
 // admission snapshots, with each maximum equal to the one its rate gives.
 func ValidateTaskBudgetFeeRule(budget TaskBudgetState) error {
+	if err := requireNoFeeRule5Budget(budget); err != nil {
+		return err
+	}
 	switch budget.FeeRuleVersion {
 	case TaskFeeRuleVersionV2:
 		if budget.RoutingFeeBpsSnapshot != 0 || budget.ModelRevenueBpsSnapshot != 0 ||
@@ -180,6 +183,9 @@ func ValidateTaskBudgetFeeRule(budget TaskBudgetState) error {
 // the settlement's fee rule: zero or empty under fee rule 2, canonical amounts,
 // bounded rates and both payees under fee rule 3. Field 38 is a plain flag.
 func ValidateTaskSettlementFeeRule(state TaskSettlementState) error {
+	if err := requireNoFeeRule5Settlement(state); err != nil {
+		return err
+	}
 	plan := SettlementPlanV1{
 		FeeRuleVersion: state.FeeRuleVersion, WorkerGross: state.WorkerGross, WorkerMaintenance: state.WorkerMaintenance,
 		WorkerVerifyShareGross: state.WorkerVerifyShareGross, WorkerVerifyShareMaintenance: state.WorkerVerifyShareMaintenance,

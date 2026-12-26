@@ -47,9 +47,13 @@ import (
 	"github.com/TrueOpen/node/app/querysnapshot"
 	"github.com/TrueOpen/node/app/taskevents"
 	"github.com/TrueOpen/node/docs"
+	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
+	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
+	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
+	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
@@ -95,6 +99,10 @@ type App struct {
 	HubKeeper          hubkeeper.Keeper
 	TaskKeeper         taskkeeper.Keeper
 	ShieldKeeper       shieldkeeper.Keeper
+	EmissionKeeper     emissionkeeper.Keeper
+	StakebookKeeper    stakebookkeeper.Keeper
+	TimelockKeeper     timelockkeeper.Keeper
+	CustodyKeeper      custodykeeper.Keeper
 	shieldV2UpgradeVK  []byte
 	trueopenInvariants *runtimeInvariantRegistry
 	taskEventServer    *taskevents.Server
@@ -130,6 +138,7 @@ func AppConfig() depinject.Config {
 		// The Hyperlane modules receive the guarded bank keeper rather than the
 		// raw one; see app/bridge.GuardedBankKeeper.
 		depinject.Provide(ProvideGuardedBankKeeper),
+		depinject.Provide(ProvideMintGuardedBankKeeper, ProvideNativeTokenIssuer),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
 		depinject.Provide(ProvideBridgeUpstream),
@@ -143,6 +152,7 @@ func AppConfig() depinject.Config {
 		depinject.Configs(HyperlaneBankKeeperBindings...),
 		StakingBankKeeperBinding,
 		GovernanceBankKeeperBinding,
+		depinject.Configs(EconBankKeeperBindings...),
 		depinject.Supply(
 			// supply custom module basics
 			map[string]module.AppModuleBasic{
@@ -213,6 +223,10 @@ func New(
 		&app.HubKeeper,
 		&app.TaskKeeper,
 		&app.ShieldKeeper,
+		&app.EmissionKeeper,
+		&app.StakebookKeeper,
+		&app.TimelockKeeper,
+		&app.CustodyKeeper,
 		&bridgeCore,
 		&bridgeWarp,
 	); err != nil {
@@ -278,7 +292,7 @@ func New(
 	}
 	app.scheduledUpgrade = scheduledUpgrade
 
-	if err := app.registerUpgrades(app.plannedUpgrades()); err != nil {
+	if err := app.registerUpgrades(append(app.plannedUpgrades(), app.econModulesUpgrade())); err != nil {
 		panic(err)
 	}
 
@@ -302,6 +316,9 @@ func New(
 		}
 		if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen cross-module genesis: %w", err)
+		}
+		if err := app.ensureNativeTokenState(ctx); err != nil {
+			return nil, fmt.Errorf("invalid native token genesis: %w", err)
 		}
 		if err := app.trueopenInvariants.runChecks(ctx, invariantDiagnosticChecks); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis invariants: %w", err)

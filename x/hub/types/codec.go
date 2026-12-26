@@ -41,6 +41,11 @@ var msgRegistrations = []msgRegistration{
 	{&MsgReactivateVerifier{}, "trueopen/x/hub/MsgReactivateVerifier"},
 	{&MsgSwitchServiceRoleLock{}, "trueopen/x/hub/MsgSwitchServiceRoleLock"},
 	{&MsgWithdrawModelSupport{}, "trueopen/x/hub/MsgWithdrawModelSupport"},
+	{&MsgRefundModelRegistrationDeposit{}, "trueopen/x/hub/MsgRefundModelRegistrationDeposit"},
+	{&MsgDelistModel{}, "trueopen/x/hub/MsgDelistModel"},
+	{&MsgTreasurySpend{}, "trueopen/x/hub/MsgTreasurySpend"},
+	{&MsgReplaceBuilderSet{}, "trueopen/x/hub/MsgReplaceBuilderSet"},
+	{&MsgRegisterBondFunder{}, "trueopen/x/hub/MsgRegisterBondFunder"},
 }
 
 // RegisterInterfaces registers all Hub-owned transaction messages.

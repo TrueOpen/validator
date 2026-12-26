@@ -590,6 +590,9 @@ func validateIsolatedSessionParams(p IsolatedSessionParamsV1) error {
 }
 
 func validateFeeParams(p TaskFeeParamsV1, recorded bool) error {
+	if err := requireNoFeeRule5Params(p); err != nil {
+		return err
+	}
 	switch {
 	case p.FeeRuleVersion == TaskFeeRuleVersionV3:
 		if p.RoutingFeeBps > BasisPointsMaximum || p.ModelRevenueBps > BasisPointsMaximum {

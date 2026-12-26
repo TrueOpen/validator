@@ -38,7 +38,7 @@ func (k Keeper) RegisterModelProfileState(
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, fmt.Errorf("model_id does not match the derived repository identity")
 	}
 	parsedMinStake, err := modelRegistrationCoinAmount("min_stake", projection.MinStake, params.Phase0.BusinessDenom)
-	if err != nil || parsedMinStake != minStake {
+	if err != nil || parsedMinStake == 0 || parsedMinStake != minStake {
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, fmt.Errorf("min_stake does not match its canonical Coin")
 	}
 	parsedFee, err := modelRegistrationCoinAmount("registration_fee", projection.RegistrationFee, params.Phase0.BusinessDenom)

@@ -31,6 +31,9 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 	if len(req.Entries) == 0 || uint64(len(req.Entries)) > uint64(params.Dispatch.MaxDispatchEntriesPerRecord) || uint64(req.Size()) > params.Dispatch.MaxDispatchRecordBytes {
 		return nil, status.Error(codes.InvalidArgument, "dispatch batch exceeds its item or byte limit")
 	}
+	if len(req.DispatchBases) != 0 {
+		return nil, status.Error(codes.InvalidArgument, "dispatch_bases belongs to fee rule 5, which is not supported")
+	}
 	if _, _, err := m.k.canonicalAddress("submitter_address", req.SubmitterAddress); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}

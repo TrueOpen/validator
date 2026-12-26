@@ -621,8 +621,19 @@ func requireGenesisSeedListsAllParams(t *testing.T, cdc codec.Codec, params prot
 	require.NoError(t, err)
 	var schemaFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(encoded, &schemaFields))
+	// An unset optional group (hub economics) is not a parameter of this chain.
+	for name, value := range schemaFields {
+		if string(value) == "null" {
+			delete(schemaFields, name)
+		}
+	}
 	var configuredFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(configured, &configuredFields))
+	// A seed may leave this one out: hub parameters have it from schema version 4 on.
+	const stepFailure = "max_end_block_step_failure_seconds"
+	if hub, ok := params.(*hubtypes.HubParamsV2); ok && hub.SchemaVersion < 4 && configuredFields[stepFailure] == nil {
+		delete(schemaFields, stepFailure)
+	}
 	require.ElementsMatch(t, mapKeys(schemaFields), mapKeys(configuredFields))
 }
 

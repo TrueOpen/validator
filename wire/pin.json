@@ -9,30 +9,35 @@
     "The domain registry is vendored from the same release and pinned by bytes and sha256. Node's in-process DomainRegistryV1 is checked against its domain set, framing, ordered fields and variants, so wire is the release authority for both schema and registered digest generations.",
     "Linting and compatibility checking of the contract itself are not repeated here. TrueOpen/wire's CI runs buf lint over the whole module and buf breaking against the previous release before an image is ever published.",
     "withheld_packages are present in the image - the same image feeds wire's own lint and compatibility checks - but excluded from generation. release/packages.json in the wire repository is the authority for why.",
-    "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change."
+    "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change.",
+    "custody.v1, emission.v1, stakebook.v1 and timelock.v1 are generated and listed under released_packages because this repository implements them, although release/packages.json in the wire repository still withholds them from a compatibility promise until a test network has run them."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.7.0",
-  "release_commit": "0bb9ccb1731a13e2d9e160e1cd5273a5e6583d7d",
+  "release_tag": "v0.7.1-0.20261226202318-3952d51898f6",
+  "release_commit": "3952d51898f6e4e2446338a349eede21a37bfc01",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1806524,
-    "sha256": "a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c"
+    "bytes": 2112901,
+    "sha256": "e2e487a1337b385cb0b814101f12a8f99b984b6e1ea475f8cb7e0b5875d83a6c"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 217248,
-    "sha256": "d9921adc07b66084315940964b9ecb6dfc9d0b668af0b9380c072cf0c38dd017"
+    "bytes": 223180,
+    "sha256": "56853f066b9f583f4619cf0fc77ed51a17553cdc65c032bd60e3239eeb44e1d2"
   },
   "released_packages": [
+    "custody.v1",
+    "emission.v1",
     "hub.module.v1",
     "hub.v1",
     "nexus.v1",
     "shared.v1",
     "shield.module.v1",
     "shield.v1",
+    "stakebook.v1",
     "task.module.v1",
-    "task.v1"
+    "task.v1",
+    "timelock.v1"
   ],
   "withheld_packages": [
     {

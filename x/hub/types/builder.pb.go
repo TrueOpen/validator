@@ -636,6 +636,9 @@ func (m *CurrentBuilderSetState) GetEffectiveHeight() uint64 {
 }
 
 // BuilderSetPendingReplacementState is the sole future-effective replacement.
+//
+// A replacement accepted from MsgReplaceBuilderSet has a zero proposal_id and
+// action_digest, and the BuilderSetState it becomes has no source_proposal_id.
 type BuilderSetPendingReplacementState struct {
 	ProposalId                uint64   `protobuf:"varint,1,opt,name=proposal_id,json=proposalId,proto3" json:"proposal_id,omitempty"`
 	ActionDigest              []byte   `protobuf:"bytes,2,opt,name=action_digest,json=actionDigest,proto3" json:"action_digest,omitempty"`
@@ -1442,7 +1445,8 @@ func (m *BuilderFaultPruneIndex) GetFaultId() []byte {
 	return nil
 }
 
-// ReplaceBuilderSetV1 is an internal x/gov action, not a public Tx Msg.
+// ReplaceBuilderSetV1 is an internal x/gov action, not a public Tx Msg. From Hub
+// parameter schema version 4 on it is refused; MsgReplaceBuilderSet replaces it.
 type ReplaceBuilderSetV1 struct {
 	ProposalId             uint64   `protobuf:"varint,1,opt,name=proposal_id,json=proposalId,proto3" json:"proposal_id,omitempty"`
 	ExpectedCurrentVersion uint64   `protobuf:"varint,2,opt,name=expected_current_version,json=expectedCurrentVersion,proto3" json:"expected_current_version,omitempty"`

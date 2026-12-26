@@ -207,6 +207,11 @@ func (p HubParamsV2) Validate() error {
 	if p.SchemaVersion != 2 && p.SchemaVersion != HubParamsSchemaVersionV3 {
 		return fmt.Errorf("schema_version must be 2 or %d", HubParamsSchemaVersionV3)
 	}
+	// The economics group belongs to schema version 4, which this binary does
+	// not accept. The commitment does not frame it below that version.
+	if p.Economics != nil {
+		return fmt.Errorf("economics needs a schema_version this binary does not support")
+	}
 	if err := validateV1C3ServiceParams(p); err != nil {
 		return err
 	}
@@ -389,7 +394,8 @@ func validateTreasuryParams(p TreasuryParamsV1) error {
 	}
 	parsed := make([]uint64, len(amounts))
 	for i, item := range amounts {
-		value, err := AmountToUint64(item.value, false)
+		// Registering a model may be free; a zero spend limit would be a mistake.
+		value, err := AmountToUint64(item.value, i < 2)
 		if err != nil {
 			return fmt.Errorf("%s: %w", item.name, err)
 		}
@@ -411,8 +417,11 @@ func validatePhase0Params(p Phase0ParamsV1) error {
 		return fmt.Errorf("validator_bond_unit must be a canonical positive integer")
 	}
 	reward, err := AmountToUint64(p.EpochBlockReward, true)
-	if err != nil || reward != 0 || p.NativeTokenEnabled {
-		return fmt.Errorf("Phase 0 native token and epoch reward must be disabled")
+	if err != nil || reward != 0 {
+		return fmt.Errorf("Phase 0 epoch reward must be disabled")
+	}
+	if p.NativeTokenEnabled != (p.BusinessDenom == shared.NativeDenom) {
+		return fmt.Errorf("native_token_enabled must be set exactly when business_denom is %s", shared.NativeDenom)
 	}
 	if p.FeePolicyVersion == 0 || p.MinFeePerGasDenominator == 0 || p.MaxBypassGasPerBlock == 0 {
 		return fmt.Errorf("Phase 0 fee policy is invalid")

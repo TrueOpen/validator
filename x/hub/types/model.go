@@ -46,9 +46,6 @@ func (s ModelState) Validate() error {
 	if strings.TrimSpace(s.ProposerAddress) != s.ProposerAddress || s.ProposerAddress == "" {
 		return fmt.Errorf("model proposer_address must be canonical and non-empty")
 	}
-	if s.RegistrationFeePaid == 0 {
-		return fmt.Errorf("model registration_fee_paid must be greater than 0")
-	}
 	if s.CreatedHeight == 0 {
 		return fmt.Errorf("model created_height must be greater than 0")
 	}
@@ -159,9 +156,6 @@ func (s ProfileState) Validate() error {
 	}
 	if err := validateRequiredHash32("profile registration_digest", s.RegistrationDigest); err != nil {
 		return err
-	}
-	if s.RegistrationFeePaid == 0 {
-		return fmt.Errorf("profile registration_fee_paid must be greater than 0")
 	}
 	if s.CreatedHeight == 0 {
 		return fmt.Errorf("profile created_height must be greater than 0")

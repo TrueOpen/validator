@@ -32,6 +32,14 @@ message ServiceBondStoreState {
   uint64 verifier_suspended_until_height = 22;
   repeated bytes authorized_funder_addresses = 23;
   uint32 max_concurrent_verifications = 24;
+  repeated BondFloorSnapshotStoreState bond_floor_snapshots = 25;
+}
+
+// BondFloorSnapshotStoreState mirrors hub.v1.BondFloorSnapshotV1.
+message BondFloorSnapshotStoreState {
+  uint32 resource_tier = 1;
+  string min_bond_atomic_units = 2;
+  uint64 snapshot_height = 3;
 }
 
 // UnbondingStoreState stores the operator as codec bytes.
@@ -43,6 +51,7 @@ message UnbondingStoreState {
   uint64 mature_height = 5;
   int32 status = 6;
   uint64 slash_applied_amount = 8;
+  uint64 mature_time = 9;
 }
 
 // UnbondingReceiptStoreState stores the operator as codec bytes.
