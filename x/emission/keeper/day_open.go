@@ -17,6 +17,7 @@ const (
 	secondsPerDay = uint64(86_400)
 	// maxDaysOpenedPerBlock bounds the rows written after a long halt.
 	maxDaysOpenedPerBlock = 1_000
+	stepRemainder         = "sum day remainder"
 )
 
 var zeroAmount = shared.NewAmount(0)
@@ -64,13 +65,9 @@ func (k Keeper) advanceDays(ctx context.Context, gate modelGateFunc) error {
 		{Name: "open day", Run: func(ctx context.Context) error { return k.openDays(ctx, today) }},
 		{Name: "open validator rows", Run: k.openValidatorRows},
 		{Name: "close day", Run: func(ctx context.Context) error { return k.closeNextDay(ctx, today, gate) }},
-		{Name: "sum day remainder", Run: k.sumRemainder},
-	}, k.logFailedStep)
+		{Name: stepRemainder, Run: k.sumRemainder},
+	}, k.onFailedStep)
 	return nil
-}
-
-func (k Keeper) logFailedStep(ctx context.Context, step string, err error) {
-	sdk.UnwrapSDKContext(ctx).Logger().Error("daily ledger step failed", "module", types.ModuleName, "step", step, "err", err)
 }
 
 // GenesisDay is the UTC day the ledger starts on. It is an error, not zero, when
@@ -133,16 +130,38 @@ func (k Keeper) openDays(ctx context.Context, today uint64) error {
 	if found {
 		next = latest.Day + 1
 	}
+	halted, err := k.blockAfterHalt(ctx)
+	if err != nil {
+		return err
+	}
+	if halted && found {
+		if err := k.setClock(ctx, clockHalted, latest.Day, 1); err != nil {
+			return err
+		}
+	}
 	for opened := 0; next <= today && opened < maxDaysOpenedPerBlock; opened++ {
 		if err := k.writeOpenDay(ctx, next); err != nil {
 			return err
 		}
+		if err := k.startClock(ctx, next, next == today); err != nil {
+			return err
+		}
 		if next == today {
-			return k.ValidatorRowsDue.Set(ctx, today)
+			if err := k.ValidatorRowsDue.Set(ctx, today); err != nil {
+				return err
+			}
 		}
 		next++
 	}
-	return nil
+	if next != today+1 {
+		return nil // before the first day, or still behind
+	}
+	if halted {
+		if err := k.setClock(ctx, clockHalted, today, 1); err != nil {
+			return err
+		}
+	}
+	return k.setClock(ctx, clockLastBlock, 0, uint64(sdk.UnwrapSDKContext(ctx).BlockTime().Unix()))
 }
 
 // writeOpenDay freezes the parameters of the day, after an accepted update that

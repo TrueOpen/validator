@@ -24,10 +24,16 @@ type DayStore struct {
 	DayModelSamples  collections.Map[collections.Pair[uint64, ModelKey], types.DayModelSamples]
 	DayPayerSamples  collections.Map[collections.Triple[uint64, ModelKey, string], types.DayPayerSamples]
 
-	// The four below are derived and not exported. The two indexes hold one key
-	// for every payee and role of DayPayeeWeights.
-	PayeeDays collections.KeySet[collections.Triple[string, uint64, uint32]]
-	DayPayees collections.KeySet[collections.Triple[uint64, string, uint32]]
+	// The rows below are derived and not exported. The indexes hold one key for
+	// every payee and role of DayPayeeWeights, and PayeeModels one per row.
+	PayeeDays   collections.KeySet[collections.Triple[string, uint64, uint32]]
+	DayPayees   collections.KeySet[collections.Triple[uint64, string, uint32]]
+	PayeeModels collections.KeySet[collections.Quad[uint64, string, uint32, ModelKey]]
+	// DayClock counts the days the chain ran, by kind and day (day_clock.go).
+	DayClock collections.Map[collections.Pair[uint32, uint64], uint64]
+	// RewardDebts is what a payee owes for revoked orders. It is not derived: the
+	// export has to carry it once the genesis file has a field for it.
+	RewardDebts collections.Map[string, uint64]
 	// ValidatorRowsDue is the day whose ValidatorDayReward rows are not open yet.
 	ValidatorRowsDue collections.Item[uint64]
 	// RemainderCursor is set while the rounding remainder of the last closed day
@@ -41,6 +47,9 @@ var (
 	dayPayeesPrefix     = collections.NewPrefix(32)
 	validatorRowsDueKey = collections.NewPrefix(33)
 	remainderCursorKey  = collections.NewPrefix(34)
+	dayClockPrefix      = collections.NewPrefix(35)
+	payeeModelsPrefix   = collections.NewPrefix(36)
+	rewardDebtsPrefix   = collections.NewPrefix(37)
 )
 
 func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec address.Codec) DayStore {
@@ -65,6 +74,11 @@ func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec ad
 			collections.TripleKeyCodec(addressKey, collections.Uint64Key, collections.Uint32Key)),
 		DayPayees: collections.NewKeySet(sb, dayPayeesPrefix, "day_payees",
 			collections.TripleKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key)),
+		PayeeModels: collections.NewKeySet(sb, payeeModelsPrefix, "payee_models",
+			collections.QuadKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key, modelKeyCodec)),
+		RewardDebts: collections.NewMap(sb, rewardDebtsPrefix, "reward_debts", addressKey, collections.Uint64Value),
+		DayClock: collections.NewMap(sb, dayClockPrefix, "day_clock",
+			collections.PairKeyCodec(collections.Uint32Key, collections.Uint64Key), collections.Uint64Value),
 		ValidatorRowsDue: collections.NewItem(sb, validatorRowsDueKey, "validator_rows_due", collections.Uint64Value),
 		RemainderCursor:  collections.NewItem(sb, remainderCursorKey, "remainder_cursor", codec.CollValue[types.DayPayeeWeight](cdc)),
 	}
@@ -116,10 +130,17 @@ func (s DayStore) importDays(ctx context.Context, gs types.GenesisState) error {
 
 // rebuildDerived writes the indexes, and starts summing the remainder of the
 // last closed day again: the export does not tell how far it was, and the sum
-// comes out the same.
+// comes out the same. The day clock restarts: the delay goes on by the calendar
+// and the claim period of every matured day begins again, so that an export never
+// takes claim time away.
 func (s DayStore) rebuildDerived(ctx context.Context, gs types.GenesisState) error {
 	for _, row := range gs.DayPayeeWeights {
-		if err := s.indexPayee(ctx, row.Day, row.PayeeAddress, row.Role); err != nil {
+		if err := s.indexPayee(ctx, row); err != nil {
+			return err
+		}
+	}
+	for _, record := range gs.DayRecords {
+		if err := s.DayClock.Set(ctx, collections.Join(clockRunning, record.Day), record.Day); err != nil {
 			return err
 		}
 	}
@@ -131,11 +152,14 @@ func (s DayStore) rebuildDerived(ctx context.Context, gs types.GenesisState) err
 	return nil
 }
 
-func (s DayStore) indexPayee(ctx context.Context, day uint64, payee string, role types.RewardRole) error {
-	if err := s.PayeeDays.Set(ctx, collections.Join3(payee, day, uint32(role))); err != nil {
+func (s DayStore) indexPayee(ctx context.Context, row types.DayPayeeWeight) error {
+	if err := s.PayeeDays.Set(ctx, collections.Join3(row.PayeeAddress, row.Day, uint32(row.Role))); err != nil {
 		return err
 	}
-	return s.DayPayees.Set(ctx, collections.Join3(day, payee, uint32(role)))
+	if err := s.PayeeModels.Set(ctx, collections.Join4(row.Day, row.PayeeAddress, uint32(row.Role), modelKey(row.ModelId, row.ProfileVersion))); err != nil {
+		return err
+	}
+	return s.DayPayees.Set(ctx, collections.Join3(row.Day, row.PayeeAddress, uint32(row.Role)))
 }
 
 func (s DayStore) exportDays(ctx context.Context, gs *types.GenesisState) (err error) {

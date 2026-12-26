@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
-	"strings"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -18,7 +16,6 @@ const (
 	// maxRemainderRowsPerBlock bounds the payee rows read per block to sum the
 	// rounding remainder of a closed day.
 	maxRemainderRowsPerBlock = 1_000
-	maxFailureReasonBytes    = 256
 )
 
 // modelGate decides how much of a model's flow counts (model_gate.go).
@@ -84,46 +81,10 @@ func (k Keeper) closeNextDay(ctx context.Context, today uint64, gate modelGateFu
 	if err != nil {
 		return err
 	}
-	failure := k.tryCloseDay(ctx, record, bucket, gate)
-	if failure == nil {
-		return nil
+	if failure := isolated(ctx, func(ctx context.Context) error { return k.settleDay(ctx, record, bucket, gate) }); failure != nil {
+		k.countFailure(ctx, day, "", failure)
 	}
-	if record.FailedAttempts != math.MaxUint32 {
-		record.FailedAttempts++
-	}
-	record.LastFailureReason = failureReason(failure)
-	if err := k.DayRecords.Set(ctx, day, record); err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	sdkCtx.Logger().Error("a day could not be settled and is retried", "module", types.ModuleName, "day", day, "attempts", record.FailedAttempts, "err", failure)
-	return sdkCtx.EventManager().EmitTypedEvent(&types.EventDaySettlementFailed{
-		Day: day, FailedAttempts: record.FailedAttempts, Reason: record.LastFailureReason,
-	})
-}
-
-func (k Keeper) tryCloseDay(ctx context.Context, record types.DayRecord, bucket types.BucketState, gate modelGateFunc) (err error) {
-	cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			// The reason goes into the state, so it may not depend on the node.
-			sdk.UnwrapSDKContext(ctx).Logger().Error("panic while settling a day", "module", types.ModuleName, "day", record.Day, "panic", recovered)
-			err = errors.New("panic")
-		}
-	}()
-	if err := k.settleDay(cacheCtx, record, bucket, gate); err != nil {
-		return err
-	}
-	write()
 	return nil
-}
-
-func failureReason(err error) string {
-	reason := strings.ToValidUTF8(err.Error(), "?")
-	if len(reason) > maxFailureReasonBytes {
-		reason = strings.ToValidUTF8(reason[:maxFailureReasonBytes], "")
-	}
-	return reason
 }
 
 // settlementState converts the bucket. The settlement numbers days from zero at
@@ -430,11 +391,10 @@ func (k Keeper) sumRemainder(ctx context.Context) error {
 	}
 	earned := cursor.Weight
 	for _, row := range validators {
-		minted, err := shared.ParseAmount(row.MintedAmount)
-		if err != nil {
-			return err
+		// A row left out of the split has nothing (loadValidatorWeights).
+		if minted, err := shared.ParseAmount(row.MintedAmount); err == nil {
+			earned += minted
 		}
-		earned += minted
 	}
 	if earned > assigned {
 		return fmt.Errorf("day %d gives out %d of %d", record.Day, earned, assigned)

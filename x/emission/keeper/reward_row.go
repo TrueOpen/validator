@@ -13,14 +13,6 @@ import (
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
 
-func matureDay(record types.DayRecord) uint64 {
-	return shared.SaturatingAddUint64(record.Day, uint64(record.Params.RewardDelayDays))
-}
-
-func expiryDay(record types.DayRecord) uint64 {
-	return shared.SaturatingAddUint64(matureDay(record), uint64(record.Params.ClaimExpiryDays))
-}
-
 // ForfeitDayReward takes the reward of one closed or running day from a payee
 // that is proven to have cheated. The part goes to the vault when the day
 // matures and is not shared among the others. role is INFERENCE, CHECKER,
@@ -71,28 +63,12 @@ func (k Keeper) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccA
 
 // payeeRowKeys lists the weight rows one payee has in one role on a day.
 func (k Keeper) payeeRowKeys(ctx context.Context, day uint64, payee string, role types.RewardRole) (keys []collections.Quad[uint64, ModelKey, string, uint32], err error) {
-	candidates := []ModelKey{noModel}
-	if role != types.RewardRole_REWARD_ROLE_VALIDATOR {
-		models, err := k.dayModels(ctx, day)
-		if err != nil {
-			return nil, err
-		}
-		candidates = candidates[:0]
-		for _, model := range models {
-			candidates = append(candidates, modelKey(model.ModelId, model.ProfileVersion))
-		}
-	}
-	for _, model := range candidates {
-		key := collections.Join4(day, model, payee, uint32(role))
-		has, err := k.DayPayeeWeights.Has(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		if has {
-			keys = append(keys, key)
-		}
-	}
-	return keys, nil
+	err = k.PayeeModels.Walk(ctx, collections.NewSuperPrefixedQuadRange3[uint64, string, uint32, ModelKey](day, payee, uint32(role)),
+		func(key collections.Quad[uint64, string, uint32, ModelKey]) (bool, error) {
+			keys = append(keys, collections.Join4(day, key.K4(), payee, uint32(role)))
+			return false, nil
+		})
+	return keys, err
 }
 
 // earned is what one payee gets of a closed day in one role, and what it lost.
@@ -195,67 +171,155 @@ func stakeRoleOf(role types.RewardRole) (uint32, error) {
 	return 0, fmt.Errorf("reward role %s holds no stake", role)
 }
 
-// touchReward returns the balance row of a matured reward. The first touch
-// writes it: a forfeited part moves to the vault, then the reward replaces
-// bootstrap funds and is compounded. toStake is false once the reward expired.
-func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole, toStake bool) (types.RewardBalance, error) {
+// touchReward returns the balance row of a matured reward and the part of it
+// that has to wait. The first touch writes the row: a forfeited part moves to
+// the vault, then the reward replaces bootstrap funds and is compounded.
+//
+// A part waits when it should replace bootstrap funds and the stake does not
+// take it, as while a bond is being withdrawn. It is tried again on every claim,
+// and is paid once the bootstrap funds were taken back. The caller drops the row
+// unless something else of it is claimed: the first touch then happens again.
+// So a row with a claimed and an unclaimed part is one that waits.
+func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) (row types.RewardBalance, waiting uint64, err error) {
 	key := collections.Join3(record.Day, payee, uint32(role))
-	row, err := k.RewardBalances.Get(ctx, key)
-	if err == nil || !errors.Is(err, collections.ErrNotFound) {
-		return row, err
+	row, err = k.RewardBalances.Get(ctx, key)
+	if err == nil {
+		left, err := rewardLeft(row)
+		if err != nil || left == 0 {
+			return row, 0, err
+		}
+		taken, err := k.collectDebt(ctx, record.Day, payee, role, left)
+		if err != nil {
+			return row, 0, err
+		}
+		if taken != 0 {
+			if err := subtractAmount(&row.Amount, taken); err != nil {
+				return row, 0, err
+			}
+			if err := k.RewardBalances.Set(ctx, key, row); err != nil {
+				return row, 0, err
+			}
+			left -= taken
+		}
+		if left == 0 || row.ClaimedAmount == zeroAmount {
+			return row, 0, nil
+		}
+		used, waiting, err := k.replaceBootstrap(ctx, record.Day, payee, role, left)
+		if err != nil || used == 0 {
+			return row, waiting, err
+		}
+		if err := addToAmount(&row.ConvertedAmount, used); err != nil {
+			return row, 0, err
+		}
+		return row, 0, k.RewardBalances.Set(ctx, key, row)
+	}
+	if !errors.Is(err, collections.ErrNotFound) {
+		return row, 0, err
 	}
 	sum, err := k.earnedReward(ctx, record.Day, payee, role)
 	if err != nil {
-		return row, err
+		return row, 0, err
 	}
 	if err := k.forfeitToVault(ctx, record.Day, payee, role, sum.forfeited); err != nil {
-		return row, err
+		return row, 0, err
 	}
 	if role == types.RewardRole_REWARD_ROLE_VALIDATOR {
 		if err := k.forfeitDelegators(ctx, record, payee); err != nil {
-			return row, err
+			return row, 0, err
+		}
+	}
+	taken, err := k.collectDebt(ctx, record.Day, payee, role, sum.amount)
+	if err != nil {
+		return row, 0, err
+	}
+	sum.amount -= taken
+	converted, waiting, err := k.replaceBootstrap(ctx, record.Day, payee, role, sum.amount)
+	if err != nil {
+		return row, 0, err
+	}
+	compounded := uint64(0)
+	if waiting == 0 {
+		if compounded, err = k.compoundReward(ctx, payee, role, sum.amount-converted); err != nil {
+			return row, 0, err
 		}
 	}
 	row = types.RewardBalance{
 		Day: record.Day, PayeeAddress: payee, Role: role, Amount: shared.NewAmount(sum.amount),
-		ConvertedAmount: zeroAmount, CompoundedAmount: zeroAmount, ClaimedAmount: zeroAmount, ExpiredAmount: zeroAmount,
+		ConvertedAmount: shared.NewAmount(converted), CompoundedAmount: shared.NewAmount(compounded),
+		ClaimedAmount: zeroAmount, ExpiredAmount: zeroAmount,
 	}
-	if toStake && sum.amount != 0 {
-		converted, compounded, err := k.rewardToStake(ctx, record.Day, payee, role, sum.amount)
-		if err != nil {
-			return row, err
-		}
-		row.ConvertedAmount, row.CompoundedAmount = shared.NewAmount(converted), shared.NewAmount(compounded)
-	}
-	return row, k.RewardBalances.Set(ctx, key, row)
+	return row, waiting, k.RewardBalances.Set(ctx, key, row)
 }
 
-func (k Keeper) rewardToStake(ctx context.Context, day uint64, payee string, role types.RewardRole, amount uint64) (converted, compounded uint64, err error) {
+// replaceBootstrap gives bootstrap funds back for a reward. When the stake
+// refuses, used is 0 and waiting is what would have replaced them.
+func (k Keeper) replaceBootstrap(ctx context.Context, day uint64, payee string, role types.RewardRole, amount uint64) (used, waiting uint64, err error) {
+	if amount == 0 {
+		return 0, 0, nil
+	}
+	holder, stakeRole, err := k.stakeOf(payee, role)
+	if err != nil {
+		return 0, 0, err
+	}
+	failure := isolated(ctx, func(ctx context.Context) error {
+		if used, err = k.stakebookKeeper.ReplaceBootstrap(ctx, day, types.ModuleName, holder, stakeRole, amount); err != nil {
+			return err
+		}
+		if used > amount {
+			return fmt.Errorf("the stakebook used %d of %d", used, amount)
+		}
+		return nil
+	})
+	if failure == nil {
+		return used, 0, nil
+	}
+	sdk.UnwrapSDKContext(ctx).Logger().Info("a reward could not replace bootstrap funds", "module", types.ModuleName, "day", day, "payee", payee, "role", role, "err", failure)
+	reader, ok := k.stakebookKeeper.(types.BootstrapReader)
+	if !ok {
+		return 0, amount, nil
+	}
+	if failure = isolated(ctx, func(ctx context.Context) (err error) {
+		waiting, err = reader.BootstrapOf(ctx, holder, stakeRole)
+		return err
+	}); failure != nil {
+		return 0, amount, nil
+	}
+	return 0, min(waiting, amount), nil
+}
+
+// compoundReward adds the part the holder chose to its stake. A stake that takes
+// nothing, as one being withdrawn, leaves the reward to be claimed.
+func (k Keeper) compoundReward(ctx context.Context, payee string, role types.RewardRole, amount uint64) (compounded uint64, err error) {
+	compounder, ok := k.stakebookKeeper.(types.RewardCompounder)
+	if !ok || amount == 0 {
+		return 0, nil
+	}
+	holder, stakeRole, err := k.stakeOf(payee, role)
+	if err != nil {
+		return 0, err
+	}
+	if failure := isolated(ctx, func(ctx context.Context) (err error) {
+		if compounded, err = compounder.CompoundReward(ctx, types.ModuleName, holder, stakeRole, amount); err != nil {
+			return err
+		}
+		if compounded > amount {
+			return fmt.Errorf("the stakebook compounded %d of %d", compounded, amount)
+		}
+		return nil
+	}); failure != nil {
+		sdk.UnwrapSDKContext(ctx).Logger().Info("a reward could not be compounded", "module", types.ModuleName, "payee", payee, "role", role, "err", failure)
+		return 0, nil
+	}
+	return compounded, nil
+}
+
+func (k Keeper) stakeOf(payee string, role types.RewardRole) (sdk.AccAddress, uint32, error) {
 	holder, err := k.addressCodec.StringToBytes(payee)
 	if err != nil {
-		return 0, 0, err
+		return nil, 0, err
 	}
 	stakeRole, err := stakeRoleOf(role)
-	if err != nil {
-		return 0, 0, err
-	}
-	if converted, err = k.stakebookKeeper.ReplaceBootstrap(ctx, day, types.ModuleName, holder, stakeRole, amount); err != nil {
-		return 0, 0, err
-	}
-	if converted > amount {
-		return 0, 0, fmt.Errorf("the stakebook used %d of %d", converted, amount)
-	}
-	compounder, ok := k.stakebookKeeper.(types.RewardCompounder)
-	if !ok || converted == amount {
-		return converted, 0, nil
-	}
-	if compounded, err = compounder.CompoundReward(ctx, types.ModuleName, holder, stakeRole, amount-converted); err != nil {
-		return 0, 0, err
-	}
-	if compounded > amount-converted {
-		return 0, 0, fmt.Errorf("the stakebook compounded %d of %d", compounded, amount-converted)
-	}
-	return converted, compounded, nil
+	return holder, stakeRole, err
 }
 
 func (k Keeper) forfeitToVault(ctx context.Context, day uint64, payee string, role types.RewardRole, amount uint64) error {

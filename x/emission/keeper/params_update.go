@@ -9,6 +9,11 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+const (
+	minRewardDelayDays = uint32(7)
+	minClaimExpiryDays = uint32(30)
+)
+
 // UpdateEmissionParams accepts an update that applies from the next UTC day. It
 // is taken over when that day opens. Only one can wait: the version after the
 // current one is taken by it, and dropping an accepted proposal silently would
@@ -24,15 +29,29 @@ func (m *msgServer) UpdateEmissionParams(ctx context.Context, req *types.MsgUpda
 	if err := req.Params.Validate(); err != nil {
 		return nil, types.ErrInvalidParams.Wrap(err.Error())
 	}
+	// The delay has to outlast the checks that can still forfeit a reward, and
+	// holders need time to claim.
+	if req.Params.RewardDelayDays < minRewardDelayDays || req.Params.ClaimExpiryDays < minClaimExpiryDays {
+		return nil, types.ErrInvalidParams.Wrapf("reward_delay_days must be at least %d and claim_expiry_days at least %d", minRewardDelayDays, minClaimExpiryDays)
+	}
 	if req.ValidatorFloor != nil {
+		bucket, err := k.Bucket.Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		quota, err := shared.ParseAmount(bucket.SupplySideStandard)
+		if err != nil {
+			return nil, err
+		}
 		floor, err := shared.ParseAmount(*req.ValidatorFloor)
 		if err != nil {
 			return nil, types.ErrInvalidParams.Wrapf("validator_floor: %v", err)
 		}
 		// Zero marks "not replaced" in the record of an open day. One uto1
-		// turns the floor off just as well.
-		if floor == 0 || floor > types.MaxSupplySideMint {
-			return nil, types.ErrInvalidParams.Wrapf("validator_floor must be in [1, %d]", types.MaxSupplySideMint)
+		// turns the floor off just as well. The relief valve does not bound the
+		// floor, so more than a day's quota would drain the bucket.
+		if floor == 0 || floor > quota {
+			return nil, types.ErrInvalidParams.Wrapf("validator_floor must be in [1, %d], the quota of a day", quota)
 		}
 	}
 	meta, err := k.ParamsMeta.Get(ctx)

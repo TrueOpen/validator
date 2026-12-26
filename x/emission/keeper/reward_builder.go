@@ -3,6 +3,7 @@ package keeper
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -12,7 +13,8 @@ import (
 )
 
 // ProposeBuilderPayeeFor names the address that may take over a category. payee
-// must be the current one; it keeps being paid until next accepts.
+// must be the current one; it keeps being paid until next accepts. Proposing the
+// current payee withdraws the pending proposal.
 func (k Keeper) ProposeBuilderPayeeFor(ctx context.Context, payee sdk.AccAddress, category types.BuilderCategory, next sdk.AccAddress) error {
 	if !k.Enabled(ctx) {
 		return types.ErrDisabled
@@ -24,17 +26,23 @@ func (k Keeper) ProposeBuilderPayeeFor(ctx context.Context, payee sdk.AccAddress
 	if row.PayeeAddress != address {
 		return types.ErrNotPayee
 	}
-	if len(next) == 0 || next.Equals(payee) {
-		return types.ErrInvalidRequest.Wrap("the new payee must be another address")
+	nextAddress, err := k.addressCodec.BytesToString(next)
+	if err != nil || nextAddress == "" {
+		return types.ErrInvalidRequest.Wrap("the new payee is not an address")
 	}
-	if row.PendingPayeeAddress, err = k.addressCodec.BytesToString(next); err != nil {
-		return types.ErrInvalidRequest.Wrap(err.Error())
+	pending := nextAddress
+	if nextAddress == address {
+		pending = ""
 	}
+	if pending == row.PendingPayeeAddress {
+		return nil
+	}
+	row.PendingPayeeAddress = pending
 	if err := k.BuilderPayees.Set(ctx, uint32(category), row); err != nil {
 		return err
 	}
 	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventBuilderPayeeProposed{
-		Category: category, PayeeAddress: row.PayeeAddress, NewPayeeAddress: row.PendingPayeeAddress,
+		Category: category, PayeeAddress: row.PayeeAddress, NewPayeeAddress: nextAddress,
 	})
 }
 
@@ -126,15 +134,12 @@ func (k Keeper) payBuilders(ctx context.Context, record types.DayRecord) error {
 		if amount == 0 {
 			continue
 		}
-		cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
-		if err := k.payBuilder(cacheCtx, record.Day, part.category, amount); err != nil {
-			sdk.UnwrapSDKContext(ctx).Logger().Error("a builder part cannot be paid and goes to the vault", "module", types.ModuleName, "day", record.Day, "category", part.category, "err", err)
+		if err := isolated(ctx, func(ctx context.Context) error { return k.payBuilder(ctx, record.Day, part.category, amount) }); err != nil {
+			k.announceFailure(ctx, record.Day, 0, failureReason(fmt.Errorf("%s goes to the vault: %w", part.category, err)))
 			if err := k.moveToVault(ctx, types.ModuleName, amount); err != nil {
 				return err
 			}
-			continue
 		}
-		write()
 	}
 	return nil
 }
