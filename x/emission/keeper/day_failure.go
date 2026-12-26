@@ -10,6 +10,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 )
 
@@ -18,30 +19,13 @@ const (
 	stepClose             = "close day"
 )
 
-// isolated runs a part of a step whose failure must not touch the rest: nothing
-// it wrote stays when it fails or panics.
-func isolated(ctx context.Context, run func(context.Context) error) (err error) {
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	cacheCtx, write := sdkCtx.CacheContext()
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			// The reason goes into the state, so it may not depend on the node.
-			sdkCtx.Logger().Error("panic in the daily ledger", "module", types.ModuleName, "panic", recovered)
-			err = errors.New("panic")
-		}
-	}()
-	if err := run(cacheCtx); err != nil {
-		return err
-	}
-	write()
-	return nil
-}
-
+// failureReason is what the state and the events keep of a failure. The text of a
+// panic is only logged.
 func failureReason(err error) string {
-	reason := strings.ToValidUTF8(err.Error(), "?")
-	if strings.HasPrefix(reason, "panic") {
-		return "panic"
+	if errors.Is(err, blockstep.ErrPanic) {
+		return blockstep.ErrPanic.Error()
 	}
+	reason := strings.ToValidUTF8(err.Error(), "?")
 	if len(reason) > maxFailureReasonBytes {
 		reason = strings.ToValidUTF8(reason[:maxFailureReasonBytes], "")
 	}
@@ -78,7 +62,7 @@ func (k Keeper) announceFailure(ctx context.Context, what ledgerFailure, attempt
 // announces it. It never fails itself.
 func (k Keeper) countFailure(ctx context.Context, what ledgerFailure, failure error) {
 	attempts := uint32(0)
-	if err := isolated(ctx, func(ctx context.Context) error {
+	if err := blockstep.Run(ctx, func(ctx context.Context) error {
 		record, err := k.DayRecords.Get(ctx, what.day)
 		if errors.Is(err, collections.ErrNotFound) {
 			return nil
@@ -103,7 +87,7 @@ func (k Keeper) countFailure(ctx context.Context, what ledgerFailure, failure er
 // onFailedStep counts a failed step for the day it was working on.
 func (k Keeper) onFailedStep(ctx context.Context, step string, failure error) {
 	var day uint64
-	if err := isolated(ctx, func(ctx context.Context) (err error) {
+	if err := blockstep.Run(ctx, func(ctx context.Context) (err error) {
 		day, err = k.stepDay(ctx, step)
 		return err
 	}); err != nil {

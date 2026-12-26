@@ -13,6 +13,11 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
+// ErrPanic is in every error that was a panic. A caller that writes the reason of
+// a failure into the state tests for it, because the text of a panic is not made
+// for that.
+var ErrPanic = errors.New("panic")
+
 // Run calls step on a cache of ctx and writes the cache only when step
 // succeeds. A panic of the step's own code becomes an error.
 func Run(ctx context.Context, step func(context.Context) error) error {
@@ -44,12 +49,12 @@ func Call(ctx context.Context, step func(context.Context) error) (err error) {
 func stepPanic(r any) error {
 	switch value := r.(type) {
 	case runtime.Error:
-		return fmt.Errorf("panic: %w", value)
+		return fmt.Errorf("%w: %w", ErrPanic, value)
 	case string:
-		return fmt.Errorf("panic: %s", value)
+		return fmt.Errorf("%w: %s", ErrPanic, value)
 	case error:
 		if errors.Is(value, math.ErrIntOverflow) {
-			return fmt.Errorf("panic: %w", value)
+			return fmt.Errorf("%w: %w", ErrPanic, value)
 		}
 	}
 	panic(r)

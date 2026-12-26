@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -134,7 +135,7 @@ func (k Keeper) payBuilders(ctx context.Context, record types.DayRecord) error {
 		if amount == 0 {
 			continue
 		}
-		if err := isolated(ctx, func(ctx context.Context) error { return k.payBuilder(ctx, record.Day, part.category, amount) }); err != nil {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error { return k.payBuilder(ctx, record.Day, part.category, amount) }); err != nil {
 			k.announceFailure(ctx, ledgerFailure{day: record.Day, step: "pay builder"}, 0, fmt.Errorf("%s goes to the vault: %w", part.category, err))
 			if err := k.moveToVault(ctx, types.ModuleName, amount); err != nil {
 				return err

@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -121,7 +122,7 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 			if delegations[i].stopped {
 				continue
 			}
-			if err := isolated(ctx, func(ctx context.Context) (err error) {
+			if err := blockstep.Run(ctx, func(ctx context.Context) (err error) {
 				parts[i], err = k.delegatorDayOf(ctx, record, delegations[i], claimer)
 				return err
 			}); err != nil {
@@ -139,7 +140,7 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 		paid := false
 		for _, role := range due {
 			var amount, waiting uint64
-			if err := isolated(ctx, func(ctx context.Context) (err error) {
+			if err := blockstep.Run(ctx, func(ctx context.Context) (err error) {
 				amount, waiting, err = k.takeReward(ctx, record, address, role)
 				return err
 			}); err != nil {
@@ -156,7 +157,7 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 			if delegations[i].stopped {
 				continue
 			}
-			if err := isolated(ctx, func(ctx context.Context) error {
+			if err := blockstep.Run(ctx, func(ctx context.Context) error {
 				return k.takeDelegatorDay(ctx, day, delegations[i].cursor.ValidatorAddress, parts[i])
 			}); err != nil {
 				k.stopDelegation(ctx, day, &delegations[i], err)

@@ -38,6 +38,9 @@ var (
 	genesisTime = time.Unix(1_800_000_000, 0).UTC()
 )
 
+// errStoreFault is how the store reports a failed read.
+var errStoreFault = errors.New("read failed")
+
 // effects is the message server the queued messages reach. It records what ran
 // in a store of its own, and the coin denom selects how the message behaves.
 type effects struct {
@@ -60,7 +63,7 @@ func (e *effects) Send(ctx context.Context, msg *banktypes.MsgSend) (*banktypes.
 	case "fail":
 		return nil, errors.New("refused by the handler")
 	case "panic":
-		panic(&coin)
+		panic("the handler gave up on " + coin.String())
 	case "gas":
 		for {
 			sdkCtx.GasMeter().ConsumeGas(1_000_000, "loop")
