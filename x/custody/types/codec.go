@@ -18,6 +18,8 @@ var msgRegistrations = []struct {
 	{&MsgCustodyRecallBootstrap{}, "trueopen/x/custody/MsgCustodyRecallBootstrap"},
 	{&MsgCustodyClaimVested{}, "trueopen/x/custody/MsgCustodyClaimVested"},
 	{&MsgCustodyBeneficiary{}, "trueopen/x/custody/MsgCustodyBeneficiary"},
+	{&MsgCustodyBuilderPayee{}, "trueopen/x/custody/MsgCustodyBuilderPayee"},
+	{&MsgCustodyCancelTimelocked{}, "trueopen/x/custody/MsgCustodyCancelTimelocked"},
 	{&MsgCustodySetMembers{}, "trueopen/x/custody/MsgCustodySetMembers"},
 	{&MsgCustodySetLimits{}, "trueopen/x/custody/MsgCustodySetLimits"},
 	{&MsgCustodyApprove{}, "trueopen/x/custody/MsgCustodyApprove"},

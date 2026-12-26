@@ -627,6 +627,10 @@ func requireGenesisSeedListsAllParams(t *testing.T, cdc codec.Codec, params prot
 			delete(schemaFields, name)
 		}
 	}
+	// Nor is this one, which hub parameters have from schema version 4 on.
+	if hub, ok := params.(*hubtypes.HubParamsV2); ok && hub.SchemaVersion < 4 {
+		delete(schemaFields, "max_end_block_step_failure_seconds")
+	}
 	var configuredFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(configured, &configuredFields))
 	require.ElementsMatch(t, mapKeys(schemaFields), mapKeys(configuredFields))
