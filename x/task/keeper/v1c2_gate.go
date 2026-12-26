@@ -5,7 +5,6 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -123,53 +122,34 @@ const v1GateScanLimit = 1024
 // v1ProcessGates judges the gates that fell due. A failing gate is retried
 // with the C1 quarantine backoff (the judgment is not skipped).
 func (k Keeper) v1ProcessGates(ctx context.Context, height uint64, limit int) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, types.AddrKey]], error) {
-		return k.V1C2.GateDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, types.AddrKey]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, types.AddrKey]) collections.Pair[uint64, types.AddrKey] {
-			return collections.Join(key.K1(), types.AddrKey(v1CloneBytes(key.K2())))
-		}, height, limit)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		err := k.V1C2.GateDue.Remove(cache, key)
-		if err == nil {
-			var until uint64
-			until, err = k.V1C2.Gate.Get(cache, key.K2())
+	return sweepDueRows(ctx, k, k.V1C2.GateDue, dueBy(pairHeight[types.AddrKey], height), height, limit,
+		func(ctx context.Context, key collections.Pair[uint64, types.AddrKey]) error {
+			if err := k.V1C2.GateDue.Remove(ctx, key); err != nil {
+				return err
+			}
+			until, err := k.V1C2.Gate.Get(ctx, key.K2())
+			if err != nil && !errIsNotFound(err) {
+				return err
+			}
 			if err == nil && until <= key.K1() {
 				// Not moved by a later dispatch: judge, then the gate is gone.
-				err = k.v1JudgeAtGate(cache, key.K2(), height)
-				if err == nil {
-					err = k.V1C2.Gate.Remove(cache, key.K2())
+				if err := k.v1JudgeAtGate(ctx, key.K2(), height); err != nil {
+					return err
 				}
-			} else if errIsNotFound(err) {
-				err = nil
+				if err := k.V1C2.Gate.Remove(ctx, key.K2()); err != nil {
+					return err
+				}
 			}
-		}
-		if err == nil {
-			err = k.v1ClearDeadlineRetry(cache, v1DeadlineGate, key.K2())
-		}
-		if err != nil {
-			sdkCtx.Logger().Error("V1 gate judgment failed", "due", key.K1(), "error", err.Error())
-			retryCtx, writeRetry := sdkCtx.CacheContext()
-			r := sdk.WrapSDKContext(retryCtx)
-			at, _, rerr := k.v1DeferDeadline(r, v1DeadlineGate, key.K2(), height)
-			if rerr == nil {
-				rerr = k.V1C2.GateDue.Remove(r, key)
+			return k.v1ClearDeadlineRetry(ctx, v1DeadlineGate, key.K2())
+		},
+		func(ctx context.Context, key collections.Pair[uint64, types.AddrKey], _ error) error {
+			at, _, err := k.v1DeferDeadline(ctx, v1DeadlineGate, key.K2(), height)
+			if err != nil {
+				return err
 			}
-			if rerr == nil {
-				rerr = k.V1C2.GateDue.Set(r, collections.Join(at, key.K2()))
+			if err := k.V1C2.GateDue.Remove(ctx, key); err != nil {
+				return err
 			}
-			if rerr == nil {
-				writeRetry()
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+			return k.V1C2.GateDue.Set(ctx, collections.Join(at, key.K2()))
+		})
 }

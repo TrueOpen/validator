@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -60,25 +61,50 @@ func TestBadRefundStaysQueuedAndTheOthersAreInserted(t *testing.T) {
 	require.NoError(t, env.k.PendingRefunds.Set(env.ctx, 1, refund))
 
 	height := int64(100)
-	for attempt := 1; attempt <= maxRefundAttempts; attempt++ {
+	waits := []int64{7200, 14400, 28800, 57600, 57600, 57600}
+	for _, wait := range waits {
 		require.Equal(t, 1, deferrals(env.refundsAt(t, height)))
 		leaves, pending := refundState(t, env)
 		require.Equal(t, uint64(2), leaves)
 		require.Equal(t, uint64(1), pending)
-		wait := int64(refundRetryBlocks) << (attempt - 1)
 		require.Zero(t, deferrals(env.refundsAt(t, height+wait-1)))
 		height += wait
 	}
-	require.Zero(t, deferrals(env.refundsAt(t, height)), "no more attempts")
 	failures, err := env.k.RefundFailures.Get(env.ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(maxRefundAttempts), failures.K1())
+	require.Equal(t, uint64(len(waits)), failures.K1())
 
 	require.NoError(t, env.k.PendingRefunds.Set(env.ctx, 1, good))
-	require.NoError(t, env.k.ReleaseRefundHolds(env.ctx))
-	env.refundsAt(t, height+1)
+	env.refundsAt(t, height)
 	leaves, pending := refundState(t, env)
 	require.Equal(t, uint64(3), leaves)
+	require.Zero(t, pending)
+}
+
+func TestRefundsBehindManyHeldOnesAreInserted(t *testing.T) {
+	const held = 2*maxHeldRefundsScanned + 5
+	env := queueRefunds(t, held+1)
+	for id := uint64(1); id <= held; id++ {
+		require.NoError(t, env.k.RefundHolds.Set(env.ctx, id, collections.Join(uint64(1), uint64(5000))))
+	}
+	limitEvents := 0
+	for height := int64(100); height < 103; height++ {
+		for _, event := range env.refundsAt(t, height).EventManager().Events() {
+			if event.Type == EventTypeShieldRefundScanLimit {
+				limitEvents++
+			}
+		}
+	}
+	leaves, pending := refundState(t, env)
+	require.Equal(t, uint64(1), leaves)
+	require.Equal(t, uint64(held), pending)
+	require.Equal(t, 1, limitEvents)
+	// The held ones come back when they are due.
+	for height := int64(5000); height < 5400; height++ {
+		env.refundsAt(t, height)
+	}
+	leaves, pending = refundState(t, env)
+	require.Equal(t, uint64(held+1), leaves)
 	require.Zero(t, pending)
 }
 

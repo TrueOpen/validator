@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -624,6 +625,9 @@ func (k Keeper) processAnchorSamplingDue(ctx context.Context, currentHeight, lim
 		if err != nil {
 			sdkCtx.Logger().Error("anchor sampling step failed; the audit is left to its verdict deadline",
 				"task", fmt.Sprintf("%x", []byte(taskKey)), "err", err)
+			if err := k.reportSweepRow(ctx, keySetName(k.AnchorSamplingDueIndex), hex.EncodeToString(taskKey), 0, currentHeight, 0, err); err != nil {
+				return visited, err
+			}
 			if err := removeDeadlineIndex(ctx, k.AnchorSamplingDueIndex, taskKey, head.deadline); err != nil {
 				return visited, err
 			}

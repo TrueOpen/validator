@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/hex"
 
+	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	"github.com/TrueOpen/node/internal/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -22,7 +22,7 @@ func (k Keeper) holdUnrefundedTask(ctx context.Context, taskKey types.TaskKey, h
 	if err := k.Sweep.UnrefundedTasks.Set(ctx, row); err != nil {
 		return err
 	}
-	ref, _, err := sweepRow(ctx, k, k.Sweep.UnrefundedTasks, row, height)
+	ref, _, err := sweepRow(ctx, k, collections.Map[types.DeadlineIndexKey, collections.NoValue](k.Sweep.UnrefundedTasks), row, height)
 	if err != nil {
 		return err
 	}
@@ -33,23 +33,11 @@ func (k Keeper) holdUnrefundedTask(ctx context.Context, taskKey types.TaskKey, h
 // not left behind a record that was unreadable once: the task is settled as
 // v1CloseQuarantinedTask would have, with nothing for the Worker.
 func (k Keeper) v1RetryRefunds(ctx context.Context, height uint64, limit uint32) error {
-	var last *types.DeadlineIndexKey
-	for range limit {
-		row, ref, found, err := nextSweepRow(ctx, k, k.Sweep.UnrefundedTasks, last, pairHeight[[]byte], height)
-		if err != nil || !found {
-			return err
-		}
-		last = &row
-		if err := blockstep.Run(ctx, func(c context.Context) error { return k.v1RetryRefund(c, row, ref, height) }); err != nil {
-			if err := k.holdSweepRow(ctx, ref, height, err); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return sweepDueRows(ctx, k, k.Sweep.UnrefundedTasks, dueBy(pairHeight[[]byte], height), height, int(limit),
+		func(ctx context.Context, row types.DeadlineIndexKey) error { return k.v1RetryRefund(ctx, row, height) }, nil)
 }
 
-func (k Keeper) v1RetryRefund(ctx context.Context, row types.DeadlineIndexKey, ref sweepRowRef, height uint64) error {
+func (k Keeper) v1RetryRefund(ctx context.Context, row types.DeadlineIndexKey, height uint64) error {
 	taskKey := types.TaskKey(row.K2())
 	waiting, err := k.v1RefundIsOpen(ctx, taskKey)
 	if err != nil {
@@ -66,9 +54,6 @@ func (k Keeper) v1RetryRefund(ctx context.Context, row types.DeadlineIndexKey, r
 		sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(EventTypeQuarantineRefundSettled,
 			sdk.NewAttribute("task_id", hex.EncodeToString(taskKey)),
 		))
-	}
-	if err := k.Sweep.RowHolds.Remove(ctx, ref.holdKey()); err != nil {
-		return err
 	}
 	return k.Sweep.UnrefundedTasks.Remove(ctx, row)
 }

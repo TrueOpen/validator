@@ -227,42 +227,9 @@ func (k Keeper) SweepExpiredSessionLifecycle(ctx context.Context, currentHeight,
 		limit = localCap
 	}
 
-	// Hash32KeyCodec.Decode copies (types/key_codec.go), so a session key held in
-	// this slice past the Next() that invalidates the iterator buffer — and then
-	// handed to a Remove on the same KeySet — is its own storage, not the
-	// iterator's.
-	type dueRow struct {
-		dueHeight  uint64
-		sessionKey types.SessionStoreKey
-		action     types.SessionLifecycleAction
-	}
-	due := make([]dueRow, 0, limit)
-
-	iter, err := k.SessionLifecycleIndex.Iterate(ctx, nil)
+	due, err := dueSweepRows(ctx, k, collections.Map[types.SessionLifecycleIndexKey, collections.NoValue](k.SessionLifecycleIndex), nil,
+		dueBy(tripleHeight[types.Hash32Key, int32], currentHeight), currentHeight, int(limit))
 	if err != nil {
-		return SessionLifecycleSweepResult{}, err
-	}
-	for ; iter.Valid(); iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			_ = iter.Close()
-			return SessionLifecycleSweepResult{}, err
-		}
-		if key.K1() > currentHeight {
-			break
-		}
-		if _, held, err := sweepRow(ctx, k, k.SessionLifecycleIndex, key, currentHeight); err != nil {
-			_ = iter.Close()
-			return SessionLifecycleSweepResult{}, err
-		} else if held {
-			continue
-		}
-		due = append(due, dueRow{dueHeight: key.K1(), sessionKey: key.K2(), action: types.SessionLifecycleAction(key.K3())})
-		if uint64(len(due)) >= limit {
-			break
-		}
-	}
-	if err := iter.Close(); err != nil {
 		return SessionLifecycleSweepResult{}, err
 	}
 
@@ -273,10 +240,10 @@ func (k Keeper) SweepExpiredSessionLifecycle(ctx context.Context, currentHeight,
 		// re-derives and re-arms the authoritative row when the transition does
 		// not apply. That is what makes an orphaned row self-healing.
 		if err := removeSessionLifecycleIndexIfExists(ctx, k.SessionLifecycleIndex,
-			types.NewSessionLifecycleIndexKey(row.dueHeight, row.sessionKey, row.action)); err != nil {
+			row.key); err != nil {
 			return result, err
 		}
-		advanced, err := k.advanceSessionLifecycleForIndex(ctx, row.sessionKey, row.action, row.dueHeight, currentHeight)
+		advanced, err := k.advanceSessionLifecycleForIndex(ctx, row.key.K2(), types.SessionLifecycleAction(row.key.K3()), row.key.K1(), currentHeight)
 		if err != nil {
 			return result, err
 		}

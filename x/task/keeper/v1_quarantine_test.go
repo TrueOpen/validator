@@ -736,7 +736,7 @@ func TestV1QuarantinedTaskWhoseRefundFailsStillReleasesItsBatch(t *testing.T) {
 	require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
 	require.NoError(t, types.ValidateV1Genesis(exported))
 
-	// The refund is tried again with growing waits, and then no more.
+	// The refund is tried again with growing waits for as long as it fails.
 	row := types.NewDeadlineIndexKey(end, f.taskKey)
 	listed := func() bool {
 		has, err := f.keeper.Sweep.UnrefundedTasks.Has(f.ctx, row)
@@ -744,21 +744,19 @@ func TestV1QuarantinedTaskWhoseRefundFailsStillReleasesItsBatch(t *testing.T) {
 		return has
 	}
 	wait, at := uint64(deadlineSweepFailureRetryBlocksV1), end
-	for attempt := 2; attempt <= maxSweepRowAttempts; attempt++ {
+	for attempt := 2; attempt <= 7; attempt++ {
 		require.False(t, hasEvent(f.block(t, at+wait-1), EventTypeSweepRowHeld))
-		at, wait = at+wait, wait*2
+		at, wait = at+wait, min(wait*2, 57600)
 		require.True(t, hasEvent(f.block(t, at), EventTypeSweepRowHeld), attempt)
 	}
 	require.True(t, listed())
-	require.False(t, hasEvent(f.block(t, at+100*wait), EventTypeSweepRowHeld), "it is not tried without end")
 
-	// An upgrade repairs the record and releases the holds: the user is refunded.
+	// Once the record is repaired the next attempt refunds the user.
 	require.NoError(t, f.keeper.VerifierCandidateWindow.Set(f.ctx, windowKey, window))
 	require.NoError(t, f.keeper.Sweep.UnrefundedTasks.Clear(f.ctx, nil))
 	require.NoError(t, f.keeper.QueueUnrefundedTasks(f.ctx))
 	require.True(t, listed(), "the list can be rebuilt from the audit records")
-	require.NoError(t, f.keeper.ReleaseSweepRowHolds(f.ctx))
-	require.True(t, hasEvent(f.block(t, at+100*wait+1), EventTypeQuarantineRefundSettled))
+	require.True(t, hasEvent(f.block(t, at+wait), EventTypeQuarantineRefundSettled))
 	require.False(t, listed())
 	settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
 	require.NoError(t, err)

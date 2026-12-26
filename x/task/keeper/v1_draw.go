@@ -345,49 +345,27 @@ func (k Keeper) v1DrawTask(ctx context.Context, taskKey types.TaskKey, anchor, h
 // V1QueueFailureQuarantineThreshold failures the task is quarantined, which
 // frees its place in the queue. Its draw height keeps its seed for a retry.
 func (k Keeper) v1ProcessDraws(ctx context.Context, height uint64, limit uint32) error {
-	iter, err := k.V1.PendingDraw.Iterate(ctx, nil)
-	if err != nil {
-		return err
-	}
-	type queued struct {
-		anchor uint64
-		task   types.TaskKey
-	}
-	var batch []queued
 	readyAnchor, haveAnchor := uint64(0), false
-	for ; iter.Valid() && uint32(len(batch)) < limit; iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			_ = iter.Close()
-			return err
+	ready := func(key types.DeadlineIndexKey) bool {
+		if haveAnchor && key.K1() == readyAnchor {
+			return true
 		}
-		if !haveAnchor || key.K1() != readyAnchor {
-			state, err := k.V1.DrawHeight.Get(ctx, key.K1())
-			if err != nil || state.Status != types.DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY {
-				break
-			}
-			readyAnchor, haveAnchor = key.K1(), true
+		state, err := k.V1.DrawHeight.Get(ctx, key.K1())
+		if err == nil && state.Status != types.DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY {
+			return false
 		}
-		batch = append(batch, queued{anchor: key.K1(), task: append(types.TaskKey(nil), key.K2()...)})
+		// A height that cannot be read is no reason to wait: the draws of its
+		// tasks fail, each on its own, and the ones behind go on.
+		readyAnchor, haveAnchor = key.K1(), true
+		return true
 	}
-	if err := iter.Close(); err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, item := range batch {
-		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.v1DrawTask(sdk.WrapSDKContext(cacheCtx), item.task, item.anchor, height); err != nil {
-			sdkCtx.Logger().Error("V1 audit draw failed; the task stays queued",
-				"task_id", hex.EncodeToString(item.task), "anchor_height", item.anchor, "error", err.Error())
-			if err := k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW,
-				types.NewDeadlineIndexKey(item.anchor, item.task), height); err != nil {
-				return err
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+	return sweepDueRows(ctx, k, k.V1.PendingDraw, ready, height, int(limit),
+		func(ctx context.Context, key types.DeadlineIndexKey) error {
+			return k.v1DrawTask(ctx, key.K2(), key.K1(), height)
+		},
+		func(ctx context.Context, key types.DeadlineIndexKey, _ error) error {
+			return k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW, key, height)
+		})
 }
 
 // v1SeedHash is H_FIELDS_V1 over a registered V1 draw domain. The inputs are
