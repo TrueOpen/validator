@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -23,6 +24,11 @@ func (k Keeper) MigrateHubEconomics(ctx context.Context, economics types.Economi
 		return nil
 	}
 	params.SchemaVersion, params.Economics = types.HubParamsSchemaVersionV4, &economics
+	// Named first and on its own: it is the one refusal no other parameter value
+	// can lift, and it must come before anything is written.
+	if err := params.CheckStakelessAdmissionOff(); err != nil {
+		return fmt.Errorf("economics upgrade refused: %w", err)
+	}
 	if err := params.Validate(); err != nil {
 		return err
 	}
