@@ -197,6 +197,13 @@ func (f *votingFixture) activate() {
 	require.NoError(f.t, f.StakeVotingActive.Set(f.ctx, true))
 }
 
+// propose creates a proposal whose first deposit starts its voting.
+func (f *votingFixture) propose(id uint64, tier types.VoteTier) {
+	f.t.Helper()
+	require.NoError(f.t, f.SnapshotProposal(f.ctx, id, tier))
+	require.NoError(f.t, f.StartProposalVoting(f.ctx, id))
+}
+
 func (f *votingFixture) prune() {
 	f.t.Helper()
 	require.NoError(f.t, f.pruneVotingCheckpoints(f.ctx))
@@ -226,7 +233,7 @@ func TestVotingSnapshotIsTheBlockBeforeTheProposal(t *testing.T) {
 
 	f.at(11)
 	f.stake(late, srcChannel, 1_000) // same block, ahead of the proposal
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	f.propose(1, voteRoutine)
 	f.stake(early, srcChannel, 5_000) // same block, after it
 
 	f.at(12)
@@ -245,32 +252,93 @@ func TestVotingSnapshotIsTheBlockBeforeTheProposal(t *testing.T) {
 	require.Equal(t, uint64(6_000), func() uint64 { v, err := f.TotalVotingPowerAt(f.ctx, 11); require.NoError(t, err); return v }())
 }
 
-func TestVotingSnapshotFreezesTheRule(t *testing.T) {
+func TestVotingRuleIsFixedWhenVotingStarts(t *testing.T) {
 	f := newVotingFixture(t)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
-	require.NoError(t, f.SnapshotProposal(f.ctx, 2, voteHigh))
-	params, err := f.Params.Get(f.ctx)
-	require.NoError(t, err)
-	oldRoutine, oldHigh := params.RoutineTier, params.HighTier
-	params.RoutineTier.QuorumBps, params.HighTier.QuorumBps = 1, 2
-	require.NoError(t, f.Params.Set(f.ctx, params))
-	f.activate()
-
 	server := &queryServer{k: f.Keeper}
-	for id, rule := range map[uint64]types.VoteTierParams{1: oldRoutine, 2: oldHigh} {
+	tier := func(id uint64) *types.QueryProposalTierResponse {
+		t.Helper()
 		got, err := server.ProposalTier(f.ctx, &types.QueryProposalTierRequest{ProposalId: id})
 		require.NoError(t, err)
-		require.Equal(t, rule, got.Rule)
-		require.False(t, got.Vote.StakeVoting, "a switch does not reach earlier proposals")
+		return got
 	}
+	setQuorums := func(low, high uint32) (types.VoteTierParams, types.VoteTierParams) {
+		t.Helper()
+		params, err := f.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.RoutineTier.QuorumBps, params.HighTier.QuorumBps = low, high
+		require.NoError(t, f.Params.Set(f.ctx, params))
+		return params.RoutineTier, params.HighTier
+	}
+	f.stake(voterAddr(1), srcChannel, 100)
+	f.at(11)
+	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	require.NoError(t, f.SnapshotProposal(f.ctx, 2, voteHigh))
+	created := tier(1).Vote
+	require.Zero(t, created.TierParams)
+	_, err := f.OverrideValidators(f.ctx, 1, voterAddr(1))
+	require.ErrorIs(t, err, types.ErrProposalSnapshot, "no vote before voting starts")
+	_, err = f.ProposalVoterPower(f.ctx, 1, voterAddr(1))
+	require.ErrorIs(t, err, types.ErrProposalSnapshot)
+	_, err = f.ProposalPassRule(f.ctx, 1)
+	require.ErrorIs(t, err, types.ErrProposalSnapshot, "no tally with an empty rule")
+
+	// During the deposit period a parameter change applies.
+	f.at(12)
+	low, high := setQuorums(1_111, 2_222)
+	f.stake(voterAddr(1), srcChannel, 900)
+	require.Equal(t, low, tier(1).Rule)
+	require.Equal(t, high, tier(2).Rule)
+	require.Zero(t, tier(1).Vote.TierParams)
+	require.NoError(t, f.StartProposalVoting(f.ctx, 1))
+	require.NoError(t, f.StartProposalVoting(f.ctx, 2))
+	started := tier(1).Vote
+	require.Equal(t, low, started.TierParams)
+	started.TierParams = types.VoteTierParams{}
+	require.Equal(t, created, started, "the snapshot is still the one of the creation")
+
+	// During voting it does not, even if a later deposit calls again.
+	f.at(13)
+	newLow, _ := setQuorums(1, 2)
+	f.activate()
+	require.NoError(t, f.StartProposalVoting(f.ctx, 1))
+	require.Equal(t, low, tier(1).Rule)
+	require.Equal(t, low, tier(1).Vote.TierParams)
+	require.Equal(t, high, tier(2).Rule)
+	rule, err := f.ProposalPassRule(f.ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, low, rule)
+	require.False(t, tier(1).Vote.StakeVoting, "a switch does not reach earlier proposals")
+
 	require.ErrorIs(t, f.SnapshotProposal(f.ctx, 1, voteHigh), types.ErrProposalSnapshot)
 	require.ErrorIs(t, f.SnapshotProposal(f.ctx, 3, types.VoteTier_VOTE_TIER_UNSPECIFIED), types.ErrProposalSnapshot)
 	require.ErrorIs(t, f.SnapshotProposal(f.ctx.WithBlockHeight(0), 3, voteHigh), types.ErrProposalSnapshot)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 3, voteRoutine))
-	vote, err := f.ProposalVotes.Get(f.ctx, 3)
+	require.ErrorIs(t, f.StartProposalVoting(f.ctx, 3), types.ErrProposalSnapshot)
+	f.propose(3, voteRoutine)
+	require.True(t, tier(3).Vote.StakeVoting)
+	require.Equal(t, newLow, tier(3).Rule)
+	require.NoError(t, f.CloseProposal(f.ctx, 3))
+	require.ErrorIs(t, f.StartProposalVoting(f.ctx, 3), types.ErrProposalSnapshot)
+}
+
+// A proposal exported during its deposit period still takes the rule in force
+// when its voting starts.
+func TestVotingRuleSurvivesGenesis(t *testing.T) {
+	f := newVotingFixture(t)
+	f.at(11)
+	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	f.propose(2, voteHigh)
+	exported, err := f.ExportGenesis(f.ctx)
 	require.NoError(t, err)
-	require.True(t, vote.StakeVoting)
-	require.Equal(t, uint32(1), vote.TierParams.QuorumBps)
+	exported.Params.RoutineTier.QuorumBps, exported.Params.HighTier.QuorumBps = 7, 8
+
+	imported := newBlankVotingFixture(t, 12)
+	require.NoError(t, imported.InitGenesis(imported.ctx, *exported))
+	for id, quorum := range map[uint64]uint32{1: 7, 2: types.DefaultParams().HighTier.QuorumBps} {
+		require.NoError(t, imported.StartProposalVoting(imported.ctx, id))
+		vote, err := imported.ProposalVotes.Get(imported.ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, quorum, vote.TierParams.QuorumBps)
+	}
 }
 
 func TestVotingPowerSourcesAndTotal(t *testing.T) {
@@ -297,7 +365,7 @@ func TestVotingPowerSourcesAndTotal(t *testing.T) {
 	}, got)
 
 	f.at(11)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 5, voteRoutine))
+	f.propose(5, voteRoutine)
 	f.at(12)
 	f.stake(d, srcChannel, 70)
 	got, err = server.VotingPower(f.ctx, &types.QueryVotingPowerRequest{Address: f.str(d), ProposalId: 5})
@@ -365,7 +433,7 @@ func TestVotingSlashReachesEveryDelegator(t *testing.T) {
 	f.delegate(a, v, "667")
 	f.delegate(b, v, "333")
 	f.at(11)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	f.propose(1, voteRoutine)
 
 	f.at(12)
 	f.pool(v, 700, "1000")
@@ -375,7 +443,7 @@ func TestVotingSlashReachesEveryDelegator(t *testing.T) {
 	require.Equal(t, uint64(667), f.voter(1, a).Own, "the snapshot is before the slash")
 
 	f.at(13)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 2, voteRoutine))
+	f.propose(2, voteRoutine)
 	require.Equal(t, uint64(466), f.voter(2, a).Own)
 	f.pool(v, 0, "1000")
 	require.Zero(t, f.power(a))
@@ -438,8 +506,8 @@ func TestVotingOverrideTakesFromTheValidatorOnce(t *testing.T) {
 	f.stake(a, srcChannel, 3)
 	f.stake(plain, srcChannel, 4)
 	f.at(11)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteHigh))
-	require.NoError(t, f.SnapshotProposal(f.ctx, 2, voteHigh))
+	f.propose(1, voteHigh)
+	f.propose(2, voteHigh)
 	f.at(12)
 	// What happens after the snapshot changes nothing.
 	f.delegate(a, v2, "0")
@@ -489,7 +557,7 @@ func TestVotingSelfDelegationCountsOnce(t *testing.T) {
 	f.delegate(v, v, "40")
 	require.Equal(t, uint64(100), f.power(v))
 	f.at(11)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	f.propose(1, voteRoutine)
 	taken, err := f.OverrideValidators(f.ctx, 1, v)
 	require.NoError(t, err)
 	require.Empty(t, taken)
@@ -502,7 +570,7 @@ func TestVotingOverrideIsOffWhileValidatorsVoteEqually(t *testing.T) {
 	f.pool(v, 100, "100")
 	f.delegate(a, v, "40")
 	f.at(11)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	f.propose(1, voteRoutine)
 	f.writes.reset()
 	taken, err := f.OverrideValidators(f.ctx, 1, a)
 	require.NoError(t, err)
@@ -534,7 +602,7 @@ func TestVotingWritesNothingWithoutTheNativeToken(t *testing.T) {
 	f.writes.reset()
 	require.NoError(t, f.OnServiceBondChanged(f.ctx, voterAddr(1), 5))
 	require.NoError(t, f.onRealStakeChanged(f.ctx, voterAddr(1), srcChannel, "", 5, ""))
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	f.propose(1, voteRoutine)
 	require.NoError(t, f.CloseProposal(f.ctx, 1))
 	require.ErrorIs(t, f.ActivateStakeVoting(f.ctx), types.ErrDisabled)
 	require.NoError(t, f.EndBlocker(f.ctx))
@@ -553,13 +621,13 @@ func TestVotingPruneKeepsWhatOpenProposalsRead(t *testing.T) {
 	f.stake(gone, srcChannel, 77)
 	change(10)
 	f.at(11)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine)) // reads height 10
+	f.propose(1, voteRoutine) // reads height 10
 	f.stake(gone, srcChannel, 0)
 	for h := int64(12); h < 40; h++ {
 		f.at(h)
 		change(uint64(h))
 		if h == 20 {
-			require.NoError(t, f.SnapshotProposal(f.ctx, 2, voteRoutine)) // reads height 19
+			f.propose(2, voteRoutine) // reads height 19
 		}
 		f.prune()
 		require.Equal(t, uint64(110), f.voter(1, a).Own)
@@ -612,7 +680,7 @@ func TestVotingPruneIsBounded(t *testing.T) {
 		f.delegate(voterAddr(10+i), v, "1")
 	}
 	f.at(11)
-	require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine))
+	f.propose(1, voteRoutine)
 	for i := range holders {
 		_, err := f.OverrideValidators(f.ctx, 1, voterAddr(10+i))
 		require.NoError(t, err)
@@ -639,7 +707,7 @@ func TestVotingPruneIsBounded(t *testing.T) {
 
 	// Many ended proposals: a bounded number of lookups in one block.
 	for id := uint64(100); id < 125; id++ {
-		require.NoError(t, f.SnapshotProposal(f.ctx, id, voteRoutine))
+		f.propose(id, voteRoutine)
 		f.host.ended[id] = true
 	}
 	f.host.asked = 0
@@ -685,6 +753,7 @@ func TestVotingCostPerChange(t *testing.T) {
 		cost("slash of all delegators", 3, func() { f.pool(v, uint64(delegators)*900, fmt.Sprint(delegators*1_000+1_000)) })
 		f.at(13)
 		cost("proposal", 2, func() { require.NoError(t, f.SnapshotProposal(f.ctx, 1, voteRoutine)) })
+		cost("start of voting", 1, func() { require.NoError(t, f.StartProposalVoting(f.ctx, 1)) })
 		cost("query of one address", 0, func() { f.voter(1, someone) })
 		cost("override", 2, func() {
 			_, err := f.OverrideValidators(f.ctx, 1, someone)
@@ -701,7 +770,7 @@ func TestVotingGenesisRoundTrip(t *testing.T) {
 	for h := int64(11); h < 60; h++ {
 		f.at(h)
 		if h == 20 || h == 40 {
-			require.NoError(t, f.SnapshotProposal(f.ctx, uint64(h), voteRoutine))
+			f.propose(uint64(h), voteRoutine)
 			_, err := f.OverrideValidators(f.ctx, uint64(h), voterAddr(10))
 			require.NoError(t, err)
 		}
@@ -780,10 +849,14 @@ func TestVotingGenesisRefusals(t *testing.T) {
 		"duplicate": {func(gs *types.GenesisState) {
 			gs.VotingCheckpoints = append(gs.VotingCheckpoints, gs.VotingCheckpoints[0])
 		}, "duplicate"},
-		"wrong total":               {func(gs *types.GenesisState) { gs.VotingTotalCheckpoints[0].Power = n(8) }, "add up to 7"},
-		"no total":                  {func(gs *types.GenesisState) { gs.VotingTotalCheckpoints = nil }, "add up to 7"},
-		"too many shares":           {func(gs *types.GenesisState) { gs.VotingCheckpoints[0].Shares = "6" }, "more than its total shares"},
-		"no tier":                   {func(gs *types.GenesisState) { gs.ProposalVotes[0].Tier = 0 }, "invalid tier"},
+		"wrong total":     {func(gs *types.GenesisState) { gs.VotingTotalCheckpoints[0].Power = n(8) }, "add up to 7"},
+		"no total":        {func(gs *types.GenesisState) { gs.VotingTotalCheckpoints = nil }, "add up to 7"},
+		"too many shares": {func(gs *types.GenesisState) { gs.VotingCheckpoints[0].Shares = "6" }, "more than its total shares"},
+		"no tier":         {func(gs *types.GenesisState) { gs.ProposalVotes[0].Tier = 0 }, "invalid tier"},
+		"half a rule":     {func(gs *types.GenesisState) { gs.ProposalVotes[0].TierParams.QuorumBps = 1 }, "invalid pass rule"},
+		"rule over 100%": {func(gs *types.GenesisState) {
+			gs.ProposalVotes[0].TierParams = types.VoteTierParams{QuorumBps: 10_001, ThresholdNumerator: 1, ThresholdDenominator: 2}
+		}, "invalid pass rule"},
 		"snapshot in the future":    {func(gs *types.GenesisState) { gs.ProposalVotes[0].SnapshotHeight = 10 }, "snapshot height"},
 		"override without proposal": {func(gs *types.GenesisState) { gs.ProposalValidatorVotes[0].ProposalId = 2 }, "has no snapshot"},
 	} {
@@ -855,7 +928,7 @@ func TestVotingMatchesAModel(t *testing.T) {
 				f.pool(voterAddr(1+v), now.pool[v], fmt.Sprint(all))
 			}
 			if rng.Intn(6) == 0 {
-				require.NoError(t, f.SnapshotProposal(f.ctx, nextID, voteRoutine))
+				f.propose(nextID, voteRoutine)
 				open[nextID] = h - 1
 				nextID++
 			}

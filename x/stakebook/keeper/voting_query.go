@@ -52,7 +52,8 @@ func (q *queryServer) VotingPower(ctx context.Context, req *types.QueryVotingPow
 }
 
 // ProposalTier returns the snapshot, the pass rule and the tally of one
-// proposal. effective_time stays zero: only the timelock knows it.
+// proposal. Before voting starts the rule is the one the parameters hold now,
+// and vote.tier_params is empty. effective_time stays zero: only the timelock knows it.
 func (q *queryServer) ProposalTier(ctx context.Context, req *types.QueryProposalTierRequest) (*types.QueryProposalTierResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "empty request")
@@ -64,5 +65,11 @@ func (q *queryServer) ProposalTier(ctx context.Context, req *types.QueryProposal
 	if err != nil {
 		return nil, err
 	}
-	return &types.QueryProposalTierResponse{Vote: vote, Rule: vote.TierParams}, nil
+	rule := vote.TierParams
+	if !votingStarted(vote) {
+		if rule, err = q.k.tierRule(ctx, vote.Tier); err != nil {
+			return nil, err
+		}
+	}
+	return &types.QueryProposalTierResponse{Vote: vote, Rule: rule}, nil
 }

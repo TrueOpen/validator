@@ -119,6 +119,11 @@ func (s VotingStore) importVoting(ctx context.Context, gs types.GenesisState) er
 		if !votedTier(v.Tier) || v.SnapshotHeight >= firstHeight {
 			return fmt.Errorf("proposal_votes[%d]: invalid tier or snapshot height", i)
 		}
+		// Empty means that voting has not started.
+		if rule := v.TierParams; rule != (types.VoteTierParams{}) &&
+			(rule.QuorumBps == 0 || rule.QuorumBps > 10_000 || rule.ThresholdDenominator == 0 || rule.ThresholdNumerator >= rule.ThresholdDenominator) {
+			return fmt.Errorf("proposal_votes[%d]: invalid pass rule", i)
+		}
 		// The genesis state does not say which proposals have ended. All count
 		// as open until releaseEndedProposals asks x/gov.
 		if err := s.OpenProposals.Set(ctx, collections.Join(v.SnapshotHeight, v.ProposalId)); err != nil {

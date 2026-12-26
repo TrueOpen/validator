@@ -48,9 +48,10 @@ func (k Keeper) ActivateStakeVoting(ctx context.Context) error {
 	return sdkCtx.EventManager().EmitTypedEvent(&types.EventStakeVotingActivated{TotalRealStake: shared.NewAmount(total), Height: height})
 }
 
-// SnapshotProposal fixes the voting power and the pass rule of a proposal in
-// the block that creates it. Power is read at the block before, so stake added
-// in the same block, even ahead of the proposal, does not count.
+// SnapshotProposal fixes the voting power of a proposal in the block that
+// creates it. Power is read at the block before, so stake added in the same
+// block, even ahead of the proposal, does not count. The pass rule stays empty
+// until StartProposalVoting.
 func (k Keeper) SnapshotProposal(ctx context.Context, proposalID uint64, tier types.VoteTier) error {
 	if !k.Enabled(ctx) {
 		return nil
@@ -66,14 +67,6 @@ func (k Keeper) SnapshotProposal(ctx context.Context, proposalID uint64, tier ty
 	if exists {
 		return types.ErrProposalSnapshot.Wrapf("proposal %d already has a snapshot", proposalID)
 	}
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return err
-	}
-	rule := params.RoutineTier
-	if tier == types.VoteTier_VOTE_TIER_HIGH {
-		rule = params.HighTier
-	}
 	active, err := k.StakeVotingActive.Get(ctx)
 	if err != nil {
 		return err
@@ -87,11 +80,46 @@ func (k Keeper) SnapshotProposal(ctx context.Context, proposalID uint64, tier ty
 	if err := k.ProposalVotes.Set(ctx, proposalID, types.ProposalVoteState{
 		ProposalId: proposalID, Tier: tier, SnapshotHeight: snapshot, TotalPower: shared.NewAmount(total),
 		YesPower: zero, NoPower: zero, AbstainPower: zero, VetoPower: zero,
-		StakeVoting: active, TierParams: rule,
+		StakeVoting: active,
 	}); err != nil {
 		return err
 	}
 	return k.OpenProposals.Set(ctx, collections.Join(snapshot, proposalID))
+}
+
+// StartProposalVoting fixes the pass rule of a proposal when its voting period
+// starts: a parameter change before that applies, a later one does not. Only
+// the first call counts, so it may follow every deposit made during voting.
+func (k Keeper) StartProposalVoting(ctx context.Context, proposalID uint64) error {
+	if !k.Enabled(ctx) {
+		return nil
+	}
+	vote, err := k.openProposal(ctx, proposalID)
+	if err != nil || votingStarted(vote) {
+		return err
+	}
+	if vote.TierParams, err = k.tierRule(ctx, vote.Tier); err != nil {
+		return err
+	}
+	return k.ProposalVotes.Set(ctx, proposalID, vote)
+}
+
+// votingStarted reports whether the pass rule is fixed. No valid rule has a
+// zero denominator.
+func votingStarted(vote types.ProposalVoteState) bool {
+	return vote.TierParams.ThresholdDenominator != 0
+}
+
+// tierRule is the pass rule the parameters hold now.
+func (k Keeper) tierRule(ctx context.Context, tier types.VoteTier) (types.VoteTierParams, error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return types.VoteTierParams{}, err
+	}
+	if tier == types.VoteTier_VOTE_TIER_HIGH {
+		return params.HighTier, nil
+	}
+	return params.RoutineTier, nil
 }
 
 // openProposal returns the snapshot of a proposal that has not ended.
@@ -113,6 +141,23 @@ func (k Keeper) openProposal(ctx context.Context, proposalID uint64) (types.Prop
 	return vote, nil
 }
 
+// votingProposal is openProposal for a proposal whose pass rule is fixed.
+func (k Keeper) votingProposal(ctx context.Context, proposalID uint64) (types.ProposalVoteState, error) {
+	vote, err := k.openProposal(ctx, proposalID)
+	if err == nil && !votingStarted(vote) {
+		err = types.ErrProposalSnapshot.Wrapf("voting on proposal %d has not started", proposalID)
+	}
+	return vote, err
+}
+
+// ProposalPassRule returns the pass rule the tally of an open proposal must
+// use. It fails when the rule was never fixed, so that a missing
+// StartProposalVoting call cannot pass a proposal with an empty rule.
+func (k Keeper) ProposalPassRule(ctx context.Context, proposalID uint64) (types.VoteTierParams, error) {
+	vote, err := k.votingProposal(ctx, proposalID)
+	return vote.TierParams, err
+}
+
 // VoterPower is what one address votes with on one proposal.
 type VoterPower struct {
 	// Own is real stake and delegations given, at the snapshot.
@@ -126,9 +171,9 @@ type VoterPower struct {
 // Total is the power that counts for the vote.
 func (p VoterPower) Total() uint64 { return p.Own + p.Delegated - p.Overridden }
 
-// ProposalVoterPower returns what voter votes with on an open proposal.
+// ProposalVoterPower returns what voter votes with on a proposal in voting.
 func (k Keeper) ProposalVoterPower(ctx context.Context, proposalID uint64, voter sdk.AccAddress) (VoterPower, error) {
-	vote, err := k.openProposal(ctx, proposalID)
+	vote, err := k.votingProposal(ctx, proposalID)
 	if err != nil {
 		return VoterPower{}, err
 	}
@@ -174,7 +219,7 @@ func (k Keeper) overriddenPower(ctx context.Context, proposalID uint64, validato
 // the tally can lower the votes those validators already cast. Only the first
 // call for a voter takes anything; a changed vote takes nothing more.
 func (k Keeper) OverrideValidators(ctx context.Context, proposalID uint64, voter sdk.AccAddress) ([]DelegationPower, error) {
-	vote, err := k.openProposal(ctx, proposalID)
+	vote, err := k.votingProposal(ctx, proposalID)
 	if err != nil || !vote.StakeVoting {
 		return nil, err
 	}
