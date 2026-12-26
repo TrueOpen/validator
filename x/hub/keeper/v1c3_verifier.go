@@ -20,9 +20,21 @@ import (
 // three messages are refused, and the Task module calls the methods only on
 // V1 tasks.
 
-// V1VerifierBond returns the operator's service bond row.
+// V1VerifierBond returns the operator's service bond as the panel draw sees it:
+// its two amounts include the usable bootstrap funds. It is a view, never to be
+// written back.
 func (k Keeper) V1VerifierBond(ctx context.Context, operatorAddress string) (types.ServiceBondState, bool, error) {
-	return k.loadServiceBond(ctx, operatorAddress)
+	bond, exists, err := k.loadServiceBond(ctx, operatorAddress)
+	if err != nil || !exists {
+		return bond, exists, err
+	}
+	bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+	if err != nil {
+		return types.ServiceBondState{}, false, err
+	}
+	bond.ActiveBond = saturatingAdd(bond.ActiveBond, bootstrap)
+	bond.EffectiveActiveBond = saturatingAdd(bond.EffectiveActiveBond, bootstrap)
+	return bond, true, nil
 }
 
 // V1HubParams returns the Hub parameters in force.

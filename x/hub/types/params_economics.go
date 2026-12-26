@@ -1,0 +1,110 @@
+package types
+
+import (
+	"fmt"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
+
+// HubParamsSchemaVersionV4 adds the economics group (HubParamsV2 field 18) to
+// the framed parameter body. DefaultHubParams stays below it, and schema_version
+// is genesis-only, so a running chain reaches it through an upgrade handler
+// (Keeper.MigrateHubEconomics).
+const HubParamsSchemaVersionV4 = uint32(4)
+
+// economicsSecondsMaximum bounds every time of the group. Ten years is far above
+// any intended value; it keeps a mistyped number from locking bonds or deposits
+// for good, and the additions to a block time below from overflowing.
+const economicsSecondsMaximum = uint64(10 * 365 * 24 * 60 * 60)
+
+// EconomicsEnabled reports whether the body carries the economics group.
+func (p HubParamsV2) EconomicsEnabled() bool {
+	return p.SchemaVersion >= HubParamsSchemaVersionV4 && p.Economics != nil
+}
+
+func validateEconomicsParams(p HubParamsV2) error {
+	if p.SchemaVersion < HubParamsSchemaVersionV4 {
+		if p.Economics != nil {
+			return fmt.Errorf("economics requires Hub schema_version %d", HubParamsSchemaVersionV4)
+		}
+		return nil
+	}
+	if p.Economics == nil {
+		return fmt.Errorf("Hub schema_version %d requires economics", HubParamsSchemaVersionV4)
+	}
+	e := *p.Economics
+	deposit, err := AmountToUint64(e.ModelRegistrationDeposit, true)
+	if err != nil {
+		return fmt.Errorf("economics.model_registration_deposit: %w", err)
+	}
+	if _, err := AmountToUint64(e.TreasuryAnnualSpendCap, true); err != nil {
+		return fmt.Errorf("economics.treasury_annual_spend_cap: %w", err)
+	}
+	if _, err := AmountToUint64(e.TreasuryLargeSpendAmount, true); err != nil {
+		return fmt.Errorf("economics.treasury_large_spend_amount: %w", err)
+	}
+	for _, field := range []struct {
+		name  string
+		value uint64
+	}{
+		{"service_unbonding_seconds", e.ServiceUnbondingSeconds},
+		{"role_fault_retention_seconds", e.RoleFaultRetentionSeconds},
+		{"model_deposit_hold_seconds", e.ModelDepositHoldSeconds},
+	} {
+		if field.value > economicsSecondsMaximum {
+			return fmt.Errorf("economics.%s must be at most %d", field.name, economicsSecondsMaximum)
+		}
+	}
+	if e.RoleFaultRetentionSeconds < e.ServiceUnbondingSeconds {
+		return fmt.Errorf("economics.role_fault_retention_seconds must be at least service_unbonding_seconds")
+	}
+	if deposit != 0 && e.ModelDepositHoldSeconds == 0 {
+		return fmt.Errorf("economics.model_deposit_hold_seconds must be positive with a registration deposit")
+	}
+	return nil
+}
+
+// economicsCanonicalValues frames field 18. Below schema version 4 the body has
+// no such field, so earlier commitments stay as they were.
+func economicsCanonicalValues(p HubParamsV2) []canonicalHubParamsValue {
+	if !p.EconomicsEnabled() {
+		return nil
+	}
+	e := *p.Economics
+	return []canonicalHubParamsValue{hubParamsMessage(
+		hubParamsScalar(shared.Uint64BE(e.ServiceUnbondingSeconds)),
+		hubParamsAmount(e.ModelRegistrationDeposit),
+		hubParamsAmount(e.TreasuryAnnualSpendCap),
+		hubParamsAmount(e.TreasuryLargeSpendAmount),
+		hubParamsScalar(shared.Uint64BE(e.RoleFaultRetentionSeconds)),
+		hubParamsScalar(shared.Uint64BE(e.ModelDepositHoldSeconds)),
+	)}
+}
+
+// OptionalAmount parses an amount added by a later schema: rows written before
+// it hold the empty string, which counts as zero.
+func OptionalAmount(amount shared.Amount) (uint64, error) {
+	if amount.AtomicUnits == "" {
+		return 0, nil
+	}
+	return shared.ParseAmount(amount)
+}
+
+const (
+	SecondsPerDay = uint64(24 * 60 * 60)
+	// TreasurySpendYearDays is a chain constant: a spend year is 365 UTC days
+	// counted from the genesis day.
+	TreasurySpendYearDays     = uint64(365)
+	MaxTreasurySpendMemoBytes = 256
+)
+
+// IsTreasuryPurposeCode reports whether the code is in the closed set.
+func IsTreasuryPurposeCode(code TreasuryPurposeCode) bool {
+	switch code {
+	case TreasuryPurposeCode_TREASURY_PURPOSE_CODE_INFRASTRUCTURE,
+		TreasuryPurposeCode_TREASURY_PURPOSE_CODE_SECURITY_RESPONSE,
+		TreasuryPurposeCode_TREASURY_PURPOSE_CODE_GOVERNANCE_OPERATION:
+		return true
+	}
+	return false
+}

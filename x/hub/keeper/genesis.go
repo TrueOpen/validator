@@ -69,7 +69,7 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	// that validates could still land in the wrong expiry/prune bucket.
 	genesisEpoch := types.GenesisEpoch
 	for _, state := range genState.Models {
-		if err := k.setModelState(ctx, state); err != nil {
+		if err := k.importModelState(ctx, state); err != nil {
 			return err
 		}
 		if state.PendingEffectiveHeight != 0 {
@@ -97,7 +97,7 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 		}
 	}
 	for _, state := range genState.ServiceBonds {
-		if err := k.WriteServiceBondValue(ctx, types.NewServiceBondKey(state.OperatorAddress), state); err != nil {
+		if err := k.importServiceBondValue(ctx, types.NewServiceBondKey(state.OperatorAddress), state); err != nil {
 			return err
 		}
 		if state.EffectiveActiveBond != state.ActiveBond {
@@ -121,7 +121,7 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 			return err
 		}
 		if state.Status == types.UnbondingStatusOpen {
-			if err := k.UnbondingMaturityIndex.Set(ctx, types.NewUnbondingMaturityIndexKey(state.MatureHeight, state.OperatorAddress, id)); err != nil {
+			if err := k.setUnbondingMaturityIndex(ctx, state); err != nil {
 				return err
 			}
 		}
@@ -506,7 +506,7 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	if _, err := k.rebuildServiceBondCustodyBalance(ctx); err != nil {
 		return fmt.Errorf("service bond custody balance total: %w", err)
 	}
-	return nil
+	return k.rebuildAcceptedOrders(ctx)
 }
 
 func validateServiceKeyGenesisClocks(ctx context.Context, state types.GenesisState) error {
@@ -804,6 +804,19 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	}
 	if treasury, err := k.Treasury.Get(ctx); err == nil {
 		genesis.Treasury = treasury
+	} else if !errors.Is(err, collections.ErrNotFound) {
+		return nil, err
+	}
+	if genesis.TreasurySpendRecords, err = collectMapValues[uint64, types.TreasurySpendRecordState](ctx, k.EconTreasurySpendRecord); err != nil {
+		return nil, err
+	}
+	if year, err := k.EconTreasurySpendYear.Get(ctx); err == nil {
+		genesis.TreasurySpendYear = &year
+	} else if !errors.Is(err, collections.ErrNotFound) {
+		return nil, err
+	}
+	if sequence, err := k.EconTreasurySpendSequence.Get(ctx); err == nil {
+		genesis.NextTreasurySpendSequence = sequence
 	} else if !errors.Is(err, collections.ErrNotFound) {
 		return nil, err
 	}

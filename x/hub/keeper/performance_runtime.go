@@ -175,7 +175,10 @@ func (k Keeper) liabilityExhaustionHolds(ctx context.Context, params types.HubPa
 	if !exists {
 		return types.BondBelowOrderMultiple(0, orderValue, params.Service.WorkerBondOrderValueMultiple), nil
 	}
-	effective := types.EffectiveActiveBond(bond, epoch)
+	effective, available, err := k.effectiveServiceBond(ctx, bond, epoch)
+	if err != nil {
+		return false, err
+	}
 	if types.BondBelowOrderMultiple(effective, orderValue, params.Service.WorkerBondOrderValueMultiple) {
 		return true, nil
 	}
@@ -198,7 +201,7 @@ func (k Keeper) liabilityExhaustionHolds(ctx context.Context, params types.HubPa
 		// An order too large to cover cannot be reserved at all.
 		return true, nil
 	}
-	return types.AvailableBond(bond, epoch) < required, nil
+	return available < required, nil
 }
 
 // RecordDispatchIneligible counts a winner the chain refused at record time as

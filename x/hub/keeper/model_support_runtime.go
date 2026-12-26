@@ -835,7 +835,7 @@ func (k Keeper) refreshModelSupport(ctx context.Context, operatorAddress string,
 	if err != nil {
 		return types.ModelSupportState{}, false, err
 	}
-	model, err := k.requireSupportScope(ctx, operatorAddress, modelID, epoch)
+	model, err := k.requireSupportScopeFor(ctx, operatorAddress, modelID, epoch, true)
 	if err != nil {
 		// Scope covers "is this operator/model/profile still eligible to support at
 		// all", which is a condition rather than a batch failure.
@@ -887,6 +887,10 @@ func (k Keeper) refreshModelSupport(ctx context.Context, operatorAddress string,
 		newSupport.SupportActive = true
 		newSupport.ActiveSupportStakeSnapshot = weight
 		newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_NONE
+	} else if model.Status == types.ModelStatusDelisted {
+		// Only freshness moves; a delisted model counts no support.
+		newSupport.SupportActive = false
+		newSupport.SuspendReason = types.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_BOND_BELOW_MIN
 	} else if belowMin, err := k.belowMinUnderWeightRule2(ctx, operatorAddress); err != nil {
 		return types.ModelSupportState{}, false, err
 	} else if belowMin {
@@ -1219,13 +1223,25 @@ func (k Keeper) deriveSupportWeight(ctx context.Context, model types.ModelState,
 	if err != nil {
 		return 0, false, err
 	}
+	bootstrap, err := k.usableBootstrap(ctx, support.OperatorAddress)
+	if err != nil {
+		return 0, false, err
+	}
 	return types.SupportVoteWeight(types.SupportEligibilityInputs{
-		Node: node, Bond: bond, Model: model,
+		Bootstrap: bootstrap,
+		Node:      node, Bond: bond, Model: model,
 		Capability: capability, Support: support,
 	}, currentEpoch, params.Support)
 }
 
 func (k Keeper) requireSupportScope(ctx context.Context, operatorAddress string, modelID []byte, currentEpoch uint64) (types.ModelState, error) {
+	return k.requireSupportScopeFor(ctx, operatorAddress, modelID, currentEpoch, false)
+}
+
+// requireSupportScopeFor with refresh also admits a model that its proposer
+// delisted and that still has accepted orders: its declarations must stay fresh
+// for them.
+func (k Keeper) requireSupportScopeFor(ctx context.Context, operatorAddress string, modelID []byte, currentEpoch uint64, refresh bool) (types.ModelState, error) {
 	node, err := k.GetCortexNodeState(ctx, operatorAddress)
 	if err != nil {
 		return types.ModelState{}, err
@@ -1242,7 +1258,13 @@ func (k Keeper) requireSupportScope(ctx context.Context, operatorAddress string,
 	if err != nil {
 		return types.ModelState{}, err
 	}
-	if !exists || !isParentModelOpenForProfile(model.Status) {
+	open := exists && isParentModelOpenForProfile(model.Status)
+	if exists && !open && refresh {
+		if open, err = k.EconDelistedModel.Has(ctx, modelID); err != nil {
+			return types.ModelState{}, err
+		}
+	}
+	if !open {
 		return types.ModelState{}, fmt.Errorf("model is not open for support")
 	}
 	bond, err := k.GetServiceBondState(ctx, operatorAddress)
@@ -1267,7 +1289,11 @@ func (k Keeper) requireSupportScope(ctx context.Context, operatorAddress string,
 	}
 	// With stakeless admission support_min_stake only decides who counts
 	// toward an ACTIVE model; it no longer gates a declaration.
-	if !stakeless && effectiveCandidateBond(bond, currentEpoch) < model.SupportMinStake {
+	effective, _, err := k.effectiveServiceBond(ctx, bond, currentEpoch)
+	if err != nil {
+		return types.ModelState{}, err
+	}
+	if !stakeless && effective < model.SupportMinStake {
 		return types.ModelState{}, fmt.Errorf("effective active bond is below model support_min_stake")
 	}
 	return model, nil

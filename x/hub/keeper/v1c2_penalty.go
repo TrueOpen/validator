@@ -54,7 +54,8 @@ func (k Keeper) ApplyV1WorkerPenalty(ctx context.Context, req types.V1WorkerPena
 		return types.V1WorkerPenaltyResult{}, err
 	}
 	result := types.V1WorkerPenaltyResult{Applied: slash.Applied, PayoutsPaid: make([]uint64, len(req.Payouts))}
-	remaining := slash.Applied
+	// Bootstrap funds are frozen in their own pool; only what moved here pays out.
+	remaining := slash.Transferred()
 	for index, payout := range req.Payouts {
 		if remaining == 0 {
 			break
@@ -93,7 +94,8 @@ func (k Keeper) ApplyV1WorkerPenalty(ctx context.Context, req types.V1WorkerPena
 }
 
 // V1BondSlashBase is the base of a proportional V1 slash: the active bond
-// plus the bond still unbonding, read before any clawback (§3.2).
+// plus the bond still unbonding and the bootstrap funds behind it, read before
+// any clawback (§3.2).
 func (k Keeper) V1BondSlashBase(ctx context.Context, operatorAddress string) (uint64, error) {
 	bond, exists, err := k.loadServiceBond(ctx, operatorAddress)
 	if err != nil || !exists {
@@ -103,7 +105,11 @@ func (k Keeper) V1BondSlashBase(ctx context.Context, operatorAddress string) (ui
 	if err != nil {
 		return 0, err
 	}
-	return total, nil
+	bootstrap, err := k.bootstrapBehind(ctx, operatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	return checkedAdd(total, bootstrap)
 }
 
 // SetV1Tombstone removes the operator for good (third step of the transition

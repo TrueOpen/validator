@@ -109,8 +109,14 @@ type ApplyServiceSlashResult struct {
 	ActiveBondApplied      uint64
 	UnbondingApplied       uint64
 	ClaimableApplied       uint64
-	UnbondingRowsVisited   uint32
+	// BootstrapApplied never leaves the bootstrap pool: the stakebook freezes it
+	// there, so it is part of Applied and of no custody transfer.
+	BootstrapApplied     uint64
+	UnbondingRowsVisited uint32
 }
+
+// Transferred is the part of Applied that moved to the destination.
+func (r ApplyServiceSlashResult) Transferred() uint64 { return r.Applied - r.BootstrapApplied }
 
 // ServiceBondModuleDebit is the part of Applied that left the service bond
 // module account (layers 1 and 2). It cannot overflow because both terms are
@@ -220,12 +226,25 @@ func (k Keeper) applyServiceSlashInCache(ctx context.Context, req ApplyServiceSl
 		remaining -= applied
 	}
 
-	// Layer 4: audit the residual and stop. No protocol debt, no Treasury cover.
+	// Layer 4: bootstrap funds, last, so the node's own money pays first.
+	if remaining > 0 && k.economics.bootstrap != nil {
+		applied, err := k.slashBootstrap(ctx, operatorAddress, remaining)
+		if err != nil {
+			return ApplyServiceSlashResult{}, err
+		}
+		result.BootstrapApplied = applied
+		remaining -= applied
+	}
+
+	// Audit the residual and stop. No protocol debt, no Treasury cover.
 	result.Unfilled = remaining
 	result.Applied, err = checkedSum4(
 		result.PendingEarningsApplied, result.ActiveBondApplied,
 		result.UnbondingApplied, result.ClaimableApplied,
 	)
+	if err == nil {
+		result.Applied, err = checkedAdd(result.Applied, result.BootstrapApplied)
+	}
 	if err != nil {
 		return ApplyServiceSlashResult{}, fmt.Errorf("service slash applied amount overflow: %w", err)
 	}
@@ -238,11 +257,11 @@ func (k Keeper) applyServiceSlashInCache(ctx context.Context, req ApplyServiceSl
 			return ApplyServiceSlashResult{}, fmt.Errorf("service bond version overflow")
 		}
 		bond.BondVersion++
-		stakeless, err := k.stakelessAdmission(ctx)
+		mayLive, err := k.zeroBondMayLive(ctx, bond)
 		if err != nil {
 			return ApplyServiceSlashResult{}, err
 		}
-		applyPostSlashBondStatus(&bond, stakeless)
+		applyPostSlashBondStatus(&bond, mayLive)
 		if err := bond.Validate(); err != nil {
 			return ApplyServiceSlashResult{}, err
 		}
@@ -263,7 +282,7 @@ func (k Keeper) applyServiceSlashInCache(ctx context.Context, req ApplyServiceSl
 
 		// Layer 5: remove profiles below min_stake and reweight every retained
 		// declaration against the post-slash effective bond.
-		if result.ActiveBondApplied > 0 {
+		if result.ActiveBondApplied > 0 || result.BootstrapApplied > 0 {
 			if err := k.reconcileSupportsAfterBondChange(
 				ctx, operatorAddress, bond.ActiveBond, req.Height, types.ModelSupportDeactivateSlashBelowMin,
 			); err != nil {
@@ -282,12 +301,12 @@ func (k Keeper) applyServiceSlashInCache(ctx context.Context, req ApplyServiceSl
 	if err := k.transferServiceSlashCustody(ctx, req.Destination, result); err != nil {
 		return ApplyServiceSlashResult{}, err
 	}
-	if req.Destination == types.SlashDestination_SLASH_DESTINATION_TREASURY && result.Applied > 0 {
+	if req.Destination == types.SlashDestination_SLASH_DESTINATION_TREASURY && result.Transferred() > 0 {
 		epochLength, err := k.epochLengthBlocks(ctx)
 		if err != nil {
 			return ApplyServiceSlashResult{}, err
 		}
-		if err := k.addTreasuryInflow(ctx, epochForHeight(req.Height, epochLength), result.Applied, req.Height); err != nil {
+		if err := k.addTreasuryInflow(ctx, epochForHeight(req.Height, epochLength), result.Transferred(), req.Height); err != nil {
 			return ApplyServiceSlashResult{}, err
 		}
 	}
@@ -381,13 +400,16 @@ func slashSummaryResult(summary types.SlashSummaryState) (ApplyServiceSlashResul
 	if result.ClaimableApplied, err = parse("claimable_earnings_debit", summary.ClaimableEarningsDebit); err != nil {
 		return ApplyServiceSlashResult{}, err
 	}
+	if result.BootstrapApplied, err = types.OptionalAmount(summary.BootstrapDebit); err != nil {
+		return ApplyServiceSlashResult{}, fmt.Errorf("slash summary bootstrap_debit: %w", err)
+	}
 	result.UnbondingRowsVisited = summary.UnbondingRowsVisited
 	result.BondVersion = summary.BondVersion
 	return result, nil
 }
 
 func newSlashSummary(req ApplyServiceSlashRequest, operatorAddress string, result ApplyServiceSlashResult) types.SlashSummaryState {
-	return types.SlashSummaryState{
+	summary := types.SlashSummaryState{
 		SlashSummaryId: append([]byte(nil), req.SummaryID...),
 		SourceKind:     req.SourceKind, SourceId: append([]byte(nil), req.SourceID...), EffectIndex: req.EffectIndex,
 		OperatorAddress: operatorAddress, Duty: req.Duty,
@@ -401,6 +423,10 @@ func newSlashSummary(req ApplyServiceSlashRequest, operatorAddress string, resul
 		Destination: req.Destination, UnbondingRowsVisited: result.UnbondingRowsVisited,
 		AppliedHeight: req.Height, BondVersion: result.BondVersion,
 	}
+	if result.BootstrapApplied > 0 {
+		summary.BootstrapDebit = shared.NewAmount(result.BootstrapApplied)
+	}
+	return summary
 }
 
 func serviceSlashDestinationModule(destination types.SlashDestination) (string, error) {
@@ -425,7 +451,7 @@ func (k Keeper) transferServiceSlashCustody(ctx context.Context, destination typ
 	}
 	serviceDebit := result.ServiceBondModuleDebit()
 	rewardsDebit := result.RewardsModuleDebit()
-	if serviceDebit > result.Applied || rewardsDebit > result.Applied-serviceDebit {
+	if serviceDebit > result.Transferred() || rewardsDebit != result.Transferred()-serviceDebit {
 		return fmt.Errorf("service slash layer debits do not sum to applied amount")
 	}
 	debits := []struct {
@@ -519,7 +545,7 @@ func (k Keeper) slashServiceUnbondingQueue(ctx context.Context, chainID string, 
 }
 
 // boundedServiceUnbondingRows returns the operator's unbonding rows sorted by
-// (mature_height, unbonding_id).
+// (mature_height, mature_time, unbonding_id).
 // max_open_unbonding_entries_per_operator is the synchronous access bound of the
 // unified slash function, so more rows than that is an invariant error rather
 // than a longer scan.
@@ -550,12 +576,7 @@ func (k Keeper) boundedServiceUnbondingRows(ctx context.Context, operatorAddress
 		}
 		rows = append(rows, row)
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].MatureHeight != rows[j].MatureHeight {
-			return rows[i].MatureHeight < rows[j].MatureHeight
-		}
-		return bytes.Compare(rows[i].UnbondingId, rows[j].UnbondingId) < 0
-	})
+	sort.Slice(rows, func(i, j int) bool { return types.UnbondingMaturesBefore(rows[i], rows[j]) })
 	return rows, nil
 }
 
@@ -618,17 +639,18 @@ func (k Keeper) slashClaimableEarnings(ctx context.Context, operatorAddress stri
 // balance: every reservation must be closed through
 // CloseTaskLiabilityReservation before the operator is considered gone.
 //
-// With stakeless admission a zero bond is a legal live state, so a live node
+// With stakeless admission, or bootstrap funds behind the node (mayLive), a zero
+// bond is a legal live state, so a live node
 // that reaches zero stays live unless it is already unbonding; it leaves only
 // through the zero-amount unstake or the inactivity exit.
-func applyPostSlashBondStatus(bond *types.ServiceBondState, stakeless bool) {
+func applyPostSlashBondStatus(bond *types.ServiceBondState, mayLive bool) {
 	if bond.Status == types.ServiceBondStatusTombstoned {
 		return
 	}
 	if bond.ActiveBond != 0 {
 		return
 	}
-	if stakeless && types.IsLiveServiceBondStatus(bond.Status) {
+	if mayLive {
 		if bond.PendingUnbondingTotal > 0 {
 			bond.Status = types.ServiceBondStatusUnbonding
 		}
@@ -651,4 +673,23 @@ func checkedSum4(a, b, c, d uint64) (uint64, error) {
 		return 0, err
 	}
 	return checkedAdd(sum, d)
+}
+
+// slashBootstrap freezes up to amount of the bootstrap funds behind an operator.
+func (k Keeper) slashBootstrap(ctx context.Context, operator string, amount uint64) (uint64, error) {
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, err
+	}
+	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
+	if err != nil {
+		return 0, err
+	}
+	applied, err := k.economics.bootstrap.SlashBootstrap(ctx, raw, types.BootstrapRoleGPU, amount, false)
+	if err != nil {
+		return 0, fmt.Errorf("slash bootstrap funds: %w", err)
+	}
+	if applied > amount {
+		return 0, fmt.Errorf("bootstrap slash took %d of a requested %d", applied, amount)
+	}
+	return applied, nil
 }
