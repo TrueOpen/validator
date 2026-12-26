@@ -48,7 +48,9 @@ func queryHeldRowsCmd() *cobra.Command {
 		Short: "List the block queue rows that failed and wait for another attempt",
 		Long: "List the rows of the task and shield block queues that failed and are held, and how often each\n" +
 			"queue or step failed. A row whose queue moved it to a later height is counted but not listed. A row\n" +
-			"that a message settled since it failed may still be listed; it is not tried again.",
+			"that a message settled since it failed may still be listed; it is not tried again.\n\n" +
+			"The answer is the current state of the node in one piece: --height has no effect and there are no\n" +
+			"pages. Ask a query node, not a validator.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			clientCtx, err := client.GetClientQueryContext(cmd)
