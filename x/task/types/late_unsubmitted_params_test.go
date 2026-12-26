@@ -1,15 +1,24 @@
 package types
 
 import (
+	"bytes"
 	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/cosmos/gogoproto/jsonpb"
 	"github.com/stretchr/testify/require"
 )
 
-// lateUnsubmittedGoldenHash is the hash of WithV1Recommended(2) computed on the
-// tree before the fields existed.
-const lateUnsubmittedGoldenHash = "f78aa78023f62e697bdd59101680d4fd9940d5ca3c696ce4836c71738628b7d0"
+// Hashes of the default parameters, WithV1Recommended(2) and the testnet genesis
+// seed, computed on the tree before the fields existed.
+const (
+	lateUnsubmittedDefaultHash = "d757606571fd605a1b9520c5dbeb246ccf029ac79a9c822436cc5d469fb5762c"
+	lateUnsubmittedGoldenHash  = "f78aa78023f62e697bdd59101680d4fd9940d5ca3c696ce4836c71738628b7d0"
+	lateUnsubmittedTestnetHash = "fffc6abea5edb5c3bc45e95106eabff383cbd9eb762c87732c37220c4e7c7faa"
+)
 
 func lateUnsubmittedHash(t *testing.T, p TaskParamsV1) string {
 	t.Helper()
@@ -27,6 +36,17 @@ func TestLateUnsubmittedFieldsDoNotChangeARecordedBody(t *testing.T) {
 	require.True(t, p.Verification.lateUnsubmittedFieldsUnset())
 	require.Equal(t, uint32(5_000), p.Verification.LateUnsubmittedSlashTier1Bps)
 	require.Equal(t, lateUnsubmittedGoldenHash, lateUnsubmittedHash(t, p))
+	require.Equal(t, lateUnsubmittedDefaultHash, lateUnsubmittedHash(t, DefaultTaskParams()))
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "testnet_genesis_seed.json"))
+	require.NoError(t, err)
+	var seed struct {
+		TaskParams json.RawMessage `json:"task_params"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &seed))
+	var testnet TaskParamsV1
+	require.NoError(t, jsonpb.Unmarshal(bytes.NewReader(seed.TaskParams), &testnet))
+	require.Equal(t, lateUnsubmittedTestnetHash, lateUnsubmittedHash(t, testnet))
 }
 
 func TestLateUnsubmittedFixedRule(t *testing.T) {

@@ -6,15 +6,13 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
-// Consequences of audit material never submitted, not even in the late window
-// (AuditConclusionV1 WORKER_MATERIAL_EXPIRED), VerificationParamsV1 193-198.
+// Rule for audit material submitted late or not at all (AuditConclusionV1
+// WORKER_MATERIAL_EXPIRED), VerificationParamsV1 193-198.
 const (
 	// LateUnsubmittedRuleFixed is the rule of every body recorded before the
-	// fields existed: late_unsubmitted_slash_tier1_bps and
-	// transition_cheat_jail_tier1_blocks the first time in the window, the
-	// whole bond and a tombstone the second, the batch forfeited each time.
+	// fields existed.
 	LateUnsubmittedRuleFixed = uint32(0)
-	// LateUnsubmittedRuleParams takes every consequence from the parameters.
+	// LateUnsubmittedRuleParams takes the values from the parameters.
 	LateUnsubmittedRuleParams = uint32(1)
 
 	// Recommended values, set by genesis or governance

@@ -965,9 +965,8 @@ type V1UnsubmittedEntryV1 struct {
 	EffectId uint64 `protobuf:"varint,1,opt,name=effect_id,json=effectId,proto3" json:"effect_id,omitempty"`
 	Height   uint64 `protobuf:"varint,2,opt,name=height,proto3" json:"height,omitempty"`
 	TaskId   []byte `protobuf:"bytes,3,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	// Recorded while every consequence was switched off (late_unsubmitted_rule 1
-	// with all of them zero): kept for the record, never counted towards the
-	// second time or the tombstone.
+	// Kept for the record only, not counted later (late_unsubmitted_rule 1 with
+	// every value zero).
 	Uncounted bool `protobuf:"varint,4,opt,name=uncounted,proto3" json:"uncounted,omitempty"`
 }
 

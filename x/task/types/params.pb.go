@@ -1023,17 +1023,12 @@ type VerificationParamsV1 struct {
 	// Every panel is reference-majority (no purely random panel). It stays on
 	// until the persistent entity graph is in place.
 	ForceReferenceMajority bool `protobuf:"varint,192,opt,name=force_reference_majority,json=forceReferenceMajority,proto3" json:"force_reference_majority,omitempty"`
-	// V1 protocol, C2: consequences of audit material never submitted, not even
-	// in the late window. Fields 193-198 are framed in the params hash only when
-	// at least one of them is set.
-	// 0: the first time in late_unsubmitted_window_blocks costs
-	// late_unsubmitted_slash_tier1_bps and transition_cheat_jail_tier1_blocks,
-	// the second the whole bond and a tombstone, and the settlement batch is
-	// forfeited each time; fields 194-198 must be unset.
-	// 1: the consequences are late_unsubmitted_slash_tier1_bps (which may then be
-	// zero) and fields 194-197, and a late submission costs field 198. While all
-	// of the former are zero nothing is held, stopped or forfeited, and what
-	// expires does not count towards a later second time.
+	// V1 protocol, C2: rule for audit material that is submitted late or not at
+	// all. Fields 193-198 are framed in the params hash only when at least one of
+	// them is set.
+	// 0: the rule of v0.7.0; fields 194-198 must be unset.
+	// 1: late_unsubmitted_slash_tier1_bps and fields 194-198 apply; each may be
+	// zero. The late window itself is the same under both rules.
 	LateUnsubmittedRule uint32 `protobuf:"varint,193,opt,name=late_unsubmitted_rule,json=lateUnsubmittedRule,proto3" json:"late_unsubmitted_rule,omitempty"`
 	// Slash from the second time in the window on; 0..10000, not below tier 1.
 	LateUnsubmittedSlashTier2Bps uint32 `protobuf:"varint,194,opt,name=late_unsubmitted_slash_tier2_bps,json=lateUnsubmittedSlashTier2Bps,proto3" json:"late_unsubmitted_slash_tier2_bps,omitempty"`

@@ -11295,7 +11295,7 @@
           "type": "string"
         },
         "late_unsubmitted_rule": {
-          "description": "V1 protocol, C2: consequences of audit material never submitted, not even\nin the late window. Fields 193-198 are framed in the params hash only when\nat least one of them is set.\n0: the first time in late_unsubmitted_window_blocks costs\nlate_unsubmitted_slash_tier1_bps and transition_cheat_jail_tier1_blocks,\nthe second the whole bond and a tombstone, and the settlement batch is\nforfeited each time; fields 194-198 must be unset.\n1: the consequences are late_unsubmitted_slash_tier1_bps (which may then be\nzero) and fields 194-197, and a late submission costs field 198. While all\nof the former are zero nothing is held, stopped or forfeited, and what\nexpires does not count towards a later second time.",
+          "description": "V1 protocol, C2: rule for audit material that is submitted late or not at\nall. Fields 193-198 are framed in the params hash only when at least one of\nthem is set.\n0: the rule of v0.7.0; fields 194-198 must be unset.\n1: late_unsubmitted_slash_tier1_bps and fields 194-198 apply; each may be\nzero. The late window itself is the same under both rules.",
           "format": "int64",
           "type": "integer"
         },

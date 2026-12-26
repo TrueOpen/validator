@@ -296,24 +296,24 @@ func TestUpgrade_ServiceVerdictShieldGuardPlanIsANoOp(t *testing.T) {
 
 // The v0.6.20 plan carries no migration: the parameters it makes possible stay
 // unset until governance sets them.
-func TestUpgrade_LateMaterialPenaltyParamsPlanIsANoOp(t *testing.T) {
+func TestUpgrade_TaskLifecyclePlanIsANoOp(t *testing.T) {
 	app, valHash := bootUpgradeApp(t)
 	registered := false
 	for _, planned := range app.plannedUpgrades() {
-		if planned.name == LateMaterialPenaltyParamsUpgradeName {
+		if planned.name == TaskLifecycleUpgradeName {
 			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil && planned.afterMigrationsWithPlan == nil
 		}
 	}
 	require.True(t, registered, "the v0.6.20 plan must be registered without store upgrades or a post-migration step")
-	require.True(t, app.UpgradeKeeper.HasHandler(LateMaterialPenaltyParamsUpgradeName))
+	require.True(t, app.UpgradeKeeper.HasHandler(TaskLifecycleUpgradeName))
 
 	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
 	require.NoError(t, err)
 	upgradeHeight := app.LastBlockHeight() + 1
-	scheduleUpgrade(t, app, LateMaterialPenaltyParamsUpgradeName, upgradeHeight)
+	scheduleUpgrade(t, app, TaskLifecycleUpgradeName, upgradeHeight)
 	require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
 
-	done, err := app.UpgradeKeeper.GetDoneHeight(upgradeCtx(app), LateMaterialPenaltyParamsUpgradeName)
+	done, err := app.UpgradeKeeper.GetDoneHeight(upgradeCtx(app), TaskLifecycleUpgradeName)
 	require.NoError(t, err)
 	require.Equal(t, upgradeHeight, done)
 	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
