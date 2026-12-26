@@ -61,18 +61,20 @@ func (k Keeper) checkMessage(msg sdk.Msg) error {
 	return nil
 }
 
-// unpackMessages decodes the messages and checks each of them. On an error it
-// returns the position of the message that was refused.
-func (k Keeper) unpackMessages(packed []*codectypes.Any) ([]sdk.Msg, uint32, error) {
+// unpackMessages decodes the messages and checks each of them. On an error or a
+// panic it returns the position of the message that was refused.
+func (k Keeper) unpackMessages(ctx context.Context, packed []*codectypes.Any) ([]sdk.Msg, uint32, error) {
 	messages := make([]sdk.Msg, len(packed))
 	for i, message := range packed {
-		if err := k.cdc.UnpackAny(message, &messages[i]); err != nil {
-			return nil, uint32(i), err
-		}
-		if messages[i] == nil {
-			return nil, uint32(i), fmt.Errorf("empty message")
-		}
-		if err := k.checkMessage(messages[i]); err != nil {
+		if err := recovered(sdk.UnwrapSDKContext(ctx), "checking "+message.GetTypeUrl(), func() error {
+			if err := k.cdc.UnpackAny(message, &messages[i]); err != nil {
+				return err
+			}
+			if messages[i] == nil {
+				return fmt.Errorf("empty message")
+			}
+			return k.checkMessage(messages[i])
+		}); err != nil {
 			return nil, uint32(i), err
 		}
 	}
@@ -114,7 +116,7 @@ func (k Keeper) queueOperation(ctx context.Context, packed []*codectypes.Any) (t
 	if len(packed) == 0 || uint64(len(packed)) > uint64(params.MaxMessagesPerOperation) {
 		return none, types.ErrInvalidOperation.Wrapf("%d messages, want 1-%d", len(packed), params.MaxMessagesPerOperation)
 	}
-	messages, index, err := k.unpackMessages(packed)
+	messages, index, err := k.unpackMessages(ctx, packed)
 	if err != nil {
 		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
 	}
