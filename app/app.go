@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	clienthelpers "cosmossdk.io/client/v2/helpers"
 	"cosmossdk.io/core/appmodule"
@@ -107,6 +108,8 @@ type App struct {
 	scheduledUpgrade *scheduledUpgrade
 	// checkGenesisChainName is set for `noded start`; see CheckGenesisChainName.
 	checkGenesisChainName bool
+	// checkStateReady is set once CheckTx has seen a check state with a height.
+	checkStateReady atomic.Bool
 }
 
 func init() {
