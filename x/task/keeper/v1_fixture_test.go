@@ -588,4 +588,3 @@ func v1AnyDue(ctx context.Context, set collections.KeySet[types.DeadlineIndexKey
 	defer iter.Close()
 	return iter.Valid(), nil
 }
-

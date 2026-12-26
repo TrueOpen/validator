@@ -36,6 +36,8 @@ type dispatchOrderAdmission struct {
 	renewalAnchor []byte
 	// pools are the candidate pools the message has read (fee rule 5).
 	pools dispatchPools
+	// followsDraw is set for a fee rule 5 order whose attempts follow the draw.
+	followsDraw bool
 }
 
 // prepareDispatchOrder validates user authority and derives every Task-owned fact

@@ -2,11 +2,13 @@ package keeper
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -16,32 +18,113 @@ func (f *dispatchFixture) challengeDraw(entry *types.DispatchEntryV1, roster *ty
 	return err
 }
 
-// A gateway that ordered the Workers in another way than the draw is paid without
-// emission and cannot be punished for it. The same record is a fault if it is DRAWN,
-// and under an older fee rule.
-func TestCommercialOrderClaimsNoDraw(t *testing.T) {
+// Being paid without emission does not excuse an order that does not follow the draw:
+// whatever its basis, it can be challenged. Only the gateway answers for it.
+func TestEveryOrderAnswersForItsDraw(t *testing.T) {
 	for _, kind := range []types.DispatchBasisKindV1{basisDrawn, basisRenewal, basisCommercial, types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_UNSPECIFIED} {
-		t.Run(kind.String(), func(t *testing.T) {
+		for _, honest := range []bool{true, false} {
+			t.Run(fmt.Sprint(kind, " honest=", honest), func(t *testing.T) {
+				f, _ := newFeeRule5DispatchFixture(t)
+				entry := f.entry(t, f.feeRule5Order(t, 0, 0), f.hub.builders[0])
+				delta := uint64(1) // a wrong weight in the roster
+				if honest {
+					delta = 0
+				}
+				roster := f.committedRoster(t, entry, delta)
+				_, err := f.recordEntry(entry)
+				require.NoError(t, err)
+				key := types.NewTaskKey(entry.Record.TaskId)
+				basis, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, key)
+				require.NoError(t, err)
+				basis.Kind = kind
+				if kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_UNSPECIFIED {
+					require.NoError(t, f.keeper.Econ.DispatchBasis.Remove(f.ctx, key))
+				} else {
+					require.NoError(t, f.keeper.Econ.DispatchBasis.Set(f.ctx, key, basis))
+				}
+				f.requireDrawChallenge(t, entry, roster, !honest)
+			})
+		}
+	}
+}
+
+// requireDrawChallenge challenges the draw. An upheld challenge leaves the budget and
+// the Worker alone.
+func (f *dispatchFixture) requireDrawChallenge(t *testing.T, entry *types.DispatchEntryV1, roster *types.DispatchRosterV1, upheld bool) {
+	t.Helper()
+	budget, err := f.keeper.TaskBudget.Get(f.ctx, entry.Record.TaskId)
+	require.NoError(t, err)
+	err = f.challengeDraw(entry, roster)
+	if !upheld {
+		require.ErrorContains(t, err, "follows the frozen pool order")
+		return
+	}
+	require.NoError(t, err)
+	after, err := f.keeper.TaskBudget.Get(f.ctx, entry.Record.TaskId)
+	require.NoError(t, err)
+	require.Equal(t, budget, after)
+	require.Empty(t, f.hub.roleFaults)
+}
+
+// A gateway that puts its own Worker first is recorded as commercial and loses the
+// challenge.
+func TestAssignedWorkerIsChallenged(t *testing.T) {
+	for _, assigned := range []bool{false, true} {
+		t.Run(fmt.Sprint("assigned=", assigned), func(t *testing.T) {
 			f, _ := newFeeRule5DispatchFixture(t)
 			entry := f.entry(t, f.feeRule5Order(t, 0, 0), f.hub.builders[0])
-			roster := f.committedRoster(t, entry, 1) // a wrong weight: the draw is wrong
-			_, err := f.recordEntry(entry)
-			require.NoError(t, err)
-			key := types.NewTaskKey(entry.Record.TaskId)
-			basis, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, key)
-			require.NoError(t, err)
-			basis.Kind = kind
-			if kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_UNSPECIFIED {
-				require.NoError(t, f.keeper.Econ.DispatchBasis.Remove(f.ctx, key))
-			} else {
-				require.NoError(t, f.keeper.Econ.DispatchBasis.Set(f.ctx, key, basis))
+			rank, other := f.twoMemberPool(t, entry)
+			want := basisDrawn
+			if assigned {
+				rank, want = other, basisCommercial
 			}
-			err = f.challengeDraw(entry, roster)
-			if kind == basisCommercial {
-				require.ErrorContains(t, err, "claims no draw")
-				return
-			}
+			entry.WinnerTicket.Rank, entry.Record.Rounds[0].Attempts[0].Rank = rank, rank
+			roster := f.committedRoster(t, entry, 0)
+			result, err := f.recordEntry(entry)
 			require.NoError(t, err)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status)
+			require.Equal(t, want, basisKind(t, f.keeper, f.ctx, entry.Record.TaskId))
+			f.requireDrawChallenge(t, entry, roster, assigned)
+		})
+	}
+}
+
+// A timeout says nothing about a member unless the draw put it there to be asked.
+func TestTimeoutOffTheDrawCountsForNobody(t *testing.T) {
+	for _, offDraw := range []bool{false, true} {
+		t.Run(fmt.Sprint("offDraw=", offDraw), func(t *testing.T) {
+			f, _ := newFeeRule5DispatchFixture(t)
+			entry := f.entry(t, f.feeRule5Order(t, 0, 0), f.hub.builders[0])
+			worker, other := f.twoMemberPool(t, entry)
+			for sequence := uint64(1); worker != 1; sequence++ {
+				// The draw put the Worker first. Record the order and try the next one.
+				require.Less(t, sequence, uint64(20))
+				f.hub.extraMembers, f.hub.pool.ActiveCount = nil, 1
+				_, err := f.recordEntry(entry)
+				require.NoError(t, err)
+				entry = f.entry(t, f.feeRule5Order(t, sequence, 0), f.hub.builders[0])
+				worker, other = f.twoMemberPool(t, entry)
+			}
+			accepted := entry.Record.Rounds[0].Attempts[0]
+			named := *accepted
+			named.Member = &types.CandidateMemberRefV1{CandidatePoolSnapshotId: accepted.Member.CandidatePoolSnapshotId, Slot: 0, SlotVersion: 1, OperatorAddress: f.hub.builders[2]}
+			named.Outcome, named.TimeoutTierOrZero = types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_TIMEOUT, 1
+			named.DispatchTicketHash, named.Rank = bytes32(0x94), other
+			want := hubtypes.DispatchAttemptRejected
+			if offDraw {
+				worker, want = 2, hubtypes.DispatchAttemptUncounted
+			}
+			entry.Record.Rounds[0].Attempts = []*types.DispatchAttemptV1{&named, accepted}
+			entry.WinnerTicket.Rank, accepted.Rank = worker, worker
+			f.resignEntry(t, entry)
+			f.hub.attemptFacts = nil
+			result, err := f.recordEntry(entry)
+			require.NoError(t, err)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status, result.String())
+			require.Len(t, f.hub.attemptFacts, 1)
+			require.Equal(t, []hubtypes.DispatchAttemptFact{
+				{Operator: f.hub.builders[2], Count: want}, {Operator: f.worker, Count: hubtypes.DispatchAttemptAccepted},
+			}, f.hub.attemptFacts[0].Attempts)
 		})
 	}
 }

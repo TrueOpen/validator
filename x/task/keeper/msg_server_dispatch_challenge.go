@@ -91,7 +91,7 @@ func (m msgServer) ChallengeDispatchDraw(ctx context.Context, req *types.MsgChal
 		if err := m.k.identifyDispatchChallenge(ctx, &row); err != nil {
 			return row, 0, err
 		}
-		record, err = m.k.drawClaim(ctx, record)
+		record, err = m.k.judgedDraw(ctx, record)
 		if err != nil {
 			return row, 0, err
 		}

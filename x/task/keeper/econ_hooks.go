@@ -214,6 +214,10 @@ func (k Keeper) requireGatewayStake(ctx context.Context, params types.TaskParams
 // held for it and how its Worker was chosen. The caller stores the budget.
 func (k Keeper) admitFeeRule5Task(ctx context.Context, admission *dispatchOrderAdmission, state types.DispatchRecordState) error {
 	k.reserveChannelQuota(ctx, admission)
+	_ = k.runEconHook(ctx, "check_draw", admission.taskID[:], func(ctx context.Context) (err error) {
+		admission.followsDraw, err = k.attemptsFollowDraw(ctx, *admission, state)
+		return err
+	})
 	basis, err := k.deriveDispatchBasis(ctx, *admission, state)
 	if err != nil {
 		return err
