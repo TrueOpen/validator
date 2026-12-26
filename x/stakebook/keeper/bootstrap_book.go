@@ -67,21 +67,26 @@ func moveUnits(from, to *shared.Amount, units uint64) error {
 	return nil
 }
 
-func roleUsage(pool types.BootstrapPool, role types.StakeRole) (uint64, error) {
+// roleUsage returns what one role holds and what slashes of it have frozen.
+func roleUsage(pool types.BootstrapPool, role types.StakeRole) (allocated, frozen uint64, err error) {
 	for _, usage := range pool.RoleUsage {
 		if usage.Role == role {
-			return shared.ParseAmount(usage.Allocated)
+			if allocated, err = shared.ParseAmount(usage.Allocated); err != nil {
+				return 0, 0, err
+			}
+			frozen, err = shared.ParseAmount(usage.Frozen)
+			return allocated, frozen, err
 		}
 	}
-	return 0, nil
+	return 0, 0, nil
 }
 
 // setRoleUsage keeps the rows ascending by role and drops one that reaches zero.
-func setRoleUsage(pool *types.BootstrapPool, role types.StakeRole, units uint64) {
+func setRoleUsage(pool *types.BootstrapPool, role types.StakeRole, allocated, frozen uint64) {
 	at := sort.Search(len(pool.RoleUsage), func(i int) bool { return pool.RoleUsage[i].Role >= role })
 	rows := append([]types.BootstrapRoleUsage{}, pool.RoleUsage[:at]...)
-	if units > 0 {
-		rows = append(rows, types.BootstrapRoleUsage{Role: role, Allocated: shared.NewAmount(units)})
+	if allocated > 0 || frozen > 0 {
+		rows = append(rows, types.BootstrapRoleUsage{Role: role, Allocated: shared.NewAmount(allocated), Frozen: shared.NewAmount(frozen)})
 	}
 	if at < len(pool.RoleUsage) && pool.RoleUsage[at].Role == role {
 		at++
@@ -226,7 +231,7 @@ func (k Keeper) takeBootstrap(ctx context.Context, slot types.BootstrapSlot, uni
 	if err := moveUnits(&pool.Allocated, to, units); err != nil {
 		return err
 	}
-	used, err := roleUsage(pool, slot.Role)
+	used, roleFrozen, err := roleUsage(pool, slot.Role)
 	if err != nil {
 		return err
 	}
@@ -237,7 +242,12 @@ func (k Keeper) takeBootstrap(ctx context.Context, slot types.BootstrapSlot, uni
 	if used < units || held < units {
 		return types.ErrBootstrapBook.Wrapf("cannot take %d out of a slot of %d", units, held)
 	}
-	setRoleUsage(&pool, slot.Role, used-units)
+	if action == types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_SLASHED {
+		if roleFrozen, err = addUnits(roleFrozen, units); err != nil {
+			return err
+		}
+	}
+	setRoleUsage(&pool, slot.Role, used-units, roleFrozen)
 	if err := k.BootstrapPool.Set(ctx, pool); err != nil {
 		return err
 	}
@@ -379,7 +389,7 @@ func (k Keeper) lendFromPool(ctx context.Context, params types.StakebookParamsV1
 	if err != nil {
 		return 0, err
 	}
-	used, err := roleUsage(pool, role)
+	used, frozen, err := roleUsage(pool, role)
 	if err != nil {
 		return 0, err
 	}
@@ -401,9 +411,17 @@ func (k Keeper) lendFromPool(ctx context.Context, params types.StakebookParamsV1
 	if lentToday, err = addUnits(lentToday, amount); err != nil {
 		return 0, err
 	}
+	// What slashes froze is lost to the role: a role whose nodes cheat cannot
+	// drain the whole pool, one replacement after the other.
+	counted := used
+	if !params.FrozenReleasesRoleCap {
+		if counted, err = addUnits(used, frozen); err != nil {
+			return 0, err
+		}
+	}
 	switch {
-	case used > roleCap:
-		return 0, types.ErrBootstrapCap.Wrapf("role %d would hold %d of at most %d", role, used, roleCap)
+	case counted > roleCap:
+		return 0, types.ErrBootstrapCap.Wrapf("role %d would use %d of at most %d", role, counted, roleCap)
 	case addressCap != 0 && held > addressCap:
 		return 0, types.ErrBootstrapCap.Wrapf("the address would hold %d of at most %d", held, addressCap)
 	case lentToday > dayCap:
@@ -412,7 +430,7 @@ func (k Keeper) lendFromPool(ctx context.Context, params types.StakebookParamsV1
 	if err := moveUnits(&pool.Available, &pool.Allocated, amount); err != nil {
 		return 0, err
 	}
-	setRoleUsage(&pool, role, used)
+	setRoleUsage(&pool, role, used, frozen)
 	pool.AllocationDay, pool.AllocatedOnDay = today, shared.NewAmount(lentToday)
 	return held, k.BootstrapPool.Set(ctx, pool)
 }
