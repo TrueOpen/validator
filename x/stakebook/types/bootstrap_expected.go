@@ -32,9 +32,10 @@ type ServiceBondCover interface {
 	RealBondCoversDuties(ctx context.Context, holder sdk.AccAddress) (bool, error)
 }
 
-// GatewayOrderView tells whether a gateway has an order that is not final.
+// GatewayOrderView tells whether a gateway has an order that is not final and
+// that it accepted before the given UNIX time.
 type GatewayOrderView interface {
-	HasOpenGatewayOrders(ctx context.Context, gateway sdk.AccAddress) (bool, error)
+	HasOpenGatewayOrders(ctx context.Context, gateway sdk.AccAddress, acceptedBefore uint64) (bool, error)
 }
 
 // AccountReader finds the public key of an account.

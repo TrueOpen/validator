@@ -96,16 +96,7 @@ func (k Keeper) expireSlot(ctx context.Context, key expiryKey) error {
 		return err
 	}
 	if inUse {
-		// The slot stops backing new work today, once.
-		waiting := collections.Join(slot.Address, key.K3())
-		told, err := k.BootstrapWaiting.Has(ctx, waiting)
-		if err != nil || told || slot.Role != types.StakeRole_STAKE_ROLE_GPU {
-			return err
-		}
-		if err := k.BootstrapWaiting.Set(ctx, waiting); err != nil {
-			return err
-		}
-		return k.tellHub(ctx, holder, slot.Role)
+		return k.markWaiting(ctx, holder, slot)
 	}
 	if err := k.returnBootstrap(ctx, slot, held, types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_EXPIRED); err != nil {
 		return err

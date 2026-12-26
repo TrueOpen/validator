@@ -417,14 +417,21 @@ func (k Keeper) lendFromPool(ctx context.Context, params types.StakebookParamsV1
 	return held, k.BootstrapPool.Set(ctx, pool)
 }
 
-// RecallBootstrapFor takes bootstrap funds back; operator must be the configured one.
+// RecallBootstrapFor takes bootstrap funds back; operator must be the configured
+// one. Success does not mean that coins are back in the pool: see recallBootstrap.
 func (k Keeper) RecallBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error {
 	_, err := k.recallBootstrap(ctx, operator, holder, role, amount)
 	return err
 }
 
-// recallBootstrap follows the rule of an expiry: funds that the unfinished
-// orders or checks of the holder still need stay until those are done.
+// recallBootstrap takes back up to amount and returns what the slot holds
+// afterwards. It asks for at most what is there, because rewards may have shrunk
+// the slot since the operator looked.
+//
+// Funds that the unfinished work of the holder still needs stay until that is
+// done, as at an expiry. A recall of the whole slot then moves its expiry to
+// today: it backs no new work from this moment on, and the sweep takes it back
+// once the open work has run out. A recall of a part is refused.
 func (k Keeper) recallBootstrap(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
 	if !k.Enabled(ctx) {
 		return 0, types.ErrDisabled
@@ -439,22 +446,65 @@ func (k Keeper) recallBootstrap(ctx context.Context, operator, holder sdk.AccAdd
 	if amount == 0 {
 		return 0, types.ErrBootstrapInput.Wrap("amount must be positive")
 	}
-	if amount > held {
-		return 0, types.ErrBootstrapSlot.Wrapf("%d of %d", amount, held)
+	if held == 0 {
+		return 0, types.ErrBootstrapSlot.Wrap("the slot is empty")
 	}
 	inUse, err := k.bootstrapInUse(ctx, holder, slot.Address, slot.Role)
 	if err != nil {
 		return 0, err
 	}
 	if inUse {
-		return 0, types.ErrBootstrapInUse
+		if amount < held {
+			return 0, types.ErrBootstrapInUse.Wrapf("recall all %d to end the slot", held)
+		}
+		if slot.ExpiryDay <= bootstrapDay(ctx) {
+			return 0, types.ErrBootstrapInUse.Wrap("the slot has already ended")
+		}
+		return held, inBootstrapCache(ctx, func(ctx context.Context) error { return k.endBootstrap(ctx, holder, slot) })
 	}
-	return held - amount, inBootstrapCache(ctx, func(ctx context.Context) error {
-		if err := k.returnBootstrap(ctx, slot, amount, types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_RECALLED); err != nil {
+	taken := min(amount, held)
+	return held - taken, inBootstrapCache(ctx, func(ctx context.Context) error {
+		if err := k.returnBootstrap(ctx, slot, taken, types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_RECALLED); err != nil {
 			return err
 		}
 		return k.tellHub(ctx, holder, slot.Role)
 	})
+}
+
+// endBootstrap makes today the last day of a slot that open work still needs. The
+// history and the event show a recall of 0.
+func (k Keeper) endBootstrap(ctx context.Context, holder sdk.AccAddress, slot types.BootstrapSlot) error {
+	next := slot
+	next.ExpiryDay = bootstrapDay(ctx)
+	if err := k.writeSlot(ctx, slot, next); err != nil {
+		return err
+	}
+	action := types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_RECALLED
+	if err := k.recordBootstrap(ctx, next, action, 0); err != nil {
+		return err
+	}
+	if err := sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventBootstrapRecalled{
+		Address: slot.Address, Role: slot.Role, Amount: shared.NewAmount(0), Action: action,
+	}); err != nil {
+		return err
+	}
+	return k.markWaiting(ctx, holder, next)
+}
+
+// markWaiting tells the hub, once, that the expired slot of a node backs no new
+// work although it is still there.
+func (k Keeper) markWaiting(ctx context.Context, holder sdk.AccAddress, slot types.BootstrapSlot) error {
+	if slot.Role != types.StakeRole_STAKE_ROLE_GPU {
+		return nil
+	}
+	key := collections.Join(slot.Address, uint32(slot.Role))
+	if told, err := k.BootstrapWaiting.Has(ctx, key); err != nil || told {
+		return err
+	}
+	if err := k.BootstrapWaiting.Set(ctx, key); err != nil {
+		return err
+	}
+	return k.tellHub(ctx, holder, slot.Role)
 }
 
 func (k Keeper) returnBootstrap(ctx context.Context, slot types.BootstrapSlot, units uint64, action types.BootstrapActionKind) error {
@@ -525,7 +575,7 @@ func (k Keeper) bootstrapInUse(ctx context.Context, holder sdk.AccAddress, addre
 		if !ok {
 			return false, types.ErrNotImplemented.Wrap("open orders of a gateway")
 		}
-		return view.HasOpenGatewayOrders(ctx, holder)
+		return view.HasOpenGatewayOrders(ctx, holder, math.MaxUint64)
 	}
 	return false, nil
 }
@@ -535,7 +585,8 @@ func (k Keeper) bootstrapInUse(ctx context.Context, holder sdk.AccAddress, addre
 // The same amount of bootstrap funds returns to the pool, so the total behind
 // the holder does not change. It returns the part it used, 0 without a slot; an
 // error means that nothing changed. The caller must confine an error to this one
-// holder: the hub may refuse to credit a node whose bond has ended.
+// holder: the hub may refuse to credit a node whose bond has ended. day is the
+// UTC day the reward was earned.
 func (k Keeper) ReplaceBootstrap(ctx context.Context, day uint64, sourceModule string, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
 	if !k.Enabled(ctx) {
 		return 0, types.ErrDisabled
