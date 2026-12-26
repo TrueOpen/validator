@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -13,10 +14,19 @@ import (
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
 
+// noCustody answers for x/custody and x/gov while the app does not connect them.
+type noCustody struct{}
+
+func (noCustody) IsCustodyAccount(context.Context, sdk.AccAddress) (bool, error) { return false, nil }
+func (noCustody) IsProposalOpen(context.Context, uint64) (bool, error)           { return false, nil }
+
 // TestChannelStakeWithTheRealBank runs the channel messages through the
 // application's router, with the guarded bank keeper it injects.
 func TestChannelStakeWithTheRealBank(t *testing.T) {
 	application := newTestApp(t)
+	if application.StakebookKeeper.CheckVotingWiring() != nil {
+		application.StakebookKeeper.SetVotingReaders(noCustody{}, noCustody{})
+	}
 	state, valHash := nativeTokenGenesis(t, application)
 	require.NoError(t, initChain(application, state))
 	commitFirstBlocks(t, application, valHash, 1)

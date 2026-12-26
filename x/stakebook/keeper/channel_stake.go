@@ -179,6 +179,22 @@ func (k Keeper) replaceChannelBootstrap(ctx context.Context, channel string, dep
 	return replacer.ReplaceBootstrapByDeposit(ctx, holder, uint32(types.StakeRole_STAKE_ROLE_CHANNEL), deposited)
 }
 
+// refuseCustody rejects a custody account, which has no way to unbond, so its
+// stake could never leave. Without the custody reader every deposit is refused.
+func (k Keeper) refuseCustody(ctx context.Context, field string, addr sdk.AccAddress) error {
+	if k.votingWiring.custody == nil {
+		return errorsmod.Wrap(types.ErrNotImplemented, "the custody accounts are not connected")
+	}
+	custody, err := k.votingWiring.custody.IsCustodyAccount(ctx, addr)
+	if err != nil {
+		return err
+	}
+	if custody {
+		return errorsmod.Wrapf(types.ErrInvalidAddress, "%s is a custody account and cannot unbond", field)
+	}
+	return nil
+}
+
 // depositChannelStake moves the depositor's coins into the channel's slot.
 func (k Keeper) depositChannelStake(ctx context.Context, depositor sdk.AccAddress, depositorAddress, channel string, amount uint64) (*types.MsgDepositRealStakeResponse, error) {
 	if channel == "" {
@@ -196,6 +212,9 @@ func (k Keeper) depositChannelStake(ctx context.Context, depositor sdk.AccAddres
 		}
 		if blocked.BlockedAddr(holder) {
 			return nil, errorsmod.Wrapf(types.ErrInvalidAddress, "beneficiary_address %s cannot hold stake", channel)
+		}
+		if err := k.refuseCustody(ctx, "beneficiary_address", holder); err != nil {
+			return nil, err
 		}
 	}
 	before, err := k.channelStake(ctx, channel)

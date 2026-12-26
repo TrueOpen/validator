@@ -28,12 +28,12 @@ const (
 	channel = types.StakeRole_STAKE_ROLE_CHANNEL
 )
 
-// fakeHost stands in for the auth, bank and hub keepers.
+// fakeHost stands in for the auth, bank, hub, custody and gov keepers.
 type fakeHost struct {
 	enabled  bool
 	balances map[string]uint64
 	blocked  map[string]bool
-	power    map[string]uint64 // for the stand-in voting snapshots
+	custody  map[string]bool
 }
 
 func moduleAddress(name string) sdk.AccAddress { return address.Module(name)[:20] }
@@ -43,6 +43,10 @@ func (f *fakeHost) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
 	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: f.enabled}
 }
 func (f *fakeHost) BlockedAddr(addr sdk.AccAddress) bool { return f.blocked[string(addr)] }
+func (f *fakeHost) IsCustodyAccount(_ context.Context, addr sdk.AccAddress) (bool, error) {
+	return f.custody[string(addr)], nil
+}
+func (f *fakeHost) IsProposalOpen(context.Context, uint64) (bool, error) { return false, nil }
 func (f *fakeHost) GetBalance(_ context.Context, addr sdk.AccAddress, denom string) sdk.Coin {
 	return sdk.NewCoin(denom, sdkmath.NewIntFromUint64(f.balances[string(addr)]))
 }
@@ -76,7 +80,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	host := &fakeHost{enabled: true, balances: map[string]uint64{}, blocked: map[string]bool{string(moduleAddress(types.ModuleName)): true}, power: map[string]uint64{}}
+	host := &fakeHost{enabled: true, balances: map[string]uint64{}, blocked: map[string]bool{string(moduleAddress(types.ModuleName)): true}, custody: map[string]bool{}}
 	f := newFixtureWithHub(t, host, host)
 	require.NoError(t, f.k.InitGenesis(f.ctx, *types.DefaultGenesis()))
 	return f
@@ -88,6 +92,7 @@ func newFixtureWithHub(t *testing.T, host *fakeHost, hub types.HubKeeper) *fixtu
 	ctx := testutil.DefaultContextWithDB(t, key, storetypes.NewTransientStoreKey("t")).Ctx.WithBlockHeight(7)
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
 	k := NewKeeper(runtime.NewKVStoreService(key), cdc, addresscodec.NewBech32Codec("trueopen"), moduleAddress("gov"), host, host, hub)
+	k.SetVotingReaders(host, host)
 	f := &fixture{t: t, k: k, ctx: ctx, key: key, host: host, msgs: NewMsgServerImpl(k)}
 	f.at(testDay, 100)
 	return f

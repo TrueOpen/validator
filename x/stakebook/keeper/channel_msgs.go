@@ -30,6 +30,9 @@ func (m *msgServer) DepositRealStake(ctx context.Context, req *types.MsgDepositR
 	if err != nil {
 		return nil, err
 	}
+	if err := m.k.refuseCustody(ctx, "depositor_address", depositor); err != nil {
+		return nil, err
+	}
 	amount, err := positiveAmount(req.Amount)
 	if err != nil {
 		return nil, err
