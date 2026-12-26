@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
@@ -29,6 +30,12 @@ func checkStartVrfKey(serverCtx *server.Context) error {
 		defer reader.Close()
 		if chainID, err = genutiltypes.ParseChainIDFromGenesis(reader); err != nil {
 			return fmt.Errorf("read chain-id from %s: %w", serverCtx.Config.GenesisFile(), err)
+		}
+	}
+	if !cfg.VrfKeyRequired {
+		if _, err := os.Stat(filepath.Join(serverCtx.Config.RootDir, "config", app.VrfKeyFileName)); err != nil {
+			serverCtx.Logger.Warn("starting without a VRF key because vrf-key-required = false. "+
+				"This is right for a node that never proposes. Every block a validator proposes without the key is rejected", "error", err.Error())
 		}
 	}
 	return app.CheckVrfKeyForStart(chainID, serverCtx.Config.RootDir, cfg.VrfKeyRequired)
@@ -58,6 +65,10 @@ func addMainnetGenesisCheck(genesisCmd *cobra.Command) {
 			cdc := client.GetClientContextFromCmd(cmd).Codec
 			if err := app.CheckMainnetGenesis(cdc, genesis.ChainID, genesis.InitialHeight, genesis.AppState); err != nil {
 				return err
+			}
+			if app.SkipsMainnetGenesisCheck(genesis.ChainID, genesis.InitialHeight, genesis.AppState) {
+				cmd.PrintErrf("note: this genesis starts at height %d without genesis transactions, so it was taken for an export "+
+					"and not checked for development addresses. Do not use it for a new chain.\n", genesis.InitialHeight)
 			}
 			return moduleChecks(cmd, args)
 		}

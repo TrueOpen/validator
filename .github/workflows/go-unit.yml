@@ -20,4 +20,4 @@ jobs:
       - name: Mainnet build
         run: |
           make GO=go build BUILD_TAGS=mainnet
-          go test -mod=readonly -tags mainnet -run 'TestStartNeedsAVrfKeyOnAProductionChain|TestInitChainChecksTheGenesisChainName' ./app
+          go test -mod=readonly -tags mainnet -run 'TestStartNeedsAVrfKeyOnAProductionChain|TestInitChainChecksTheGenesisChainName|TestStartChecksTheGenesisChainName|TestGenesisValidateRunsTheMainnetChecks' ./app ./cmd/noded/cmd

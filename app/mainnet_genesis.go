@@ -17,6 +17,9 @@ import (
 // developmentAddresses are accounts whose keys are not secret or are shared with
 // test networks: the ones in config/*_genesis_seed.json, and the first ten
 // accounts of the public "test test ... junk" mnemonic that Ethereum tools ship.
+//
+// Once mainnet runs, do not add an address that its genesis contains: a new node
+// that syncs from the first block runs InitChain again and would refuse it.
 var developmentAddresses = append([]string{
 	// faucet of both seed files
 	"trueopen1pveu8re8vr7u3l7cgvgal4fcmf0pkygektmq28",
@@ -32,6 +35,39 @@ var developmentAddresses = append([]string{
 	"trueopen13f2wj4cc90la25k5dljj4ktukp7chremmddxqv",
 	"trueopen1q8fazf4duvmw5as74kgyyezdxdewahzydav3vl",
 	"trueopen1zz29gdunukh0dsckd5kmete0hmnu6d0ta55vgj",
+	// every account in the genesis of the public testnet, trueopen-testnet-1
+	"trueopen12wjsd505skkgmj9ck3u2ezkgzxwcvz6299lt4u",
+	"trueopen13ewt3nm9hst58s7k2z30x7lp2qt5k8yp7wd9n5",
+	"trueopen13fj8lle73sw8se2j6aqpyj4v3p9wl3l9mu4trv",
+	"trueopen150w073m4pxrpsm07ztlesgxh03sr5xr20v2mhm",
+	"trueopen152zn6qdzyge52t2jcqj2ykgew9nr6vsefwvm6k",
+	"trueopen158d5qd4utrlj32y7rx4dvytzz4x3fsj69cdqdw",
+	"trueopen16ggnnftcvve7r4dfpvnc7krx2qe585rtp4ssxx",
+	"trueopen17v252c9lrvmzgrucxdageq489cfsa25veyk8z5",
+	"trueopen19hmq66ct0uq6fvyh3swvup4cjjd3csmx95nsy7",
+	"trueopen1c4cua204erav47wnzcxrjs3v8yj3lrhc70766a",
+	"trueopen1c52k80avs326v4ul5udmpw8y7m9vvwc4pelf26",
+	"trueopen1cnaemg5uwgu3spa6798xqgn0ydxh4xekxt402e",
+	"trueopen1dksclkuhnqd2fqj2jcsfq6k0mhqglyx4az9rgk",
+	"trueopen1esmemmfaqg30xstn078psfpzjqravgjjy932nm",
+	"trueopen1f4pksfuwqpujp36g3lqm5032zjkngfyeh3eud7",
+	"trueopen1g9xlv6pu2yn4m39qz8f3effl6d0cy83eep9m82",
+	"trueopen1jq52n0um8lm3d68e3xg60gmd33plygcxfkqz3l",
+	"trueopen1k9uq5gc0fp40x3g89ls6x3uksza6dr6w64gfkp",
+	"trueopen1ldlfvxqsayu48qe87xjgxd2vaxp45v62g5258c",
+	"trueopen1lkywvjhspjfe2wuuzeyprpkmu6mgezdaxfcxsk",
+	"trueopen1nfrt28cxh9hgk0uqlde4yyjavu5u372uvcd2qj",
+	"trueopen1pjjpez8p08n7xvlqep57a04nep7x3wl5jxpzmp",
+	"trueopen1pvxuklc5mm6pyf2rhddh6mwwm6073pmxvr4jps",
+	"trueopen1q8v9gjh290xqh09p5yd558qa5l2tl76kswj0ms",
+	"trueopen1q9svsvw385fdchxaqdg7najtzygvzx3k5f74xj",
+	"trueopen1sspzmuggm5j5afemjd8eexym30wt7vhknxnxdm",
+	"trueopen1w6cs40vm98prz2sttw6yeay9dvnpyjg9pxhvj3",
+	"trueopen1zcmzy3n3ve7lhenkh2q3gwlcp7w8c8zewp5uu5",
+	"trueopen1zf9uhzpsk53yhgjf2hm5cydkddtxf8dwxynlcy",
+	"trueopen1zle2jqyafmgrh8f7usj3hty8axy98n40t0fhcv",
+	"trueopen1zmnp37tsvm62jkqdgwj5dmnnvpgfh745guq6fj",
+	"trueopen1zvu7fv746e8xst25p73vy530l9nuv8v9fv5zaw",
 }, publicMnemonicAddresses()...)
 
 func publicMnemonicAddresses() []string {
@@ -80,10 +116,10 @@ func (app *App) RequireGenesisChainName() { app.checkGenesisChainName = true }
 // CheckMainnetGenesis refuses a fresh mainnet genesis that still carries
 // development settings. It does nothing on a test chain or the public testnet.
 //
-// An export that is imported again is not checked: anyone can send coins to a
-// development address on a running chain, and that must not stop the chain from
-// being restored. It starts at a later height and carries no genesis
-// transactions.
+// An export that is imported again at its own height is not checked: anyone can
+// send coins to a development address on a running chain, and that must not stop
+// the chain from being restored. An export made with --for-zero-height looks like
+// a new chain and is checked.
 func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int64, appState json.RawMessage) error {
 	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
 		return nil
@@ -92,25 +128,18 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 	if err := json.Unmarshal(appState, &modules); err != nil {
 		return fmt.Errorf("decode genesis app_state: %w", err)
 	}
-	var genutil struct {
-		GenTxs []json.RawMessage `json:"gen_txs"`
+	if exported, err := isExportedGenesis(initialHeight, modules); err != nil || exported {
+		return err
 	}
-	if raw, ok := modules[genutiltypes.ModuleName]; ok {
-		if err := json.Unmarshal(raw, &genutil); err != nil {
-			return fmt.Errorf("decode genutil genesis: %w", err)
-		}
-	}
-	if initialHeight > 1 && len(genutil.GenTxs) == 0 {
-		return nil
-	}
+	lower := bytes.ToLower(appState)
 	for _, address := range developmentAddresses {
 		raw, err := sdk.GetFromBech32(address, AccountAddressPrefix)
 		if err != nil {
 			return fmt.Errorf("development address %s: %w", address, err)
 		}
-		// A validator appears under its operator prefix.
-		for _, form := range []string{address, sdk.MustBech32ifyAddressBytes(AccountAddressPrefix+"valoper", raw)} {
-			if bytes.Contains(appState, []byte(form)) {
+		// A validator appears under its operator prefix, a bridge signer in hex.
+		for _, form := range []string{address, sdk.MustBech32ifyAddressBytes(AccountAddressPrefix+"valoper", raw), hex.EncodeToString(raw)} {
+			if bytes.Contains(lower, []byte(form)) {
 				return fmt.Errorf("genesis of chain %q contains the development address %s", chainID, form)
 			}
 		}
@@ -124,4 +153,32 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 		return fmt.Errorf("genesis of chain %q must set hub beacon.vrf_required_from_height to 1, got %d", chainID, from)
 	}
 	return nil
+}
+
+// isExportedGenesis reports whether a genesis continues a running chain: it starts
+// at a later height and carries no genesis transactions.
+func isExportedGenesis(initialHeight int64, modules map[string]json.RawMessage) (bool, error) {
+	if initialHeight <= 1 {
+		return false, nil
+	}
+	var genutil struct {
+		GenTxs []json.RawMessage `json:"gen_txs"`
+	}
+	if raw, ok := modules[genutiltypes.ModuleName]; ok {
+		if err := json.Unmarshal(raw, &genutil); err != nil {
+			return false, fmt.Errorf("decode genutil genesis: %w", err)
+		}
+	}
+	return len(genutil.GenTxs) == 0, nil
+}
+
+// SkipsMainnetGenesisCheck reports whether CheckMainnetGenesis takes the genesis of
+// a mainnet chain for an export and so checks nothing.
+func SkipsMainnetGenesisCheck(chainID string, initialHeight int64, appState json.RawMessage) bool {
+	var modules map[string]json.RawMessage
+	if !shieldtypes.RequiresMainnetSafeguards(chainID) || json.Unmarshal(appState, &modules) != nil {
+		return false
+	}
+	exported, err := isExportedGenesis(initialHeight, modules)
+	return err == nil && exported
 }

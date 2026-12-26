@@ -280,10 +280,18 @@ node as a plaintext file.
 
 | Role | Needs `vrf_key.json` | Consequence of not having it |
 |---|---|---|
-| Full, RPC or seed node | No | On a mainnet build set `[beacon] vrf-key-required = false`, or start-up refuses. Consensus verification is unaffected. |
+| Full, RPC or seed node | No | On mainnet, and with a mainnet build on any chain, set `[beacon] vrf-key-required = false`, or start-up refuses. Consensus verification is unaffected. |
 | Validator, chain has `vrf_required_from_height = 0` | Recommended | The node runs and proposes normally, but the beacon in its proposals degrades to the placeholder source and is not verified. |
 | Validator, chain has `vrf_required_from_height > 0` and reached it | Required | Every block it proposes is rejected by the network. It effectively misses every turn and is eventually jailed for downtime. |
-| Validator on a mainnet build | Required | Start-up asserts the key is present. |
+| Validator on mainnet, or with a mainnet build | Required | `noded start` refuses to run. |
+
+A successful start does not prove that the node can produce blocks. Start-up
+checks that the key file is usable, not that its public key is the registered
+one. After replacing the file, compare its public key with the chain.
+
+If a validator loses the key, set `vrf-key-required = false` and start it: it
+signs votes again and keeps its uptime, but cannot propose. Then generate and
+register a new key, wait until it is active, and set the option back to true.
 
 Check the chain's policy first:
 

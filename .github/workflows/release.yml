@@ -83,6 +83,9 @@ jobs:
           # Read the tag back from the binary itself, not from the ldflags.
           if [ -n "$BUILD_TAGS" ]; then
             go version -m dist/noded | grep -qE "build[[:space:]]+-tags=${BUILD_TAGS}$"
+          elif go version -m dist/noded | grep -qE "build[[:space:]]+-tags=.*mainnet"; then
+            echo "$VERSION must not carry the mainnet tag" >&2
+            exit 1
           fi
           tar -czf "noded-${VERSION}-${GOOS}-${GOARCH}.tar.gz" -C dist noded
           rm -rf dist

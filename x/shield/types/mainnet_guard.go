@@ -118,7 +118,8 @@ const publicTestnetChainIDPrefix = "trueopen-testnet-"
 // value: neither an allowlisted test chain nor the public testnet, which has a
 // faucet. Any unknown name counts as mainnet.
 func RequiresMainnetSafeguards(chainID string) bool {
-	return IsMainnetChainID(chainID) && !strings.HasPrefix(chainID, publicTestnetChainIDPrefix)
+	suffix, testnet := strings.CutPrefix(chainID, publicTestnetChainIDPrefix)
+	return IsMainnetChainID(chainID) && !(testnet && isCanonicalTestChainIDSuffix(suffix))
 }
 
 func isCanonicalTestChainIDSuffix(s string) bool {

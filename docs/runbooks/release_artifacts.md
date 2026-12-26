@@ -193,6 +193,9 @@ All mainnet safeguards are chosen by the chain name. So a binary with the tag
 refuses to start a genesis whose chain-id is a test name or a testnet name, and
 `genesis validate` reports it. A node of a running chain is not affected.
 
+Name a release candidate for the testnet `vX.Y.Z-testnet.N`. `vX.Y.Z-rc.N` gets
+the mainnet tag, and a testnet node without a key would refuse to start on it.
+
 ## Frozen
 
 Changing any of these requires lead maintainer sign-off:

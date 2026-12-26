@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"cosmossdk.io/log"
@@ -13,6 +14,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -43,17 +45,35 @@ func TestCheckMainnetGenesis(t *testing.T) {
 		operator := sdk.MustBech32ifyAddressBytes(AccountAddressPrefix+"valoper", raw)
 		require.ErrorContains(t, check("trueopen-1", 1, state(1, operator)), operator)
 
+		checksummed := common.BytesToAddress(raw).Hex()
+		require.ErrorContains(t, check("trueopen-1", 1, state(1, checksummed)), strings.ToLower(checksummed[2:]))
+
 		for _, chainID := range []string{"trueopen-testnet-1", "trueopen-localnet-1", "trueopen-test-1"} {
 			require.NoError(t, check(chainID, 1, state(0, address)))
 		}
 		// Coins sent to a development address must not stop a restore.
 		require.NoError(t, check("trueopen-1", 500, state(1, address)))
+		require.True(t, SkipsMainnetGenesisCheck("trueopen-1", 500, state(1, address)))
 	}
 
 	// A new chain may also start at a later height; its genesis transactions
 	// tell it from an export.
 	fresh := bytes.Replace(state(0, ""), []byte("{"), []byte(`{"genutil":{"gen_txs":[{}]},`), 1)
 	require.ErrorContains(t, check("trueopen-1", 500, fresh), "vrf_required_from_height")
+	require.False(t, SkipsMainnetGenesisCheck("trueopen-1", 500, fresh))
+	require.False(t, SkipsMainnetGenesisCheck("trueopen-testnet-1", 500, state(0, "")))
+}
+
+// InitChain itself must run the check, not only the function.
+func TestInitChainRunsTheMainnetGenesisCheck(t *testing.T) {
+	const chainID = "trueopen-1"
+	application := New(log.NewNopLogger(), dbm.NewMemDB(), nil, true, smokeAppOptions(), baseapp.SetChainID(chainID))
+	state, err := json.Marshal(application.DefaultGenesis())
+	require.NoError(t, err)
+	_, err = application.InitChain(&abci.RequestInitChain{
+		ChainId: chainID, InitialHeight: 1, ConsensusParams: simtestutil.DefaultConsensusParams, AppStateBytes: state,
+	})
+	require.ErrorContains(t, err, "must set hub beacon.vrf_required_from_height to 1")
 }
 
 func TestCheckGenesisChainName(t *testing.T) {
