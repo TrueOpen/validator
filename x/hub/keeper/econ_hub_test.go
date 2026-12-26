@@ -182,12 +182,41 @@ func TestEconParamsHashFramesTheGroupOnlyFromSchemaV4(t *testing.T) {
 	require.ErrorContains(t, stakeless.Validate(), "exclude each other")
 	stakeless.SchemaVersion, stakeless.Economics = types.HubParamsSchemaVersionV3, nil
 	require.NoError(t, stakeless.Validate())
+	stakeless.Phase0.BusinessDenom, stakeless.Phase0.NativeTokenEnabled = shared.NativeDenom, true
+	require.ErrorContains(t, stakeless.Validate(), "exclude each other", "a native token chain is refused before schema v4 too")
+	stakeless.DispatchWeight.StakelessAdmission = false
+	require.NoError(t, stakeless.Validate())
 	short := econTestParams()
 	short.Economics.RoleFaultRetentionSeconds = econUnbonding - 1
 	require.ErrorContains(t, short.Validate(), "role_fault_retention_seconds")
 	unheld := econTestParams()
 	unheld.Economics.ModelDepositHoldSeconds = 0
 	require.ErrorContains(t, unheld.Validate(), "model_deposit_hold_seconds")
+}
+
+// The upgrade refuses a chain that admits nodes without a bond, by name and
+// before it writes anything. The genesis of a native token chain is refused too.
+func TestEconomicsRefuseStakelessAdmission(t *testing.T) {
+	f := initFixture(t)
+	f.at(1, econStart)
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *types.DefaultGenesis()))
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.DispatchWeight.WeightRuleVersion, params.DispatchWeight.StakelessAdmission = types.WeightRuleVersionV2, true
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	err = f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics)
+	require.ErrorContains(t, err, "economics upgrade refused: dispatch_weight.stakeless_admission is true")
+	after, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, params, after)
+
+	genesis := types.DefaultGenesis()
+	genesis.Params.DispatchWeight = params.DispatchWeight
+	require.NoError(t, genesis.Validate())
+	genesis.Params.Phase0.BusinessDenom, genesis.Params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
+	require.ErrorContains(t, genesis.Validate(), "dispatch_weight.stakeless_admission is true")
+	fresh := initFixture(t)
+	require.ErrorContains(t, fresh.keeper.InitGenesis(fresh.ctx, *genesis), "dispatch_weight.stakeless_admission is true")
 }
 
 // Without bootstrap funds a slash ends exactly as it does below schema v4.

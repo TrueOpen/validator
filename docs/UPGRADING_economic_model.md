@@ -33,9 +33,14 @@ gas compared; that is evidence, not proof for every transaction.
 
 ## Before turning the economic model on
 
-- `dispatch_weight.stakeless_admission` must be false. The two exclude each other,
-  and `MigrateHubEconomics` fails, with the whole upgrade, on a chain that has it
-  on. The switch cannot be turned off again, so check it before setting a height.
+- `dispatch_weight.stakeless_admission` must be false. It and the economic model
+  exclude each other, and it cannot be turned off again. `MigrateHubEconomics`
+  refuses a chain that has it on before it writes anything, and the whole upgrade
+  fails with it, so query it before setting a height. A chain with the native
+  token cannot get there: its genesis and its parameter updates refuse the switch
+  at every schema version.
+- `phase0.native_token_enabled` is fixed at genesis. On a chain without it the
+  upgrade leaves the economics group off.
 - `MigrateHubEconomics` runs after the native token and the stakebook are on. It
   reports every existing bond to voting power; nothing is reported before it.
 - Orders in flight at the upgrade hold back the support cleanup of every delisted
