@@ -135,11 +135,11 @@ func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
 // application stops connecting them.
 func TestActivateEconomicsStartsFeeRule5(t *testing.T) {
 	app := newTestApp(t)
-	state, valHash := nativeTokenGenesis(t, app)
+	state, _ := nativeTokenGenesis(t, app)
 	setV1Tasks(t, app, state)
 	require.NoError(t, initChain(app, state))
-	commitFirstBlocks(t, app, valHash, 1)
-	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(20_600*86_400, 0)})
+	// No block is committed: with V1 a block needs the beacon of its proposer.
+	ctx := app.NewContextLegacy(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(20_600*86_400, 0)})
 	require.NoError(t, app.activateEconomics(ctx, proposedEconomics()))
 	hub, err := app.HubKeeper.Params.Get(ctx)
 	require.NoError(t, err)
