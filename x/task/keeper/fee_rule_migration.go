@@ -39,7 +39,9 @@ func (k Keeper) MigrateFeeRuleV3(ctx context.Context) error {
 }
 
 // MigrateFeeRuleV5 puts fee rule 5 in force with the recommended node rates and
-// renewal limits. It is not one of the module's store migrations: a chain takes
+// renewal limits. It refuses dispatch challenge windows below the minimum of fee rule
+// 5: governance has to raise them first, because MsgUpdateTaskParams checks them
+// against the windows of the other modules. It is not one of the module's store migrations: a chain takes
 // fee rule 5 only when an upgrade handler calls this at the upgrade height, after
 // x/stakebook has its parameters and the economic hooks are bound.
 //
@@ -70,7 +72,7 @@ func (k Keeper) MigrateFeeRuleV5(ctx context.Context) error {
 	if err := params.Validate(); err != nil {
 		return errorsmod.Wrap(err, "fee rule 5 migration: the live params body does not validate under fee rule 5")
 	}
-	if err := k.checkFeeRule5Params(ctx, params.Fee); err != nil {
+	if err := k.checkFeeRule5Params(ctx, params); err != nil {
 		return err
 	}
 	meta, err := k.GetTaskParamsMeta(ctx)
@@ -80,5 +82,5 @@ func (k Keeper) MigrateFeeRuleV5(ctx context.Context) error {
 	if err := k.writeParamsVersion(ctx, meta, current, params); err != nil {
 		return err
 	}
-	return k.rebuildGatewayOrders(ctx)
+	return k.RebuildGatewayOrders(ctx)
 }

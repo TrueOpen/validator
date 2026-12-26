@@ -67,6 +67,39 @@ func (k Keeper) setBasisOverturned(ctx context.Context, key types.TaskKey) error
 	return k.queueRevocation(ctx, key, height)
 }
 
+// barFromEmission remembers that a gateway dispatched an order twice, if the chain
+// has no record of the order yet. A record that shows only one of the two acceptances
+// is COMMERCIAL then. The row goes at closeHeight, when no record of the order can
+// come any more; the revocation queue carries that work.
+func (k Keeper) barFromEmission(ctx context.Context, taskID []byte, builder string, closeHeight uint64) {
+	_ = k.runEconHook(ctx, "bar_from_emission", taskID, func(ctx context.Context) error {
+		params, err := k.Params.Get(ctx)
+		if err != nil || params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+			return err
+		}
+		key := types.NewTaskKey(taskID)
+		if recorded, err := k.DispatchRecord.Has(ctx, key); err != nil || recorded {
+			return err
+		}
+		gateway, err := k.v1C3AddrKey("gateway", builder)
+		if err != nil {
+			return err
+		}
+		if err := k.Econ.BarredOrders.Set(ctx, collections.Join(key, gateway)); err != nil {
+			return err
+		}
+		return k.queueRevocation(ctx, key, closeHeight+1)
+	})
+}
+
+func (k Keeper) barredFromEmission(ctx context.Context, taskID []byte, builder string) (bool, error) {
+	gateway, err := k.v1C3AddrKey("gateway", builder)
+	if err != nil {
+		return false, err
+	}
+	return k.Econ.BarredOrders.Has(ctx, collections.Join(types.NewTaskKey(taskID), gateway))
+}
+
 func (k Keeper) queueRevocation(ctx context.Context, key types.TaskKey, height uint64) error {
 	return k.Econ.PendingRevocations.Set(ctx, collections.Join(height, key))
 }
@@ -107,6 +140,9 @@ func (k Keeper) processRevocations(ctx context.Context, height uint64) error {
 		if err := k.Econ.PendingRevocations.Remove(ctx, row); err != nil {
 			return err
 		}
+		if err := k.Econ.BarredOrders.Clear(ctx, collections.NewPrefixedPairRange[types.TaskKey, types.AddrKey](row.K2())); err != nil {
+			return err
+		}
 		if err := k.runEconHook(ctx, "revoke_order_flow", row.K2(), func(ctx context.Context) error {
 			if err := k.overturnRenewals(ctx, row.K2()); err != nil {
 				return err
@@ -124,6 +160,14 @@ func (k Keeper) processRevocations(ctx context.Context, height uint64) error {
 // overturnRenewals overturns the renewals anchored to a task. They are later
 // orders of the same session.
 func (k Keeper) overturnRenewals(ctx context.Context, anchor types.TaskKey) error {
+	basis, err := k.Econ.DispatchBasis.Get(ctx, anchor)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	if err == nil && basis.Kind != types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
+		// The row was queued by barFromEmission for a gateway that did not record it.
+		return nil
+	}
 	core, err := k.TaskCore.Get(ctx, anchor)
 	if errIsNotFound(err) {
 		return nil
@@ -261,16 +305,70 @@ func (k Keeper) forfeitDayReward(ctx context.Context, taskID []byte, operator st
 		if settlement.EmissionDay == 0 {
 			return fmt.Errorf("the task was not reported to the day ledger")
 		}
-		ledger := k.econHooks().Ledger
-		if ledger == nil {
-			return types.ErrFeeRule5Unavailable
-		}
-		payee, _, err := k.canonicalAddress("operator", operator)
-		if err != nil {
-			return err
-		}
-		return ledger.ForfeitDayReward(ctx, settlement.EmissionDay, payee, checker)
+		return k.forfeitReward(ctx, settlement.EmissionDay, operator, checker)
 	})
+}
+
+func (k Keeper) forfeitReward(ctx context.Context, day uint64, operator string, checker bool) error {
+	ledger := k.econHooks().Ledger
+	if ledger == nil {
+		return types.ErrFeeRule5Unavailable
+	}
+	payee, _, err := k.canonicalAddress("operator", operator)
+	if err != nil {
+		return err
+	}
+	return ledger.ForfeitDayReward(ctx, day, payee, checker)
+}
+
+// forfeitsReward reports whether a Verifier fault is cheating, which also costs the
+// reward of the day: a wrong vote, and a vote the Verifier committed to and then hid
+// while the other votes disagreed. The second one is found under the exemptions of
+// v1PanelResolve and no others: not when the panel had an infrastructure outage, when
+// the task's class was paused or uncovered since the panel was drawn, when the panel
+// had no block to reveal in, or when the other votes agree. The outage clock extends
+// the window by the time the chain stood still. A missed vote is never cheating.
+func forfeitsReward(kind types.V1VerifierFaultKindV1) bool {
+	return kind == types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE ||
+		kind == types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG
+}
+
+// noteForfeitDay keeps the day a Verifier fault was found on with its penalty. The
+// penalty is executed a publication window later, when the task may be gone. A wrong
+// vote is judged in the block that reports the audit to the day ledger, so the day is
+// the one the Checkers of the task are paid for.
+func (k Keeper) noteForfeitDay(ctx context.Context, penalty types.V1VerifierPendingPenaltyState) error {
+	if !forfeitsReward(penalty.Kind) {
+		return nil
+	}
+	budget, err := k.TaskBudget.Get(ctx, types.NewTaskKey(penalty.TaskId))
+	if errIsNotFound(err) || err == nil && budget.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return k.Econ.ForfeitDays.Set(ctx, penalty.PenaltyId, econDay(ctx))
+}
+
+// forfeitCheckerReward takes the day's Checker reward for an executed penalty. After an
+// import the noted day is gone and the settlement row, if it is still there, tells it.
+func (k Keeper) forfeitCheckerReward(ctx context.Context, penalty types.V1VerifierPendingPenaltyState) error {
+	if !forfeitsReward(penalty.Kind) {
+		return nil
+	}
+	day, err := k.Econ.ForfeitDays.Get(ctx, penalty.PenaltyId)
+	if errIsNotFound(err) {
+		k.forfeitDayReward(ctx, penalty.TaskId, penalty.Verifier, true)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_ = k.runEconHook(ctx, "forfeit_day_reward", penalty.TaskId, func(ctx context.Context) error {
+		return k.forfeitReward(ctx, day, penalty.Verifier, true)
+	})
+	return nil
 }
 
 // rebuildRevocations queues every COMMERCIAL task at genesis. The queue is not

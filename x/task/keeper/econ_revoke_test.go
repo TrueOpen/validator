@@ -83,18 +83,28 @@ func TestDrawnNeedsTheDrawToAgree(t *testing.T) {
 			require.Equal(t, want, basisKind(t, f.keeper, f.ctx, entry.Record.TaskId))
 		})
 	}
-	t.Run("a kept Worker recorded as drawn", func(t *testing.T) {
-		f, _ := newFeeRule5DispatchFixture(t)
-		first := f.entry(t, f.feeRule5Order(t, 0, 0), f.hub.builders[0])
-		_, err := f.recordEntry(first)
-		require.NoError(t, err)
-		// The entry of the fixture says run count 1 although the last winner won again.
-		second := f.entry(t, f.feeRule5Order(t, 1, 0), f.hub.builders[0])
-		result, err := f.recordEntry(second)
-		require.NoError(t, err)
-		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status)
-		require.Equal(t, basisCommercial, basisKind(t, f.keeper, f.ctx, second.Record.TaskId))
-	})
+	// The last winner wins again without a promotion: drawn if the plain draw puts it
+	// where the record says, and not if it was moved forward without saying so.
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprint("the last winner again, moved=", moved), func(t *testing.T) {
+			f, _ := newFeeRule5DispatchFixture(t)
+			first := f.entry(t, f.feeRule5Order(t, 0, 0), f.hub.builders[0])
+			_, err := f.recordEntry(first)
+			require.NoError(t, err)
+			second := f.entry(t, f.feeRule5Order(t, 1, 0), f.hub.builders[0])
+			rank, other := f.twoMemberPool(t, second)
+			want := basisDrawn
+			if moved {
+				rank, want = other, basisCommercial
+			}
+			second.WinnerTicket.Rank, second.Record.Rounds[0].Attempts[0].Rank = rank, rank
+			f.resignEntry(t, second)
+			result, err := f.recordEntry(second)
+			require.NoError(t, err)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status)
+			require.Equal(t, want, basisKind(t, f.keeper, f.ctx, second.Record.TaskId))
+		})
+	}
 	t.Run("the pool cannot be read", func(t *testing.T) {
 		f, _ := newFeeRule5DispatchFixture(t)
 		f.hub.pool.ActiveCount = 5
@@ -193,8 +203,10 @@ func TestSettledFlowIsRevokedOnce(t *testing.T) {
 		require.Equal(t, []uint64{height}, pendingRevocations(t, f.keeper, f.ctx), "not before it is due")
 	}
 	stub.fail["RevokeOrderFlow"] = "store"
-	require.PanicsWithValue(t, errStoreFault, func() { _ = f.keeper.processRevocations(f.ctx, height) })
+	lost, _ := sdk.UnwrapSDKContext(f.ctx).CacheContext()
+	require.PanicsWithValue(t, errStoreFault, func() { _ = f.keeper.processRevocations(lost, height) })
 	delete(stub.fail, "RevokeOrderFlow")
+	require.NoError(t, f.keeper.processRevocations(f.ctx, height))
 	require.Empty(t, pendingRevocations(t, f.keeper, f.ctx))
 	require.Len(t, stub.revoked, 1)
 	want := stub.flows[0]
@@ -327,11 +339,16 @@ func TestCheatingForfeitsTheDayReward(t *testing.T) {
 		}
 		return f.keeper.v1ExecuteEffect(f.ctx, effect, height(f))
 	}
-	vote := func(f *v1Fixture, kind types.V1VerifierFaultKindV1) error {
+	// The vote is judged on econTestDay+2 and the penalty executed three days later.
+	vote := func(f *v1Fixture, kind types.V1VerifierFaultKindV1, between ...func()) error {
 		id, err := f.keeper.v1QueuePenalty(f.ctx, f.verifiers[0], f.taskID, kind, 500, false, f.v1Params, height(f))
 		if err != nil {
 			return err
 		}
+		for _, step := range between {
+			step()
+		}
+		f.ctx = onEconDay(f.ctx, econTestDay+5)
 		return f.keeper.v1ExecutePenalty(f.ctx, id, height(f))
 	}
 	t.Run("Worker", func(t *testing.T) {
@@ -344,10 +361,33 @@ func TestCheatingForfeitsTheDayReward(t *testing.T) {
 		require.NoError(t, cheat(f, worker, types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED))
 		require.NotContains(t, stub.calls, "ForfeitDayReward")
 	})
-	t.Run("Checker", func(t *testing.T) {
+	for _, kind := range []types.V1VerifierFaultKindV1{
+		types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG,
+	} {
+		for name, cleaned := range map[string]bool{"": false, " after the task was cleaned up": true} {
+			t.Run("Checker "+kind.String()+name, func(t *testing.T) {
+				f, stub, _ := setup(t)
+				require.NoError(t, vote(f, kind, func() {
+					if cleaned {
+						require.NoError(t, f.keeper.TaskSettlement.Remove(f.ctx, f.taskKey))
+						require.NoError(t, f.keeper.TaskBudget.Remove(f.ctx, f.taskKey))
+					}
+				}))
+				require.Equal(t, []string{fmt.Sprint(econTestDay+2, " ", f.verifiers[0], " ", true)}, stub.forfeited)
+				left, err := f.keeper.Econ.ForfeitDays.Iterate(f.ctx, nil)
+				require.NoError(t, err)
+				keys, err := left.Keys()
+				require.NoError(t, err)
+				require.Empty(t, keys, "the noted day goes with the penalty")
+			})
+		}
+	}
+	t.Run("Checker after an import", func(t *testing.T) {
 		f, stub, _ := setup(t)
-		require.NoError(t, vote(f, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE))
-		require.Equal(t, []string{fmt.Sprint(econTestDay, " ", f.verifiers[0], " ", true)}, stub.forfeited)
+		require.NoError(t, vote(f, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE, func() {
+			require.NoError(t, f.keeper.Econ.ForfeitDays.Clear(f.ctx, nil))
+		}))
+		require.Equal(t, []string{fmt.Sprint(econTestDay, " ", f.verifiers[0], " ", true)}, stub.forfeited, "the settlement tells the day")
 	})
 	t.Run("a missed vote is not cheating", func(t *testing.T) {
 		f, stub, _ := setup(t)

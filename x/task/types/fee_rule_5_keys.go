@@ -14,6 +14,8 @@ var (
 	EconOpenOrderGatewayKey  = MustVersionedStorePrefix("econ_open_order_gateway", CurrentStoreSchemaVersion)
 	EconUnbookedCashKey      = MustVersionedStorePrefix("econ_unbooked_cash", CurrentStoreSchemaVersion)
 	EconPendingRevocationKey = MustVersionedStorePrefix("econ_pending_revocation", CurrentStoreSchemaVersion)
+	EconBarredOrderKey       = MustVersionedStorePrefix("econ_barred_order", CurrentStoreSchemaVersion)
+	EconForfeitDayKey        = MustVersionedStorePrefix("econ_forfeit_day", CurrentStoreSchemaVersion)
 )
 
 // EventTypeEconHookFailed is emitted when a call into another economic module

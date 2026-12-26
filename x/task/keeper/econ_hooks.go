@@ -144,8 +144,9 @@ func (k Keeper) feeRule5Rates(ctx context.Context, fee types.TaskFeeParamsV1, ve
 }
 
 // checkFeeRule5Params checks a fee rule 5 body against the total rates of
-// x/stakebook, before it is put in force.
-func (k Keeper) checkFeeRule5Params(ctx context.Context, fee types.TaskFeeParamsV1) error {
+// x/stakebook, and its dispatch challenge windows, before it is put in force.
+func (k Keeper) checkFeeRule5Params(ctx context.Context, params types.TaskParamsV1) error {
+	fee := params.Fee
 	if fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
 		return nil
 	}
@@ -155,6 +156,9 @@ func (k Keeper) checkFeeRule5Params(ctx context.Context, fee types.TaskFeeParams
 	}
 	if err := types.ValidateFeeRule5NodeRates(rates.GatewayBps, rates.ValidatorBps, rates.InQuotaBps, rates.OverQuotaBps); err != nil {
 		return errorsmod.Wrap(types.ErrFeeRule5Rates, err.Error())
+	}
+	if err := types.ValidateFeeRule5Windows(params.Dispatch); err != nil {
+		return errorsmod.Wrap(types.ErrFeeRule5Unavailable, err.Error())
 	}
 	return nil
 }

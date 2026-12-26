@@ -144,6 +144,7 @@ func onEconDay(ctx context.Context, day uint64) context.Context {
 func newFeeRule5Fixture(t *testing.T, price, quota uint64) (*v1Fixture, *econStub) {
 	t.Helper()
 	f := newV1FixtureUndispatched(t, false)
+	f.keeper.hubKeeper.(v1HubStub).st.native = true
 	stub := newEconStub()
 	f.keeper.SetEconHooks(stub.hooks())
 	budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
@@ -486,6 +487,7 @@ func newFeeRule5DispatchFixture(t *testing.T) (*dispatchFixture, *econStub) {
 		p.Session = session
 	})
 	startV1Period(t, f)
+	f.keeper.hubKeeper.(*econHub).native = true
 	f.ctx = onEconDay(f.ctx, econTestDay)
 	stub := newEconStub()
 	stub.channel, stub.available = v1TestAddress(0xc1), 1<<40
@@ -656,7 +658,7 @@ func TestDeriveDispatchBasis(t *testing.T) {
 	require.NoError(t, err)
 	admission, err := f.keeper.prepareDispatchOrder(f.ctx, f.feeRule5Order(t, 1, 0), f.hub.builders[0], params, uint64(sdk.UnwrapSDKContext(f.ctx).BlockHeight()))
 	require.NoError(t, err)
-	state := types.DispatchRecordState{StickyRunCount: 2, StickyAnchorSequence: 0, Winner: &types.CandidateMemberRefV1{OperatorAddress: f.worker}}
+	state := types.DispatchRecordState{BuilderAddress: f.hub.builders[0], StickyRunCount: 2, StickyAnchorSequence: 0, Winner: &types.CandidateMemberRefV1{OperatorAddress: f.worker}}
 	derive := func(admission dispatchOrderAdmission, state types.DispatchRecordState) types.TaskDispatchBasisState {
 		basis, err := f.keeper.deriveDispatchBasis(f.ctx, admission, state)
 		require.NoError(t, err)
@@ -704,6 +706,19 @@ func TestMigrateFeeRuleV5(t *testing.T) {
 	})
 	startV1Period(t, f)
 	hub := f.keeper.hubKeeper.(*econHub)
+	short, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	require.Error(t, types.ValidateFeeRule5Windows(short.Dispatch))
+	setWindows := func(window, response uint64) {
+		params, err := f.keeper.Params.Get(f.ctx)
+		require.NoError(t, err)
+		meta, err := f.keeper.GetTaskParamsMeta(f.ctx)
+		require.NoError(t, err)
+		next := params
+		next.Dispatch.DispatchChallengeWindowBlocks, next.Dispatch.DispatchChallengeResponseBlocks = window, response
+		next.Evidence.MaxEvidenceRetentionBlocks = max(next.Evidence.MaxEvidenceRetentionBlocks, window)
+		require.NoError(t, f.keeper.writeParamsVersion(f.ctx, meta, params, next))
+	}
 	entry, result := f.recordResult(t, 0)
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status)
 	budget, err := f.keeper.TaskBudget.Get(f.ctx, entry.Record.TaskId)
@@ -726,6 +741,11 @@ func TestMigrateFeeRuleV5(t *testing.T) {
 	require.ErrorIs(t, f.keeper.MigrateFeeRuleV5(f.ctx), types.ErrFeeRule5Rates)
 	unchanged()
 	stub.in = 600
+	setWindows(short.Dispatch.DispatchChallengeWindowBlocks, types.RecommendedDispatchChallengeResponseBlocks)
+	require.ErrorContains(t, f.keeper.MigrateFeeRuleV5(f.ctx), "dispatch_challenge_window_blocks")
+	setWindows(types.RecommendedDispatchChallengeWindowBlocks, types.RecommendedDispatchChallengeResponseBlocks)
+	before, err = f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
 	require.NoError(t, f.keeper.MigrateFeeRuleV5(f.ctx))
 	after, err := f.keeper.Params.Get(f.ctx)
 	require.NoError(t, err)
@@ -866,7 +886,7 @@ func TestGatewayOpenOrdersFollowEveryFinalityPath(t *testing.T) {
 		params, err := f.keeper.Params.Get(f.ctx)
 		require.NoError(t, err)
 		require.NoError(t, f.keeper.Params.Set(f.ctx, params.WithFeeRuleV5()))
-		require.NoError(t, f.keeper.rebuildGatewayOrders(f.ctx))
+		require.NoError(t, f.keeper.RebuildGatewayOrders(f.ctx))
 		require.True(t, open(t, f.keeper, f.ctx, v1TestAddress(0xd1)))
 		return f, v1TestAddress(0xd1)
 	}
@@ -910,10 +930,11 @@ func TestGatewayOpenOrdersFollowEveryFinalityPath(t *testing.T) {
 		require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
 		restarted := newAnchorOnlyFixture(t, 1_000_000, false)
 		require.Equal(t, f.taskKey, restarted.taskKey)
+		restarted.keeper.hubKeeper = v1HubStub{anchorOnlyHubStub: restarted.keeper.hubKeeper.(anchorOnlyHubStub), st: &v1HubState{native: true}}
 		require.NoError(t, restarted.keeper.Params.Set(restarted.ctx, params))
 		require.NoError(t, restarted.keeper.TaskBudget.Set(restarted.ctx, f.taskKey, budget))
 		require.NoError(t, restarted.keeper.initV1Genesis(restarted.ctx, exported))
-		require.NoError(t, restarted.keeper.rebuildGatewayOrders(restarted.ctx))
+		require.NoError(t, restarted.keeper.RebuildGatewayOrders(restarted.ctx))
 		require.False(t, open(t, restarted.keeper, restarted.ctx, gateway))
 
 		// Another order of the same gateway still counts.
@@ -923,6 +944,83 @@ func TestGatewayOpenOrdersFollowEveryFinalityPath(t *testing.T) {
 		require.NoError(t, f.keeper.TaskBudget.Set(f.ctx, other, budget))
 		require.NoError(t, f.keeper.openGatewayOrder(f.ctx, other, gateway, budget.QuotaDay))
 		require.True(t, open(t, f.keeper, f.ctx, gateway))
+	})
+	// The rows do not depend on the fee rule, only on the native token.
+	t.Run("fee rule 3 with the native token", func(t *testing.T) {
+		dispatched3 := func(t *testing.T, native bool) (*dispatchFixture, *types.DispatchEntryV1, string) {
+			f := newDispatchFixtureAtHeight(t, 121, func(p *types.TaskParamsV1) {
+				session := p.Session
+				*p = p.WithV1Recommended(1)
+				p.Session = session
+			})
+			startV1Period(t, f)
+			f.keeper.hubKeeper.(*econHub).native = native
+			f.ctx = onEconDay(f.ctx, econTestDay)
+			entry, result := f.recordResult(t, 0)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status)
+			return f, entry, f.hub.builders[0]
+		}
+		f, entry, gateway := dispatched3(t, true)
+		raw, _, err := f.keeper.canonicalAddress("gateway", gateway)
+		require.NoError(t, err)
+		start := econTestDay * secondsPerDay
+		for before, want := range map[uint64]bool{start: false, start + 1: true, ^uint64(0): true} {
+			has, err := f.keeper.HasOpenGatewayOrders(f.ctx, raw, before)
+			require.NoError(t, err)
+			require.Equal(t, want, has, before)
+		}
+		require.NoError(t, f.keeper.RebuildGatewayOrders(f.ctx))
+		require.True(t, open(t, f.keeper, f.ctx, gateway), "a second build adds no row")
+		f.timeOutInference(t, entry)
+		require.False(t, open(t, f.keeper, f.ctx, gateway))
+
+		halted, entry, gateway := dispatched3(t, true)
+		_, _, err = halted.keeper.ExpireTaskOnChainHalt(halted.ctx, entry.Record.TaskId, 1_000_000, 1_020_001)
+		require.NoError(t, err)
+		require.False(t, open(t, halted.keeper, halted.ctx, gateway))
+
+		// An order in flight without rows, as before the upgrade, is counted once built.
+		upgraded, entry, gateway := dispatched3(t, false)
+		_, err = upgraded.keeper.HasOpenGatewayOrders(upgraded.ctx, raw, ^uint64(0))
+		require.ErrorIs(t, err, types.ErrFeeRule5Unavailable)
+		require.NoError(t, upgraded.keeper.RebuildGatewayOrders(upgraded.ctx))
+		has, err := upgraded.keeper.Econ.OpenOrderGateway.Has(upgraded.ctx, types.NewTaskKey(entry.Record.TaskId))
+		require.NoError(t, err)
+		require.False(t, has, "nothing is written without the native token")
+		require.NoError(t, upgraded.keeper.EnsureGatewayOrdersInvariant(upgraded.ctx))
+		upgraded.keeper.hubKeeper.(*econHub).native = true
+		require.NoError(t, upgraded.keeper.RebuildGatewayOrders(upgraded.ctx))
+		require.True(t, open(t, upgraded.keeper, upgraded.ctx, gateway))
+		upgraded.timeOutInference(t, entry)
+		require.False(t, open(t, upgraded.keeper, upgraded.ctx, gateway))
+
+		settled3 := func(t *testing.T) (*v1Fixture, string) {
+			f := newV1FixtureUndispatched(t, false)
+			f.keeper.hubKeeper.(v1HubStub).st.native = true
+			require.NoError(t, f.keeper.RebuildGatewayOrders(f.ctx))
+			budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
+			require.NoError(t, err)
+			require.Equal(t, types.TaskFeeRuleVersionV3, budget.FeeRuleVersion)
+			require.True(t, open(t, f.keeper, f.ctx, budget.RoutingFeePayee))
+			return f, budget.RoutingFeePayee
+		}
+		paid, gateway := settled3(t)
+		paid.settleUnselected(t)
+		require.False(t, open(t, paid.keeper, paid.ctx, gateway))
+
+		cheated, gateway := settled3(t)
+		cheated.dispatch(t, 5)
+		cheated.verifiedReceipt(t, 10)
+		cheated.drawWith(t, 10, types.BasisPointsMaximum, true)
+		require.NoError(t, cheated.conclude(t, 60, V1AuditOutcome{Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT}))
+		require.False(t, open(t, cheated.keeper, cheated.ctx, gateway))
+
+		held, gateway := settled3(t)
+		expire := held.heldTask(t) + types.RecommendedBillingAttestMaxHoldBlocks
+		require.NoError(t, held.keeper.VerifierCandidateWindow.Remove(held.ctx, types.NewVerifyRoundKey(held.taskKey, types.VerifyRoundV1)))
+		held.quietBlocks(t, expire, expire+uint64(types.V1QueueFailureQuarantineThreshold)-1)
+		held.block(t, held.runQuarantineCycles(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD))
+		require.False(t, open(t, held.keeper, held.ctx, gateway))
 	})
 	t.Run("the accept time is the start of the day", func(t *testing.T) {
 		f, entry, gateway := dispatched(t)
@@ -940,7 +1038,7 @@ func TestGatewayOpenOrdersFollowEveryFinalityPath(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, f.keeper.closeGatewayOrder(f.ctx, key))
 		require.Error(t, f.keeper.EnsureGatewayOrdersInvariant(f.ctx))
-		require.NoError(t, f.keeper.rebuildGatewayOrders(f.ctx))
+		require.NoError(t, f.keeper.RebuildGatewayOrders(f.ctx))
 		rebuilt, err := f.keeper.Econ.OpenOrderGateway.Get(f.ctx, key)
 		require.NoError(t, err)
 		require.Equal(t, row, rebuilt)

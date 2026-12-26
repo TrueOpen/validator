@@ -21,6 +21,33 @@ const (
 	RecommendedImmediateExposureBps = uint32(2_856)
 )
 
+// Fee rule 5 takes the emission of an order back only while its dispatch can be
+// challenged. The recommended windows are the most the protocol allows and what
+// testnet runs: 2 hours to challenge and 30 minutes to answer at a block a second.
+// The first is as long as the verdict window of the anchor audit, the second as its
+// opening window. They count blocks, so a chain that stands still uses up neither;
+// what they have to cover is a node or a gateway that is behind or restarting. Below
+// the minimum fee rule 5 is refused.
+const (
+	RecommendedDispatchChallengeWindowBlocks   = uint64(7_200)
+	RecommendedDispatchChallengeResponseBlocks = uint64(1_800)
+	MinFeeRule5DispatchChallengeWindowBlocks   = RecommendedDispatchChallengeWindowBlocks / 2
+	MinFeeRule5DispatchChallengeResponseBlocks = RecommendedDispatchChallengeResponseBlocks / 2
+)
+
+// ValidateFeeRule5Windows checks the dispatch challenge windows of a body that puts
+// fee rule 5 in force. Validate does not call it: a body with shorter windows is
+// valid, it only must not run.
+func ValidateFeeRule5Windows(p DispatchParamsV1) error {
+	if p.DispatchChallengeWindowBlocks < MinFeeRule5DispatchChallengeWindowBlocks {
+		return fmt.Errorf("dispatch.dispatch_challenge_window_blocks must be at least %d under fee rule %d", MinFeeRule5DispatchChallengeWindowBlocks, TaskFeeRuleVersionV5)
+	}
+	if p.DispatchChallengeResponseBlocks < MinFeeRule5DispatchChallengeResponseBlocks {
+		return fmt.Errorf("dispatch.dispatch_challenge_response_blocks must be at least %d under fee rule %d", MinFeeRule5DispatchChallengeResponseBlocks, TaskFeeRuleVersionV5)
+	}
+	return nil
+}
+
 // WithFeeRuleV5 returns the body the fee rule 5 migration puts in force. The
 // rates of fee rule 3 are zero under fee rule 5, and settlement at finality
 // stays off until governance turns it on.
