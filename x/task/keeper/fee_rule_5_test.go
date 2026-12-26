@@ -840,6 +840,47 @@ func TestGatewayOpenOrdersFollowEveryFinalityPath(t *testing.T) {
 		require.NoError(t, f.conclude(t, 60, V1AuditOutcome{Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT}))
 		require.False(t, open(t, f.keeper, f.ctx, gateway))
 	})
+	t.Run("closed in quarantine without a refund", func(t *testing.T) {
+		f, gateway := settled(t)
+		held := f.heldTask(t)
+		expire := held + types.RecommendedBillingAttestMaxHoldBlocks
+		require.NoError(t, f.keeper.VerifierCandidateWindow.Remove(f.ctx, types.NewVerifyRoundKey(f.taskKey, types.VerifyRoundV1)))
+		threshold := uint64(types.V1QueueFailureQuarantineThreshold)
+		f.quietBlocks(t, expire, expire+threshold-1)
+		end := f.runQuarantineCycles(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD)
+		require.True(t, open(t, f.keeper, f.ctx, gateway), "quarantine alone does not release the gateway")
+		refunded, found := v1EventAttr(f.block(t, end), "task.v1.EventV1QuarantinedTaskClosed", "refunded")
+		require.True(t, found)
+		require.Equal(t, "false", refunded)
+		core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
+		require.NoError(t, err)
+		require.NotEqual(t, shared.TaskFinalityStatusV1_TASK_FINALITY_STATUS_V1_FINAL, core.FinalityStatus)
+		require.False(t, open(t, f.keeper, f.ctx, gateway))
+		require.NoError(t, f.keeper.closeGatewayOrder(f.ctx, f.taskKey), "a repair that settles the task closes it again")
+
+		// An import rebuilds the rows after the audit rows are in, and leaves it out.
+		budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
+		require.NoError(t, err)
+		params, err := f.keeper.Params.Get(f.ctx)
+		require.NoError(t, err)
+		var exported types.GenesisState
+		require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
+		restarted := newAnchorOnlyFixture(t, 1_000_000, false)
+		require.Equal(t, f.taskKey, restarted.taskKey)
+		require.NoError(t, restarted.keeper.Params.Set(restarted.ctx, params))
+		require.NoError(t, restarted.keeper.TaskBudget.Set(restarted.ctx, f.taskKey, budget))
+		require.NoError(t, restarted.keeper.initV1Genesis(restarted.ctx, exported))
+		require.NoError(t, restarted.keeper.rebuildGatewayOrders(restarted.ctx))
+		require.False(t, open(t, restarted.keeper, restarted.ctx, gateway))
+
+		// Another order of the same gateway still counts.
+		other := types.NewTaskKey(bytes32(0x5b))
+		core.TaskId, budget.TaskId = bytes32(0x5b), bytes32(0x5b)
+		require.NoError(t, f.keeper.TaskCore.Set(f.ctx, other, core))
+		require.NoError(t, f.keeper.TaskBudget.Set(f.ctx, other, budget))
+		require.NoError(t, f.keeper.openGatewayOrder(f.ctx, other, gateway, budget.QuotaDay))
+		require.True(t, open(t, f.keeper, f.ctx, gateway))
+	})
 	t.Run("the accept time is the start of the day", func(t *testing.T) {
 		f, entry, gateway := dispatched(t)
 		raw, _, err := f.keeper.canonicalAddress("gateway", gateway)

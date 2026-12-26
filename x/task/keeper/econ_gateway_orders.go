@@ -124,10 +124,19 @@ func (k Keeper) closeGatewayOrder(ctx context.Context, taskKey types.TaskKey) er
 }
 
 // walkOpenGatewayOrders visits every dispatched task that is not final, with the
-// gateway that recorded it and the day it was accepted on.
+// gateway that recorded it and the day it was accepted on. A task force-closed in
+// quarantine is left out even if its refund failed and it never became final: its
+// gateway can do nothing more for it.
 func (k Keeper) walkOpenGatewayOrders(ctx context.Context, visit func(key types.TaskKey, gateway string, quotaDay uint64) error) error {
 	return k.TaskCore.Walk(ctx, nil, func(key types.TaskKey, core types.TaskCoreState) (bool, error) {
 		if core.FinalityStatus == shared.TaskFinalityStatusV1_TASK_FINALITY_STATUS_V1_FINAL {
+			return false, nil
+		}
+		meta, err := k.V1.AuditMeta.Get(ctx, key)
+		if err != nil && !errIsNotFound(err) {
+			return true, err
+		}
+		if err == nil && meta.ForceClosedHeight != 0 {
 			return false, nil
 		}
 		gateway, day, err := k.taskGateway(ctx, key)
@@ -183,7 +192,8 @@ func (k Keeper) rebuildGatewayOrders(ctx context.Context) error {
 }
 
 // EnsureGatewayOrdersInvariant recounts the rows from the tasks: exactly the tasks
-// that are not final have one, under the gateway that dispatched them.
+// that are not final have one, under the gateway that dispatched them, except those
+// force-closed in quarantine.
 func (k Keeper) EnsureGatewayOrdersInvariant(ctx context.Context) error {
 	kept, err := k.keepsGatewayOrders(ctx)
 	if err != nil {
