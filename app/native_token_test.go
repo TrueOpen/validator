@@ -25,6 +25,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	"github.com/stretchr/testify/require"
@@ -118,7 +119,7 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	}
 	emission.VestingGrants = []emissiontypes.VestingGrant{{
 		Id: 1, Category: emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM, BeneficiaryAddress: addressOf(1),
-		Total: amount, CliffMonths: 12, LinearMonths: 36, Released: shared.NewAmount(0),
+		Total: amount, StartTime: 1_800_000_000, CliffMonths: 12, LinearMonths: 36, Released: shared.NewAmount(0),
 	}}
 	emission.Whitelist = []emissiontypes.WhitelistEntry{{
 		ModelId: model, ProfileVersion: 1, StandardSpecHash: model, MinPoolStake: amount, MinEntities: 3,
@@ -171,12 +172,15 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	stakebook.Redelegations = []stakebooktypes.RedelegationEntry{{
 		Id: 1, DelegatorAddress: addressOf(9), SourceValidatorAddress: addressOf(7), DestinationValidatorAddress: addressOf(8), Amount: amount, DestinationShares: "7", StartTime: 1, MatureTime: 2,
 	}}
+	zero := shared.NewAmount(0)
 	stakebook.VotingCheckpoints = []stakebooktypes.VotingCheckpoint{
-		{Address: addressOf(8), Height: 1, Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF},
-		{Address: addressOf(9), Height: 1, Power: amount, Shares: "7", Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATION, ValidatorAddress: addressOf(8)},
+		{Address: addressOf(6), Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_CHANNEL},
+		{Address: addressOf(8), Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF},
+		{Address: addressOf(8), Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR, Shares: "7"},
+		{Address: addressOf(9), Power: zero, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATION, ValidatorAddress: addressOf(8), Shares: "7"},
 	}
-	stakebook.VotingTotalCheckpoints = []stakebooktypes.VotingTotalCheckpoint{{Height: 1, Power: amount}}
-	stakebook.ProposalVotes = []stakebooktypes.ProposalVoteState{{ProposalId: 1}}
+	stakebook.VotingTotalCheckpoints = []stakebooktypes.VotingTotalCheckpoint{{Power: shared.NewAmount(21)}}
+	stakebook.ProposalVotes = []stakebooktypes.ProposalVoteState{{ProposalId: 1, Tier: stakebooktypes.VoteTier_VOTE_TIER_ROUTINE}}
 	stakebook.ProposalValidatorVotes = []stakebooktypes.ProposalValidatorVoteState{{ProposalId: 1, ValidatorAddress: addressOf(8), OverriddenPower: amount}}
 	zeroUnsetAmounts(reflect.ValueOf(stakebook))
 	state[stakebooktypes.ModuleName] = cdc.MustMarshalJSON(stakebook)
@@ -191,7 +195,8 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	custody.Totals = []custodytypes.CustodyTotals{{CustodyId: 1, Received: amount, Paid: shared.NewAmount(0)}}
 	state[custodytypes.ModuleName] = cdc.MustMarshalJSON(custody)
 
-	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(nativeGenesisSupply)), addressOf(1))
+	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(nativeGenesisSupply-7)), addressOf(1))
+	addBankSupply(t, app, state, sdk.NewInt64Coin(shared.NativeDenom, 7), authtypes.NewModuleAddress(emissiontypes.VestingModuleName).String())
 	return state, valHash
 }
 
