@@ -189,6 +189,10 @@ those too. RPC, seed and plain full nodes set `[beacon] vrf-key-required = false
 The check is local: it never changes whether a proposal is accepted or rejected,
 and `export`, `rollback` and `prune` do not need the key.
 
+All mainnet safeguards are chosen by the chain name. So a binary with the tag
+refuses to start a genesis whose chain-id is a test name or a testnet name, and
+`genesis validate` reports it. A node of a running chain is not affected.
+
 ## Frozen
 
 Changing any of these requires lead maintainer sign-off:

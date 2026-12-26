@@ -57,6 +57,26 @@ func publicMnemonicAddresses() []string {
 	return out
 }
 
+// CheckGenesisChainName refuses to start a chain under a test or testnet name
+// with a binary built with `-tags mainnet`. Every mainnet safeguard is chosen by
+// the chain name, so a mainnet genesis with such a name would skip all of them.
+//
+// Only a genesis is refused: a node of a running test chain keeps working.
+func CheckGenesisChainName(chainID string) error {
+	return checkGenesisChainName(mainnetBuild, chainID)
+}
+
+func checkGenesisChainName(mainnetBuild bool, chainID string) error {
+	if !mainnetBuild || shieldtypes.RequiresMainnetSafeguards(chainID) {
+		return nil
+	}
+	return fmt.Errorf("chain %q has a test chain name, which turns the mainnet safeguards off, and this is a mainnet build: "+
+		"correct the chain-id, or use a binary built without -tags mainnet", chainID)
+}
+
+// RequireGenesisChainName makes InitChain run CheckGenesisChainName.
+func (app *App) RequireGenesisChainName() { app.checkGenesisChainName = true }
+
 // CheckMainnetGenesis refuses a fresh mainnet genesis that still carries
 // development settings. It does nothing on a test chain or the public testnet.
 //

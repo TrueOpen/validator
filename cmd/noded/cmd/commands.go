@@ -165,6 +165,7 @@ type startAppFactory struct {
 
 func (f *startAppFactory) newApp(logger log.Logger, db dbm.DB, traceStore io.Writer, appOpts servertypes.AppOptions) servertypes.Application {
 	application := buildApp(logger, db, traceStore, appOpts)
+	application.RequireGenesisChainName()
 	f.mu.Lock()
 	f.app = application
 	f.mu.Unlock()

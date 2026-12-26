@@ -105,6 +105,8 @@ type App struct {
 	closeErr       error
 	// scheduledUpgrade is the upgrade ScheduleUpgradeEnv starts at one height.
 	scheduledUpgrade *scheduledUpgrade
+	// checkGenesisChainName is set for `noded start`; see CheckGenesisChainName.
+	checkGenesisChainName bool
 }
 
 func init() {
@@ -282,6 +284,11 @@ func New(
 	// Run the cross-module check after both modules have initialized, while the
 	// InitChain transaction can still reject the complete document atomically.
 	app.SetInitChainer(func(ctx sdk.Context, req *abci.RequestInitChain) (*abci.ResponseInitChain, error) {
+		if app.checkGenesisChainName {
+			if err := CheckGenesisChainName(req.ChainId); err != nil {
+				return nil, err
+			}
+		}
 		if err := CheckMainnetGenesis(app.appCodec, req.ChainId, req.InitialHeight, req.AppStateBytes); err != nil {
 			return nil, err
 		}

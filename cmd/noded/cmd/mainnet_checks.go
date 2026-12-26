@@ -34,7 +34,8 @@ func checkStartVrfKey(serverCtx *server.Context) error {
 	return app.CheckVrfKeyForStart(chainID, serverCtx.Config.RootDir, cfg.VrfKeyRequired)
 }
 
-// addMainnetGenesisCheck makes `genesis validate` also run CheckMainnetGenesis,
+// addMainnetGenesisCheck makes `genesis validate` also run CheckGenesisChainName
+// and CheckMainnetGenesis,
 // so an operator finds a development leftover before the chain is started.
 func addMainnetGenesisCheck(genesisCmd *cobra.Command) {
 	for _, validate := range genesisCmd.Commands() {
@@ -49,6 +50,9 @@ func addMainnetGenesisCheck(genesisCmd *cobra.Command) {
 			}
 			genesis, err := genutiltypes.AppGenesisFromFile(path)
 			if err != nil {
+				return err
+			}
+			if err := app.CheckGenesisChainName(genesis.ChainID); err != nil {
 				return err
 			}
 			cdc := client.GetClientContextFromCmd(cmd).Codec

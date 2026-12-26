@@ -7,6 +7,11 @@ import (
 	"regexp"
 	"testing"
 
+	"cosmossdk.io/log"
+	abci "github.com/cometbft/cometbft/abci/types"
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/baseapp"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -49,6 +54,34 @@ func TestCheckMainnetGenesis(t *testing.T) {
 	// tell it from an export.
 	fresh := bytes.Replace(state(0, ""), []byte("{"), []byte(`{"genutil":{"gen_txs":[{}]},`), 1)
 	require.ErrorContains(t, check("trueopen-1", 500, fresh), "vrf_required_from_height")
+}
+
+func TestCheckGenesisChainName(t *testing.T) {
+	testNames := []string{"trueopen-testnet-1", "trueopen-test-1", "trueopen-devnet-1", "trueopen-localnet-1", "trueopen-e2e-1", "testing", "localnet"}
+	for _, chainID := range testNames {
+		require.NoError(t, checkGenesisChainName(false, chainID))
+		require.ErrorContains(t, checkGenesisChainName(true, chainID), "test chain name")
+	}
+	for _, chainID := range []string{"trueopen-1", "trueopen-testnett-1", "trueopen"} {
+		require.NoError(t, checkGenesisChainName(true, chainID))
+	}
+}
+
+// `noded start` asks for the check in InitChain. An app that does not, as in the
+// other tests of this repository, may use a test name in either build.
+func TestInitChainChecksTheGenesisChainName(t *testing.T) {
+	const chainID = "trueopen-localnet-1"
+	application := New(log.NewNopLogger(), dbm.NewMemDB(), nil, true, smokeAppOptions(), baseapp.SetChainID(chainID))
+	application.RequireGenesisChainName()
+	_, err := application.InitChain(&abci.RequestInitChain{
+		ChainId: chainID, InitialHeight: 1, ConsensusParams: simtestutil.DefaultConsensusParams, AppStateBytes: []byte("{}"),
+	})
+	require.Error(t, err) // an empty genesis is refused either way
+	if mainnetBuild {
+		require.ErrorContains(t, err, "test chain name")
+	} else {
+		require.NotContains(t, err.Error(), "test chain name")
+	}
 }
 
 // A new address in a seed file must also be listed as a development address.
