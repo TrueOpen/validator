@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -449,9 +450,14 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	meta.ForceClosedHeight = height
 	switch queue {
 	case types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW:
-		// The task no longer waits on its draw height.
-		if err := k.v1LeaveDrawHeight(ctx, meta.AnchorHeight); err != nil {
-			return err
+		// The task no longer waits on its draw height. The count there only
+		// tells when the height can be removed, so it never holds up the refund.
+		if cause := blockstep.Run(ctx, func(ctx context.Context) error {
+			return k.v1LeaveDrawHeight(ctx, meta.AnchorHeight)
+		}); cause != nil {
+			if err := k.reportSweepRow(ctx, k.V1.DrawHeight.GetName(), strconv.FormatUint(meta.AnchorHeight, 10), 0, height, 0, cause); err != nil {
+				return err
+			}
 		}
 	case types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT:
 		meta.SlowDueHeight = 0

@@ -688,6 +688,66 @@ func TestV1TaskStillQuarantinedAtTheEndOfItsLifecycleIsRefunded(t *testing.T) {
 	require.False(t, queued)
 }
 
+// A draw height that cannot be read gets no seed. Its task is refunded in full at
+// the end of its lifecycle and leaves its batch, and the heights behind it are
+// seeded and drawn as usual.
+func TestV1TaskOfAnUnreadableDrawHeightIsRefunded(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	f.seedPriorReceipt(t, 0, types.RecommendedDefaultFloorTierAmount)
+	f.dispatch(t, 5)
+	f.verifiedReceipt(t, 10)
+	putUnreadable(t, f.internalFixture, f.keeper.V1.DrawHeight, uint64(10))
+	require.NoError(t, f.keeper.V1.CollectingHeights.Set(f.ctx, 11))
+	require.NoError(t, f.keeper.V1.DrawHeight.Set(f.ctx, 11, types.DrawHeightSeedState{
+		AnchorHeight: 11, Status: types.DrawSeedStatusV1_DRAW_SEED_STATUS_V1_COLLECTING, PendingCount: 1,
+	}))
+	f.setBeacon(13, "valcons-a", bytes32(1))
+	f.setBeacon(14, "valcons-b", bytes32(2))
+
+	f.quietBlocks(t, 10, 11)
+	events := f.block(t, 12)
+	require.True(t, hasEvent(events, EventTypeSweepRowHeld))
+	require.False(t, hasEvent(events, EventTypeSweepStepFailed))
+	collecting, err := f.keeper.V1.CollectingHeights.Has(f.ctx, 10)
+	require.NoError(t, err)
+	require.False(t, collecting)
+	quarantined := 12 + uint64(types.V1QueueFailureQuarantineThreshold) - 1
+	f.quietBlocks(t, 13, quarantined)
+	behind, found := f.drawState(t, 11)
+	require.True(t, found)
+	require.Equal(t, types.DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY, behind.Status)
+	require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW))
+
+	key := f.batchWithOtherIncome(t, 77, v1PeriodBlocks)
+	end := f.runQuarantineCycles(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW)
+	refunded, found := v1EventAttr(f.block(t, end), "task.v1.EventV1QuarantinedTaskClosed", "refunded")
+	require.True(t, found)
+	require.Equal(t, "true", refunded)
+	settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(v1Reserved), settlement.RefundAmount)
+	require.Equal(t, shared.NewAmount(0), settlement.WorkerNet)
+	balance, frozen := f.sessionBalance(t)
+	require.Equal(t, v1Reserved, balance)
+	require.Zero(t, frozen)
+	require.Empty(t, *f.faults)
+	f.requireConserved(t)
+	f.requireBatchPaid(t, key, 77, end+1)
+	f.requireConserved(t)
+}
+
+// A height that no longer collects beacons never gets a seed: its task fails on
+// its own instead of holding up every draw behind it.
+func TestV1DrawHeightThatNoLongerCollectsDoesNotHoldUpTheQueue(t *testing.T) {
+	f := newV1FixtureUndispatched(t, false)
+	f.seedPriorReceipt(t, 0, types.RecommendedDefaultFloorTierAmount)
+	f.dispatch(t, 5)
+	f.verifiedReceipt(t, 10)
+	require.NoError(t, f.keeper.V1.CollectingHeights.Remove(f.ctx, 10))
+	f.quietBlocks(t, 10, 10+uint64(types.V1QueueFailureQuarantineThreshold)-1)
+	require.True(t, f.quarantined(t, types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW))
+}
+
 // When even the refund cannot be settled (here a held settlement whose round
 // is unreadable), the closed task is still taken out of its batch so that the
 // rest of the batch is paid; its reservation stays in escrow, and no money

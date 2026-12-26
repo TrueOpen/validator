@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"strconv"
 
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -110,76 +112,91 @@ func (k Keeper) v1CollectBeacons(ctx context.Context, height uint64, params type
 	}
 	proposer, randomness, valid := k.v1VerifiedBeacon(ctx, hub, height)
 	distinct := k.v1EffectiveDistinctProposers(ctx, params)
-	chainID := []byte(sdk.UnwrapSDKContext(ctx).ChainID())
 	for _, anchor := range anchors {
-		state, err := k.V1.DrawHeight.Get(ctx, anchor)
-		if err != nil {
-			if errIsNotFound(err) {
-				if err := k.V1.CollectingHeights.Remove(ctx, anchor); err != nil {
-					return err
-				}
-				continue
-			}
-			return err
-		}
-		changed, ready, degraded := false, false, ""
-		switch {
-		case valid && state.H1 == 0:
-			state.H1, state.Proposer1Bech32, state.Rand1 = height, proposer, append([]byte(nil), randomness...)
-			changed = true
-			if distinct == 1 {
-				state.HeightSeed = v1SeedHash(types.V1HeightSeedSingleDomain,
-					chainID, shared.Uint64BE(anchor), shared.Uint64BE(state.H1), []byte(state.Proposer1Bech32), state.Rand1)
-				ready = true
-			}
-		case valid && state.H1 > 0 && height > state.H1 && proposer != state.Proposer1Bech32:
-			state.H2, state.Proposer2Bech32, state.Rand2 = height, proposer, append([]byte(nil), randomness...)
-			state.HeightSeed = v1SeedHash(types.V1HeightSeedDualDomain,
-				chainID, shared.Uint64BE(anchor), shared.Uint64BE(state.H1), []byte(state.Proposer1Bech32), state.Rand1,
-				shared.Uint64BE(state.H2), []byte(state.Proposer2Bech32), state.Rand2)
-			changed, ready = true, true
-		}
-		if !ready && height-anchor >= 2+wait {
-			// The wait is over. Nothing recorded before anchor + 2 and no block
-			// hash is ever mixed in: a Worker could have known either before it
-			// submitted the receipt.
-			state.BeaconDegraded = true
-			if state.H1 != 0 {
-				state.HeightSeed = v1SeedHash(types.V1HeightSeedDegradedDomain,
-					chainID, shared.Uint64BE(anchor), shared.Uint64BE(state.H1), []byte(state.Proposer1Bech32), state.Rand1)
-				degraded = types.V1BeaconDegradedSingle
-			} else {
-				// Not one verified beacon: the seed below is predictable, so it
-				// decides nothing. Every task of the height is audited.
-				state.ForceSampleAll = true
-				state.HeightSeed = v1SeedHash(types.V1HeightSeedForcedDomain, chainID, shared.Uint64BE(anchor))
-				degraded = types.V1BeaconDegradedForced
-			}
-			changed, ready = true, true
-		}
-		if !changed {
+		cause := blockstep.Run(ctx, func(ctx context.Context) error {
+			return k.v1CollectBeacon(ctx, anchor, height, wait, distinct, proposer, randomness, valid)
+		})
+		if cause == nil {
 			continue
 		}
-		if ready {
-			state.Status = types.DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY
-			if err := k.V1.CollectingHeights.Remove(ctx, anchor); err != nil {
-				return err
-			}
-		}
-		if ready && state.PendingCount == 0 {
-			if err := k.V1.DrawHeight.Remove(ctx, anchor); err != nil {
-				return err
-			}
-		} else if err := k.V1.DrawHeight.Set(ctx, anchor, state); err != nil {
+		// This height gets no seed. It leaves the collecting ones, so the draws
+		// of its tasks fail and the tasks are refunded by the quarantine; the
+		// other heights go on.
+		if err := k.V1.CollectingHeights.Remove(ctx, anchor); err != nil {
 			return err
 		}
-		if degraded != "" {
-			if err := emitTypedEvent(ctx, &types.EventAuditDrawBeaconDegraded{
-				AnchorHeight: anchor, Mode: degraded, PendingCount: state.PendingCount,
-			}); err != nil {
-				return err
-			}
+		if err := k.reportSweepRow(ctx, keySetName(k.V1.CollectingHeights), strconv.FormatUint(anchor, 10), 0, height, 0, cause); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// v1CollectBeacon offers the beacon of height to one collecting anchor height.
+func (k Keeper) v1CollectBeacon(ctx context.Context, anchor, height, wait uint64, distinct uint32, proposer string, randomness []byte, valid bool) error {
+	chainID := []byte(sdk.UnwrapSDKContext(ctx).ChainID())
+	state, err := k.V1.DrawHeight.Get(ctx, anchor)
+	if err != nil {
+		if errIsNotFound(err) {
+			return k.V1.CollectingHeights.Remove(ctx, anchor)
+		}
+		return err
+	}
+	changed, ready, degraded := false, false, ""
+	switch {
+	case valid && state.H1 == 0:
+		state.H1, state.Proposer1Bech32, state.Rand1 = height, proposer, append([]byte(nil), randomness...)
+		changed = true
+		if distinct == 1 {
+			state.HeightSeed = v1SeedHash(types.V1HeightSeedSingleDomain,
+				chainID, shared.Uint64BE(anchor), shared.Uint64BE(state.H1), []byte(state.Proposer1Bech32), state.Rand1)
+			ready = true
+		}
+	case valid && state.H1 > 0 && height > state.H1 && proposer != state.Proposer1Bech32:
+		state.H2, state.Proposer2Bech32, state.Rand2 = height, proposer, append([]byte(nil), randomness...)
+		state.HeightSeed = v1SeedHash(types.V1HeightSeedDualDomain,
+			chainID, shared.Uint64BE(anchor), shared.Uint64BE(state.H1), []byte(state.Proposer1Bech32), state.Rand1,
+			shared.Uint64BE(state.H2), []byte(state.Proposer2Bech32), state.Rand2)
+		changed, ready = true, true
+	}
+	if !ready && height-anchor >= 2+wait {
+		// The wait is over. Nothing recorded before anchor + 2 and no block
+		// hash is ever mixed in: a Worker could have known either before it
+		// submitted the receipt.
+		state.BeaconDegraded = true
+		if state.H1 != 0 {
+			state.HeightSeed = v1SeedHash(types.V1HeightSeedDegradedDomain,
+				chainID, shared.Uint64BE(anchor), shared.Uint64BE(state.H1), []byte(state.Proposer1Bech32), state.Rand1)
+			degraded = types.V1BeaconDegradedSingle
+		} else {
+			// Not one verified beacon: the seed below is predictable, so it
+			// decides nothing. Every task of the height is audited.
+			state.ForceSampleAll = true
+			state.HeightSeed = v1SeedHash(types.V1HeightSeedForcedDomain, chainID, shared.Uint64BE(anchor))
+			degraded = types.V1BeaconDegradedForced
+		}
+		changed, ready = true, true
+	}
+	if !changed {
+		return nil
+	}
+	if ready {
+		state.Status = types.DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY
+		if err := k.V1.CollectingHeights.Remove(ctx, anchor); err != nil {
+			return err
+		}
+	}
+	if ready && state.PendingCount == 0 {
+		if err := k.V1.DrawHeight.Remove(ctx, anchor); err != nil {
+			return err
+		}
+	} else if err := k.V1.DrawHeight.Set(ctx, anchor, state); err != nil {
+		return err
+	}
+	if degraded != "" {
+		return emitTypedEvent(ctx, &types.EventAuditDrawBeaconDegraded{
+			AnchorHeight: anchor, Mode: degraded, PendingCount: state.PendingCount,
+		})
 	}
 	return nil
 }
@@ -352,10 +369,13 @@ func (k Keeper) v1ProcessDraws(ctx context.Context, height uint64, limit uint32)
 		}
 		state, err := k.V1.DrawHeight.Get(ctx, key.K1())
 		if err == nil && state.Status != types.DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY {
-			return false
+			if collecting, err := k.V1.CollectingHeights.Has(ctx, key.K1()); err != nil || collecting {
+				return false
+			}
 		}
-		// A height that cannot be read is no reason to wait: the draws of its
-		// tasks fail, each on its own, and the ones behind go on.
+		// A height that cannot be read, or that no longer collects and so never
+		// gets a seed, is no reason to wait: the draws of its tasks fail, each
+		// on its own, and the ones behind go on.
 		readyAnchor, haveAnchor = key.K1(), true
 		return true
 	}
