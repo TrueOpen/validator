@@ -342,6 +342,7 @@ func requireSameExport(t *testing.T, want, got *ledgerFixture) {
 // forfeits. Two ledgers with the same seed and state behave alike.
 func randomDays(f *ledgerFixture, random *rand.Rand, from, days uint64) {
 	t := f.t
+	var sent []types.OrderFlow
 	for i := uint64(0); i < days; i++ {
 		day := from + i
 		limit := uint64(random.Int63n(60_000_000)) * to1
@@ -364,6 +365,7 @@ func randomDays(f *ledgerFixture, random *rand.Rand, from, days uint64) {
 					flow.CheckerFees = []types.CheckerFee{{Checker: who(byte(20 + random.Intn(9))), Amount: uint64(random.Intn(1_000_000))}}
 				}
 				f.send(flow)
+				sent = append(sent, flow)
 			}
 			if random.Intn(2) == 0 {
 				f.cash(uint64(random.Intn(100_000)))
@@ -381,6 +383,19 @@ func randomDays(f *ledgerFixture, random *rand.Rand, from, days uint64) {
 		if random.Intn(6) == 0 {
 			_, err := f.k.ForfeitDayReward(f.last, day, who(byte(20+random.Intn(6))), types.RewardRole_REWARD_ROLE_INFERENCE)
 			require.NoError(t, err)
+		}
+		if len(sent) != 0 && random.Intn(3) == 0 {
+			i := random.Intn(len(sent))
+			flow := sent[i]
+			sent = append(sent[:i:i], sent[i+1:]...)
+			flow.CheckerFees = nil
+			fault := flow.Worker
+			if random.Intn(2) == 0 {
+				fault = flow.Gateway
+			}
+			if err := f.k.RevokeOrderFlow(f.last, flow, fault); err != nil {
+				require.ErrorIs(t, err, types.ErrDayNotFound)
+			}
 		}
 		if random.Intn(9) == 0 {
 			_, err := f.k.ForfeitDayReward(f.last, day, who(101), types.RewardRole_REWARD_ROLE_VALIDATOR)
@@ -524,15 +539,11 @@ func TestExportAndImport(t *testing.T) {
 	copied := newStore(t)
 	importInto(t, f, copied)
 	requireSameExport(t, f, copied)
-	// The import restarts the claim periods. With the same clock both go on
-	// alike.
-	unexpired, err := copied.k.daysToExpire(copied.last, copied.record(testGenesisDay+10))
+	// The first block after an import counts as one after a halt, which lengthens
+	// the claim periods by a day. Without that both go on alike.
+	last, err := f.k.LastBlockTime.Get(f.last)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), unexpired)
-	require.NoError(t, copied.k.DayClock.Clear(copied.last, nil))
-	require.NoError(t, f.k.DayClock.Walk(f.last, nil, func(key collections.Pair[uint32, uint64], value uint64) (bool, error) {
-		return false, copied.k.DayClock.Set(copied.last, key, value)
-	}))
+	require.NoError(t, copied.k.LastBlockTime.Set(copied.last, last))
 	randomDays(f, rand.New(rand.NewSource(10)), next, 15)
 	randomDays(copied, rand.New(rand.NewSource(10)), next, 15)
 	// The import sums the remainder of the newest closed day again, which can

@@ -53,7 +53,8 @@ func (k Keeper) openValidatorRows(ctx context.Context) error {
 	for _, validator := range validators {
 		if err := isolated(ctx, func(ctx context.Context) error { return k.openValidatorRow(ctx, source, record.Day, validator) }); err != nil {
 			complete = false
-			k.countFailure(ctx, record.Day, "open the row of validator "+validator.String(), err)
+			address, _ := k.addressCodec.BytesToString(validator)
+			k.countFailure(ctx, ledgerFailure{record.Day, "open validator row", address, types.RewardRole_REWARD_ROLE_VALIDATOR}, err)
 		}
 	}
 	if !complete {
@@ -162,7 +163,7 @@ func (k Keeper) creditBlockSigners(ctx context.Context) error {
 			}
 			return err
 		}); err != nil {
-			k.countFailure(ctx, record.Day, fmt.Sprintf("count the signature of %X", vote.Validator.Address), err)
+			k.countFailure(ctx, ledgerFailure{day: record.Day, step: "count signature"}, fmt.Errorf("%X: %w", vote.Validator.Address, err))
 		}
 	}
 	return k.divideCash(ctx, record, signers)
@@ -245,7 +246,7 @@ func (k Keeper) divideCash(ctx context.Context, record types.DayRecord, signers 
 		}
 		if err := isolated(ctx, func(ctx context.Context) error { return k.creditCash(ctx, row, equal, stake) }); err != nil {
 			// The part stays in the pool for the next block.
-			k.countFailure(ctx, record.Day, "credit fees to "+row.ValidatorAddress, err)
+			k.countFailure(ctx, ledgerFailure{record.Day, "credit fees", row.ValidatorAddress, types.RewardRole_REWARD_ROLE_VALIDATOR}, err)
 			continue
 		}
 		paid += equal + stake
@@ -359,7 +360,7 @@ func (k Keeper) loadValidatorWeights(ctx context.Context, day uint64) (validator
 		}
 		if err != nil {
 			// One unusable row must not hold back the day of everybody else.
-			k.announceFailure(ctx, day, 0, failureReason(fmt.Errorf("validator %s is left out: %w", row.ValidatorAddress, err)))
+			k.announceFailure(ctx, ledgerFailure{day, "leave out validator", row.ValidatorAddress, types.RewardRole_REWARD_ROLE_VALIDATOR}, 0, err)
 			continue
 		}
 		stake, err := shared.ParseAmount(row.WeightedStake)

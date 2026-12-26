@@ -148,6 +148,7 @@ func TestExitingNodeKeepsItsRewards(t *testing.T) {
 	require.NotZero(t, small.amount)
 	paid := f.claim(node, 90)
 	require.Equal(t, uint32(2), paid.DaysClaimed)
+	require.Equal(t, uint32(2), paid.RowsWithheld)
 	gateway := uint64(20*to1 + 2)
 	require.Equal(t, earned.amount-100+gateway, units(t, paid.Amount), "all but the part that replaces bootstrap funds")
 	f.checkBooks()
@@ -218,7 +219,7 @@ func TestShortHaltAddsADay(t *testing.T) {
 			f.block(day)
 			if day == testGenesisDay+30 {
 				f.last = f.at(day, 5_000)
-				require.NoError(t, f.k.setClock(f.last, clockLastBlock, 0, uint64(f.last.BlockTime().Unix())-halt))
+				require.NoError(t, f.k.LastBlockTime.Set(f.last, uint64(f.last.BlockTime().Unix())-halt))
 				require.NoError(t, f.k.advanceDays(f.last, f.gate))
 			}
 			if oldest, err := f.k.OldestClaimableDay(f.last); err != nil || oldest > testGenesisDay {

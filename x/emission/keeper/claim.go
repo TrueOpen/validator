@@ -46,7 +46,7 @@ func (m *msgServer) ClaimRewards(ctx context.Context, req *types.MsgClaimRewards
 	paid.cash += own
 	response := &types.MsgClaimRewardsResponse{
 		Amount: shared.NewAmount(paid.minted + paid.cash), CashAmount: shared.NewAmount(paid.cash),
-		DaysClaimed: paid.days, DaysRemaining: paid.remaining, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP,
+		DaysClaimed: paid.days, DaysRemaining: paid.remaining, RowsWithheld: paid.withheld, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP,
 	}
 	if paid.days == 0 && own == 0 {
 		return response, nil
@@ -68,7 +68,7 @@ func (m *msgServer) ClaimRewards(ctx context.Context, req *types.MsgClaimRewards
 		return nil, err
 	}
 	return response, sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventRewardClaimed{
-		ClaimerAddress: address, Amount: response.Amount, CashAmount: response.CashAmount, DaysClaimed: paid.days, SourceAddress: source,
+		ClaimerAddress: address, Amount: response.Amount, CashAmount: response.CashAmount, DaysClaimed: paid.days, SourceAddress: source, RowsWithheld: paid.withheld,
 	})
 }
 
@@ -77,12 +77,14 @@ type claimed struct {
 	cash      uint64
 	days      uint32
 	remaining uint32
+	// withheld counts the rewards that could not be paid, or not in full.
+	withheld uint32
 }
 
 // claimDays walks the unexpired closed days. Every reward and every delegation
 // is handled on its own: one that cannot be paid stays as it is for a later
-// claim, is announced by an event, and does not stop the rest. It is neither in
-// days nor in remaining.
+// claim, is announced by an event and counted in withheld, and does not stop
+// the rest. It is neither in days nor in remaining.
 func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address string, maxDays uint32) (claimed, error) {
 	var sum claimed
 	first, last, err := k.claimableDays(ctx)
@@ -136,15 +138,19 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 		}
 		paid := false
 		for _, role := range due {
-			var amount uint64
+			var amount, waiting uint64
 			if err := isolated(ctx, func(ctx context.Context) (err error) {
-				amount, err = k.takeReward(ctx, record, address, role)
+				amount, waiting, err = k.takeReward(ctx, record, address, role)
 				return err
 			}); err != nil {
-				k.announceFailure(ctx, day, 0, failureReason(fmt.Errorf("%s: %w", rewardRowName("claim", address, role), err)))
+				k.announceFailure(ctx, ledgerFailure{day, "claim reward", address, role}, 0, err)
+				sum.withheld++
 				continue
 			}
 			sum.minted, paid = sum.minted+amount, true
+			if waiting != 0 {
+				sum.withheld++
+			}
 		}
 		for i := range delegations {
 			if delegations[i].stopped {
@@ -164,6 +170,11 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 			sum.days++
 		}
 	}
+	for _, delegation := range delegations {
+		if delegation.stopped {
+			sum.withheld++
+		}
+	}
 	if sum.days == 0 {
 		return sum, nil
 	}
@@ -179,7 +190,8 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 // a delegator is a single day, so none can be skipped.
 func (k Keeper) stopDelegation(ctx context.Context, day uint64, delegation *delegationClaim, failure error) {
 	delegation.stopped = true
-	k.announceFailure(ctx, day, 0, failureReason(fmt.Errorf("claim %s at %s: %w", delegation.cursor.DelegatorAddress, delegation.cursor.ValidatorAddress, failure)))
+	k.announceFailure(ctx, ledgerFailure{day, "claim delegation", delegation.cursor.DelegatorAddress, types.RewardRole_REWARD_ROLE_DELEGATOR}, 0,
+		fmt.Errorf("at %s: %w", delegation.cursor.ValidatorAddress, failure))
 }
 
 // claimableDays returns the first day that is not expired and the last closed
@@ -206,40 +218,40 @@ func (k Keeper) payeeRolesByDay(ctx context.Context, address string) (map[uint64
 // first touch that includes what will replace bootstrap funds.
 func (k Keeper) unclaimedReward(ctx context.Context, day uint64, payee string, role types.RewardRole) (uint64, error) {
 	row, err := k.RewardBalances.Get(ctx, collections.Join3(day, payee, uint32(role)))
-	if errors.Is(err, collections.ErrNotFound) {
+	if err != nil && !errors.Is(err, collections.ErrNotFound) {
+		return 0, err
+	}
+	if err != nil || row.ExpiredAmount != zeroAmount {
 		sum, err := k.earnedReward(ctx, day, payee, role)
 		return sum.amount, err
-	}
-	if err != nil {
-		return 0, err
 	}
 	return rewardLeft(row)
 }
 
 // takeReward claims what is left of a row, except a part that has to wait. It
 // fails when nothing but such a part is left.
-func (k Keeper) takeReward(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) (uint64, error) {
+func (k Keeper) takeReward(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) (paid, waiting uint64, err error) {
 	row, waiting, err := k.touchReward(ctx, record, payee, role)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	left, err := rewardLeft(row)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if waiting != 0 {
 		if waiting >= left {
-			return 0, fmt.Errorf("%d waits until the bootstrap funds of the payee are replaced or taken back", left)
+			return 0, 0, fmt.Errorf("%d waits until the bootstrap funds of the payee are replaced or taken back", left)
 		}
 		left -= waiting
 	}
 	if left == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	if err := addToAmount(&row.ClaimedAmount, left); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return left, k.RewardBalances.Set(ctx, collections.Join3(record.Day, payee, uint32(role)), row)
+	return left, waiting, k.RewardBalances.Set(ctx, collections.Join3(record.Day, payee, uint32(role)), row)
 }
 
 func (k Keeper) takeValidatorCash(ctx context.Context, address string) (uint64, error) {

@@ -183,7 +183,7 @@ func stakeRoleOf(role types.RewardRole) (uint32, error) {
 func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) (row types.RewardBalance, waiting uint64, err error) {
 	key := collections.Join3(record.Day, payee, uint32(role))
 	row, err = k.RewardBalances.Get(ctx, key)
-	if err == nil {
+	if err == nil && row.ExpiredAmount == zeroAmount {
 		left, err := rewardLeft(row)
 		if err != nil || left == 0 {
 			return row, 0, err
@@ -213,8 +213,14 @@ func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee s
 		}
 		return row, 0, k.RewardBalances.Set(ctx, key, row)
 	}
-	if !errors.Is(err, collections.ErrNotFound) {
+	if err != nil && !errors.Is(err, collections.ErrNotFound) {
 		return row, 0, err
+	}
+	revoked := uint64(0)
+	if err == nil { // see revokeReward
+		if revoked, err = shared.ParseAmount(row.ExpiredAmount); err != nil {
+			return row, 0, err
+		}
 	}
 	sum, err := k.earnedReward(ctx, record.Day, payee, role)
 	if err != nil {
@@ -228,6 +234,11 @@ func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee s
 			return row, 0, err
 		}
 	}
+	revoked = min(revoked, sum.amount) // a forfeited reward has nothing left to revoke
+	if err := k.forfeitToVault(ctx, record.Day, payee, role, revoked); err != nil {
+		return row, 0, err
+	}
+	sum.amount -= revoked
 	taken, err := k.collectDebt(ctx, record.Day, payee, role, sum.amount)
 	if err != nil {
 		return row, 0, err

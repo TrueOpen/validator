@@ -14,14 +14,16 @@ import (
 
 // RevokeOrderFlow takes back what OnOrderFinal recorded for an order that should
 // not have earned emission. flow is the recorded one, without checker fees: the
-// Checkers did their work. The model and the payer are not checked again. On an
-// error nothing is written. The caller revokes an order once.
+// Checkers did their work. atFault is the worker or the gateway of it, whichever
+// cheated. The model and the payer are not checked again. On an error nothing is
+// written. The caller revokes an order once.
 //
 // While the day is open the flow is subtracted. Once it is closed the weights
-// stay, so nobody else's part changes, and the GPU node and the gateway owe what
-// the order earned them. A debt is collected from their next rewards into the
-// vault.
-func (k Keeper) RevokeOrderFlow(ctx context.Context, flow types.OrderFlow) error {
+// stay, so nobody else's part changes. Before the day is minted, what the order
+// earned the GPU node and the gateway is taken out of those two rewards. After
+// that only the one at fault owes its part, and its next rewards pay for it.
+// All of it goes to the vault.
+func (k Keeper) RevokeOrderFlow(ctx context.Context, flow types.OrderFlow, atFault sdk.AccAddress) error {
 	if !k.Enabled(ctx) {
 		return types.ErrDisabled
 	}
@@ -31,10 +33,13 @@ func (k Keeper) RevokeOrderFlow(ctx context.Context, flow types.OrderFlow) error
 	if len(flow.CheckerFees) != 0 || flow.Basis == types.DispatchBasisCommercial || flow.ComputeAmount == 0 {
 		return types.ErrInvalidRequest.Wrap("only an order that earned emission can be revoked, without its checker fees")
 	}
-	return isolated(ctx, func(ctx context.Context) error { return k.revokeFlow(ctx, flow) })
+	if len(atFault) == 0 || (!atFault.Equals(flow.Worker) && !atFault.Equals(flow.Gateway)) {
+		return types.ErrInvalidRequest.Wrap("the one at fault must be the worker or the gateway of the order")
+	}
+	return isolated(ctx, func(ctx context.Context) error { return k.revokeFlow(ctx, flow, atFault) })
 }
 
-func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow) error {
+func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sdk.AccAddress) error {
 	record, err := k.DayRecords.Get(ctx, flow.Day)
 	if errors.Is(err, collections.ErrNotFound) {
 		return types.ErrDayNotFound.Wrapf("day %d", flow.Day)
@@ -69,9 +74,12 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow) error {
 		if part.weight == 0 {
 			continue
 		}
-		if open {
+		switch {
+		case open:
 			err = k.subtractWeight(ctx, &model, part.payee, part.role, part.weight)
-		} else {
+		case record.Status == types.DayStatus_DAY_STATUS_PUBLISHED:
+			err = k.revokeReward(ctx, model, part.payee, part.role, part.weight)
+		case part.payee.Equals(atFault):
 			err = k.oweReward(ctx, model, part.payee, part.role, part.weight)
 		}
 		if err != nil {
@@ -158,34 +166,73 @@ func (k Keeper) subtractDispatchFlow(ctx context.Context, flow types.OrderFlow) 
 	return k.DayDispatchFlows.Set(ctx, key, row)
 }
 
-// oweReward books what weight earned a payee on a closed day as its debt. A
-// forfeited row earned nothing.
-func (k Keeper) oweReward(ctx context.Context, model types.DayModelFlow, payee sdk.AccAddress, role types.RewardRole, weight uint64) error {
+// earnedByWeight is what weight earned a payee on a closed day. A forfeited row
+// earned nothing. Rounded down, the parts of all orders of a row stay within it.
+func (k Keeper) earnedByWeight(ctx context.Context, model types.DayModelFlow, payee sdk.AccAddress, role types.RewardRole, weight uint64) (address string, earned uint64, err error) {
 	_, row, err := k.weightRow(ctx, model, payee, role)
 	if err != nil || row.Forfeited {
-		return err
+		return row.PayeeAddress, 0, err
 	}
 	if weight > row.Weight {
-		return types.ErrInvalidRequest.Wrapf("weight %d exceeds the recorded %d", weight, row.Weight)
+		return "", 0, types.ErrInvalidRequest.Wrapf("weight %d exceeds the recorded %d", weight, row.Weight)
 	}
-	earned, err := weightShare(model, row)
+	share, err := weightShare(model, row)
+	if err != nil {
+		return "", 0, err
+	}
+	earned, err = types.ShareOf(share, weight, row.Weight)
+	return row.PayeeAddress, earned, err
+}
+
+// revokeReward takes what weight earned out of a reward that is not minted yet.
+// The amount waits in the balance row of the reward, as amount and
+// expired_amount, until the first touch moves it to the vault. No other row has
+// an expired_amount, since expiry removes the row.
+func (k Keeper) revokeReward(ctx context.Context, model types.DayModelFlow, payee sdk.AccAddress, role types.RewardRole, weight uint64) error {
+	address, earned, err := k.earnedByWeight(ctx, model, payee, role, weight)
+	if err != nil || earned == 0 {
+		return err
+	}
+	before, err := k.revokedPart(ctx, model.Day, address, role)
 	if err != nil {
 		return err
 	}
-	// Rounded down, the debts of all orders of a row stay within what it earned.
-	owed, err := types.ShareOf(earned, weight, row.Weight)
-	if err != nil || owed == 0 {
-		return err
-	}
-	debt, err := k.rewardDebt(ctx, row.PayeeAddress)
-	if err != nil {
-		return err
-	}
-	sum, overflow := shared.CheckedAddUint64(debt, owed)
+	total, overflow := shared.CheckedAddUint64(before, earned)
 	if overflow {
-		return fmt.Errorf("the debt of %s overflows", row.PayeeAddress)
+		return fmt.Errorf("the revoked part of %s overflows", address)
 	}
-	return k.RewardDebts.Set(ctx, row.PayeeAddress, sum)
+	return k.RewardBalances.Set(ctx, collections.Join3(model.Day, address, uint32(role)), types.RewardBalance{
+		Day: model.Day, PayeeAddress: address, Role: role, Amount: shared.NewAmount(total), ExpiredAmount: shared.NewAmount(total),
+		ConvertedAmount: zeroAmount, CompoundedAmount: zeroAmount, ClaimedAmount: zeroAmount,
+	})
+}
+
+func (k Keeper) revokedPart(ctx context.Context, day uint64, payee string, role types.RewardRole) (uint64, error) {
+	row, err := k.RewardBalances.Get(ctx, collections.Join3(day, payee, uint32(role)))
+	if errors.Is(err, collections.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return shared.ParseAmount(row.ExpiredAmount)
+}
+
+// oweReward books what weight earned a payee as its debt.
+func (k Keeper) oweReward(ctx context.Context, model types.DayModelFlow, payee sdk.AccAddress, role types.RewardRole, weight uint64) error {
+	address, earned, err := k.earnedByWeight(ctx, model, payee, role, weight)
+	if err != nil || earned == 0 {
+		return err
+	}
+	debt, err := k.rewardDebt(ctx, address)
+	if err != nil {
+		return err
+	}
+	total, overflow := shared.CheckedAddUint64(debt, earned)
+	if overflow {
+		return fmt.Errorf("the debt of %s overflows", address)
+	}
+	return k.setDebt(ctx, model.Day, address, earned, 0, total)
 }
 
 func (k Keeper) rewardDebt(ctx context.Context, payee string) (uint64, error) {
@@ -193,7 +240,25 @@ func (k Keeper) rewardDebt(ctx context.Context, payee string) (uint64, error) {
 	if errors.Is(err, collections.ErrNotFound) {
 		return 0, nil
 	}
-	return debt, err
+	if err != nil {
+		return 0, err
+	}
+	return shared.ParseAmount(debt.Amount)
+}
+
+func (k Keeper) setDebt(ctx context.Context, day uint64, payee string, added, collected, outstanding uint64) error {
+	var err error
+	if outstanding == 0 {
+		err = k.RewardDebts.Remove(ctx, payee)
+	} else {
+		err = k.RewardDebts.Set(ctx, payee, types.RewardDebt{PayeeAddress: payee, Amount: shared.NewAmount(outstanding)})
+	}
+	if err != nil {
+		return err
+	}
+	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventRewardDebtChanged{
+		PayeeAddress: payee, Day: day, Added: shared.NewAmount(added), Collected: shared.NewAmount(collected), Outstanding: shared.NewAmount(outstanding),
+	})
 }
 
 // collectDebt moves up to amount of a payee's reward into the vault for its debt
@@ -207,12 +272,7 @@ func (k Keeper) collectDebt(ctx context.Context, day uint64, payee string, role 
 	if taken == 0 {
 		return 0, nil
 	}
-	if taken == debt {
-		err = k.RewardDebts.Remove(ctx, payee)
-	} else {
-		err = k.RewardDebts.Set(ctx, payee, debt-taken)
-	}
-	if err != nil {
+	if err := k.setDebt(ctx, day, payee, 0, taken, debt-taken); err != nil {
 		return 0, err
 	}
 	return taken, k.forfeitToVault(ctx, day, payee, role, taken)

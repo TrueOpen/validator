@@ -135,15 +135,12 @@ func (k Keeper) openDays(ctx context.Context, today uint64) error {
 		return err
 	}
 	if halted && found {
-		if err := k.setClock(ctx, clockHalted, latest.Day, 1); err != nil {
+		if err := k.markHalted(ctx, latest.Day); err != nil {
 			return err
 		}
 	}
 	for opened := 0; next <= today && opened < maxDaysOpenedPerBlock; opened++ {
-		if err := k.writeOpenDay(ctx, next); err != nil {
-			return err
-		}
-		if err := k.startClock(ctx, next, next == today); err != nil {
+		if err := k.writeOpenDay(ctx, next, next == today); err != nil {
 			return err
 		}
 		if next == today {
@@ -157,16 +154,16 @@ func (k Keeper) openDays(ctx context.Context, today uint64) error {
 		return nil // before the first day, or still behind
 	}
 	if halted {
-		if err := k.setClock(ctx, clockHalted, today, 1); err != nil {
+		if err := k.markHalted(ctx, today); err != nil {
 			return err
 		}
 	}
-	return k.setClock(ctx, clockLastBlock, 0, uint64(sdk.UnwrapSDKContext(ctx).BlockTime().Unix()))
+	return k.LastBlockTime.Set(ctx, uint64(sdk.UnwrapSDKContext(ctx).BlockTime().Unix()))
 }
 
 // writeOpenDay freezes the parameters of the day, after an accepted update that
 // applies from it has taken over.
-func (k Keeper) writeOpenDay(ctx context.Context, day uint64) error {
+func (k Keeper) writeOpenDay(ctx context.Context, day uint64, hasBlock bool) error {
 	floor := zeroAmount
 	nextMeta, err := optional(ctx, k.NextParamsMeta)
 	if err != nil {
@@ -208,7 +205,7 @@ func (k Keeper) writeOpenDay(ctx context.Context, day uint64) error {
 	if err != nil {
 		return err
 	}
-	return k.DayRecords.Set(ctx, day, types.DayRecord{
+	record := types.DayRecord{
 		Day: day, Status: types.DayStatus_DAY_STATUS_OPEN, ParamsVersion: meta.ParamsVersion, Params: params,
 		SupplySideStandard: zeroAmount, BuilderSideStandard: zeroAmount,
 		// A floor that governance replaced from this day on waits here until the
@@ -220,5 +217,9 @@ func (k Keeper) writeOpenDay(ctx context.Context, day uint64) error {
 		TeamAmount: zeroAmount, InvestorAmount: zeroAmount, FoundationAmount: zeroAmount,
 		Overflow: zeroAmount, OverflowBuilderAmount: zeroAmount, WaterAfter: zeroAmount,
 		ValidatorCashAmount: zeroAmount, RemainderCarried: zeroAmount,
-	})
+	}
+	if err := k.startClock(ctx, &record, hasBlock); err != nil {
+		return err
+	}
+	return k.DayRecords.Set(ctx, day, record)
 }
