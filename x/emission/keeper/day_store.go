@@ -23,7 +23,33 @@ type DayStore struct {
 	DayDispatchFlows collections.Map[collections.Quad[uint64, string, ModelKey, string], types.DayDispatchFlow]
 	DayModelSamples  collections.Map[collections.Pair[uint64, ModelKey], types.DayModelSamples]
 	DayPayerSamples  collections.Map[collections.Triple[uint64, ModelKey, string], types.DayPayerSamples]
+	// RewardDebts is what a payee owes for revoked orders that were paid for.
+	RewardDebts collections.Map[string, types.RewardDebt]
+
+	// The rows below are derived and not exported. The indexes hold one key for
+	// every payee and role of DayPayeeWeights, and PayeeModels one per row.
+	PayeeDays   collections.KeySet[collections.Triple[string, uint64, uint32]]
+	DayPayees   collections.KeySet[collections.Triple[uint64, string, uint32]]
+	PayeeModels collections.KeySet[collections.Quad[uint64, string, uint32, ModelKey]]
+	// LastBlockTime is the UNIX time of the last block, to notice a halt.
+	LastBlockTime collections.Item[uint64]
+	// ValidatorRowsDue is the day whose ValidatorDayReward rows are not open yet.
+	ValidatorRowsDue collections.Item[uint64]
+	// RemainderCursor is set while the rounding remainder of the last closed day
+	// is being summed: the key fields name the last row, weight is the sum.
+	RemainderCursor collections.Item[types.DayPayeeWeight]
 }
+
+// Derived rows of the daily ledger, out of the range 16-39.
+var (
+	payeeDaysPrefix     = collections.NewPrefix(31)
+	dayPayeesPrefix     = collections.NewPrefix(32)
+	validatorRowsDueKey = collections.NewPrefix(33)
+	remainderCursorKey  = collections.NewPrefix(34)
+	lastBlockTimeKey    = collections.NewPrefix(35)
+	payeeModelsPrefix   = collections.NewPrefix(36)
+	rewardDebtsPrefix   = collections.NewPrefix(37)
+)
 
 func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec address.Codec) DayStore {
 	addressKey := shared.AddressStringKeyCodec{AddressCodec: addressCodec}
@@ -43,6 +69,16 @@ func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec ad
 		DayPayerSamples: collections.NewMap(sb, types.DayPayerSamplesPrefix, "day_payer_samples",
 			collections.TripleKeyCodec(collections.Uint64Key, modelKeyCodec, addressKey),
 			codec.CollValue[types.DayPayerSamples](cdc)),
+		PayeeDays: collections.NewKeySet(sb, payeeDaysPrefix, "payee_days",
+			collections.TripleKeyCodec(addressKey, collections.Uint64Key, collections.Uint32Key)),
+		DayPayees: collections.NewKeySet(sb, dayPayeesPrefix, "day_payees",
+			collections.TripleKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key)),
+		PayeeModels: collections.NewKeySet(sb, payeeModelsPrefix, "payee_models",
+			collections.QuadKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key, modelKeyCodec)),
+		RewardDebts:      collections.NewMap(sb, rewardDebtsPrefix, "reward_debts", addressKey, codec.CollValue[types.RewardDebt](cdc)),
+		LastBlockTime:    collections.NewItem(sb, lastBlockTimeKey, "last_block_time", collections.Uint64Value),
+		ValidatorRowsDue: collections.NewItem(sb, validatorRowsDueKey, "validator_rows_due", collections.Uint64Value),
+		RemainderCursor:  collections.NewItem(sb, remainderCursorKey, "remainder_cursor", codec.CollValue[types.DayPayeeWeight](cdc)),
 	}
 }
 
@@ -69,6 +105,13 @@ func (s DayStore) importDays(ctx context.Context, gs types.GenesisState) error {
 		}); err != nil {
 		return err
 	}
+	if err := modulekit.ImportRows(ctx, "reward_debts", s.RewardDebts, gs.RewardDebts,
+		func(v types.RewardDebt) string { return v.PayeeAddress }); err != nil {
+		return err
+	}
+	if err := s.rebuildDerived(ctx, gs); err != nil {
+		return err
+	}
 	if err := modulekit.ImportRows(ctx, "day_dispatch_flows", s.DayDispatchFlows, gs.DayDispatchFlows,
 		func(v types.DayDispatchFlow) collections.Quad[uint64, string, ModelKey, string] {
 			return collections.Join4(v.Day, v.GatewayAddress, modelKey(v.ModelId, v.ProfileVersion), v.WorkerAddress)
@@ -85,6 +128,33 @@ func (s DayStore) importDays(ctx context.Context, gs types.GenesisState) error {
 		func(v types.DayPayerSamples) collections.Triple[uint64, ModelKey, string] {
 			return collections.Join3(v.Day, modelKey(v.ModelId, v.ProfileVersion), v.PayerAddress)
 		})
+}
+
+// rebuildDerived writes the indexes, and starts summing the remainder of the
+// last closed day again: the export does not tell how far it was, and the sum
+// comes out the same.
+func (s DayStore) rebuildDerived(ctx context.Context, gs types.GenesisState) error {
+	for _, row := range gs.DayPayeeWeights {
+		if err := s.indexPayee(ctx, row); err != nil {
+			return err
+		}
+	}
+	for _, record := range gs.DayRecords {
+		if record.Day == gs.Bucket.Day && record.Status == types.DayStatus_DAY_STATUS_PUBLISHED {
+			return s.RemainderCursor.Set(ctx, types.DayPayeeWeight{Day: record.Day})
+		}
+	}
+	return nil
+}
+
+func (s DayStore) indexPayee(ctx context.Context, row types.DayPayeeWeight) error {
+	if err := s.PayeeDays.Set(ctx, collections.Join3(row.PayeeAddress, row.Day, uint32(row.Role))); err != nil {
+		return err
+	}
+	if err := s.PayeeModels.Set(ctx, collections.Join4(row.Day, row.PayeeAddress, uint32(row.Role), modelKey(row.ModelId, row.ProfileVersion))); err != nil {
+		return err
+	}
+	return s.DayPayees.Set(ctx, collections.Join3(row.Day, row.PayeeAddress, uint32(row.Role)))
 }
 
 func (s DayStore) exportDays(ctx context.Context, gs *types.GenesisState) (err error) {
@@ -109,12 +179,9 @@ func (s DayStore) exportDays(ctx context.Context, gs *types.GenesisState) (err e
 	if gs.DayModelSamples, err = modulekit.ExportRows(ctx, "day_model_samples", s.DayModelSamples); err != nil {
 		return err
 	}
+	if gs.RewardDebts, err = modulekit.ExportRows(ctx, "reward_debts", s.RewardDebts); err != nil {
+		return err
+	}
 	gs.DayPayerSamples, err = modulekit.ExportRows(ctx, "day_payer_samples", s.DayPayerSamples)
 	return err
 }
-
-// closeDays settles every UTC day that has ended.
-func (k Keeper) closeDays(context.Context) error { return nil }
-
-// processRewards matures and expires a bounded number of reward rows.
-func (k Keeper) processRewards(context.Context) error { return nil }
