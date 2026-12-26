@@ -273,6 +273,19 @@ func TestPresetHasNoOperator(t *testing.T) {
 	require.Equal(t, "105000000000000", types.DefaultParams().BootstrapDailyAllocationCap.AtomicUnits)
 }
 
+func TestPresetLimitsOneGPUAddress(t *testing.T) {
+	const to1 = uint64(1_000_000)
+	for _, entry := range types.DefaultParams().BootstrapRoleCaps {
+		limit, err := shared.ParseAmount(entry.PerAddressCap)
+		require.NoError(t, err)
+		if uint32(entry.Role) == roleGPU {
+			require.Equal(t, 300_000*to1, limit)
+		} else {
+			require.Zero(t, limit)
+		}
+	}
+}
+
 func TestTopUpAndExtend(t *testing.T) {
 	f := newBootstrapFixture(t)
 	server, holder := NewMsgServerImpl(f.k), bootstrapHolder(1)
