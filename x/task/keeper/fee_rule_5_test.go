@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ type econStub struct {
 	in, over    uint32
 	channel     string
 	available   uint64
+	spec        []byte // standard_spec_hash of the whitelist entry
 	notListed   bool
 	subsidy     bool
 	limit       uint64
@@ -82,8 +84,8 @@ func (s *econStub) CreditValidatorCash(_ context.Context, amount uint64) error {
 	s.booked += amount
 	return nil
 }
-func (s *econStub) IsWhitelisted(context.Context, []byte, uint32) (bool, error) {
-	return !s.notListed, s.call("IsWhitelisted")
+func (s *econStub) WhitelistedSpec(context.Context, []byte, uint32) ([]byte, bool, error) {
+	return s.spec, !s.notListed, s.call("WhitelistedSpec")
 }
 func (s *econStub) IsSubsidyPayer(context.Context, sdk.AccAddress) (bool, error) {
 	return s.subsidy, s.call("IsSubsidyPayer")
@@ -151,6 +153,10 @@ func newFeeRule5Fixture(t *testing.T, price, quota uint64) (*v1Fixture, *econStu
 	f.bank.fund(types.EscrowModuleName, int64(charge)-int64(v1Reserved))
 	f.total = f.bank.total()
 	f.ctx = onEconDay(f.ctx, econTestDay)
+	assignment, err := f.keeper.ReadTaskAssignment(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.Len(t, assignment.ProfileExecutionSnapshotHash, types.Hash32Len)
+	stub.spec = assignment.ProfileExecutionSnapshotHash
 	return f, stub
 }
 
@@ -250,7 +256,7 @@ func TestFeeRule5HookFailuresNeverChangeAPayment(t *testing.T) {
 	for _, how := range []string{"error", "panic"} {
 		for method, hook := range map[string]string{
 			"SettleOrderQuota": "settle_quota", "CreditValidatorCash": "credit_validator_cash",
-			"OnOrderFinal": "order_final", "IsWhitelisted": "order_final", "IsSubsidyPayer": "order_final",
+			"OnOrderFinal": "order_final", "WhitelistedSpec": "order_final", "IsSubsidyPayer": "order_final",
 		} {
 			t.Run(method+"_"+how, func(t *testing.T) {
 				got, settlement, stub, failures, f := pay(t, method, how)
@@ -349,16 +355,19 @@ func TestFeeRule5RefundChargesNothing(t *testing.T) {
 
 func TestFeeRule5EmissionExclusions(t *testing.T) {
 	reason := func(name string) types.EmissionExclusionReasonV1 {
+		name, _, _ = strings.Cut(name, " ")
 		return types.EmissionExclusionReasonV1(types.EmissionExclusionReasonV1_value["EMISSION_EXCLUSION_REASON_V1_"+name])
 	}
 	for name, tc := range map[string]struct {
 		change func(*v1Fixture, *econStub)
 		amount uint64
 	}{
-		"UNSPECIFIED":     {func(*v1Fixture, *econStub) {}, v1Gross},
-		"NOT_WHITELISTED": {func(_ *v1Fixture, s *econStub) { s.notListed = true }, 0},
-		"SUBSIDY_PAYER":   {func(_ *v1Fixture, s *econStub) { s.subsidy = true }, 0},
-		"ORDER_LIMIT":     {func(_ *v1Fixture, s *econStub) { s.limit = 150 }, 150},
+		"UNSPECIFIED":                      {func(*v1Fixture, *econStub) {}, v1Gross},
+		"NOT_WHITELISTED":                  {func(_ *v1Fixture, s *econStub) { s.notListed = true }, 0},
+		"NOT_WHITELISTED for another spec": {func(_ *v1Fixture, s *econStub) { s.spec = bytes32(0x77) }, 0},
+		"NOT_WHITELISTED without a spec":   {func(_ *v1Fixture, s *econStub) { s.spec = nil }, 0},
+		"SUBSIDY_PAYER":                    {func(_ *v1Fixture, s *econStub) { s.subsidy = true }, 0},
+		"ORDER_LIMIT":                      {func(_ *v1Fixture, s *econStub) { s.limit = 150 }, 150},
 		"COMMERCIAL": {func(f *v1Fixture, _ *econStub) {
 			row, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, f.taskKey)
 			require.NoError(t, err)
@@ -733,7 +742,7 @@ func (h *econHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 func TestFeeRule3TaskIsUntouchedByFeeRule5(t *testing.T) {
 	f := newV1FixtureUndispatched(t, false)
 	stub := newEconStub()
-	for _, method := range []string{"SettleOrderQuota", "OnOrderFinal", "CreditValidatorCash", "IsWhitelisted"} {
+	for _, method := range []string{"SettleOrderQuota", "OnOrderFinal", "CreditValidatorCash", "WhitelistedSpec"} {
 		stub.fail[method] = "panic"
 	}
 	f.keeper.SetEconHooks(stub.hooks())

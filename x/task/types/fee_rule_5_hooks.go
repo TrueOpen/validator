@@ -61,7 +61,10 @@ type OrderLedgerKeeper interface {
 
 // EmissionPolicyKeeper answers which orders may earn emission.
 type EmissionPolicyKeeper interface {
-	IsWhitelisted(ctx context.Context, modelID []byte, profileVersion uint32) (bool, error)
+	// WhitelistedSpec reports whether orders of the model profile may earn emission
+	// today, and the standard_spec_hash of its entry. An order earns emission only
+	// if the execution snapshot hash it was admitted with equals it.
+	WhitelistedSpec(ctx context.Context, modelID []byte, profileVersion uint32) (standardSpecHash []byte, listed bool, err error)
 	IsSubsidyPayer(ctx context.Context, payer sdk.AccAddress) (bool, error)
 }
 

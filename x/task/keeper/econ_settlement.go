@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
@@ -269,9 +270,16 @@ func (k Keeper) emissionAmount(ctx context.Context, hooks EconHooks, flow types.
 	if compute == 0 {
 		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_NOT_PAID, nil
 	}
-	listed, err := hooks.Policy.IsWhitelisted(ctx, flow.ModelID, flow.ProfileVersion)
+	standardSpec, listed, err := hooks.Policy.WhitelistedSpec(ctx, flow.ModelID, flow.ProfileVersion)
 	if err != nil {
 		return 0, 0, err
+	}
+	if listed {
+		assignment, err := k.TaskAssignment.Get(ctx, types.NewTaskKey(flow.TaskID))
+		if err != nil {
+			return 0, 0, err
+		}
+		listed = len(standardSpec) == types.Hash32Len && bytes.Equal(standardSpec, assignment.ProfileExecutionSnapshotHash)
 	}
 	if !listed {
 		return 0, types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED, nil
