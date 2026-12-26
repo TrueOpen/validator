@@ -58,6 +58,7 @@ type operatorHost struct {
 	bonded     []string
 	reports    map[string]stakeReport
 	oldest     uint64
+	expired    bool // the bootstrap funds are due back
 }
 
 func (h *operatorHost) GetModuleAddress(name string) sdk.AccAddress { return address.Module(name)[:20] }
@@ -503,6 +504,186 @@ func TestValidatorDepositReplacesBootstrap(t *testing.T) {
 	require.Equal(t, stakeReport{power: 100}, f.host.reports[f.user(1)+"/VOTING_POWER_SOURCE_VALIDATOR_SELF/"])
 	_, err = f.k.depositOperatorStake(f.ctx, opAddr(1), types.StakeRole_STAKE_ROLE_CHANNEL, 1)
 	require.ErrorIs(t, err, types.ErrOperatorInput)
+}
+
+func TestExpiredBootstrapFundsGetNoNewOrder(t *testing.T) {
+	f := newOperatorFixture(t)
+	f.setThreshold(100)
+	lend := func(n int) {
+		book, err := f.k.loadGateway(f.ctx, f.user(n))
+		require.NoError(t, err)
+		book.bootstrap, book.row.Bootstrap = 40, shared.NewAmount(40)
+		require.NoError(t, f.k.saveGateway(f.ctx, book))
+	}
+	f.deposit(1, opGateway, 60)
+	f.deposit(2, opGateway, 100)
+	lend(1)
+	lend(2)
+	meets := func(n int) bool {
+		may, err := f.k.GatewayMayDispatch(f.ctx, opAddr(n))
+		require.NoError(t, err)
+		view, err := f.q.GatewayStake(f.ctx, &types.QueryGatewayStakeRequest{GatewayAddress: f.user(n)})
+		require.NoError(t, err)
+		require.Equal(t, may, view.MeetsThreshold)
+		return may
+	}
+	require.True(t, meets(1))
+	require.True(t, meets(2))
+	f.host.expired = true
+	require.False(t, meets(1), "it needs the expired funds")
+	require.True(t, meets(2), "its own money is enough")
+	f.deposit(1, opGateway, 40)
+	require.True(t, meets(1))
+}
+
+// breakRow makes a stored value unreadable.
+func breakRow[K, V any](f *operatorFixture, prefix collections.Prefix, rows collections.Map[K, V], key K) {
+	raw, err := collections.EncodeKeyWithPrefix(prefix, rows.KeyCodec(), key)
+	require.NoError(f, err)
+	require.True(f, f.ctx.KVStore(f.key).Has(raw))
+	f.ctx.KVStore(f.key).Set(raw, []byte{0xff})
+}
+
+// badBlock ends a block in which some rows are expected to fail and returns how
+// many were reported.
+func (f *operatorFixture) badBlock() (skipped int) {
+	ctx := f.ctx.WithLogger(log.NewNopLogger()).WithEventManager(sdk.NewEventManager())
+	modulekit.RunSteps(ctx, f.k.operatorSteps(), func(_ context.Context, step string, err error) { f.Errorf("%s: %v", step, err) })
+	for _, event := range ctx.EventManager().Events() {
+		if event.Type == eventOperatorRowSkipped {
+			skipped++
+		}
+	}
+	return skipped
+}
+
+func TestBadRedelegationDoesNotStopTheQueue(t *testing.T) {
+	for name, spoil := range map[string]func(f *operatorFixture, id uint64){
+		"missing":    func(f *operatorFixture, id uint64) { require.NoError(f, f.k.Redelegations.Remove(f.ctx, id)) },
+		"unreadable": func(f *operatorFixture, id uint64) { breakRow(f, types.RedelegationsPrefix, f.k.Redelegations, id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOperatorFixture(t)
+			for n := 1; n <= 3; n++ {
+				f.validator(n, 1_000)
+			}
+			for who := 4; who <= 6; who++ {
+				require.NoError(t, f.delegate(who, 1, 100))
+				require.NoError(t, f.redelegate(who, 1, 2, 100))
+			}
+			first, err := f.k.NextUnbondingID.Get(f.ctx)
+			require.NoError(t, err)
+			spoil(f, first-3)
+			require.NoError(t, f.undelegate(4, 2, 50), "its owner is not locked in")
+			f.pass(21 * opDay)
+			fault := f.now()
+			require.Equal(t, 1, f.badBlock())
+			iter, err := f.k.RedelegationQueue.Iterate(f.ctx, nil)
+			require.NoError(t, err)
+			left, err := iter.Keys()
+			require.NoError(t, err)
+			require.Empty(t, left)
+			gs, err := f.k.ExportGenesis(f.ctx)
+			require.NoError(t, err)
+			require.Empty(t, gs.Redelegations)
+			require.Zero(t, f.badBlock(), "reported once")
+
+			// A slash of the source reaches none of them, and later ones still work.
+			require.Equal(t, uint64(100), f.slash(1, 1_000, fault-1))
+			require.Equal(t, uint64(100), f.value(5, 2))
+			require.Equal(t, uint64(50), f.value(4, 2))
+			require.NoError(t, f.redelegate(5, 2, 3, 100))
+			f.pass(21 * opDay)
+			require.Zero(t, f.badBlock())
+		})
+	}
+}
+
+func TestBadCheckpointDoesNotStopThePruning(t *testing.T) {
+	for name, spoil := range map[string]func(f *operatorFixture, key checkpointKey){
+		"missing": func(f *operatorFixture, key checkpointKey) {
+			require.NoError(f, f.k.DelegationCheckpoints.Remove(f.ctx, key))
+		},
+		"unreadable": func(f *operatorFixture, key checkpointKey) {
+			breakRow(f, types.DelegationCheckpointsPrefix, f.k.DelegationCheckpoints, key)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOperatorFixture(t)
+			f.validator(1, 1_000)
+			for who := 2; who <= 4; who++ {
+				require.NoError(t, f.delegate(who, 1, 100))
+			}
+			f.pass(opDay)
+			day := f.today()
+			for who := 2; who <= 4; who++ {
+				require.NoError(t, f.delegate(who, 1, 1))
+			}
+			spoil(f, collections.Join3(f.user(2), f.user(1), day+1))
+			f.host.oldest = day + 1
+			require.Equal(t, 1, f.badBlock())
+			require.Zero(t, f.badBlock())
+			for who := 3; who <= 4; who++ {
+				require.Equal(t, "0", f.sharesOn(who, 1, day), "pruned")
+				require.Equal(t, "101", f.sharesOn(who, 1, day+1))
+			}
+			// The next change of the same delegation takes the bad one along.
+			f.pass(opDay)
+			require.NoError(t, f.delegate(2, 1, 1))
+			f.host.oldest = day + 2
+			require.Zero(t, f.badBlock())
+			require.Equal(t, "0", f.sharesOn(2, 1, day+1))
+			require.Equal(t, "102", f.sharesOn(2, 1, day+2))
+			f.check()
+		})
+	}
+}
+
+func TestBadRowsDoNotStopASlash(t *testing.T) {
+	f := newOperatorFixture(t)
+	f.validator(1, 100)
+	f.validator(2, 100)
+	f.validator(3, 100)
+	fault := f.now()
+	f.pass(time.Minute)
+	for who := 4; who <= 5; who++ {
+		require.NoError(t, f.delegate(who, 1, 500))
+		require.NoError(t, f.undelegate(who, 1, 500))
+	}
+	require.NoError(t, f.delegate(6, 2, 500))
+	require.NoError(t, f.undelegate(6, 2, 500))
+	breakRow(f, departuresPrefix, f.k.Departures, collections.Join3(f.user(1), f.now(), uint64(1)))
+	require.Equal(t, uint64(100), f.slash(1, 10_000, fault))
+	require.Equal(t, uint64(100), f.slash(2, 10_000, fault))
+	require.Equal(t, 1, f.badBlock())
+	require.Equal(t, uint64(1_200), f.host.fund, "delegators 5 and 6 are charged")
+
+	// A job that cannot be read is given up; it must not hold any money.
+	require.NoError(t, f.delegate(6, 3, 500))
+	require.NoError(t, f.undelegate(6, 3, 500))
+	require.Equal(t, uint64(100), f.slash(3, 10_000, fault))
+	breakRow(f, slashJobsPrefix, f.k.SlashJobs, f.user(3))
+	require.Equal(t, 1, f.badBlock())
+	pending, err := f.k.anySlashJob(f.ctx)
+	require.NoError(t, err)
+	require.False(t, pending)
+	f.pass(21 * opDay)
+	require.Equal(t, uint64(500), f.withdraw(6))
+	require.Equal(t, uint64(500), f.withdraw(4))
+}
+
+func TestBadValidatorRowDoesNotStopTheExits(t *testing.T) {
+	f := newOperatorFixture(t)
+	for n := 1; n <= 3; n++ {
+		name := f.validator(n, 10)
+		record := f.host.validators[name]
+		record.DelegatorShares = sdkmath.LegacyZeroDec()
+		f.host.validators[name] = record
+	}
+	breakRow(f, types.ValidatorStakesPrefix, f.k.ValidatorStakes, f.user(1))
+	require.Equal(t, 1, f.badBlock())
+	require.True(t, f.book(2).row.Exited)
+	require.True(t, f.book(3).row.Exited)
 }
 
 func TestUnbondingEntryLimit(t *testing.T) {

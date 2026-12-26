@@ -270,9 +270,10 @@ func (k Keeper) gatewayFinished(ctx context.Context, gateway sdk.AccAddress, acc
 	return false
 }
 
-// GatewayMayDispatch reports whether the gateway's own stake, bootstrap funds
-// included, is at or above the threshold for new orders. A chain without the
-// native token has no such rule.
+// GatewayMayDispatch reports whether the gateway's own stake, with the bootstrap
+// funds that have not expired, is at or above the threshold for new orders. A
+// gateway that needs expired funds gets no new order, so its open ones run out and
+// the funds can be taken back. A chain without the native token has no such rule.
 func (k Keeper) GatewayMayDispatch(ctx context.Context, gateway sdk.AccAddress) (bool, error) {
 	if !k.Enabled(ctx) {
 		return true, nil
@@ -285,7 +286,21 @@ func (k Keeper) GatewayMayDispatch(ctx context.Context, gateway sdk.AccAddress) 
 	if err != nil {
 		return false, err
 	}
-	return k.meetsThreshold(ctx, address, types.StakeRole_STAKE_ROLE_GATEWAY, book.real, book.bootstrap)
+	return k.gatewayMeets(ctx, gateway, book)
+}
+
+func (k Keeper) gatewayMeets(ctx context.Context, gateway sdk.AccAddress, book gatewayBook) (bool, error) {
+	usable := uint64(0)
+	if book.bootstrap > 0 {
+		funds, err := k.operatorBootstrap()
+		if err != nil {
+			return false, err
+		}
+		if usable, err = funds.UsableBootstrapOf(ctx, gateway, uint32(types.StakeRole_STAKE_ROLE_GATEWAY)); err != nil {
+			return false, err
+		}
+	}
+	return k.meetsThreshold(ctx, book.row.GatewayAddress, types.StakeRole_STAKE_ROLE_GATEWAY, book.real, usable)
 }
 
 // SetAutoCompound sets the part of matured rewards the signer keeps as stake.

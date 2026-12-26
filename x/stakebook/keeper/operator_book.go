@@ -304,6 +304,9 @@ func (k Keeper) carriedRedelegations(ctx context.Context, delegator, validator s
 	total := new(big.Int)
 	for _, key := range keys {
 		entry, err := k.Redelegations.Get(ctx, key.K3())
+		if unreadable(err) {
+			continue // must not lock the delegation it belongs to
+		}
 		if err != nil {
 			return nil, nil, err
 		}

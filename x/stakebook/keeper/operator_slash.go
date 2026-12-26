@@ -193,22 +193,36 @@ func (k Keeper) emitValidatorSlash(ctx context.Context, validator string, real, 
 // and has not matured.
 func (k Keeper) departedSince(ctx context.Context, validator string, after, now uint64) (uint64, error) {
 	from := new(collections.Range[departureKey]).StartExclusive(collections.Join3(validator, after, ^uint64(0)))
+	iter, err := k.Departures.Iterate(ctx, from)
+	if err != nil {
+		return 0, err
+	}
+	defer iter.Close()
 	total := uint64(0)
-	err := k.Departures.Walk(ctx, from, func(key departureKey, entry types.RedelegationEntry) (bool, error) {
+	for ; iter.Valid(); iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			return 0, err
+		}
 		if key.K1() != validator {
-			return true, nil
+			break
+		}
+		entry, err := iter.Value()
+		if err != nil {
+			continue // unreadable: it cannot be charged, and must not save the validator
 		}
 		if entry.MatureTime <= now {
-			return false, nil
+			continue
 		}
 		amount, err := shared.ParseAmount(entry.Amount)
 		if err != nil {
-			return true, err
+			return 0, err
 		}
-		total, err = sumUnits(total, amount)
-		return false, err
-	})
-	return total, err
+		if total, err = sumUnits(total, amount); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
 }
 
 func (k Keeper) setSlashJob(ctx context.Context, validator string, job slashJob) error {
@@ -235,11 +249,15 @@ func (k Keeper) applySlashJobs(ctx context.Context) error {
 		if budget == 0 {
 			return nil
 		}
-		handled, err := k.applySlashJob(ctx, validator, budget)
-		if err != nil {
+		eachRowOr(ctx, "apply validator slash", []string{validator}, func(ctx context.Context, validator string) error {
+			handled, err := k.applySlashJob(ctx, validator, budget)
+			budget -= handled
 			return err
-		}
-		budget -= handled
+		}, func(ctx context.Context, validator string) error {
+			// What is left of the slash is given up. The job would otherwise hold
+			// the money of everyone who left this validator.
+			return k.SlashJobs.Remove(ctx, validator)
+		})
 	}
 	return nil
 }
@@ -249,22 +267,30 @@ func (k Keeper) applySlashJob(ctx context.Context, validator string, budget int)
 	if err != nil {
 		return 0, err
 	}
-	var rows []types.RedelegationEntry
+	var rows []departureKey
 	from := new(collections.Range[departureKey]).StartExclusive(collections.Join3(validator, job.LastStart, job.LastID))
-	if err := k.Departures.Walk(ctx, from, func(key departureKey, entry types.RedelegationEntry) (bool, error) {
-		if key.K1() != validator {
-			return true, nil
-		}
-		rows = append(rows, entry)
-		return len(rows) == budget, nil
-	}); err != nil {
+	iter, err := k.Departures.Iterate(ctx, from)
+	if err != nil {
 		return 0, err
+	}
+	keys, err := someKeys(iter, budget)
+	if err != nil {
+		return 0, err
+	}
+	for _, key := range keys {
+		if key.K1() != validator {
+			break
+		}
+		rows = append(rows, key)
 	}
 	// A row that fails goes uncharged. Holding the job up would lock the money of
 	// everyone behind it.
 	unbonding, delegated := uint64(0), uint64(0)
-	k.eachRow(ctx, "apply validator slash", len(rows), func(ctx context.Context, i int) error {
-		entry := rows[i]
+	eachRow(ctx, "charge departed delegators", rows, func(ctx context.Context, key departureKey) error {
+		entry, err := k.Departures.Get(ctx, key)
+		if err != nil {
+			return err
+		}
 		if !job.reaches(entry.Id, entry.StartTime, entry.MatureTime) {
 			return nil
 		}
@@ -280,7 +306,7 @@ func (k Keeper) applySlashJob(ctx context.Context, validator string, budget int)
 		err = k.SlashJobs.Remove(ctx, validator)
 	} else {
 		last := rows[len(rows)-1]
-		job.LastStart, job.LastID = last.StartTime, last.Id
+		job.LastStart, job.LastID = last.K2(), last.K3()
 		err = k.setSlashJob(ctx, validator, job)
 	}
 	if err != nil || unbonding+delegated == 0 {

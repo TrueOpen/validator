@@ -287,7 +287,11 @@ func (q *queryServer) GatewayStake(ctx context.Context, req *types.QueryGatewayS
 	if err != nil {
 		return nil, err
 	}
-	meets, err := q.k.meetsThreshold(ctx, req.GatewayAddress, types.StakeRole_STAKE_ROLE_GATEWAY, book.real, book.bootstrap)
+	gateway, err := q.k.addressCodec.StringToBytes(req.GatewayAddress)
+	if err != nil {
+		return nil, err
+	}
+	meets, err := q.k.gatewayMeets(ctx, gateway, book)
 	if err != nil {
 		return nil, err
 	}

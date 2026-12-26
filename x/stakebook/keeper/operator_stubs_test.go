@@ -21,6 +21,13 @@ func (k Keeper) freezeBootstrap(ctx context.Context, holder sdk.AccAddress, role
 	return k.takeStubBootstrap(ctx, holder, role, amount)
 }
 
+func (k Keeper) UsableBootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error) {
+	if host, ok := k.hubKeeper.(*operatorHost); ok && host.expired {
+		return 0, nil
+	}
+	return k.operatorBootstrapHeld(ctx, holder.String(), types.StakeRole(role))
+}
+
 func (k Keeper) takeStubBootstrap(ctx context.Context, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
 	if types.StakeRole(role) == types.StakeRole_STAKE_ROLE_GATEWAY {
 		row, err := k.GatewayStakes.Get(ctx, holder.String())

@@ -248,16 +248,68 @@ func (k Keeper) operatorSteps() []modulekit.Step {
 	}
 }
 
+// eventOperatorRowSkipped reports a stored row that block work could not handle.
+// It is no typed event: the wire release has none for it.
+const eventOperatorRowSkipped = "stakebook_operator_row_skipped"
+
 // eachRow runs work for every row on its own, so that one bad row cannot hold up
-// the others.
-func (k Keeper) eachRow(ctx context.Context, name string, count int, work func(ctx context.Context, i int) error) {
-	steps := make([]modulekit.Step, count)
-	for i := range steps {
-		steps[i] = modulekit.Step{Name: fmt.Sprintf("%s, row %d", name, i), Run: func(ctx context.Context) error { return work(ctx, i) }}
+// the others. What a failed row wrote is undone.
+func eachRow[K any](ctx context.Context, name string, rows []K, work func(ctx context.Context, row K) error) {
+	eachRowOr(ctx, name, rows, work, func(context.Context, K) error { return nil })
+}
+
+// eachRowOr is eachRow that calls drop for a row whose work failed. A queue takes
+// the row out there; it would otherwise come first again in every block.
+func eachRowOr[K any](ctx context.Context, name string, rows []K, work, drop func(ctx context.Context, row K) error) {
+	for _, row := range rows {
+		run := func(work func(ctx context.Context, row K) error, failed func(err error)) {
+			step := modulekit.Step{Name: name, Run: func(ctx context.Context) error { return work(ctx, row) }}
+			modulekit.RunSteps(ctx, []modulekit.Step{step}, func(_ context.Context, _ string, err error) { failed(err) })
+		}
+		report := func(err error) {
+			sdkCtx := sdk.UnwrapSDKContext(ctx)
+			sdkCtx.Logger().Error("operator row skipped", "module", types.ModuleName, "step", name, "row", rowName(row), "err", err)
+			sdkCtx.EventManager().EmitEvent(sdk.NewEvent(eventOperatorRowSkipped,
+				sdk.NewAttribute("step", name), sdk.NewAttribute("row", rowName(row))))
+		}
+		run(work, func(err error) {
+			report(err)
+			run(drop, report)
+		})
 	}
-	modulekit.RunSteps(ctx, steps, func(ctx context.Context, step string, err error) {
-		sdk.UnwrapSDKContext(ctx).Logger().Error("operator row skipped", "module", types.ModuleName, "step", step, "err", err)
-	})
+}
+
+// rowName writes a key the same way on every node.
+func rowName(row any) string {
+	switch key := row.(type) {
+	case string:
+		return key
+	case collections.Pair[uint64, uint64]:
+		return fmt.Sprintf("%d/%d", key.K1(), key.K2())
+	case collections.Triple[uint64, string, string]:
+		return fmt.Sprintf("%d/%s/%s", key.K1(), key.K2(), key.K3())
+	case departureKey:
+		return fmt.Sprintf("%s/%d/%d", key.K1(), key.K2(), key.K3())
+	}
+	return ""
+}
+
+// someKeys reads up to limit keys without their values, which may be unreadable.
+func someKeys[K, V any](iter collections.Iterator[K, V], limit int) (keys []K, err error) {
+	defer iter.Close()
+	for ; iter.Valid() && len(keys) < limit; iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
+// unreadable tells a missing or undecodable row from a failure of the store.
+func unreadable(err error) bool {
+	return errors.Is(err, collections.ErrNotFound) || errors.Is(err, collections.ErrEncoding)
 }
 
 // trackExits compares a bounded number of validator rows with x/staking and goes
@@ -275,15 +327,20 @@ func (k Keeper) trackExits(ctx context.Context) error {
 	} else if !errors.Is(err, collections.ErrNotFound) {
 		return err
 	}
-	var rows []types.ValidatorStake
-	if err := k.ValidatorStakes.Walk(ctx, from, func(_ string, row types.ValidatorStake) (bool, error) {
-		rows = append(rows, row)
-		return len(rows) == maxExitChecksPerBlock, nil
-	}); err != nil {
+	iter, err := k.ValidatorStakes.Iterate(ctx, from)
+	if err != nil {
 		return err
 	}
-	k.eachRow(ctx, "track validator exits", len(rows), func(ctx context.Context, i int) error {
-		address, err := k.addressCodec.StringToBytes(rows[i].ValidatorAddress)
+	rows, err := someKeys(iter, maxExitChecksPerBlock)
+	if err != nil {
+		return err
+	}
+	eachRow(ctx, "track validator exits", rows, func(ctx context.Context, name string) error {
+		row, err := k.ValidatorStakes.Get(ctx, name)
+		if err != nil {
+			return err
+		}
+		address, err := k.addressCodec.StringToBytes(name)
 		if err != nil {
 			return err
 		}
@@ -298,16 +355,15 @@ func (k Keeper) trackExits(ctx context.Context) error {
 		switch registered := validator.DelegatorShares.IsPositive(); {
 		case !registered:
 			return k.RetireValidator(ctx, address)
-		case rows[i].Exited:
+		case row.Exited:
 			// Governance admitted it again.
-			row := rows[i]
 			row.Exited = false
-			return k.ValidatorStakes.Set(ctx, row.ValidatorAddress, row)
+			return k.ValidatorStakes.Set(ctx, name, row)
 		}
 		return nil
 	})
 	if len(rows) == maxExitChecksPerBlock {
-		return k.ExitCursor.Set(ctx, rows[len(rows)-1].ValidatorAddress)
+		return k.ExitCursor.Set(ctx, rows[len(rows)-1])
 	}
 	if cursor == "" {
 		return nil
@@ -326,25 +382,31 @@ func (k Keeper) matureRedelegations(ctx context.Context) error {
 	if err != nil || pending {
 		return err
 	}
-	var due []uint64
+	var due []collections.Pair[uint64, uint64]
 	if err := k.RedelegationQueue.Walk(ctx, nil, func(key collections.Pair[uint64, uint64]) (bool, error) {
 		if key.K1() > now || len(due) == maxMaturedPerBlock {
 			return true, nil
 		}
-		due = append(due, key.K2())
+		due = append(due, key)
 		return false, nil
 	}); err != nil {
 		return err
 	}
-	for _, id := range due {
-		entry, err := k.Redelegations.Get(ctx, id)
+	eachRowOr(ctx, "mature redelegations", due, func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
+		entry, err := k.Redelegations.Get(ctx, key.K2())
 		if err != nil {
 			return err
 		}
-		if err := k.removeRedelegation(ctx, entry); err != nil {
+		return k.removeRedelegation(ctx, entry)
+	}, func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
+		// No slash can lose anything by this: a matured entry is out of reach of
+		// every later slash, and none is being applied now. The index rows that
+		// cannot be found without the entry stay behind; their readers skip them.
+		if err := k.Redelegations.Remove(ctx, key.K2()); err != nil {
 			return err
 		}
-	}
+		return k.RedelegationQueue.Remove(ctx, key)
+	})
 	return nil
 }
 
@@ -370,7 +432,7 @@ func (k Keeper) pruneCheckpoints(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	for _, key := range due {
+	eachRowOr(ctx, "prune delegation checkpoints", due, func(ctx context.Context, key collections.Triple[uint64, string, string]) error {
 		day, delegator, validator := key.K1(), key.K2(), key.K3()
 		row, err := k.DelegationCheckpoints.Get(ctx, collections.Join3(delegator, validator, day))
 		if err != nil {
@@ -385,9 +447,11 @@ func (k Keeper) pruneCheckpoints(ctx context.Context) error {
 		if err := k.DelegationCheckpoints.Clear(ctx, upTo); err != nil {
 			return err
 		}
-		if err := k.CheckpointQueue.Remove(ctx, key); err != nil {
-			return err
-		}
-	}
+		return k.CheckpointQueue.Remove(ctx, key)
+	}, func(ctx context.Context, key collections.Triple[uint64, string, string]) error {
+		// The checkpoints stay as they are. The next one of the same delegation
+		// that is pruned takes them along.
+		return k.CheckpointQueue.Remove(ctx, key)
+	})
 	return nil
 }
