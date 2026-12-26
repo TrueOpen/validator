@@ -33,6 +33,9 @@ var (
 func (app *App) wireEconModules(stakebookHub StakebookHub) error {
 	stakebookHub.connect(app.TaskKeeper)
 	app.TaskKeeper.SetEconHooks(app.taskEconHooks())
+	if err := app.TaskKeeper.CheckEconHooks(); err != nil {
+		return err
+	}
 	app.HubKeeper.SetEconomicsHooks(app.StakebookKeeper, app.StakebookKeeper, app.EmissionKeeper)
 	if err := app.HubKeeper.CheckEconomicsWiring(); err != nil {
 		return err

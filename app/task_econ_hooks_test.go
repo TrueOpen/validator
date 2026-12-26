@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -108,6 +109,52 @@ func TestTaskEconHooksReachTheModules(t *testing.T) {
 
 // Every field is set to a value of its own, so a field the conversion forgets or
 // swaps shows up.
+// The penalties of x/task reach the rewards of x/emission.
+func TestTaskPenaltiesReachTheDayLedger(t *testing.T) {
+	const day = uint64(20_600)
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(int64(day)*86_400, 0)})
+	record := emissiontypes.DayRecord{Day: day, Status: emissiontypes.DayStatus_DAY_STATUS_OPEN}
+	require.NoError(t, app.EmissionKeeper.DayRecords.Set(ctx, day, record))
+	account := func(b byte) sdk.AccAddress { return append([]byte{b}, make([]byte, 19)...) }
+	model := append([]byte{1}, make([]byte, 31)...)
+	row := func(payee sdk.AccAddress, role emissiontypes.RewardRole) emissiontypes.DayPayeeWeight {
+		value, err := app.EmissionKeeper.DayPayeeWeights.Get(ctx, collections.Join4(day, collections.Join(model, uint32(1)), payee.String(), uint32(role)))
+		if !errors.Is(err, collections.ErrNotFound) {
+			require.NoError(t, err)
+		}
+		return value
+	}
+	worker, gateway := account(3), account(4)
+	ledger := app.taskEconHooks().Ledger
+	flow := tasktypes.OrderFlow{
+		TaskID: []byte{9}, Day: day, ModelID: model, ProfileVersion: 1, Payer: account(5), Gateway: gateway, Worker: worker,
+		ComputeAmount: 100, InferenceFee: 90, Basis: tasktypes.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN,
+	}
+	before := row(worker, emissiontypes.RewardRole_REWARD_ROLE_INFERENCE).Weight
+	require.NoError(t, ledger.OnOrderFinal(ctx, flow))
+	require.Equal(t, before+90, row(worker, emissiontypes.RewardRole_REWARD_ROLE_INFERENCE).Weight)
+	require.Equal(t, uint64(100), row(gateway, emissiontypes.RewardRole_REWARD_ROLE_GATEWAY).Weight)
+	require.ErrorIs(t, ledger.RevokeOrderFlow(ctx, flow, account(5)), tasktypes.ErrFlowNotRevocable, "the payer is no party to blame")
+	require.NoError(t, ledger.RevokeOrderFlow(ctx, flow, gateway))
+	require.Equal(t, before, row(worker, emissiontypes.RewardRole_REWARD_ROLE_INFERENCE).Weight)
+	require.Zero(t, row(gateway, emissiontypes.RewardRole_REWARD_ROLE_GATEWAY).Weight)
+	flow.Day = day - 50
+	require.ErrorIs(t, ledger.RevokeOrderFlow(ctx, flow, gateway), tasktypes.ErrFlowNotRevocable)
+
+	require.NoError(t, ledger.ForfeitDayReward(ctx, day, worker, true))
+	require.True(t, row(worker, emissiontypes.RewardRole_REWARD_ROLE_CHECKER).Forfeited)
+	require.False(t, row(worker, emissiontypes.RewardRole_REWARD_ROLE_INFERENCE).Forfeited, "the other role is kept")
+	require.NoError(t, ledger.ForfeitDayReward(ctx, day, worker, false))
+	require.True(t, row(worker, emissiontypes.RewardRole_REWARD_ROLE_INFERENCE).Forfeited)
+	record.Status = emissiontypes.DayStatus_DAY_STATUS_MATURED
+	require.NoError(t, app.EmissionKeeper.DayRecords.Set(ctx, day, record))
+	require.NoError(t, ledger.ForfeitDayReward(ctx, day, worker, false), "a minted day is left alone")
+}
+
 func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
 	flow := tasktypes.OrderFlow{
 		TaskID: []byte{9}, Day: 1, ModelID: bytes.Repeat([]byte{2}, 32), ProfileVersion: 3,

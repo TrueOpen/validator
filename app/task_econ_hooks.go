@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"cosmossdk.io/core/address"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -60,6 +62,28 @@ func (l taskLedger) CreditValidatorCash(ctx context.Context, amount uint64) erro
 
 func (l taskLedger) OnOrderFinal(ctx context.Context, flow tasktypes.OrderFlow) error {
 	return l.emission.OnOrderFinal(ctx, emissionOrderFlow(flow))
+}
+
+// RevokeOrderFlow marks the errors that a later attempt cannot mend: the day has
+// no record or its rewards expired, or the flow is not what was recorded.
+func (l taskLedger) RevokeOrderFlow(ctx context.Context, flow tasktypes.OrderFlow, atFault sdk.AccAddress) error {
+	err := l.emission.RevokeOrderFlow(ctx, emissionOrderFlow(flow), atFault)
+	if errors.Is(err, emissiontypes.ErrDayNotFound) || errors.Is(err, emissiontypes.ErrInvalidRequest) {
+		return fmt.Errorf("%w: %w", tasktypes.ErrFlowNotRevocable, err)
+	}
+	return err
+}
+
+func (l taskLedger) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccAddress, checker bool) error {
+	role := emissiontypes.RewardRole_REWARD_ROLE_INFERENCE
+	if checker {
+		role = emissiontypes.RewardRole_REWARD_ROLE_CHECKER
+	}
+	_, err := l.emission.ForfeitDayReward(ctx, day, payee, role)
+	if errors.Is(err, emissiontypes.ErrDayMatured) {
+		return nil
+	}
+	return err
 }
 
 func emissionOrderFlow(flow tasktypes.OrderFlow) emissiontypes.OrderFlow {
