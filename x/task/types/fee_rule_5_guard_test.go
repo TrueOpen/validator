@@ -8,8 +8,8 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
-func TestFeeRule5FieldsAreRefused(t *testing.T) {
-	const want = "fee rule 5 is not supported"
+func TestFeeRule5FieldsAreRefusedUnderOtherFeeRules(t *testing.T) {
+	const want = "fee rule 5 field under another fee rule"
 	require.NoError(t, requireNoFeeRule5Params(TaskFeeParamsV1{}))
 	require.NoError(t, requireNoFeeRule5Params(TaskFeeParamsV1{RenewalMaxAmount: shared.NewAmount(0)}))
 	fee := DefaultTaskParams().Fee
@@ -22,5 +22,4 @@ func TestFeeRule5FieldsAreRefused(t *testing.T) {
 	_, err := SettlementPlanHash("chain", SettlementPlanV1{SettlementId: make([]byte, 32), FeeRuleVersion: 3, TreasuryFee: shared.NewAmount(1)})
 	require.Error(t, err)
 	require.ErrorContains(t, requireNoFeeRule5Plan(SettlementPlanV1{TreasuryFee: shared.NewAmount(1)}), want)
-	require.ErrorContains(t, GenesisState{FeeRule_5: &FeeRule5GenesisState{}}.Validate(), "not supported")
 }

@@ -2,7 +2,6 @@ package keeper
 
 import (
 	"context"
-	"encoding/hex"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -499,23 +498,13 @@ func v1DueTasks(ctx context.Context, set collections.KeySet[types.DeadlineIndexK
 // by the outage pause; once that is used up the receipt turns billing-pending
 // and is queued for the draw anchored at this block.
 func (k Keeper) v1ExpireSlowReceipts(ctx context.Context, height uint64, limit uint32) error {
-	due, err := v1DueTasks(ctx, k.V1.SlowReceiptDue, height, limit)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range due {
-		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.v1ExpireSlowReceipt(sdk.WrapSDKContext(cacheCtx), key, height); err != nil {
-			sdkCtx.Logger().Error("V1 slow receipt expiry failed", "task_id", hex.EncodeToString(key.K2()), "error", err.Error())
-			if err := k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT, key, height); err != nil {
-				return err
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+	return sweepDueRows(ctx, k, k.V1.SlowReceiptDue, dueBy(pairHeight[[]byte], height), height, int(limit),
+		func(ctx context.Context, key types.DeadlineIndexKey) error {
+			return k.v1ExpireSlowReceipt(ctx, key, height)
+		},
+		func(ctx context.Context, key types.DeadlineIndexKey, _ error) error {
+			return k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT, key, height)
+		})
 }
 
 func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndexKey, height uint64) error {
@@ -524,6 +513,9 @@ func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndex
 		return err
 	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
 	if err != nil || meta.BillingStatus != types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW || meta.SlowDueHeight != key.K1() {
 		// A stale row: the receipt was checked or the task is gone.
 		return nil
@@ -563,37 +555,25 @@ func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndex
 // back to the user and the Worker is paid nothing for the task. It is no
 // fault of the Worker's; the missing check is the operator's failure.
 func (k Keeper) v1ExpireBillingHolds(ctx context.Context, height uint64, limit uint32) error {
-	due, err := v1DueTasks(ctx, k.V1.BillingHoldDue, height, limit)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range due {
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		taskKey := key.K2()
-		meta, err := k.V1.AuditMeta.Get(cache, taskKey)
-		if err != nil || !meta.SettlementHeldForBilling || meta.HoldExpireHeight != key.K1() {
-			if err := k.V1.BillingHoldDue.Remove(ctx, key); err != nil {
+	return sweepDueRows(ctx, k, k.V1.BillingHoldDue, dueBy(pairHeight[[]byte], height), height, int(limit),
+		func(ctx context.Context, key types.DeadlineIndexKey) error {
+			taskKey := key.K2()
+			meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+			if err != nil && !errIsNotFound(err) {
 				return err
 			}
-			continue
-		}
-		v1ResetQueueProgress(&meta)
-		err = k.v1ReleaseBillingHold(cache, taskKey, &meta, 0, height)
-		if err == nil {
-			err = emitTypedEvent(cache, &types.EventBillingHoldExpiredRefunded{
+			if err != nil || !meta.SettlementHeldForBilling || meta.HoldExpireHeight != key.K1() {
+				return k.V1.BillingHoldDue.Remove(ctx, key)
+			}
+			v1ResetQueueProgress(&meta)
+			if err := k.v1ReleaseBillingHold(ctx, taskKey, &meta, 0, height); err != nil {
+				return err
+			}
+			return emitTypedEvent(ctx, &types.EventBillingHoldExpiredRefunded{
 				TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker, HoldExpireHeight: key.K1(),
 			})
-		}
-		if err != nil {
-			sdkCtx.Logger().Error("V1 billing hold expiry failed", "task_id", hex.EncodeToString(taskKey), "error", err.Error())
-			if err := k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD, key, height); err != nil {
-				return err
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+		},
+		func(ctx context.Context, key types.DeadlineIndexKey, _ error) error {
+			return k.v1NoteTaskQueueFailure(ctx, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD, key, height)
+		})
 }

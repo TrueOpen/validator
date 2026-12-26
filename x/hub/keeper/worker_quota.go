@@ -60,7 +60,11 @@ func (k Keeper) workerPeriodQuota(ctx context.Context, operatorAddress string, h
 	if err != nil {
 		return 0, 0, err
 	}
-	return types.WorkerPeriodQuota(types.EffectiveActiveBond(bond, epochForHeight(height, epochLength)), bps), bps, nil
+	effective, _, err := k.effectiveServiceBond(ctx, bond, epochForHeight(height, epochLength))
+	if err != nil {
+		return 0, 0, err
+	}
+	return types.WorkerPeriodQuota(effective, bps), bps, nil
 }
 
 // ReserveWorkerQuota books the maximum order value of a task being recorded

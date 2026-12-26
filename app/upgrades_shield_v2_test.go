@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
@@ -71,10 +72,14 @@ func bootUpgradeAppWithChainID(
 	stateBytes, err := cmtjson.MarshalIndent(genesisState, "", " ")
 	require.NoError(t, err)
 
+	// The SDK test default keeps evidence as long as the unbonding time, which a
+	// production chain refuses.
+	consensusParams := *simtestutil.DefaultConsensusParams
+	consensusParams.Evidence = &cmtproto.EvidenceParams{MaxAgeNumBlocks: 100_000, MaxAgeDuration: 48 * time.Hour, MaxBytes: 10_000}
 	_, err = app.InitChain(&abci.RequestInitChain{
 		ChainId:         chainID,
 		Validators:      []abci.ValidatorUpdate{},
-		ConsensusParams: simtestutil.DefaultConsensusParams,
+		ConsensusParams: &consensusParams,
 		AppStateBytes:   stateBytes,
 	})
 	require.NoError(t, err)
@@ -310,7 +315,9 @@ func TestShieldedPoolV2UpgradeHandler_DevnetInstallsAndPassesInvariants(t *testi
 }
 
 func TestShieldedPoolV2UpgradeHandler_MainnetRejectsDevVKAndAcceptsAuditedVK(t *testing.T) {
-	const mainnetChainID = "trueopen-1"
+	// The development key guard treats the public testnet as mainnet, and a
+	// genesis without VRF keys may start under this name.
+	const mainnetChainID = "trueopen-testnet-1"
 
 	t.Run("mainnet rejects unconfigured fallback fail-closed", func(t *testing.T) {
 		app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, nil)
@@ -489,7 +496,9 @@ func TestPostMigrationShieldPausedWhenAbsentFromVersionMap(t *testing.T) {
 	})
 
 	t.Run("mainnet v0.6.11-unified-devnet enforces shield_paused=true after RunMigrations", func(t *testing.T) {
-		const mainnetChainID = "trueopen-1"
+		// The development key guard treats the public testnet as mainnet, and a
+		// genesis without VRF keys may start under this name.
+		const mainnetChainID = "trueopen-testnet-1"
 		auditedVKBytes := buildSyntheticNonDevShieldV2VK(t, 88)
 		auditedSum := sha256.Sum256(auditedVKBytes)
 		auditedHashHex := hex.EncodeToString(auditedSum[:])

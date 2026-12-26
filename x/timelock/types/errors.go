@@ -5,7 +5,13 @@ import errorsmod "cosmossdk.io/errors"
 var (
 	ErrInvalidAuthority = errorsmod.Register(ModuleName, 2, "invalid authority")
 	ErrInvalidParams    = errorsmod.Register(ModuleName, 3, "invalid timelock params")
-	// ErrNotImplemented marks an entry point whose rules are not part of this
-	// binary yet. It fails closed.
-	ErrNotImplemented = errorsmod.Register(ModuleName, 5, "not implemented")
+
+	ErrInvalidOperation      = errorsmod.Register(ModuleName, 10, "invalid timelocked operation")
+	ErrOperationNotFound     = errorsmod.Register(ModuleName, 11, "timelocked operation not found")
+	ErrOperationNotQueued    = errorsmod.Register(ModuleName, 12, "timelocked operation is no longer queued")
+	ErrOperationProtected    = errorsmod.Register(ModuleName, 13, "timelocked operation cannot be cancelled")
+	ErrInvalidCanceller      = errorsmod.Register(ModuleName, 14, "signer is not the canceller")
+	ErrInvalidReason         = errorsmod.Register(ModuleName, 15, "invalid cancel reason")
+	ErrParamsVersionMismatch = errorsmod.Register(ModuleName, 16, "timelock params version mismatch")
+	ErrInvariantBroken       = errorsmod.Register(ModuleName, 17, "timelock invariant broken")
 )

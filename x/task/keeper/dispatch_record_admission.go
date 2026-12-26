@@ -267,7 +267,15 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	if err := k.acquireTaskBuilderEvidenceResponsibilities(ctx, admission.core, admission.selection); err != nil {
 		return err
 	}
+	if admission.budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		if err := k.admitFeeRule5Task(ctx, &admission, state); err != nil {
+			return err
+		}
+	}
 	if err := k.TaskBudget.Set(ctx, taskKey, admission.budget); err != nil {
+		return err
+	}
+	if err := k.openGatewayOrder(ctx, taskKey, state.BuilderAddress, admission.budget.QuotaDay); err != nil {
 		return err
 	}
 	if err := k.consumeOrderSequence(ctx, admission.order.SessionId, admission.order.OrderSequence, admission.taskID[:]); err != nil {
@@ -322,7 +330,8 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	if err := k.recordTaskGasReimbursementIntent(ctx, admission.taskID[:], itemIndex, types.TaskReimbursementKindV1_TASK_REIMBURSEMENT_KIND_V1_DISPATCH_RECORD); err != nil {
 		return err
 	}
-	k.recordDispatchPerformance(ctx, state, admission.order, liability.OrderValue, pool.StakelessAdmission)
+	offDraw := admission.budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 && !admission.followsDraw
+	k.recordDispatchPerformance(ctx, state, admission.order, liability.OrderValue, pool.StakelessAdmission, offDraw)
 	return emitTypedEvent(ctx, &types.EventDispatchRecorded{SessionId: admission.order.SessionId, TaskId: admission.taskID[:], OrderSequence: admission.order.OrderSequence, Builder: state.BuilderAddress, WinnerWorker: state.Winner.OperatorAddress, DispatchRecordHash: state.DispatchRecordHash, DispatchTicketHash: state.DispatchTicketHash, ReferenceHeight: state.ReferenceHeight, ReservedAmount: admission.order.MaxFee, InferDeadline: admission.assignment.InferDeadlineHeight})
 }
 

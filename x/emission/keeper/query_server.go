@@ -31,5 +31,9 @@ func (q *queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (
 	if err != nil {
 		return nil, err
 	}
-	return &types.QueryParamsResponse{Params: params, Meta: meta, NextParams: nextParams, NextMeta: nextMeta}, nil
+	nextFloor, err := optional(ctx, q.k.NextValidatorFloor)
+	if err != nil {
+		return nil, err
+	}
+	return &types.QueryParamsResponse{Params: params, Meta: meta, NextParams: nextParams, NextMeta: nextMeta, NextValidatorFloor: nextFloor}, nil
 }

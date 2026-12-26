@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
+	collcodec "cosmossdk.io/collections/codec"
 	"cosmossdk.io/core/address"
 	corestore "cosmossdk.io/core/store"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -32,7 +33,22 @@ type Keeper struct {
 	isolatedOwners                types.IsolatedOwnerChecker
 	governanceActionReplayChecker *governanceActionReplayCheckerHolder
 	bridgeUpstream                *bridgeUpstreamHolder
-	vrfPoPVerifier                VrfPoPVerifier
+	economics                     *economicsHooks
+
+	// Hub parameter schema version 4 (types/economics_keys.go).
+	EconUnbondingMaturityTime collections.KeySet[types.UnbondingMaturityTimeKeyTriple]
+	EconAcceptedOrderModel    collections.Map[shared.Hash32Key, []byte]
+	EconModelOpenOrders       collections.Map[shared.Hash32Key, uint64]
+	EconUnattributedOrder     collections.KeySet[shared.Hash32Key]
+	EconDelistedModel         collections.KeySet[shared.Hash32Key]
+	EconDelistedModelCursor   collections.Item[[]byte]
+	EconTreasurySpendRecord   collections.Map[uint64, types.TreasurySpendRecordState]
+	EconTreasurySpendYear     collections.Item[types.TreasurySpendYearState]
+	EconTreasurySpendSequence collections.Item[uint64]
+	// EndBlockStepFailingTime is step -> (seconds it has been failing, UNIX time
+	// of its last failing block).
+	EndBlockStepFailingTime collections.Map[string, collections.Pair[uint64, uint64]]
+	vrfPoPVerifier          VrfPoPVerifier
 
 	Schema                       collections.Schema
 	Params                       collections.Item[types.HubParamsV2]
@@ -520,6 +536,7 @@ func NewKeeper(
 		FreezeSignalPruneIndex:        collections.NewKeySet(sb, types.FreezeSignalPruneIndexKey, "freeze_signal_prune", freezePruneKeyCodec),
 		EmergencyFreezeVoteState:      collections.NewMap(sb, types.EmergencyFreezeVoteStateKey, "emergency_freeze_vote_state", freezeVoteKeyCodec, codec.CollValue[types.EmergencyFreezeVoteState](cdc)),
 		bridgeUpstream:                &bridgeUpstreamHolder{},
+		economics:                     &economicsHooks{},
 		governanceActionReplayChecker: &governanceActionReplayCheckerHolder{},
 
 		VrfKey:                collections.NewMap(sb, types.VrfKeyStateKey, "vrf_key", participantKeyCodec, codec.CollValue[internaltypes.VrfKeyStoreState](cdc)),
@@ -568,6 +585,18 @@ func NewKeeper(
 
 	k.ModelAuditConfig = collections.NewMap(sb, types.ModelAuditConfigKey, "model_audit_config", shared.Hash32KeyCodec, codec.CollValue[types.ModelAuditConfigState](cdc))
 	k.SecurityFund = collections.NewItem(sb, types.SecurityFundStateKey, "security_fund_state", codec.CollValue[types.SecurityFundState](cdc))
+
+	k.EconUnbondingMaturityTime = collections.NewKeySet(sb, types.EconUnbondingMaturityTimeKey, "econ_unbonding_maturity_time", unbondingMaturityCodec)
+	k.EconAcceptedOrderModel = collections.NewMap(sb, types.EconAcceptedOrderModelKey, "econ_accepted_order_model", shared.Hash32KeyCodec, collections.BytesValue)
+	k.EconModelOpenOrders = collections.NewMap(sb, types.EconModelOpenOrdersKey, "econ_model_open_orders", shared.Hash32KeyCodec, collections.Uint64Value)
+	k.EconUnattributedOrder = collections.NewKeySet(sb, types.EconUnattributedOrderKey, "econ_unattributed_order", shared.Hash32KeyCodec)
+	k.EconDelistedModel = collections.NewKeySet(sb, types.EconDelistedModelKey, "econ_delisted_model", shared.Hash32KeyCodec)
+	k.EconDelistedModelCursor = collections.NewItem(sb, types.EconDelistedModelCursorKey, "econ_delisted_model_cursor", collections.BytesValue)
+	k.EconTreasurySpendRecord = collections.NewMap(sb, types.EconTreasurySpendRecordKey, "econ_treasury_spend_record", collections.Uint64Key, codec.CollValue[types.TreasurySpendRecordState](cdc))
+	k.EconTreasurySpendYear = collections.NewItem(sb, types.EconTreasurySpendYearKey, "econ_treasury_spend_year", codec.CollValue[types.TreasurySpendYearState](cdc))
+	k.EconTreasurySpendSequence = collections.NewItem(sb, types.EconTreasurySpendSequenceKey, "econ_treasury_spend_sequence", collections.Uint64Value)
+	k.EndBlockStepFailingTime = collections.NewMap(sb, types.EndBlockStepFailingTimeKey, "endblock_step_failing_time", collections.StringKey,
+		collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)))
 
 	schema, err := sb.Build()
 	if err != nil {

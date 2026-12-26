@@ -11,6 +11,8 @@ var (
 	_ codectypes.UnpackInterfacesMessage = QueuedOperation{}
 	_ codectypes.UnpackInterfacesMessage = MsgQueueTimelocked{}
 	_ codectypes.UnpackInterfacesMessage = GenesisState{}
+	_ codectypes.UnpackInterfacesMessage = QueryOperationResponse{}
+	_ codectypes.UnpackInterfacesMessage = QueryOperationsResponse{}
 )
 
 func unpackMessages(unpacker codectypes.AnyUnpacker, messages []*codectypes.Any) error {
@@ -31,11 +33,23 @@ func (m MsgQueueTimelocked) UnpackInterfaces(unpacker codectypes.AnyUnpacker) er
 	return unpackMessages(unpacker, m.Messages)
 }
 
-func (gs GenesisState) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
-	for _, operation := range gs.Operations {
+func unpackOperations(unpacker codectypes.AnyUnpacker, operations []QueuedOperation) error {
+	for _, operation := range operations {
 		if err := operation.UnpackInterfaces(unpacker); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (gs GenesisState) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	return unpackOperations(unpacker, gs.Operations)
+}
+
+func (r QueryOperationResponse) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	return r.Operation.UnpackInterfaces(unpacker)
+}
+
+func (r QueryOperationsResponse) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	return unpackOperations(unpacker, r.Operations)
 }

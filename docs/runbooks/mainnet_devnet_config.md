@@ -156,7 +156,7 @@ by hand.
 
 | Feature | State | Where | How mainnet disables it |
 |---|---|---|---|
-| `placeholder_blockhash_v1` beacon source | Permitted only by the committed `vrf_required_from_height`; a build tag does not change the consensus decision | `x/hub/keeper/beacon_runtime.go`, `app/beacon_wiring.go`, `app/beacon_wiring_mainnet.go` | Production genesis fixes `required = 1`. Validators keep `[beacon] vrf-key-required = true`; non-producing nodes set it false explicitly |
+| `placeholder_blockhash_v1` beacon source | Permitted only by the committed `vrf_required_from_height`; a build tag does not change the consensus decision | `x/hub/keeper/beacon_runtime.go`, `app/beacon_wiring.go`, `app/beacon_startup.go` | Production genesis fixes `required = 1`. Validators keep `[beacon] vrf-key-required = true`; non-producing nodes set it false explicitly |
 | Relaxed signature gate | Does not exist | Strict service signature verification | No configuration may be added that skips verification |
 | `unsafe-reset-all` CLI | Available by default | Inherited from the SDK server commands | Deny it in the mainnet systemd unit's command allowlist |
 | `enabled-unsafe-cors` | Off by default | `app.toml` | Keep `false` |

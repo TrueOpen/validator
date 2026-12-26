@@ -10,10 +10,13 @@ const (
 	GovModuleName = "gov"
 )
 
-// Store prefixes. 5-15 are reserved for the execution queue.
+// Store prefixes. 4 is unused and 6-15 are reserved for this module.
 var (
 	ParamsKey          = collections.NewPrefix(0)
 	ParamsMetaKey      = collections.NewPrefix(1)
 	OperationsPrefix   = collections.NewPrefix(2)
 	NextOperationIDKey = collections.NewPrefix(3)
+	// QueuePrefix indexes the queued operations by (executable_time, id). It is
+	// not exported: genesis rebuilds it from the operations.
+	QueuePrefix = collections.NewPrefix(5)
 )

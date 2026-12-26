@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
@@ -27,6 +28,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	"github.com/stretchr/testify/require"
 
@@ -185,6 +188,19 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	zeroUnsetAmounts(reflect.ValueOf(stakebook))
 	state[stakebooktypes.ModuleName] = cdc.MustMarshalJSON(stakebook)
 
+	// The voting rows above belong to a proposal that is still open: the block
+	// step drops the rows of one x/gov does not have.
+	var gov govv1.GenesisState
+	cdc.MustUnmarshalJSON(state[govtypes.ModuleName], &gov)
+	start, end := time.Unix(1_700_000_000, 0).UTC(), time.Unix(4_000_000_000, 0).UTC()
+	gov.StartingProposalId = 2
+	gov.Proposals = append(gov.Proposals, &govv1.Proposal{
+		Id: 1, Status: govv1.StatusVotingPeriod, SubmitTime: &start, DepositEndTime: &end, VotingStartTime: &start, VotingEndTime: &end,
+		FinalTallyResult: &govv1.TallyResult{YesCount: "0", AbstainCount: "0", NoCount: "0", NoWithVetoCount: "0"},
+		Title:            "open", Summary: "open", Proposer: addressOf(1),
+	})
+	state[govtypes.ModuleName] = cdc.MustMarshalJSON(&gov)
+
 	members := []string{addressOf(1), addressOf(2)}
 	sort.Strings(members)
 	custody := custodytypes.DefaultGenesis()
@@ -195,7 +211,8 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	custody.Totals = []custodytypes.CustodyTotals{{CustodyId: 1, Received: amount, Paid: shared.NewAmount(0)}}
 	state[custodytypes.ModuleName] = cdc.MustMarshalJSON(custody)
 
-	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(nativeGenesisSupply-7)), addressOf(1))
+	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(nativeGenesisSupply-7-21)), addressOf(1))
+	addBankSupply(t, app, state, sdk.NewInt64Coin(shared.NativeDenom, 21), authtypes.NewModuleAddress(stakebooktypes.ModuleName).String())
 	addBankSupply(t, app, state, sdk.NewInt64Coin(shared.NativeDenom, 7), authtypes.NewModuleAddress(emissiontypes.VestingModuleName).String())
 	return state, valHash
 }
@@ -297,6 +314,19 @@ func TestNativeTokenGenesisIsRefusedWhenItDoesNotAddUp(t *testing.T) {
 		"supply above the ledger": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			addBankSupply(t, app, state, coin, holder)
 		}, "exceeds the minted total"},
+		"vesting account over the grants": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
+			var gs emissiontypes.GenesisState
+			app.AppCodec().MustUnmarshalJSON(state[emissiontypes.ModuleName], &gs)
+			gs.VestingGrants[0].Total = shared.NewAmount(6)
+			state[emissiontypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+		}, "the grants have 6 left to pay"},
+		"work without a bond": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
+			var gs hubtypes.GenesisState
+			app.AppCodec().MustUnmarshalJSON(state[hubtypes.ModuleName], &gs)
+			gs.Params.DispatchWeight.WeightRuleVersion = hubtypes.WeightRuleVersionV2
+			gs.Params.DispatchWeight.StakelessAdmission = true
+			state[hubtypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+		}, "stakeless_admission is true"},
 		"no builder payees": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			var gs emissiontypes.GenesisState
 			app.AppCodec().MustUnmarshalJSON(state[emissiontypes.ModuleName], &gs)
@@ -367,6 +397,8 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 		"app/governance_wiring.go": true, // the bond of a new validator
 		"cmd/noded/cmd/testnet.go": true, // the bond of an in-place testnet
 	}
+	// Only the first of these checks the cap and writes the ledger with the coins.
+	issuers := map[string]bool{"x/emission/keeper/mint.go": true, "x/emission/keeper/genesis.go": true}
 	require.NoError(t, filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
@@ -377,8 +409,19 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 		}
 		name := strings.TrimPrefix(filepath.ToSlash(path), "../")
 		ast.Inspect(file, func(node ast.Node) bool {
-			if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "MintCoins" {
+			selector, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch selector.Sel.Name {
+			case "MintCoins":
 				require.True(t, allowed[name], "%s mints coins", name)
+			case "IssueNative":
+				require.True(t, issuers[name], "%s issues the native token", name)
+			case "Set", "Remove":
+				if ledger, ok := selector.X.(*ast.SelectorExpr); ok && ledger.Sel.Name == "MintLedger" {
+					require.True(t, issuers[name], "%s changes the mint ledger", name)
+				}
 			}
 			return true
 		})

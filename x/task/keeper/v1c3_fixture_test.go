@@ -23,6 +23,8 @@ const c3Env = "gpu.h100-sxm.vllm-031"
 // v1C3HubState is the Hub state the panel reads: bond rows with the C3
 // fields, the Hub parameters, capabilities, and the Verifier slashes.
 type v1C3HubState struct {
+	// bootstrap is the part of an operator's bond that is not its own.
+	bootstrap map[string]uint64
 	rows      map[string]hubtypes.ServiceBondState
 	params    hubtypes.HubParamsV2
 	capable   map[string]bool
@@ -63,7 +65,7 @@ func (s c3HubStub) V1VerifierBond(_ context.Context, operator string) (hubtypes.
 	row, ok := s.c3.rows[operator]
 	if ok {
 		row.EffectiveActiveBond = s.st.c2.bonds[operator]
-		row.ActiveBond = s.st.c2.bonds[operator]
+		row.ActiveBond = s.st.c2.bonds[operator] - s.c3.bootstrap[operator]
 	}
 	return row, ok, nil
 }

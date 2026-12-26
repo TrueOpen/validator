@@ -42,6 +42,7 @@ func initRootCmd(
 	startFactory := &startAppFactory{}
 	genesisCmd := genutilcli.Commands(txConfig, basicManager, app.DefaultNodeHome)
 	genesisCmd.AddCommand(newApplyGenesisSeedCmd())
+	addMainnetGenesisCheck(genesisCmd)
 	keyCommands := evmclient.KeyCommands(app.DefaultNodeHome, true)
 	importHex := clientkeys.ImportKeyHexCommand()
 	keyType := importHex.Flags().Lookup(flags.FlagKeyType)
@@ -101,6 +102,7 @@ func queryCommand() *cobra.Command {
 		server.QueryBlocksCmd(),
 		authcmd.QueryTxCmd(),
 		server.QueryBlockResultsCmd(),
+		queryHeldRowsCmd(),
 	)
 
 	return cmd
@@ -164,6 +166,7 @@ type startAppFactory struct {
 
 func (f *startAppFactory) newApp(logger log.Logger, db dbm.DB, traceStore io.Writer, appOpts servertypes.AppOptions) servertypes.Application {
 	application := buildApp(logger, db, traceStore, appOpts)
+	application.RequireGenesisChainName()
 	f.mu.Lock()
 	f.app = application
 	f.mu.Unlock()

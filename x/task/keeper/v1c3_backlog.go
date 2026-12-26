@@ -46,6 +46,9 @@ func (k Keeper) v1PauseLine(ctx context.Context, modelID []byte, env string, par
 		if err != nil {
 			return 0, 0, err
 		}
+		if v1ReferenceBondRequired(params) && !(exists && v1LiveReferenceBond(bond)) {
+			continue
+		}
 		capacity += v1VerifierCapacity(bond, exists, params)
 	}
 	return max(uint64(params.Verification.MinRefBacklogPauseFloor), capacity), capacity, nil

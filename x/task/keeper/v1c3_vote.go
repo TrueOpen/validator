@@ -511,8 +511,18 @@ func (k Keeper) hasLiveReferenceVerifierBond(ctx context.Context, operator strin
 		return false
 	}
 	bond, exists, err := hub.V1VerifierBond(ctx, operator)
-	if err != nil || !exists || bond.ActiveBond == 0 || !hubtypes.IsLiveServiceBondStatus(bond.Status) {
-		return false
-	}
-	return bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
+	return err == nil && exists && v1LiveReferenceBond(bond)
+}
+
+// v1LiveReferenceBond requires a bond of the reference Verifier's own: active_bond
+// leaves the bootstrap funds behind it out.
+func v1LiveReferenceBond(bond hubtypes.ServiceBondState) bool {
+	return bond.ActiveBond != 0 && hubtypes.IsLiveServiceBondStatus(bond.Status) &&
+		bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
+}
+
+// v1ReferenceBondRequired tells whether the panel of a task takes only reference
+// Verifiers with a bond of their own. Tasks before fee rule 5 did not ask.
+func v1ReferenceBondRequired(params types.TaskParamsV1) bool {
+	return params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV5
 }

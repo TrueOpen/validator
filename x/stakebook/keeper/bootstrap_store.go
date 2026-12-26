@@ -4,17 +4,28 @@ import (
 	"context"
 
 	"cosmossdk.io/collections"
+	collcodec "cosmossdk.io/collections/codec"
 	"cosmossdk.io/core/address"
 	"github.com/cosmos/cosmos-sdk/codec"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
 
+// Prefixes 38-41 of the bootstrap range; 42-47 are free.
+var (
+	bootstrapExpiryPrefix      = collections.NewPrefix(38)
+	blacklistFingerprintPrefix = collections.NewPrefix(39)
+	bootstrapExpiryCursorKey   = collections.NewPrefix(40)
+	bootstrapWaitingPrefix     = collections.NewPrefix(41)
+)
+
 // roleKey is an address and a StakeRole.
 type roleKey = collections.Pair[string, uint32]
+
+// expiryKey is an expiry day, an address and a StakeRole.
+type expiryKey = collections.Triple[uint64, string, uint32]
 
 // BootstrapStore holds the bootstrap funds on loan, their history and the
 // addresses that may not get any.
@@ -25,10 +36,22 @@ type BootstrapStore struct {
 	Blacklist           collections.Map[string, types.BlacklistEntry]
 	NextAllocationID    collections.Item[uint64]
 	NextHistorySequence collections.Item[uint64]
+
+	// Derived from the rows above and rebuilt on import.
+	BootstrapByExpiry      collections.KeySet[expiryKey]
+	BlacklistByFingerprint collections.KeySet[collections.Pair[[]byte, string]]
+	// BootstrapExpiryCursor is the last expired slot looked at. It exists only
+	// while more slots are due than one block may handle, and is not exported: a
+	// chain that starts from an export begins with the oldest slot.
+	BootstrapExpiryCursor collections.Item[expiryKey]
+	// BootstrapWaiting marks the expired slots of GPU nodes with open work which
+	// the hub was told about. It is not exported either; the hub is told again.
+	BootstrapWaiting collections.KeySet[roleKey]
 }
 
 func newBootstrapStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec address.Codec) BootstrapStore {
 	addressKey := shared.AddressStringKeyCodec{AddressCodec: addressCodec}
+	expiryCodec := collections.TripleKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key)
 	return BootstrapStore{
 		BootstrapSlots: collections.NewMap(sb, types.BootstrapSlotsPrefix, "bootstrap_slots",
 			collections.PairKeyCodec(addressKey, collections.Uint32Key), codec.CollValue[types.BootstrapSlot](cdc)),
@@ -37,13 +60,24 @@ func newBootstrapStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCo
 		Blacklist:           collections.NewMap(sb, types.BlacklistPrefix, "blacklist", addressKey, codec.CollValue[types.BlacklistEntry](cdc)),
 		NextAllocationID:    collections.NewItem(sb, types.NextAllocationIDKey, "next_allocation_id", collections.Uint64Value),
 		NextHistorySequence: collections.NewItem(sb, types.NextHistorySequenceKey, "next_history_sequence", collections.Uint64Value),
+
+		BootstrapByExpiry: collections.NewKeySet(sb, bootstrapExpiryPrefix, "bootstrap_by_expiry", expiryCodec),
+		BlacklistByFingerprint: collections.NewKeySet(sb, blacklistFingerprintPrefix, "blacklist_by_fingerprint",
+			collections.PairKeyCodec(collections.BytesKey, addressKey)),
+		BootstrapExpiryCursor: collections.NewItem(sb, bootstrapExpiryCursorKey, "bootstrap_expiry_cursor", collcodec.KeyToValueCodec(expiryCodec)),
+		BootstrapWaiting:      collections.NewKeySet(sb, bootstrapWaitingPrefix, "bootstrap_waiting", collections.PairKeyCodec(addressKey, collections.Uint32Key)),
 	}
 }
 
-func (s BootstrapStore) importBootstrap(ctx context.Context, gs types.GenesisState) error {
+func (s BootstrapStore) importRows(ctx context.Context, gs types.GenesisState) error {
 	if err := modulekit.ImportRows(ctx, "bootstrap_slots", s.BootstrapSlots, gs.BootstrapSlots,
 		func(v types.BootstrapSlot) roleKey { return collections.Join(v.Address, uint32(v.Role)) }); err != nil {
 		return err
+	}
+	for _, slot := range gs.BootstrapSlots {
+		if err := s.BootstrapByExpiry.Set(ctx, slotExpiryKey(slot)); err != nil {
+			return err
+		}
 	}
 	if err := s.BootstrapPool.Set(ctx, gs.BootstrapPool); err != nil {
 		return err
@@ -55,6 +89,13 @@ func (s BootstrapStore) importBootstrap(ctx context.Context, gs types.GenesisSta
 	if err := modulekit.ImportRows(ctx, "blacklist", s.Blacklist, gs.Blacklist,
 		func(v types.BlacklistEntry) string { return v.Address }); err != nil {
 		return err
+	}
+	for _, entry := range gs.Blacklist {
+		if knownFingerprint(entry.KeyFingerprint) {
+			if err := s.BlacklistByFingerprint.Set(ctx, collections.Join(entry.KeyFingerprint, entry.Address)); err != nil {
+				return err
+			}
+		}
 	}
 	if err := s.NextAllocationID.Set(ctx, gs.NextAllocationId); err != nil {
 		return err
@@ -82,20 +123,6 @@ func (s BootstrapStore) exportBootstrap(ctx context.Context, gs *types.GenesisSt
 	return err
 }
 
-// ReplaceBootstrap turns matured rewards into the holder's own stake.
-func (k Keeper) ReplaceBootstrap(context.Context, uint64, string, sdk.AccAddress, uint32, uint64) (uint64, error) {
-	return 0, types.ErrNotImplemented
+func slotExpiryKey(slot types.BootstrapSlot) expiryKey {
+	return collections.Join3(slot.ExpiryDay, slot.Address, uint32(slot.Role))
 }
-
-// AllocateBootstrapFor lends bootstrap funds; operator must be the configured one.
-func (k Keeper) AllocateBootstrapFor(_ context.Context, _, _ sdk.AccAddress, _ uint32, _, _ uint64) error {
-	return types.ErrNotImplemented
-}
-
-// RecallBootstrapFor takes bootstrap funds back; operator must be the configured one.
-func (k Keeper) RecallBootstrapFor(_ context.Context, _, _ sdk.AccAddress, _ uint32, _ uint64) error {
-	return types.ErrNotImplemented
-}
-
-// expireBootstrap takes back a bounded number of loans that reached their last day.
-func (k Keeper) expireBootstrap(context.Context) error { return nil }

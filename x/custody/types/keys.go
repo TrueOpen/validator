@@ -15,14 +15,20 @@ const (
 	addressBytes = 20
 )
 
-// Store prefixes. 5-31 are reserved for the address and proposal indexes and
-// the execution queue.
+// Store prefixes. 5-9 hold indexes and queues, which genesis rebuilds; 10-31 are
+// free.
 var (
 	CustodiesPrefix   = collections.NewPrefix(0)
 	ProposalsPrefix   = collections.NewPrefix(1)
 	DayUsagesPrefix   = collections.NewPrefix(2)
 	TotalsPrefix      = collections.NewPrefix(3)
 	NextProposalIDKey = collections.NewPrefix(4)
+
+	CustodyByAddressPrefix   = collections.NewPrefix(5)
+	ProposalsByCustodyPrefix = collections.NewPrefix(6)
+	ExecutionQueuePrefix     = collections.NewPrefix(7)
+	ExpiryQueuePrefix        = collections.NewPrefix(8)
+	ActiveProposalsPrefix    = collections.NewPrefix(9)
 )
 
 // CustodyAddress is the account of a custody id. It is a hash, so nobody holds

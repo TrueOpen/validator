@@ -137,7 +137,7 @@ func (k Keeper) loadVerifierEligibilityFacts(
 	if err != nil {
 		return zero, err
 	}
-	modelStatus := k.hubKeeper.GetModelStatus(sdkCtx, core.ModelId)
+	modelStatus := k.modelStatusForTask(sdkCtx, core)
 	profile, ok := k.hubKeeper.GetProfileState(sdkCtx, core.ModelId, core.ProfileVersion)
 	if !ok || (profile.Status != hubtypes.ModelStatusRegistered && profile.Status != hubtypes.ModelStatusActive) ||
 		!isParentModelOpenForProfile(modelStatus) ||

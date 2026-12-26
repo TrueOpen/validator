@@ -267,6 +267,9 @@ func (k Keeper) AcquireCandidatePoolTaskRef(ctx context.Context, taskID, snapsho
 	if err := k.CandidatePoolSnapshot.Set(ctx, snapshotKey, snapshot); err != nil {
 		return false, err
 	}
+	if err := k.noteAcceptedOrder(ctx, taskKey); err != nil {
+		return false, err
+	}
 	return true, k.CandidatePoolTaskRef.Set(ctx, key, types.CandidatePoolTaskRefState{
 		TaskId: append([]byte(nil), taskID...), SnapshotId: append([]byte(nil), snapshot.SnapshotId...), AcquiredHeight: height, Status: candidateTaskRefAcquired,
 	})
@@ -300,6 +303,9 @@ func (k Keeper) ReleaseCandidatePoolTaskRef(ctx context.Context, taskID, snapsho
 		return false, err
 	}
 	if err := k.CandidatePoolTaskRef.Remove(ctx, key); err != nil {
+		return false, err
+	}
+	if err := k.noteFinalOrder(ctx, taskKey); err != nil {
 		return false, err
 	}
 	if snapshot.Status == candidateSnapshotExpired && snapshot.TaskRefCount == 0 {
@@ -360,10 +366,6 @@ func (k Keeper) ReleaseCandidateSlotTaskRef(ctx context.Context, slot uint32, sl
 		return k.tryReleaseCandidateSlot(ctx, current, height)
 	}
 	return nil
-}
-
-func effectiveCandidateBond(bond types.ServiceBondState, currentEpoch uint64) uint64 {
-	return types.EffectiveActiveBond(bond, currentEpoch)
 }
 
 func candidatePoolContextHeight(ctx context.Context) uint64 {

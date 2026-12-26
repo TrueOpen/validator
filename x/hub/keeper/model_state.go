@@ -7,7 +7,27 @@ import (
 	"github.com/TrueOpen/node/x/hub/types"
 )
 
+// setModelState is the one writer of a model at run time. From schema version 4
+// on it also keeps the time the current status began.
 func (k Keeper) setModelState(ctx context.Context, state types.ModelState) error {
+	if _, enabled, err := k.economicsParams(ctx); err != nil {
+		return err
+	} else if enabled {
+		prior, exists, err := k.loadModel(ctx, state.ModelId)
+		if err != nil {
+			return err
+		}
+		if exists && prior.Status == state.Status {
+			state.StatusSinceTime = prior.StatusSinceTime
+		} else {
+			state.StatusSinceTime = blockSeconds(ctx)
+		}
+	}
+	return k.importModelState(ctx, state)
+}
+
+// importModelState writes the row as given.
+func (k Keeper) importModelState(ctx context.Context, state types.ModelState) error {
 	if err := state.Validate(); err != nil {
 		return fmt.Errorf("validate model state: %w", err)
 	}

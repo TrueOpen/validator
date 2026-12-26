@@ -18,6 +18,7 @@ func (k Keeper) BeginBlocker(ctx context.Context) error {
 		{Name: "sample model gates", Run: k.sampleModelGates},
 		{Name: "close days", Run: k.closeDays},
 		{Name: "process rewards", Run: k.processRewards},
+		{Name: "prune eligibility", Run: k.pruneEligibility},
 	}, func(ctx context.Context, step string, err error) {
 		sdk.UnwrapSDKContext(ctx).Logger().Error("block step failed", "module", types.ModuleName, "step", step, "err", err)
 	})

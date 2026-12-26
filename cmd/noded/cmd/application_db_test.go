@@ -7,10 +7,13 @@ import (
 	"testing"
 
 	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/server"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+
+	nodeapp "github.com/TrueOpen/node/app"
 )
 
 func TestInitAppConfigKeepsDefaultApplicationDBWriteBuffer(t *testing.T) {
@@ -64,10 +67,17 @@ func TestStartCommandPassesWriteBufferToTheOpener(t *testing.T) {
 	}
 	serverCtx := server.NewDefaultContext()
 	serverCtx.Viper.Set(flagApplicationDBWriteBufferMB, 32)
+	serverCtx.Viper.Set(nodeapp.BeaconVrfKeyRequiredOption, false)
+	serverCtx.Viper.Set(flags.FlagChainID, "trueopen-1")
 	startCmd.SetContext(context.WithValue(t.Context(), server.ServerContextKey, serverCtx))
 	startCmd.SetArgs([]string{})
 	require.NoError(t, startCmd.Execute())
 	require.Equal(t, 32, opened.WriteBufferMB)
+
+	// The same hook refuses a production chain without a VRF key.
+	serverCtx.Config.SetRoot(t.TempDir())
+	serverCtx.Viper.Set(nodeapp.BeaconVrfKeyRequiredOption, true)
+	require.ErrorContains(t, startCmd.Execute(), "no usable VRF key")
 
 	serverCtx.Viper.Set(flagApplicationDBWriteBufferMB, -1)
 	require.ErrorContains(t, startCmd.Execute(), flagApplicationDBWriteBufferMB)

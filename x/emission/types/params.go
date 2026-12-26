@@ -49,6 +49,9 @@ func DefaultParams() EmissionParamsV1 {
 		ConcentrationMultipleBps:  30_000,
 		ConcentrationExemptAmount: to1(3_000),
 		ValidatorEqualShareBps:    5_000,
+
+		BeneficiaryChangeDelaySeconds:  PresetBeneficiaryChangeDelay,
+		BeneficiaryChangeExpirySeconds: PresetBeneficiaryChangeExpiry,
 	}
 }
 
@@ -97,6 +100,9 @@ func (p EmissionParamsV1) Validate() error {
 		p.OutlierBucketWidthBps == 0 || p.OutlierBucketWidthBps > maxBasisPoints || p.OutlierPayerDailySamples == 0 {
 		return fmt.Errorf("outlier parameters are invalid")
 	}
+	if p.OutlierBucketWidthBps < minOutlierBucketWidthBps {
+		return fmt.Errorf("outlier_bucket_width_bps must be at least %d", minOutlierBucketWidthBps)
+	}
 	// The model cap is divided by the rate, so a rate of zero has no meaning.
 	if p.EmissionRatePpm == 0 {
 		return fmt.Errorf("emission_rate_ppm must be positive")
@@ -112,6 +118,9 @@ func (p EmissionParamsV1) Validate() error {
 	}
 	if _, err := shared.ParseAmount(p.ConcentrationExemptAmount); err != nil {
 		return fmt.Errorf("concentration_exempt_amount: %w", err)
+	}
+	if err := ValidateBeneficiaryChangeWindow(p.BeneficiaryChangeDelaySeconds, p.BeneficiaryChangeExpirySeconds); err != nil {
+		return fmt.Errorf("beneficiary change: %w", err)
 	}
 	return nil
 }

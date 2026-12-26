@@ -329,7 +329,7 @@ func TestV0611UnifiedUpgradeFromTheDevnetShape(t *testing.T) {
 
 	afterVM, err := reopened.UpgradeKeeper.GetModuleVersionMap(afterCtx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(8), afterVM[hubtypes.ModuleName])
+	require.Equal(t, uint64(9), afterVM[hubtypes.ModuleName])
 	require.Equal(t, (taskmodule.AppModule{}).ConsensusVersion(), afterVM[tasktypes.ModuleName])
 	require.Equal(t, uint64(1), afterVM[shieldtypes.ModuleName])
 
@@ -434,7 +434,9 @@ func TestV0611UnifiedUpgradeFromTheDevnetShape(t *testing.T) {
 }
 
 func TestV0611UnifiedUpgrade_MainnetDevVKGuard(t *testing.T) {
-	const mainnetChainID = "trueopen-1"
+	// The development key guard treats the public testnet as mainnet, and a
+	// genesis without VRF keys may start under this name.
+	const mainnetChainID = "trueopen-testnet-1"
 	app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, nil)
 	beforeHeight := app.LastBlockHeight()
 	scheduleUpgradeOnChain(t, app, mainnetChainID, UnifiedDevnetV0611UpgradeName, beforeHeight+1)

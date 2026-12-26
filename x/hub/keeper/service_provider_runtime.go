@@ -56,7 +56,11 @@ func (k Keeper) prepareRegisterService(
 		return StakeServiceResult{}, err
 	}
 	stakeless := params.DispatchWeight.StakelessAdmission
-	if chainID == "" || (amount == 0 && !stakeless) {
+	bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+	if err != nil {
+		return StakeServiceResult{}, err
+	}
+	if chainID == "" || (amount == 0 && !stakeless && bootstrap == 0) {
 		return StakeServiceResult{}, fmt.Errorf("chain_id and positive amount are required")
 	}
 	pub, err := parseServicePubKey("service_pubkey", servicePubkey)
@@ -85,7 +89,11 @@ func (k Keeper) prepareRegisterService(
 	if err != nil {
 		return StakeServiceResult{}, fmt.Errorf("invalid service_bond_min_initial: %w", err)
 	}
-	if amount < minInitial && !stakeless {
+	backing, err := checkedAdd(amount, bootstrap)
+	if err != nil {
+		return StakeServiceResult{}, fmt.Errorf("initial service bond: %w", err)
+	}
+	if backing < minInitial && !stakeless {
 		return StakeServiceResult{}, fmt.Errorf("initial service bond must be at least %d", minInitial)
 	}
 	// Address codec bytes, not Bech32 text. Cortex
@@ -236,7 +244,11 @@ func (k Keeper) prepareTopUpService(ctx context.Context, operatorAddress string,
 		if err != nil {
 			return StakeServiceResult{}, fmt.Errorf("invalid service_bond_min_initial: %w", err)
 		}
-		if bond.ActiveBond < minInitial {
+		bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+		if err != nil {
+			return StakeServiceResult{}, err
+		}
+		if backing, err := checkedAdd(bond.ActiveBond, bootstrap); err != nil || backing < minInitial {
 			return StakeServiceResult{}, fmt.Errorf("returning service bond must be at least %d", minInitial)
 		}
 		bond.Status = types.ServiceBondStatus_SERVICE_BOND_STATUS_REGISTERED

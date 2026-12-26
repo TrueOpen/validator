@@ -44,6 +44,9 @@ type settlementInputs struct {
 	// AnchorSlashWithheld reports that the per-model brake withheld the slash
 	// of this settlement's REJECT; the batch forfeiture waits with it.
 	AnchorSlashWithheld bool
+	// CheckerFees are the verification fees the audit pool pays for this task;
+	// fee rule 5 reports them to the day ledger.
+	CheckerFees []V1VerifierFee
 	// BatchHeldWorkerNet is the Worker's net of this settlement that is held
 	// for its batch instead of being credited now. Zero outside batch settlement.
 	BatchHeldWorkerNet uint64
@@ -170,12 +173,12 @@ func (k Keeper) BuildSettlementPlan(
 	settlementID []byte,
 	reimbursements []types.TaskGasReimbursementV1,
 ) (types.SettlementPlanV1, types.TaskSettlementBillV1, error) {
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	feeRule3 := false
 	switch inputs.Budget.FeeRuleVersion {
 	case types.TaskFeeRuleVersionV2:
 	case types.TaskFeeRuleVersionV3:
 		feeRule3 = true
+	case types.TaskFeeRuleVersionV5:
 	default:
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("task fee rule version %d is not registered", inputs.Budget.FeeRuleVersion)
 	}
@@ -204,6 +207,9 @@ func (k Keeper) BuildSettlementPlan(
 	workerGross, ok := mulDivFloorRound(n, priceBid, 1_000_000)
 	if !ok {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("worker gross overflows")
+	}
+	if inputs.Budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		return k.buildFeeRule5Plan(ctx, inputs, facts, settlementID, reimbursements, workerGross, applyStartReserved)
 	}
 	workerPayableGross := uint64(0)
 	if facts.Verdict == types.TaskVerdict_TASK_VERDICT_PASS && !inputs.isDisqualified(inputs.Assignment.WinnerWorker) {
@@ -382,6 +388,34 @@ func (k Keeper) BuildSettlementPlan(
 	}
 	refund := applyStartReserved - spent
 
+	plan, bill, err := settlementPlanBase(ctx, inputs, facts, settlementID, reimbursements)
+	if err != nil {
+		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
+	}
+	plan.WorkerGross, plan.WorkerMaintenance = shared.NewAmount(workerPayableGross), shared.NewAmount(workerMaintenance)
+	plan.WorkerNet, plan.VerifierSlotGross = shared.NewAmount(workerNet), shared.NewAmount(verifierSlotGross)
+	plan.VerifierPayouts, plan.MaintenanceFee = payouts, shared.NewAmount(totalMaintenance)
+	plan.RefundAmount = shared.NewAmount(refund)
+	if feeRule3 {
+		plan.WorkerVerifyShareGross = shared.NewAmount(verifyShare)
+		plan.WorkerVerifyShareMaintenance = shared.NewAmount(verifyShareMaintenance)
+		plan.UnpaidSeatTotal = shared.NewAmount(unpaidSeatTotal + v1PoolVerifyShare)
+		setPlanFeeSnapshots(&plan, inputs.Budget, routingFee, modelRevenue)
+	}
+	return plan, bill, nil
+}
+
+// settlementPlanBase returns the part of a plan that does not depend on the fee
+// rule, with every amount of the money split at zero, and the bill.
+func settlementPlanBase(
+	ctx context.Context,
+	inputs settlementInputs,
+	facts types.SettlementFactsV1,
+	settlementID []byte,
+	reimbursements []types.TaskGasReimbursementV1,
+) (types.SettlementPlanV1, types.TaskSettlementBillV1, error) {
+	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
+	n := inputs.EffectiveResult.GeneratedTokenCount
 	bill := types.TaskSettlementBillV1{
 		WorkerOperatorAddress: inputs.Assignment.WinnerWorker,
 		InferReceiptRef:       append([]byte(nil), inputs.Infer.InferReceiptHash...),
@@ -393,11 +427,11 @@ func (k Keeper) BuildSettlementPlan(
 	if err != nil {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
 	}
-	gasHash, err := types.GasReimbursementsHash(sdkCtx.ChainID(), inputs.Core.TaskId, reimbursements)
+	gasHash, err := types.GasReimbursementsHash(chainID, inputs.Core.TaskId, reimbursements)
 	if err != nil {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
 	}
-	factsHash, err := types.SettlementFactsHash(sdkCtx.ChainID(), settlementID, facts)
+	factsHash, err := types.SettlementFactsHash(chainID, settlementID, facts)
 	if err != nil {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, err
 	}
@@ -405,26 +439,18 @@ func (k Keeper) BuildSettlementPlan(
 	if len(summaryHash) != types.Hash32Len {
 		return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("task round summary hash is not frozen")
 	}
-
-	plan := types.SettlementPlanV1{
+	zero := shared.NewAmount(0)
+	return types.SettlementPlanV1{
 		TaskId: append([]byte(nil), inputs.Core.TaskId...), SettlementId: append([]byte(nil), settlementID...),
 		FeeRuleVersion: inputs.Budget.FeeRuleVersion, EffectiveVerifyRound: inputs.EffectiveRound,
 		GeneratedTokenCount: n, WorkUnit: n,
-		WorkerGross: shared.NewAmount(workerPayableGross), WorkerMaintenance: shared.NewAmount(workerMaintenance),
-		WorkerNet: shared.NewAmount(workerNet), VerifierSlotGross: shared.NewAmount(verifierSlotGross),
-		VerifierPayouts: payouts, GasReimbursements: reimbursements, GasReimbursementsHash: gasHash[:],
-		MaintenanceFee: shared.NewAmount(totalMaintenance), RefundAmount: shared.NewAmount(refund),
+		WorkerGross: zero, WorkerMaintenance: zero, WorkerNet: zero, VerifierSlotGross: zero,
+		GasReimbursements: reimbursements, GasReimbursementsHash: gasHash[:],
+		MaintenanceFee: zero, RefundAmount: zero,
 		OriginalReservedAmount: inputs.Budget.OriginalReservedAmount,
 		SettlementFactsHash:    factsHash[:], TaskRoundSummaryHash: append([]byte(nil), summaryHash...),
 		SettlementBillHash: billHash[:],
-	}
-	if feeRule3 {
-		plan.WorkerVerifyShareGross = shared.NewAmount(verifyShare)
-		plan.WorkerVerifyShareMaintenance = shared.NewAmount(verifyShareMaintenance)
-		plan.UnpaidSeatTotal = shared.NewAmount(unpaidSeatTotal + v1PoolVerifyShare)
-		setPlanFeeSnapshots(&plan, inputs.Budget, routingFee, modelRevenue)
-	}
-	return plan, bill, nil
+	}, bill, nil
 }
 
 // setPlanFeeSnapshots writes the fee rule 3 rates and payees the budget froze

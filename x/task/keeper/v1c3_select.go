@@ -548,7 +548,8 @@ func v1GroupEntities(candidates []v1Candidate, worker []string) []v1Entity {
 
 // v1ReferenceCandidates lists the idle active reference Verifiers covering
 // the panel's (model, environment class), in operator order, and the
-// reference capacity C_ref of the pair.
+// reference capacity C_ref of the pair. From fee rule 5 on, one without a bond
+// of its own is left out.
 func (k Keeper) v1ReferenceCandidates(ctx context.Context, hub V1PanelHubKeeper, panel types.V1PanelAssignmentState, params types.TaskParamsV1, pool *v1Pool) error {
 	refs, err := k.v1CoveringReferences(ctx, panel.ModelId, panel.RequiredEnvClassId)
 	if err != nil {
@@ -558,6 +559,9 @@ func (k Keeper) v1ReferenceCandidates(ctx context.Context, hub V1PanelHubKeeper,
 		bond, exists, err := hub.V1VerifierBond(ctx, ref.OperatorAddress)
 		if err != nil {
 			return err
+		}
+		if v1ReferenceBondRequired(params) && !(exists && v1LiveReferenceBond(bond)) {
+			continue
 		}
 		capacity := v1VerifierCapacity(bond, exists, params)
 		pool.refCapacity += capacity

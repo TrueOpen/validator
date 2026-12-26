@@ -242,6 +242,8 @@ type Keeper struct {
 	// V1 holds the stores of the V1 protocol audit draw (C1); v1HookSlot is the
 	// shared slot the later V1 tasks bind their hooks into.
 	V1         v1Stores
+	// Sweep holds the due rows that failed and the failure counts.
+	Sweep sweepIsolationStores
 	v1HookSlot *v1HookSlot
 	// V1C2 holds the stores of the consequences of a V1 conclusion (C2).
 	V1C2 v1C2Stores
@@ -249,6 +251,10 @@ type Keeper struct {
 	V1C3 v1C3Stores
 	// V1C5 holds the probe refusal ledger and the probe root holds (C5).
 	V1C5 v1C5Stores
+	// Econ holds the stores of fee rule 5; econHookSlot is the other economic
+	// modules, shared by every Keeper copy.
+	Econ         econStores
+	econHookSlot *econHookSlot
 	// V1PB holds the material-unavailable reports of V1 tasks and the
 	// per-declarer manual outage rows (V1 off-chain wiring, package B).
 	V1PB v1PBStores
@@ -472,12 +478,15 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		FivePartySegmentAudit:    collections.NewMap(sb, types.FivePartySegmentAuditKey, "adr0047_five_party_audit", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.FivePartySegmentAuditRecord](cdc)),
 	}
 
+	k.Sweep = newSweepIsolationStores(sb)
 	k.V1 = newV1Stores(sb, cdc)
 	k.v1HookSlot = &v1HookSlot{}
 	k.V1C2 = newV1C2Stores(sb, cdc)
 	k.V1C3 = newV1C3Stores(sb, cdc)
 	k.V1C5 = newV1C5Stores(sb, cdc)
 	k.V1PB = newV1PBStores(sb, cdc)
+	k.Econ = newEconStores(sb, cdc)
+	k.econHookSlot = &econHookSlot{}
 
 	schema, err := sb.Build()
 	if err != nil {

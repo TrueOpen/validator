@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	clienthelpers "cosmossdk.io/client/v2/helpers"
 	"cosmossdk.io/core/appmodule"
 	"cosmossdk.io/depinject"
 	"cosmossdk.io/log"
 	storetypes "cosmossdk.io/store/types"
+	evidencekeeper "cosmossdk.io/x/evidence/keeper"
 	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 
 	hlcorekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
@@ -50,6 +52,7 @@ import (
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
@@ -91,6 +94,7 @@ type App struct {
 	DistrKeeper    distrkeeper.Keeper
 	GovKeeper      *govkeeper.Keeper
 	SlashingKeeper slashingkeeper.Keeper
+	EvidenceKeeper evidencekeeper.Keeper
 	UpgradeKeeper  *upgradekeeper.Keeper
 
 	// simulation manager
@@ -113,6 +117,10 @@ type App struct {
 	closeErr       error
 	// scheduledUpgrade is the upgrade ScheduleUpgradeEnv starts at one height.
 	scheduledUpgrade *scheduledUpgrade
+	// checkGenesisChainName is set for `noded start`; see CheckGenesisChainName.
+	checkGenesisChainName bool
+	// checkStateReady is set once CheckTx has seen a check state with a height.
+	checkStateReady atomic.Bool
 }
 
 func init() {
@@ -136,7 +144,10 @@ func AppConfig() depinject.Config {
 		// raw one; see app/bridge.GuardedBankKeeper.
 		depinject.Provide(ProvideGuardedBankKeeper),
 		depinject.Provide(ProvideMintGuardedBankKeeper, ProvideNativeTokenIssuer),
+		depinject.Provide(ProvideStakebookHub),
+		depinject.Configs(StakebookHubBindings...),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
+		depinject.Provide(ProvideEvidenceStakingKeeper, ProvideEvidenceSlashingKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
 		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
@@ -148,6 +159,8 @@ func AppConfig() depinject.Config {
 		// boundary of the governance parameters. See app/gov_domain.go.
 		depinject.Configs(HyperlaneBankKeeperBindings...),
 		StakingBankKeeperBinding,
+		EvidenceStakingKeeperBinding,
+		EvidenceSlashingKeeperBinding,
 		GovernanceBankKeeperBinding,
 		depinject.Configs(EconBankKeeperBindings...),
 		depinject.Supply(
@@ -192,8 +205,7 @@ func New(
 	if err != nil {
 		panic(err)
 	}
-	beaconNodeConfig, err := BeaconNodeConfigFromAppOptions(appOpts)
-	if err != nil {
+	if _, err := BeaconNodeConfigFromAppOptions(appOpts); err != nil {
 		panic(err)
 	}
 	shieldUpgradeVK, err := ShieldV2VKFromAppOptions(appOpts)
@@ -203,6 +215,7 @@ func New(
 	app.shieldV2UpgradeVK = shieldUpgradeVK
 
 	var appModules map[string]appmodule.AppModule
+	var stakebookHub StakebookHub
 	if err := depinject.Inject(appConfig,
 		&appBuilder,
 		&appModules,
@@ -216,12 +229,14 @@ func New(
 		&app.DistrKeeper,
 		&app.GovKeeper,
 		&app.SlashingKeeper,
+		&app.EvidenceKeeper,
 		&app.UpgradeKeeper,
 		&app.HubKeeper,
 		&app.TaskKeeper,
 		&app.ShieldKeeper,
 		&app.EmissionKeeper,
 		&app.StakebookKeeper,
+		&stakebookHub,
 		&app.TimelockKeeper,
 		&app.CustodyKeeper,
 		&bridgeCore,
@@ -230,6 +245,9 @@ func New(
 		panic(err)
 	}
 	app.TaskKeeper.SetShieldRefundHook(app.ShieldKeeper)
+	if err := app.wireEconModules(stakebookHub); err != nil {
+		panic(err)
+	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
 	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)
@@ -297,6 +315,14 @@ func New(
 	// Run the cross-module check after both modules have initialized, while the
 	// InitChain transaction can still reject the complete document atomically.
 	app.SetInitChainer(func(ctx sdk.Context, req *abci.RequestInitChain) (*abci.ResponseInitChain, error) {
+		if app.checkGenesisChainName {
+			if err := CheckGenesisChainName(req.ChainId); err != nil {
+				return nil, err
+			}
+		}
+		if err := CheckMainnetGenesis(app.appCodec, req.ChainId, req.InitialHeight, req.AppStateBytes); err != nil {
+			return nil, err
+		}
 		response, err := app.App.InitChainer(ctx, req)
 		if err != nil {
 			return nil, err
@@ -317,8 +343,22 @@ func New(
 		if err := app.ensureNativeTokenState(ctx); err != nil {
 			return nil, fmt.Errorf("invalid native token genesis: %w", err)
 		}
+		if req.InitialHeight <= 1 {
+			if err := app.ensureFreshNativeSupply(ctx); err != nil {
+				return nil, fmt.Errorf("invalid native token genesis: %w", err)
+			}
+		}
 		if err := app.trueopenInvariants.runChecks(ctx, invariantDiagnosticChecks); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis invariants: %w", err)
+		}
+		if shieldtypes.RequiresMainnetSafeguards(req.ChainId) && req.ConsensusParams != nil {
+			unbonding, err := app.StakingKeeper.UnbondingTime(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := validateEvidenceAge(req.ConsensusParams.Evidence, unbonding); err != nil {
+				return nil, fmt.Errorf("invalid genesis evidence params: %w", err)
+			}
 		}
 		// Fresh bootstrap fixes every validator key at epoch 0. A normal state
 		// export re-import also enters InitChain, but preserves a later
@@ -337,6 +377,10 @@ func New(
 		}
 		return response, nil
 	})
+	// Refuse proposals that would run an economic message without the delay. It
+	// goes in first, so the check for mixed proposals below still answers first.
+	app.installProposalTimelockGuard()
+
 	// Reject proposals that mix builder-domain and standard-domain messages, so
 	// what a proposal does is unambiguous from what it contains. This is the
 	// only place the domain classification is enforced — the tally is x/gov's
@@ -353,12 +397,10 @@ func New(
 	// the hooks that carry the ECVRF proof through the proposal pipeline.
 	// ACCEPT/REJECT is decided solely by the committed
 	// BeaconParamsV1.vrf_required_from_height and is identical across every
-	// build artifact; the `mainnet` build tag only adds a local startup
-	// assertion. A validator must have vrf_key.json by default; a
-	// non-block-producing node may explicitly disable that assertion in
-	// app.toml.
+	// build artifact. `noded start` checks the local key, see
+	// CheckVrfKeyForStart.
 	nodeHome, _ := appOpts.Get(flags.FlagHome).(string)
-	app.wireBeaconHooks(logger, nodeHome, beaconNodeConfig.VrfKeyRequired)
+	app.wireBeaconHooks(logger, nodeHome)
 
 	app.wireScheduledUpgrade(scheduledUpgrade)
 

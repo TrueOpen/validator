@@ -20,7 +20,7 @@ func isolateItem(ctx context.Context, step string, operator string, apply func(c
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cache, commit := sdkCtx.CacheContext()
 	if err := apply(cache); err != nil {
-		sdkCtx.Logger().Error("dispatch weight endblock item skipped", "step", step, "operator", operator, "error", err)
+		sdkCtx.Logger().Error("hub endblock item skipped", "step", step, "operator", operator, "error", err)
 		return
 	}
 	commit()

@@ -68,7 +68,7 @@ func checkedSum(values ...uint64) (uint64, error) {
 }
 
 func validateEconomicsGenesis(gs GenesisState) error {
-	if err := requireNoSchemaV4State(gs); err != nil {
+	if err := validateSchemaV4State(gs); err != nil {
 		return err
 	}
 	earnings := make(map[string]struct{}, len(gs.Earnings))

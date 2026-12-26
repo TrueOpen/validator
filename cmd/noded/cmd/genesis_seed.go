@@ -27,9 +27,11 @@ import (
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	"github.com/spf13/cobra"
 
+	"github.com/TrueOpen/node/app"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -63,6 +65,43 @@ type genesisSeed struct {
 	// chain with a long epoch no validator beacon or Builder dispatch could run
 	// for hours after launch; seeding the keys removes that wait.
 	VrfKeys []genesisSeedVrfKey `json:"vrf_keys,omitempty"`
+	// SlashingParams sets what a Validator loses for misbehaving.
+	SlashingParams genesisSeedSlashingParams `json:"slashing_params"`
+}
+
+// genesisSeedSlashingParams are fractions of the stake, "0.05" being 5%. A
+// field left out is 0; a production chain needs a positive double-sign one.
+type genesisSeedSlashingParams struct {
+	SlashFractionDoubleSign string `json:"slash_fraction_double_sign,omitempty"`
+	SlashFractionDowntime   string `json:"slash_fraction_downtime,omitempty"`
+}
+
+// apply writes the fractions into params.
+func (s genesisSeedSlashingParams) apply(params *slashingtypes.Params, chainID string) error {
+	for _, field := range []struct {
+		name, value string
+		target      *sdkmath.LegacyDec
+	}{
+		{"slash_fraction_double_sign", s.SlashFractionDoubleSign, &params.SlashFractionDoubleSign},
+		{"slash_fraction_downtime", s.SlashFractionDowntime, &params.SlashFractionDowntime},
+	} {
+		*field.target = sdkmath.LegacyZeroDec()
+		if field.value == "" {
+			continue
+		}
+		fraction, err := sdkmath.LegacyNewDecFromStr(field.value)
+		if err != nil {
+			return fmt.Errorf("slashing_params.%s: %w", field.name, err)
+		}
+		if fraction.IsNegative() || fraction.GT(sdkmath.LegacyOneDec()) {
+			return fmt.Errorf("slashing_params.%s must be between 0 and 1", field.name)
+		}
+		*field.target = fraction
+	}
+	if shieldtypes.RequiresMainnetSafeguards(chainID) && !params.SlashFractionDoubleSign.IsPositive() {
+		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be positive for chain %q", chainID)
+	}
+	return nil
 }
 
 // genesisSeedVrfKey is one participant's VRF public key. Only the public point
@@ -265,7 +304,8 @@ func applyGenesisSeedFile(cdc codec.Codec, genesisPath, seedPath string) error {
 		return err
 	}
 	if len(seed.HubParams) == 0 && len(seed.TaskParams) == 0 &&
-		len(seed.Builders) == 0 && len(seed.CortexNodes) == 0 && len(seed.Models) == 0 {
+		len(seed.Builders) == 0 && len(seed.CortexNodes) == 0 && len(seed.Models) == 0 &&
+		seed.SlashingParams == (genesisSeedSlashingParams{}) {
 		return nil
 	}
 	raw, err := os.ReadFile(genesisPath)
@@ -616,6 +656,9 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	if err := json.Unmarshal(document["chain_id"], &chainID); err != nil || strings.TrimSpace(chainID) == "" {
 		return nil, fmt.Errorf("genesis chain_id is required")
 	}
+	if len(seed.FaucetAccounts) > 0 && shieldtypes.RequiresMainnetSafeguards(chainID) {
+		return nil, fmt.Errorf("faucet_accounts are for test chains and cannot be seeded on chain %q", chainID)
+	}
 	var appState map[string]json.RawMessage
 	if err := json.Unmarshal(document["app_state"], &appState); err != nil {
 		return nil, fmt.Errorf("decode genesis app_state: %w", err)
@@ -648,7 +691,7 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	if businessDenom == "" {
 		return nil, fmt.Errorf("hub_params.phase0.business_denom is required")
 	}
-	if err := applySDKGenesisParams(cdc, appState, businessDenom); err != nil {
+	if err := applySDKGenesisParams(cdc, appState, businessDenom, chainID, seed.SlashingParams); err != nil {
 		return nil, err
 	}
 	if len(seed.TaskParams) > 0 {
@@ -874,6 +917,10 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	if err != nil {
 		return nil, fmt.Errorf("encode genesis app_state: %w", err)
 	}
+	// A seed is only ever applied to a new chain, whatever height it starts at.
+	if err := app.CheckMainnetGenesis(cdc, chainID, 1, document["app_state"]); err != nil {
+		return nil, err
+	}
 	updated, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encode genesis document: %w", err)
@@ -881,7 +928,7 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	return append(updated, '\n'), nil
 }
 
-func applySDKGenesisParams(cdc codec.Codec, appState map[string]json.RawMessage, businessDenom string) error {
+func applySDKGenesisParams(cdc codec.Codec, appState map[string]json.RawMessage, businessDenom, chainID string, slashingParams genesisSeedSlashingParams) error {
 	var governance govv1.GenesisState
 	if err := cdc.UnmarshalJSON(appState[govtypes.ModuleName], &governance); err != nil {
 		return fmt.Errorf("decode gov genesis: %w", err)
@@ -920,8 +967,9 @@ func applySDKGenesisParams(cdc codec.Codec, appState map[string]json.RawMessage,
 		return fmt.Errorf("decode slashing genesis: %w", err)
 	}
 	slashing.Params.SignedBlocksWindow = seededSignedBlocksWindow
-	slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec()
-	slashing.Params.SlashFractionDowntime = sdkmath.LegacyZeroDec()
+	if err := slashingParams.apply(&slashing.Params, chainID); err != nil {
+		return err
+	}
 	if err := slashingtypes.ValidateGenesis(slashing); err != nil {
 		return fmt.Errorf("validate slashing genesis: %w", err)
 	}

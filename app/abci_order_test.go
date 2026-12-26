@@ -13,6 +13,7 @@ func TestBeginBlockOrderFrozen(t *testing.T) {
 	want := []string{
 		"distribution",
 		"slashing",
+		"evidence",
 		"staking",
 		// emission closes the ended UTC day before hub and task record
 		// anything of the new one.
