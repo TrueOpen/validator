@@ -106,6 +106,8 @@ type App struct {
 	closeErr       error
 	// scheduledUpgrade is the upgrade ScheduleUpgradeEnv starts at one height.
 	scheduledUpgrade *scheduledUpgrade
+	// checkGenesisChainName is set for `noded start`; see CheckGenesisChainName.
+	checkGenesisChainName bool
 	// checkStateReady is set once CheckTx has seen a check state with a height.
 	checkStateReady atomic.Bool
 }
@@ -185,8 +187,7 @@ func New(
 	if err != nil {
 		panic(err)
 	}
-	beaconNodeConfig, err := BeaconNodeConfigFromAppOptions(appOpts)
-	if err != nil {
+	if _, err := BeaconNodeConfigFromAppOptions(appOpts); err != nil {
 		panic(err)
 	}
 	shieldUpgradeVK, err := ShieldV2VKFromAppOptions(appOpts)
@@ -286,6 +287,14 @@ func New(
 	// Run the cross-module check after both modules have initialized, while the
 	// InitChain transaction can still reject the complete document atomically.
 	app.SetInitChainer(func(ctx sdk.Context, req *abci.RequestInitChain) (*abci.ResponseInitChain, error) {
+		if app.checkGenesisChainName {
+			if err := CheckGenesisChainName(req.ChainId); err != nil {
+				return nil, err
+			}
+		}
+		if err := CheckMainnetGenesis(app.appCodec, req.ChainId, req.InitialHeight, req.AppStateBytes); err != nil {
+			return nil, err
+		}
 		response, err := app.App.InitChainer(ctx, req)
 		if err != nil {
 			return nil, err
@@ -339,12 +348,10 @@ func New(
 	// the hooks that carry the ECVRF proof through the proposal pipeline.
 	// ACCEPT/REJECT is decided solely by the committed
 	// BeaconParamsV1.vrf_required_from_height and is identical across every
-	// build artifact; the `mainnet` build tag only adds a local startup
-	// assertion. A validator must have vrf_key.json by default; a
-	// non-block-producing node may explicitly disable that assertion in
-	// app.toml.
+	// build artifact. `noded start` checks the local key, see
+	// CheckVrfKeyForStart.
 	nodeHome, _ := appOpts.Get(flags.FlagHome).(string)
-	app.wireBeaconHooks(logger, nodeHome, beaconNodeConfig.VrfKeyRequired)
+	app.wireBeaconHooks(logger, nodeHome)
 
 	app.wireScheduledUpgrade(scheduledUpgrade)
 
