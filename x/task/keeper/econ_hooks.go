@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"runtime/debug"
 
 	errorsmod "cosmossdk.io/errors"
-	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -77,33 +76,24 @@ func (k Keeper) requireEconHooksInForce(ctx context.Context) error {
 }
 
 // runEconHook runs one call into another economic module in a cache of its own.
-// An error or a panic discards what the call wrote, is logged and leaves an
-// event; it is returned so the caller can go on without the result. It must
-// never fail a task.
+// An error, or a panic that every node meets alike, discards what the call wrote,
+// is logged and leaves an event; it is returned so the caller can go on without
+// the result. It must never fail a task.
 //
-// Running out of gas is not a failure of the hook. It is passed on, because the
-// submitter of a transaction picks the gas limit and could otherwise choose
-// which hooks run.
+// Every other panic is passed on; blockstep.Run tells them apart. A failed read of
+// the store is a fault of this node alone, and going on without the hook would
+// make its state differ from the others'. Running out of gas is not a failure of
+// the hook either: the submitter of a transaction picks the gas limit and could
+// otherwise choose which hooks run.
 func (k Keeper) runEconHook(ctx context.Context, name string, taskID []byte, fn func(context.Context) error) error {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	cacheCtx, write := sdkCtx.CacheContext()
-	failure := types.AttributeValueEconHookError
-	err := func() (err error) {
-		defer func() {
-			switch r := recover().(type) {
-			case nil:
-			case storetypes.ErrorOutOfGas, storetypes.ErrorGasOverflow, storetypes.ErrorNegativeGasConsumed:
-				panic(r)
-			default:
-				failure = types.AttributeValueEconHookPanicked
-				err = fmt.Errorf("panic: %v", r)
-				sdkCtx.Logger().Error("economic hook panicked", "hook", name, "stack", string(debug.Stack()))
-			}
-		}()
-		return fn(sdk.WrapSDKContext(cacheCtx))
-	}()
+	failure := types.AttributeValueEconHookPanicked
+	err := blockstep.Run(ctx, func(ctx context.Context) error {
+		err := fn(ctx)
+		failure = types.AttributeValueEconHookError
+		return err
+	})
 	if err == nil {
-		write()
 		return nil
 	}
 	sdkCtx.Logger().Error("economic hook failed; the task goes on without it",

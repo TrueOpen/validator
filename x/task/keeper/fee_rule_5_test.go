@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"strings"
@@ -17,6 +18,9 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
+
+// errStoreFault stands for the error the store panics with when it cannot be read.
+var errStoreFault = errors.New("store read failed")
 
 // econStub plays x/stakebook and x/emission.
 type econStub struct {
@@ -46,6 +50,8 @@ func (s *econStub) call(name string) error {
 		return fmt.Errorf("%s failed", name)
 	case "panic":
 		panic(name + " panicked")
+	case "store":
+		panic(errStoreFault)
 	case "gas":
 		panic(storetypes.ErrorOutOfGas{Descriptor: name})
 	}
@@ -330,6 +336,22 @@ func TestEconHookPassesOutOfGasOn(t *testing.T) {
 	has, err := f.keeper.Econ.UnbookedCash.Has(f.ctx)
 	require.NoError(t, err)
 	require.False(t, has)
+}
+
+// A failed read of the store is a fault of this node. No hook may take it for a
+// failure of its own: the node would go on with a state the others do not have.
+func TestEconHooksPassAStoreFaultOn(t *testing.T) {
+	for _, method := range []string{"SettleOrderQuota", "CreditValidatorCash", "OnOrderFinal", "WhitelistedSpec", "IsSubsidyPayer"} {
+		f, stub := newFeeRule5Fixture(t, 10_000_000_000, 70)
+		stub.fail[method] = "store"
+		require.PanicsWithValue(t, errStoreFault, func() { f.settleUnselected(t) }, method)
+	}
+	for _, method := range []string{"ReserveQuota", "GatewayMayDispatch"} {
+		f, stub := newFeeRule5DispatchFixture(t)
+		stub.fail[method] = "store"
+		entry := f.entry(t, f.feeRule5Order(t, 0, 0), f.hub.builders[0])
+		require.PanicsWithValue(t, errStoreFault, func() { _, _ = f.recordEntry(entry) }, method)
+	}
 }
 
 // A task the Worker is not paid for returns everything to the user: no protocol

@@ -192,8 +192,9 @@ func TestSettledFlowIsRevokedOnce(t *testing.T) {
 		require.NoError(t, f.keeper.processRevocations(f.ctx, height-1))
 		require.Equal(t, []uint64{height}, pendingRevocations(t, f.keeper, f.ctx), "not before it is due")
 	}
+	stub.fail["RevokeOrderFlow"] = "store"
+	require.PanicsWithValue(t, errStoreFault, func() { _ = f.keeper.processRevocations(f.ctx, height) })
 	delete(stub.fail, "RevokeOrderFlow")
-	require.NoError(t, f.keeper.processRevocations(f.ctx, height))
 	require.Empty(t, pendingRevocations(t, f.keeper, f.ctx))
 	require.Len(t, stub.revoked, 1)
 	want := stub.flows[0]
@@ -366,6 +367,13 @@ func TestCheatingForfeitsTheDayReward(t *testing.T) {
 			require.False(t, has, "the penalty is executed")
 		})
 	}
+	t.Run("a store fault is passed on", func(t *testing.T) {
+		f, stub, worker := setup(t)
+		stub.fail["ForfeitDayReward"] = "store"
+		require.PanicsWithValue(t, errStoreFault, func() {
+			_ = cheat(f, worker, types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT)
+		})
+	})
 	t.Run("before fee rule 5", func(t *testing.T) {
 		f := newV1FixtureUndispatched(t, false)
 		stub := newEconStub()
