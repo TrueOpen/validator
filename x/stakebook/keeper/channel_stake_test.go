@@ -253,7 +253,7 @@ func TestQueueTierReadsRealStakeOnly(t *testing.T) {
 	}
 }
 
-func TestDisabledChainWritesNothing(t *testing.T) {
+func TestDisabledChainWritesNoChannelRows(t *testing.T) {
 	f := newFixture(t)
 	a, b := f.account(1, 1_000), f.account(2, 0)
 	f.host.enabled = false
