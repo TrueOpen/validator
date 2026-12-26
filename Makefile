@@ -14,13 +14,16 @@ GOENV ?= GOTOOLCHAIN=auto
 IGNITE ?= ignite
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+# A mainnet binary is built with `make build BUILD_TAGS=mainnet`.
+BUILD_TAGS ?=
 
 LDFLAGS := -X github.com/cosmos/cosmos-sdk/version.Name=$(APP_NAME) \
 	-X github.com/cosmos/cosmos-sdk/version.AppName=$(DAEMON_NAME) \
 	-X github.com/cosmos/cosmos-sdk/version.Version=$(VERSION) \
-	-X github.com/cosmos/cosmos-sdk/version.Commit=$(COMMIT)
+	-X github.com/cosmos/cosmos-sdk/version.Commit=$(COMMIT) \
+	-X github.com/cosmos/cosmos-sdk/version.BuildTags=$(BUILD_TAGS)
 
-BUILD_FLAGS := -mod=readonly -ldflags '$(LDFLAGS)'
+BUILD_FLAGS := -mod=readonly -tags '$(BUILD_TAGS)' -ldflags '$(LDFLAGS)'
 TEST_FLAGS := -mod=readonly -timeout 30m
 
 # WIRE_IMAGE is the descriptor image published by the pinned TrueOpen/wire

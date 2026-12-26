@@ -434,7 +434,9 @@ func TestV0611UnifiedUpgradeFromTheDevnetShape(t *testing.T) {
 }
 
 func TestV0611UnifiedUpgrade_MainnetDevVKGuard(t *testing.T) {
-	const mainnetChainID = "trueopen-1"
+	// The development key guard treats the public testnet as mainnet, and a
+	// genesis without VRF keys may start under this name.
+	const mainnetChainID = "trueopen-testnet-1"
 	app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, nil)
 	beforeHeight := app.LastBlockHeight()
 	scheduleUpgradeOnChain(t, app, mainnetChainID, UnifiedDevnetV0611UpgradeName, beforeHeight+1)

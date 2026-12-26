@@ -9,9 +9,8 @@ package app
 //
 // There is no compile-time policy switch here any more.
 // The single source of the consensus policy is the committed `BeaconParamsV1.vrf_required_from_height`;
-// a build tag may only add a stricter startup-time configuration assertion (see
-// beacon_wiring_mainnet.go), and must not change the ACCEPT/REJECT decision of
-// PrepareProposal/ProcessProposal.
+// a build tag may only make `noded start` stricter (see beacon_startup.go), and
+// must not change the ACCEPT/REJECT decision of PrepareProposal/ProcessProposal.
 
 import (
 	"path/filepath"
@@ -32,16 +31,10 @@ import (
 // nodes' sentinels. A node without a signer that is elected proposer cannot
 // produce a sentinel in PrepareProposal and will be rejected by the whole
 // network inside the required range — which is exactly the intended behaviour:
-// without a key it should not be producing blocks.
-// assertBeaconStartupConfig is the one legal injection point for a build tag:
-// it only makes startup-time configuration assertions and takes no part in any
-// ACCEPT/REJECT decision. The default implementation does nothing; the mainnet
-// build swaps it for a fail-fast version in beacon_wiring_mainnet.go.
-var assertBeaconStartupConfig = func(logger log.Logger, nodeHome string, signer ProposerSigner, vrfKeyRequired bool) {}
-
-func (app *App) wireBeaconHooks(logger log.Logger, nodeHome string, vrfKeyRequired bool) {
+// without a key it should not be producing blocks. `noded start` refuses such a
+// node on a production chain, see CheckVrfKeyForStart.
+func (app *App) wireBeaconHooks(logger log.Logger, nodeHome string) {
 	signer := loadProposerSignerOrNil(logger, nodeHome)
-	assertBeaconStartupConfig(logger, nodeHome, signer, vrfKeyRequired)
 
 	stakingLookup := NewStakingProposerOperatorLookup(app.StakingKeeper)
 	verifier := nodeante.NewVRFVerifier()

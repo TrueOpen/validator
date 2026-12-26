@@ -27,9 +27,11 @@ import (
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	"github.com/spf13/cobra"
 
+	"github.com/TrueOpen/node/app"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -616,6 +618,9 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	if err := json.Unmarshal(document["chain_id"], &chainID); err != nil || strings.TrimSpace(chainID) == "" {
 		return nil, fmt.Errorf("genesis chain_id is required")
 	}
+	if len(seed.FaucetAccounts) > 0 && shieldtypes.RequiresMainnetSafeguards(chainID) {
+		return nil, fmt.Errorf("faucet_accounts are for test chains and cannot be seeded on chain %q", chainID)
+	}
 	var appState map[string]json.RawMessage
 	if err := json.Unmarshal(document["app_state"], &appState); err != nil {
 		return nil, fmt.Errorf("decode genesis app_state: %w", err)
@@ -873,6 +878,10 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	document["app_state"], err = json.Marshal(appState)
 	if err != nil {
 		return nil, fmt.Errorf("encode genesis app_state: %w", err)
+	}
+	// A seed is only ever applied to a new chain, whatever height it starts at.
+	if err := app.CheckMainnetGenesis(cdc, chainID, 1, document["app_state"]); err != nil {
+		return nil, err
 	}
 	updated, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {

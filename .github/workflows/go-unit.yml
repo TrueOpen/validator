@@ -17,3 +17,7 @@ jobs:
       - name: Tests
         run: |
           make GO=go test
+      - name: Mainnet build
+        run: |
+          make GO=go build BUILD_TAGS=mainnet
+          go test -mod=readonly -tags mainnet -run TestStartNeedsAVrfKeyOnAProductionChain ./app

@@ -110,6 +110,17 @@ func IsMainnetChainID(chainID string) bool {
 	return true
 }
 
+// publicTestnetChainIDPrefix names the public testnet. IsMainnetChainID counts
+// it as mainnet, so that no development key can be installed there.
+const publicTestnetChainIDPrefix = "trueopen-testnet-"
+
+// RequiresMainnetSafeguards reports whether chainID belongs to a chain with real
+// value: neither an allowlisted test chain nor the public testnet, which has a
+// faucet. Any unknown name counts as mainnet.
+func RequiresMainnetSafeguards(chainID string) bool {
+	return IsMainnetChainID(chainID) && !strings.HasPrefix(chainID, publicTestnetChainIDPrefix)
+}
+
 func isCanonicalTestChainIDSuffix(s string) bool {
 	if len(s) == 0 {
 		return false

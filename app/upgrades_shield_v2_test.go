@@ -310,7 +310,9 @@ func TestShieldedPoolV2UpgradeHandler_DevnetInstallsAndPassesInvariants(t *testi
 }
 
 func TestShieldedPoolV2UpgradeHandler_MainnetRejectsDevVKAndAcceptsAuditedVK(t *testing.T) {
-	const mainnetChainID = "trueopen-1"
+	// The development key guard treats the public testnet as mainnet, and a
+	// genesis without VRF keys may start under this name.
+	const mainnetChainID = "trueopen-testnet-1"
 
 	t.Run("mainnet rejects unconfigured fallback fail-closed", func(t *testing.T) {
 		app, valHash, _ := bootUpgradeAppWithChainID(t, mainnetChainID, nil)
@@ -489,7 +491,9 @@ func TestPostMigrationShieldPausedWhenAbsentFromVersionMap(t *testing.T) {
 	})
 
 	t.Run("mainnet v0.6.11-unified-devnet enforces shield_paused=true after RunMigrations", func(t *testing.T) {
-		const mainnetChainID = "trueopen-1"
+		// The development key guard treats the public testnet as mainnet, and a
+		// genesis without VRF keys may start under this name.
+		const mainnetChainID = "trueopen-testnet-1"
 		auditedVKBytes := buildSyntheticNonDevShieldV2VK(t, 88)
 		auditedSum := sha256.Sum256(auditedVKBytes)
 		auditedHashHex := hex.EncodeToString(auditedSum[:])
