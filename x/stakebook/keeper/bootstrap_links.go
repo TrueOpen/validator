@@ -13,9 +13,10 @@ import (
 
 // This file is where the bootstrap book meets the stakes of channels, gateways and
 // validators. Those are written at the same time in channel_stake.go and
-// operator_stake.go, which declare the same two methods, so the sides do not
+// the operator files, which declare the same methods, so the sides do not
 // compile together until this file is deleted: setChannelBootstrap there also
-// follows the quota, and addOperatorStake the voting power.
+// follows the quota, addOperatorStake the voting power, and meetsThreshold the
+// lower line of a holder that joined before a raise.
 
 // setChannelBootstrap writes the bootstrap part of a channel's stake.
 func (k Keeper) setChannelBootstrap(ctx context.Context, channel string, amount uint64) error {
@@ -63,4 +64,21 @@ func (k Keeper) addOperatorStake(ctx context.Context, address string, role types
 		return 0, 0, err
 	}
 	return real, bootstrap, k.ValidatorStakes.Set(ctx, address, row)
+}
+
+// meetsThreshold compares the own stake of a gateway or validator with the
+// threshold for new work.
+func (k Keeper) meetsThreshold(ctx context.Context, _ string, _ types.StakeRole, real, bootstrap uint64) (bool, error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return false, err
+	}
+	average, err := shared.ParseAmount(params.SingleCardAverageBond)
+	if err != nil {
+		return false, err
+	}
+	if real > math.MaxUint64-bootstrap {
+		return false, types.ErrBootstrapBook.Wrap("the stake overflows")
+	}
+	return real+bootstrap >= shared.SaturatingMulUint64(average, uint64(params.OperatorThresholdMultiple)), nil
 }

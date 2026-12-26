@@ -423,8 +423,8 @@ func (k Keeper) RecallBootstrapFor(ctx context.Context, operator, holder sdk.Acc
 	return err
 }
 
-// recallBootstrap follows the rule of an expiry: funds that stand behind
-// unfinished orders or checks stay until those are done.
+// recallBootstrap follows the rule of an expiry: funds that the unfinished
+// orders or checks of the holder still need stay until those are done.
 func (k Keeper) recallBootstrap(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
 	if !k.Enabled(ctx) {
 		return 0, types.ErrDisabled
@@ -442,7 +442,7 @@ func (k Keeper) recallBootstrap(ctx context.Context, operator, holder sdk.AccAdd
 	if amount > held {
 		return 0, types.ErrBootstrapSlot.Wrapf("%d of %d", amount, held)
 	}
-	inUse, err := k.bootstrapInUse(ctx, holder, slot.Role)
+	inUse, err := k.bootstrapInUse(ctx, holder, slot.Address, slot.Role)
 	if err != nil {
 		return 0, err
 	}
@@ -491,15 +491,36 @@ func (k Keeper) tellHub(ctx context.Context, holder sdk.AccAddress, role types.S
 // bootstrapInUse reports whether taking a slot back now would pull the backing
 // from under work the holder has already accepted. Only GPU nodes and gateways
 // have such work. When nobody can answer, the slot stays.
-func (k Keeper) bootstrapInUse(ctx context.Context, holder sdk.AccAddress, role types.StakeRole) (bool, error) {
+//
+// A holder whose own stake is enough to go on without the slot does not need it,
+// however much work it has open. Anyone else gets no new work once the slot has
+// expired, so the work that holds the slot runs out. Without the first rule a
+// node that always has an order would keep its loan for ever.
+func (k Keeper) bootstrapInUse(ctx context.Context, holder sdk.AccAddress, address string, role types.StakeRole) (bool, error) {
 	switch role {
 	case types.StakeRole_STAKE_ROLE_GPU:
 		hub, err := k.serviceBondHub()
 		if err != nil {
 			return false, err
 		}
+		if cover, ok := k.hubKeeper.(types.ServiceBondCover); ok {
+			if covered, err := cover.RealBondCoversDuties(ctx, holder); err != nil || covered {
+				return false, err
+			}
+		}
 		return hub.HasOpenServiceDuties(ctx, holder)
 	case types.StakeRole_STAKE_ROLE_GATEWAY:
+		row, err := k.GatewayStakes.Get(ctx, address)
+		if err != nil {
+			return false, err
+		}
+		own, err := shared.ParseAmount(row.Real)
+		if err != nil {
+			return false, err
+		}
+		if enough, err := k.meetsThreshold(ctx, address, role, own, 0); err != nil || enough {
+			return false, err
+		}
 		view, ok := k.hubKeeper.(types.GatewayOrderView)
 		if !ok {
 			return false, types.ErrNotImplemented.Wrap("open orders of a gateway")
