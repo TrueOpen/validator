@@ -57,6 +57,9 @@ func (k Keeper) MigrateFeeRuleV5(ctx context.Context) error {
 	default:
 		return errorsmod.Wrapf(types.ErrInvariantBroken, "fee rule 5 migration: the live params body is on fee rule %d", current.Fee.FeeRuleVersion)
 	}
+	if err := k.CheckEconHooks(); err != nil {
+		return err
+	}
 	if !k.hubKeeper.GetHubParams(sdkContextFrom(ctx)).NativeTokenEnabled {
 		return errorsmod.Wrap(types.ErrFeeRule5Unavailable, "fee rule 5 migration: the native token is not enabled")
 	}

@@ -61,6 +61,7 @@ func (k Keeper) taskSettlementToStore(state types.TaskSettlementState) (internal
 		ValidatorFeeBps:                         state.ValidatorFeeBps,
 		VerifyShareBps:                          state.VerifyShareBps,
 		EmissionExclusionReason:                 int32(state.EmissionExclusionReason),
+		EmissionDay:                             state.EmissionDay,
 	}
 	for _, payee := range []struct {
 		name    string
@@ -160,6 +161,7 @@ func (k Keeper) ProjectTaskSettlementStore(stored internaltypes.TaskSettlementSt
 		ValidatorFeeBps:              stored.ValidatorFeeBps,
 		VerifyShareBps:               stored.VerifyShareBps,
 		EmissionExclusionReason:      types.EmissionExclusionReasonV1(stored.EmissionExclusionReason),
+		EmissionDay:                  stored.EmissionDay,
 	}
 	for _, payee := range []struct {
 		name   string

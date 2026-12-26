@@ -34,6 +34,8 @@ type dispatchOrderAdmission struct {
 	// renewalAnchor is the anchor task MsgRecordDispatch named for this order
 	// (fee rule 5); empty when it named none.
 	renewalAnchor []byte
+	// pools are the candidate pools the message has read (fee rule 5).
+	pools dispatchPools
 }
 
 // prepareDispatchOrder validates user authority and derives every Task-owned fact

@@ -626,6 +626,9 @@ func (k Keeper) BeginBlocker(ctx context.Context) error {
 	// finalization and a dedicated governance upgrade plan (F-05).
 	//
 	// V1 protocol: the outage clock ticks. A no-op until the clock exists.
+	if err := k.requireEconHooksInForce(ctx); err != nil {
+		return err
+	}
 	return k.v1BeginBlock(ctx)
 }
 

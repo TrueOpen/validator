@@ -299,7 +299,7 @@ func (k Keeper) applyPreVerificationFailure(
 	}
 	setSettlementFeeFields(&settlement, plan)
 	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
-		settlement.EmissionAmount, settlement.EmissionExclusionReason = k.reportOrderFinal(ctx, core, budget, assignment.WinnerWorker, 0, 0, nil)
+		settlement.EmissionAmount, settlement.EmissionExclusionReason, settlement.EmissionDay = k.reportOrderFinal(ctx, core, budget, assignment.WinnerWorker, 0, 0, nil)
 		k.closeChannelQuota(ctx, core, budget, 0)
 	}
 	if worker != "" {

@@ -576,6 +576,9 @@ func (k Keeper) v1ExecuteEffect(ctx context.Context, effect types.PendingCheatEf
 			}
 		}
 	}
+	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
+		k.forfeitDayReward(ctx, effect.TriggerTaskId, effect.Worker, false)
+	}
 	// Step 3: tombstone or the remaining stop.
 	jailUntil := uint64(0)
 	if effect.Tombstone {

@@ -56,7 +56,8 @@ func renewalAnchors(req *types.MsgRecordDispatch, params types.TaskParamsV1) (ma
 // deriveDispatchBasis tells how the Worker of a task was chosen from the ticket
 // the gateway signed and the Worker accepted:
 //
-//   - sticky_run_count 1: the draw chose it, DRAWN;
+//   - sticky_run_count 1: the draw chose it, DRAWN, if the draw done again on the
+//     chain agrees with the record (checkRecordedDraw), otherwise COMMERCIAL;
 //   - above 1: the Worker was kept. The order at sticky_anchor_sequence of the
 //     session is its anchor if it qualifies, then the anchor the message named;
 //     with neither the task is COMMERCIAL.
@@ -68,6 +69,13 @@ func (k Keeper) deriveDispatchBasis(ctx context.Context, admission dispatchOrder
 		AnchorTaskIdOrZero32: make([]byte, types.Hash32Len),
 	}
 	if state.StickyRunCount == 1 {
+		drawn := false
+		if err := k.runEconHook(ctx, "check_draw", admission.taskID[:], func(ctx context.Context) (err error) {
+			drawn, err = k.checkRecordedDraw(ctx, admission, state)
+			return err
+		}); err != nil || !drawn {
+			basis.Kind = types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL
+		}
 		return basis, nil
 	}
 	sticky, err := types.DeriveTaskIDFromRawSession(admission.order.SessionId, state.StickyAnchorSequence)

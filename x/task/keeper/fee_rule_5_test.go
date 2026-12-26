@@ -31,6 +31,9 @@ type econStub struct {
 	fail        map[string]string // method -> "error", "panic" or "gas"
 	calls       []string
 	flows       []types.OrderFlow
+	revoked     []types.OrderFlow
+	atFault     sdk.AccAddress
+	forfeited   []string
 	booked      uint64
 	used, freed uint64
 	payer       sdk.AccAddress
@@ -75,6 +78,23 @@ func (s *econStub) OnOrderFinal(_ context.Context, flow types.OrderFlow) error {
 		return err
 	}
 	s.flows = append(s.flows, flow)
+	return nil
+}
+func (s *econStub) RevokeOrderFlow(_ context.Context, flow types.OrderFlow, atFault sdk.AccAddress) error {
+	if s.fail["RevokeOrderFlow"] == "final" {
+		return fmt.Errorf("the day is gone: %w", types.ErrFlowNotRevocable)
+	}
+	if err := s.call("RevokeOrderFlow"); err != nil {
+		return err
+	}
+	s.revoked, s.atFault = append(s.revoked, flow), atFault
+	return nil
+}
+func (s *econStub) ForfeitDayReward(_ context.Context, day uint64, payee sdk.AccAddress, checker bool) error {
+	if err := s.call("ForfeitDayReward"); err != nil {
+		return err
+	}
+	s.forfeited = append(s.forfeited, fmt.Sprint(day, " ", payee.String(), " ", checker))
 	return nil
 }
 func (s *econStub) CreditValidatorCash(_ context.Context, amount uint64) error {
@@ -630,7 +650,8 @@ func TestDeriveDispatchBasis(t *testing.T) {
 	require.Equal(t, first.Record.TaskId, basis.AnchorTaskIdOrZero32)
 
 	state.StickyRunCount = 1
-	require.Equal(t, drawn, derive(admission, state).Kind)
+	require.Equal(t, commercial, derive(admission, state).Kind, "a record without a draw to check")
+	require.Equal(t, drawn, basisKind(t, f.keeper, f.ctx, first.Record.TaskId))
 	state.StickyRunCount, state.StickyAnchorSequence = 2, 7
 	require.Equal(t, commercial, derive(admission, state).Kind)
 	admission.renewalAnchor = first.Record.TaskId
@@ -672,14 +693,14 @@ func TestMigrateFeeRuleV5(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, before, params)
 	}
-	require.ErrorContains(t, f.keeper.MigrateFeeRuleV5(f.ctx), "native token")
-	unchanged()
-	hub.native = true
-	require.ErrorIs(t, f.keeper.MigrateFeeRuleV5(f.ctx), types.ErrFeeRule5Unavailable, "no hooks")
+	require.ErrorContains(t, f.keeper.MigrateFeeRuleV5(f.ctx), "not bound")
 	unchanged()
 	stub := newEconStub()
 	stub.in = 50
 	f.keeper.SetEconHooks(stub.hooks())
+	require.ErrorContains(t, f.keeper.MigrateFeeRuleV5(f.ctx), "native token")
+	unchanged()
+	hub.native = true
 	require.ErrorIs(t, f.keeper.MigrateFeeRuleV5(f.ctx), types.ErrFeeRule5Rates)
 	unchanged()
 	stub.in = 600
