@@ -23,7 +23,25 @@ type DayStore struct {
 	DayDispatchFlows collections.Map[collections.Quad[uint64, string, ModelKey, string], types.DayDispatchFlow]
 	DayModelSamples  collections.Map[collections.Pair[uint64, ModelKey], types.DayModelSamples]
 	DayPayerSamples  collections.Map[collections.Triple[uint64, ModelKey, string], types.DayPayerSamples]
+
+	// The four below are derived and not exported. The two indexes hold one key
+	// for every payee and role of DayPayeeWeights.
+	PayeeDays collections.KeySet[collections.Triple[string, uint64, uint32]]
+	DayPayees collections.KeySet[collections.Triple[uint64, string, uint32]]
+	// ValidatorRowsDue is the day whose ValidatorDayReward rows are not open yet.
+	ValidatorRowsDue collections.Item[uint64]
+	// RemainderCursor is set while the rounding remainder of the last closed day
+	// is being summed: the key fields name the last row, weight is the sum.
+	RemainderCursor collections.Item[types.DayPayeeWeight]
 }
+
+// Derived rows of the daily ledger, out of the range 16-39.
+var (
+	payeeDaysPrefix     = collections.NewPrefix(31)
+	dayPayeesPrefix     = collections.NewPrefix(32)
+	validatorRowsDueKey = collections.NewPrefix(33)
+	remainderCursorKey  = collections.NewPrefix(34)
+)
 
 func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec address.Codec) DayStore {
 	addressKey := shared.AddressStringKeyCodec{AddressCodec: addressCodec}
@@ -43,6 +61,12 @@ func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec ad
 		DayPayerSamples: collections.NewMap(sb, types.DayPayerSamplesPrefix, "day_payer_samples",
 			collections.TripleKeyCodec(collections.Uint64Key, modelKeyCodec, addressKey),
 			codec.CollValue[types.DayPayerSamples](cdc)),
+		PayeeDays: collections.NewKeySet(sb, payeeDaysPrefix, "payee_days",
+			collections.TripleKeyCodec(addressKey, collections.Uint64Key, collections.Uint32Key)),
+		DayPayees: collections.NewKeySet(sb, dayPayeesPrefix, "day_payees",
+			collections.TripleKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key)),
+		ValidatorRowsDue: collections.NewItem(sb, validatorRowsDueKey, "validator_rows_due", collections.Uint64Value),
+		RemainderCursor:  collections.NewItem(sb, remainderCursorKey, "remainder_cursor", codec.CollValue[types.DayPayeeWeight](cdc)),
 	}
 }
 
@@ -69,6 +93,9 @@ func (s DayStore) importDays(ctx context.Context, gs types.GenesisState) error {
 		}); err != nil {
 		return err
 	}
+	if err := s.rebuildDerived(ctx, gs); err != nil {
+		return err
+	}
 	if err := modulekit.ImportRows(ctx, "day_dispatch_flows", s.DayDispatchFlows, gs.DayDispatchFlows,
 		func(v types.DayDispatchFlow) collections.Quad[uint64, string, ModelKey, string] {
 			return collections.Join4(v.Day, v.GatewayAddress, modelKey(v.ModelId, v.ProfileVersion), v.WorkerAddress)
@@ -85,6 +112,30 @@ func (s DayStore) importDays(ctx context.Context, gs types.GenesisState) error {
 		func(v types.DayPayerSamples) collections.Triple[uint64, ModelKey, string] {
 			return collections.Join3(v.Day, modelKey(v.ModelId, v.ProfileVersion), v.PayerAddress)
 		})
+}
+
+// rebuildDerived writes the indexes, and starts summing the remainder of the
+// last closed day again: the export does not tell how far it was, and the sum
+// comes out the same.
+func (s DayStore) rebuildDerived(ctx context.Context, gs types.GenesisState) error {
+	for _, row := range gs.DayPayeeWeights {
+		if err := s.indexPayee(ctx, row.Day, row.PayeeAddress, row.Role); err != nil {
+			return err
+		}
+	}
+	for _, record := range gs.DayRecords {
+		if record.Day == gs.Bucket.Day && record.Status == types.DayStatus_DAY_STATUS_PUBLISHED {
+			return s.RemainderCursor.Set(ctx, types.DayPayeeWeight{Day: record.Day})
+		}
+	}
+	return nil
+}
+
+func (s DayStore) indexPayee(ctx context.Context, day uint64, payee string, role types.RewardRole) error {
+	if err := s.PayeeDays.Set(ctx, collections.Join3(payee, day, uint32(role))); err != nil {
+		return err
+	}
+	return s.DayPayees.Set(ctx, collections.Join3(day, payee, uint32(role)))
 }
 
 func (s DayStore) exportDays(ctx context.Context, gs *types.GenesisState) (err error) {
@@ -112,9 +163,3 @@ func (s DayStore) exportDays(ctx context.Context, gs *types.GenesisState) (err e
 	gs.DayPayerSamples, err = modulekit.ExportRows(ctx, "day_payer_samples", s.DayPayerSamples)
 	return err
 }
-
-// closeDays settles every UTC day that has ended.
-func (k Keeper) closeDays(context.Context) error { return nil }
-
-// processRewards matures and expires a bounded number of reward rows.
-func (k Keeper) processRewards(context.Context) error { return nil }
