@@ -21,6 +21,8 @@ var msgRegistrations = []struct {
 	{&MsgSetWhitelistEntry{}, "trueopen/x/emission/MsgSetWhitelistEntry"},
 	{&MsgSetSubsidyPayer{}, "trueopen/x/emission/MsgSetSubsidyPayer"},
 	{&MsgSpendOverflowVault{}, "trueopen/x/emission/MsgSpendOverflowVault"},
+	{&MsgProposeBuilderPayee{}, "trueopen/x/emission/MsgProposeBuilderPayee"},
+	{&MsgAcceptBuilderPayee{}, "trueopen/x/emission/MsgAcceptBuilderPayee"},
 }
 
 // RegisterInterfaces registers the emission transaction messages.
