@@ -50,11 +50,15 @@ func (k Keeper) ExecuteReplaceBuilderSetV1(
 	if err := k.requireTypedContentsOpen(ctx); err != nil {
 		return BuilderSetReplacementResult{}, err
 	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return BuilderSetReplacementResult{}, err
+	}
 	digest, err := types.ReplaceBuilderSetActionDigest(sdkCtx.ChainID(), action)
 	if err != nil {
 		return BuilderSetReplacementResult{}, err
 	}
-	return k.scheduleBuilderSetReplacement(ctx, height, action, digest[:])
+	return k.scheduleBuilderSetReplacement(ctx, params, height, action, digest[:])
 }
 
 // requireTypedContentsOpen closes the two typed governance contents from schema
@@ -74,12 +78,8 @@ func (k Keeper) requireTypedContentsOpen(ctx context.Context) error {
 // scheduleBuilderSetReplacement checks a replacement against the current list and
 // writes it as pending. A replacement by MsgReplaceBuilderSet has no proposal_id
 // and no digest, hence no replay: any pending one refuses it.
-func (k Keeper) scheduleBuilderSetReplacement(ctx context.Context, height uint64, action types.ReplaceBuilderSetV1, actionDigest []byte) (BuilderSetReplacementResult, error) {
+func (k Keeper) scheduleBuilderSetReplacement(ctx context.Context, params types.HubParamsV2, height uint64, action types.ReplaceBuilderSetV1, actionDigest []byte) (BuilderSetReplacementResult, error) {
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return BuilderSetReplacementResult{}, err
-	}
 	if uint64(len(action.NextBuilderSetId)) > uint64(params.Builder.MaxBuilderSetIdBytes) {
 		return BuilderSetReplacementResult{}, fmt.Errorf("next_builder_set_id exceeds the configured byte cap")
 	}

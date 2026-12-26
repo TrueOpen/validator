@@ -12,6 +12,7 @@ import (
 
 	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
+	codectestutil "github.com/cosmos/cosmos-sdk/codec/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/gogoproto/jsonpb"
 	"github.com/stretchr/testify/require"
@@ -848,23 +849,52 @@ func tableEmpty[K any, I interface {
 func TestBondFunders(t *testing.T) {
 	f, _ := econFixture(t)
 	operator := econNode(t, f, 0x3c, 1_000_000)
-	require.Error(t, f.keeper.AddBondFunder(f.ctx, operator, operator))
-	require.Error(t, f.keeper.AddBondFunder(f.ctx, operator, "x"))
-	require.Error(t, f.keeper.AddBondFunder(f.ctx, hubAddress(t, 1), hubAddress(t, 2)))
-	for fill := byte(9); fill > 5; fill-- {
-		require.NoError(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, fill)))
+	register := func(on *fixture, operator, funder string) (*types.MsgRegisterBondFunderResponse, int, error) {
+		ctx := sdk.UnwrapSDKContext(on.ctx).WithEventManager(sdk.NewEventManager())
+		response, err := keeper.NewMsgServerImpl(on.keeper).RegisterBondFunder(ctx, &types.MsgRegisterBondFunder{OperatorAddress: operator, FunderAddress: funder})
+		return response, len(ctx.EventManager().Events()), err
 	}
-	require.NoError(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, 9)), "twice is once")
-	require.ErrorIs(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, 5)), types.ErrLimitExceeded)
+	for _, pair := range [][2]string{{operator, operator}, {operator, "x"}, {"x", operator}, {hubAddress(t, 1), hubAddress(t, 2)}} {
+		_, events, err := register(f, pair[0], pair[1])
+		require.Error(t, err)
+		require.Zero(t, events)
+	}
+	var last *types.MsgRegisterBondFunderResponse
+	for fill := byte(9); fill > 5; fill-- {
+		response, events, err := register(f, operator, hubAddress(t, fill))
+		require.NoError(t, err)
+		require.Equal(t, 1, events)
+		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Status)
+		require.Contains(t, response.BondFunderAddresses, hubAddress(t, fill))
+		last = response
+	}
+	again, events, err := register(f, operator, hubAddress(t, 9))
+	require.NoError(t, err)
+	require.Zero(t, events)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, again.Status)
+	require.Equal(t, last.BondFunderAddresses, again.BondFunderAddresses)
+	_, _, err = register(f, operator, hubAddress(t, 5))
+	require.ErrorIs(t, err, types.ErrLimitExceeded)
 	bond, err := f.keeper.GetServiceBondState(f.ctx, operator)
 	require.NoError(t, err)
+	require.Equal(t, last.BondFunderAddresses, bond.BondFunderAddresses)
 	require.Len(t, bond.BondFunderAddresses, 4)
 	require.IsIncreasing(t, bond.BondFunderAddresses)
 	requireGenesisRoundTrip(t, f)
 
 	below := initFixture(t)
 	require.NoError(t, below.keeper.InitGenesis(below.ctx, *types.DefaultGenesis()))
-	require.ErrorContains(t, below.keeper.AddBondFunder(below.ctx, operator, hubAddress(t, 9)), "schema version 4")
+	_, _, err = register(below, operator, hubAddress(t, 9))
+	require.ErrorContains(t, err, "schema version 4")
+}
+
+// One signature alone would let a stranger tie honest nodes into one entity.
+func TestBondFunderMessageNeedsBothSignatures(t *testing.T) {
+	cdc := codectestutil.CodecOptions{AccAddressPrefix: sdk.GetConfig().GetBech32AccountAddrPrefix()}.NewCodec()
+	operator, funder := hubAddress(t, 21), hubAddress(t, 22)
+	signers, _, err := cdc.GetMsgV1Signers(&types.MsgRegisterBondFunder{OperatorAddress: operator, FunderAddress: funder})
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{sdk.MustAccAddressFromBech32(operator), sdk.MustAccAddressFromBech32(funder)}, signers)
 }
 
 func TestVerifierViewCountsBootstrapFunds(t *testing.T) {

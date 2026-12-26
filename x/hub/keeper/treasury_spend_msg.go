@@ -260,7 +260,11 @@ func (m *msgServer) ReplaceBuilderSet(ctx context.Context, req *types.MsgReplace
 		return nil, types.ErrInvalidBuilder.Wrap("the effective height is out of range")
 	}
 	// proposal_id stays zero: the message knows nothing about a proposal.
-	result, err := m.k.scheduleBuilderSetReplacement(sdk.WrapSDKContext(cacheCtx), height, types.ReplaceBuilderSetV1{
+	params, err := m.k.Params.Get(cacheCtx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.k.scheduleBuilderSetReplacement(sdk.WrapSDKContext(cacheCtx), params, height, types.ReplaceBuilderSetV1{
 		ExpectedCurrentVersion: req.ExpectedCurrentVersion, ExpectedCurrentSetHash: req.ExpectedCurrentSetHash,
 		NextBuilderSetId: req.NextBuilderSetId, Members: req.Members, EffectiveHeight: effective,
 	}, nil)
