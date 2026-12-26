@@ -222,6 +222,23 @@ func TestUnclaimedRewardsExpireIntoTheVault(t *testing.T) {
 	f.checkBooks()
 }
 
+// TestSharesBeyondTheSnapshotLockNothing gives two delegators more shares than
+// the total of the day: the later claim gets what is left.
+func TestSharesBeyondTheSnapshotLockNothing(t *testing.T) {
+	f := newLedger(t)
+	info := f.addValidator(101, 1_000, 3_000, 500)
+	info.shares[who(150).String()], info.shares[who(151).String()] = "2000", "2000"
+	f.block(testGenesisDay)
+	f.cash(1_000)
+	f.block(testGenesisDay)
+	f.run(testGenesisDay+1, testGenesisDay+7)
+	row := f.validatorRow(testGenesisDay, 101)
+	first, second := f.claim(who(150), 1), f.claim(who(151), 1)
+	require.Equal(t, sum(t, row.DelegatorMinted, row.DelegatorCash), sum(t, first.Amount, second.Amount))
+	require.Less(t, units(t, second.Amount), units(t, first.Amount))
+	f.checkBooks()
+}
+
 func TestForfeitedRewardsGoToTheVault(t *testing.T) {
 	for name, withDelegators := range map[string]bool{"delegators keep theirs": false, "delegators lose theirs": true} {
 		t.Run(name, func(t *testing.T) {

@@ -290,7 +290,42 @@ func (k Keeper) delegatorDayOf(ctx context.Context, record types.DayRecord, dele
 	if record.Day < delegation.cursor.NextCashDay {
 		due.cash = 0
 	}
-	return due, nil
+	err = k.capDelegatorDay(ctx, record.Day, delegation.cursor.ValidatorAddress, &due)
+	return due, err
+}
+
+// capDelegatorDay keeps a claim within what the delegators of the day have
+// left. Shares that add up to more than the total of the snapshot would
+// otherwise make the last claims fail until the day expires.
+func (k Keeper) capDelegatorDay(ctx context.Context, day uint64, validator string, due *delegatorDay) error {
+	if due.minted == 0 && due.cash == 0 {
+		return nil
+	}
+	row, err := k.ValidatorDayRewards.Get(ctx, collections.Join(day, validator))
+	if err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		total, claimed shared.Amount
+		due            *uint64
+	}{
+		{row.DelegatorMinted, row.DelegatorMintedClaimed, &due.minted},
+		{row.DelegatorCash, row.DelegatorCashClaimed, &due.cash},
+	} {
+		total, err := shared.ParseAmount(field.total)
+		if err != nil {
+			return err
+		}
+		claimed, err := shared.ParseAmount(field.claimed)
+		if err != nil {
+			return err
+		}
+		if claimed > total {
+			return fmt.Errorf("delegators of %s claimed %d of %d on day %d", validator, claimed, total, day)
+		}
+		*field.due = min(*field.due, total-claimed)
+	}
+	return nil
 }
 
 // delegatorShareOf returns the delegator's part of a closed day, claimed or not.
