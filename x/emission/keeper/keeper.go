@@ -35,6 +35,7 @@ type Keeper struct {
 	MintLedger         collections.Item[types.MintLedger]
 
 	DayStore
+	RewardStore
 	VestingStore
 	WhitelistStore
 }
@@ -70,6 +71,7 @@ func NewKeeper(
 		MintLedger:         collections.NewItem(sb, types.MintLedgerKey, "mint_ledger", codec.CollValue[types.MintLedger](cdc)),
 
 		DayStore:       newDayStore(sb, cdc, addressCodec),
+		RewardStore:    newRewardStore(sb, cdc, addressCodec),
 		VestingStore:   newVestingStore(sb, cdc),
 		WhitelistStore: newWhitelistStore(sb, cdc, addressCodec),
 	}

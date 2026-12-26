@@ -18,6 +18,9 @@ func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 		return err
 	}
 	if app.HubKeeper.GetHubParams(ctx).NativeTokenEnabled {
+		if err := emission.ValidateBuilderPayees(); err != nil {
+			return err
+		}
 		totals, err := emission.MintLedger.Totals()
 		if err != nil {
 			return err

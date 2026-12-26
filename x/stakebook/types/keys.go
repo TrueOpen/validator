@@ -41,15 +41,20 @@ var (
 	// 38-47 reserved: slots by expiry day, blacklist by key fingerprint.
 
 	// 48-63: gateways, validators, delegation (operator_store.go).
-	GatewayStakesPrefix        = collections.NewPrefix(48)
-	ValidatorStakesPrefix      = collections.NewPrefix(49)
-	DelegationsPrefix          = collections.NewPrefix(50)
-	DelegationUnbondingsPrefix = collections.NewPrefix(51)
-	AutoCompoundPrefix         = collections.NewPrefix(52)
-	// 53-63 reserved: delegations by validator, redelegations, delegation
-	// checkpoints, reward cursors, unbonding queue.
+	GatewayStakesPrefix         = collections.NewPrefix(48)
+	ValidatorStakesPrefix       = collections.NewPrefix(49)
+	DelegationsPrefix           = collections.NewPrefix(50)
+	DelegationUnbondingsPrefix  = collections.NewPrefix(51)
+	AutoCompoundPrefix          = collections.NewPrefix(52)
+	DelegationCheckpointsPrefix = collections.NewPrefix(53)
+	RedelegationsPrefix         = collections.NewPrefix(54)
+	// 55-63 reserved: delegations by validator, unbonding queue.
 
 	// 64-79: voting power (voting_store.go).
-	StakeVotingActiveKey = collections.NewPrefix(64)
-	// 65-79 reserved: checkpoints and proposal tallies.
+	StakeVotingActiveKey         = collections.NewPrefix(64)
+	VotingCheckpointsPrefix      = collections.NewPrefix(65)
+	VotingTotalCheckpointsPrefix = collections.NewPrefix(66)
+	ProposalVotesPrefix          = collections.NewPrefix(67)
+	ProposalValidatorVotesPrefix = collections.NewPrefix(68)
+	// 69-79 reserved.
 )

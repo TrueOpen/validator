@@ -2334,14 +2334,18 @@ type TaskFeeParamsV1 struct {
 	// own; all of them are frozen in TaskBudgetState.
 	//
 	// Parts of the protocol fee, each a share of the net compute amount in basis
-	// points: to the gateway that recorded the task, and to the validators' daily
-	// cash pool. The treasury receives the rest. Their sum must not exceed
-	// either protocol fee rate.
+	// points: to the gateway that recorded the task, and to the validators'
+	// cash pool of emission.v1, which credits it at settlement. The treasury
+	// receives the rest. Their sum must not exceed either protocol fee rate. Those
+	// rates are StakebookParamsV1.fee_in_quota_bps and fee_over_quota_bps, so each
+	// side checks the other: an update of these two fields reads the current
+	// stakebook rates, an update of the stakebook rates reads these two fields, and
+	// the one that would break the rule is rejected.
 	GatewayFeeBps   uint32 `protobuf:"varint,10,opt,name=gateway_fee_bps,json=gatewayFeeBps,proto3" json:"gateway_fee_bps,omitempty"`
 	ValidatorFeeBps uint32 `protobuf:"varint,11,opt,name=validator_fee_bps,json=validatorFeeBps,proto3" json:"validator_fee_bps,omitempty"`
 	// Limits of one renewal group: seconds after the anchor task was recorded, and
-	// the cumulative amount of its renewals. An order above either limit settles
-	// as usual and earns no emission.
+	// the cumulative amount of the anchor task and its renewals. What is above
+	// either limit settles as usual and earns no emission.
 	RenewalWindowSeconds uint64       `protobuf:"varint,12,opt,name=renewal_window_seconds,json=renewalWindowSeconds,proto3" json:"renewal_window_seconds,omitempty"`
 	RenewalMaxAmount     types.Amount `protobuf:"bytes,13,opt,name=renewal_max_amount,json=renewalMaxAmount,proto3" json:"renewal_max_amount"`
 	// Whether a worker at or above the standard bond is paid when each task is
@@ -2653,7 +2657,7 @@ type DispatchParamsV1 struct {
 	// ServiceBond slash for a Worker signing both rejection and acceptance; 0..10000.
 	WorkerDispatchContradictionSlashBps uint32 `protobuf:"varint,22,opt,name=worker_dispatch_contradiction_slash_bps,json=workerDispatchContradictionSlashBps,proto3" json:"worker_dispatch_contradiction_slash_bps,omitempty"`
 	// Maximum order_expire_height - earliest_submit_height at order admission,
-	// including takeover registration. Positive and at most 7200 blocks in V1;
+	// including takeover registration. Positive and at most 10800 blocks in V1;
 	// the Session freezes this policy. Compensation does not reauthorize orders.
 	MaxOrderLifetimeBlocks uint64 `protobuf:"varint,23,opt,name=max_order_lifetime_blocks,json=maxOrderLifetimeBlocks,proto3" json:"max_order_lifetime_blocks,omitempty"`
 }

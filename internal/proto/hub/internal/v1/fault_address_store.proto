@@ -30,4 +30,5 @@ message RoleFaultStoreState {
   optional bytes slash_summary_id = 9;
   uint64 recorded_height = 10;
   int32 status = 11;
+  uint64 recorded_time = 12;
 }

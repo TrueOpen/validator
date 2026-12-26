@@ -33,6 +33,7 @@ func (k Keeper) slashSummaryToStore(state types.SlashSummaryState) (internaltype
 		UnbondingRowsVisited:                state.UnbondingRowsVisited,
 		AppliedHeight:                       state.AppliedHeight,
 		BondVersion:                         state.BondVersion,
+		BootstrapDebitAtomicUnits:           state.BootstrapDebit.AtomicUnits,
 	}
 	if state.XTaskId != nil {
 		stored.XTaskId = &internaltypes.SlashSummaryStoreState_TaskId{TaskId: append([]byte(nil), state.GetTaskId()...)}
@@ -58,7 +59,13 @@ func (k Keeper) ProjectSlashSummaryStore(stored internaltypes.SlashSummaryStoreS
 			return types.SlashSummaryState{}, fmt.Errorf("stored slash summary %s: %w", amount.name, err)
 		}
 	}
+	if stored.BootstrapDebitAtomicUnits != "" {
+		if _, err := shared.ParseAmount(shared.Amount{AtomicUnits: stored.BootstrapDebitAtomicUnits}); err != nil {
+			return types.SlashSummaryState{}, fmt.Errorf("stored slash summary bootstrap debit: %w", err)
+		}
+	}
 	state := types.SlashSummaryState{
+		BootstrapDebit:           shared.Amount{AtomicUnits: stored.BootstrapDebitAtomicUnits},
 		SlashSummaryId:           append([]byte(nil), stored.SlashSummaryId...),
 		SourceKind:               types.SlashSourceKind(stored.SourceKind),
 		SourceId:                 append([]byte(nil), stored.SourceId...),

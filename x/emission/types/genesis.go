@@ -19,6 +19,8 @@ func DefaultGenesis() *GenesisState {
 			Water: zero, SupplySideStandard: zero, BuilderSideStandard: zero, ValidatorFloor: zero,
 		},
 		OverflowVault: OverflowVaultState{Balance: zero, SpentInYear: zero, SpentTotal: zero},
+
+		ValidatorCashPool: ValidatorCashPoolState{Balance: zero},
 	}
 }
 
@@ -60,9 +62,45 @@ func (t MintTotals) Total() uint64 { return t.Genesis + t.SupplySide + t.Builder
 func (gs GenesisState) Issued() bool {
 	totals, err := gs.MintLedger.Totals()
 	return err != nil || totals != (MintTotals{}) || gs.Bucket.GenesisDay != 0 ||
-		len(gs.VestingGrants)+len(gs.DayRecords)+len(gs.DayModelFlows)+len(gs.DayPayeeWeights)+
+		!isZero(gs.ValidatorCashPool.Balance) ||
+		len(gs.BuilderPayees)+len(gs.RewardBalances)+len(gs.RewardSweeps)+len(gs.ValidatorDayRewards)+
+			len(gs.RewardClaimCursors)+len(gs.ValidatorCashBalances)+len(gs.PendingWhitelist)+
+			len(gs.VestingGrants)+len(gs.DayRecords)+len(gs.DayModelFlows)+len(gs.DayPayeeWeights)+
 			len(gs.DayDispatchFlows)+len(gs.DayModelSamples)+len(gs.DayPayerSamples)+
 			len(gs.Whitelist)+len(gs.SubsidyPayers) != 0
+}
+
+func isZero(amount shared.Amount) bool {
+	value, err := shared.ParseAmount(amount)
+	return err == nil && value == 0
+}
+
+// ValidateBuilderPayees requires one payee per builder category, ascending. A
+// chain with the native token cannot start without them.
+func (gs GenesisState) ValidateBuilderPayees() error {
+	categories := []BuilderCategory{
+		BuilderCategory_BUILDER_CATEGORY_TEAM,
+		BuilderCategory_BUILDER_CATEGORY_INVESTOR,
+		BuilderCategory_BUILDER_CATEGORY_FOUNDATION,
+	}
+	if len(gs.BuilderPayees) != len(categories) {
+		return fmt.Errorf("builder_payees must hold one row for each of the %d categories", len(categories))
+	}
+	for i, payee := range gs.BuilderPayees {
+		if payee.Category != categories[i] {
+			return fmt.Errorf("builder_payees[%d]: category must be %s", i, categories[i])
+		}
+		if _, err := shared.CanonicalBech32Address("payee_address", payee.PayeeAddress); err != nil {
+			return fmt.Errorf("builder_payees[%d]: %w", i, err)
+		}
+		if payee.PendingPayeeAddress == "" {
+			continue
+		}
+		if _, err := shared.CanonicalBech32Address("pending_payee_address", payee.PendingPayeeAddress); err != nil {
+			return fmt.Errorf("builder_payees[%d]: %w", i, err)
+		}
+	}
+	return nil
 }
 
 // Validate checks what does not need the store. Duplicate keys and addresses
@@ -89,6 +127,11 @@ func (gs GenesisState) Validate() error {
 	}
 	if _, err := gs.MintLedger.Totals(); err != nil {
 		return err
+	}
+	if len(gs.BuilderPayees) != 0 {
+		if err := gs.ValidateBuilderPayees(); err != nil {
+			return err
+		}
 	}
 	return modulekit.ValidateAmounts(gs)
 }

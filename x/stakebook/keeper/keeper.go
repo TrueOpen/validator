@@ -64,7 +64,7 @@ func NewKeeper(
 		ChannelStore:   newChannelStore(sb, cdc, addressCodec),
 		BootstrapStore: newBootstrapStore(sb, cdc, addressCodec),
 		OperatorStore:  newOperatorStore(sb, cdc, addressCodec),
-		VotingStore:    newVotingStore(sb),
+		VotingStore:    newVotingStore(sb, cdc, addressCodec),
 	}
 	schema, err := sb.Build()
 	if err != nil {

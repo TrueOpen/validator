@@ -52,7 +52,7 @@ func requireNoFeeRule5Plan(p SettlementPlanV1) error {
 
 func requireNoFeeRule5Settlement(s TaskSettlementState) error {
 	return noFeeRule5Values("task settlement",
-		[]uint64{uint64(s.FeeInQuotaBps), uint64(s.FeeOverQuotaBps), uint64(s.GatewayFeeBps), uint64(s.ValidatorFeeBps), uint64(s.VerifyShareBps)},
-		[]shared.Amount{s.ComputeAmount, s.InQuotaAmount, s.ProtocolFee, s.GatewayFee, s.ValidatorFee, s.TreasuryFee, s.VerifyPoolAmount},
+		[]uint64{uint64(s.FeeInQuotaBps), uint64(s.FeeOverQuotaBps), uint64(s.GatewayFeeBps), uint64(s.ValidatorFeeBps), uint64(s.VerifyShareBps), uint64(s.EmissionExclusionReason)},
+		[]shared.Amount{s.EmissionAmount, s.ComputeAmount, s.InQuotaAmount, s.ProtocolFee, s.GatewayFee, s.ValidatorFee, s.TreasuryFee, s.VerifyPoolAmount},
 		s.GatewayFeePayee, s.ChannelAddress)
 }

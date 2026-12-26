@@ -49,7 +49,9 @@ type EmissionParamsV1 struct {
 	ReliefMultiple uint32 `protobuf:"varint,7,opt,name=relief_multiple,json=reliefMultiple,proto3" json:"relief_multiple,omitempty"`
 	// Days between the reward day and the day its rewards are minted.
 	RewardDelayDays uint32 `protobuf:"varint,8,opt,name=reward_delay_days,json=rewardDelayDays,proto3" json:"reward_delay_days,omitempty"`
-	// Most the sealed overflow vault may spend per spend year.
+	// Most the sealed overflow vault may spend per spend year
+	// (OverflowVaultState.spend_year). The value in force when a payment is made
+	// applies.
 	OverflowAnnualSpendCap types.Amount `protobuf:"bytes,9,opt,name=overflow_annual_spend_cap,json=overflowAnnualSpendCap,proto3" json:"overflow_annual_spend_cap"`
 	// Days a matured reward stays claimable before it moves to the vault.
 	ClaimExpiryDays uint32 `protobuf:"varint,10,opt,name=claim_expiry_days,json=claimExpiryDays,proto3" json:"claim_expiry_days,omitempty"`
@@ -68,7 +70,7 @@ type EmissionParamsV1 struct {
 	OutlierPayerDailySamples uint32 `protobuf:"varint,16,opt,name=outlier_payer_daily_samples,json=outlierPayerDailySamples,proto3" json:"outlier_payer_daily_samples,omitempty"`
 	// Largest share of a gateway's flow on one model a worker may earn emission
 	// for, as a multiple of the worker's weight share, in basis points (10000 is
-	// one time). Zero disables the limit.
+	// one time). Zero disables the limit. See DayDispatchFlow.
 	ConcentrationMultipleBps uint32 `protobuf:"varint,17,opt,name=concentration_multiple_bps,json=concentrationMultipleBps,proto3" json:"concentration_multiple_bps,omitempty"`
 	// Daily flow of one (gateway, model, worker) exempt from the limit.
 	ConcentrationExemptAmount types.Amount `protobuf:"bytes,18,opt,name=concentration_exempt_amount,json=concentrationExemptAmount,proto3" json:"concentration_exempt_amount"`

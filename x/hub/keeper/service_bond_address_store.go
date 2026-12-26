@@ -13,6 +13,26 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+func bondFloorSnapshotsToStore(snapshots []types.BondFloorSnapshotV1) []*internaltypes.BondFloorSnapshotStoreState {
+	var stored []*internaltypes.BondFloorSnapshotStoreState
+	for _, snapshot := range snapshots {
+		stored = append(stored, &internaltypes.BondFloorSnapshotStoreState{
+			ResourceTier: snapshot.ResourceTier, MinBondAtomicUnits: snapshot.MinBond.AtomicUnits, SnapshotHeight: snapshot.SnapshotHeight,
+		})
+	}
+	return stored
+}
+
+func bondFloorSnapshotsFromStore(stored []*internaltypes.BondFloorSnapshotStoreState) []types.BondFloorSnapshotV1 {
+	var snapshots []types.BondFloorSnapshotV1
+	for _, snapshot := range stored {
+		snapshots = append(snapshots, types.BondFloorSnapshotV1{
+			ResourceTier: snapshot.ResourceTier, MinBond: shared.Amount{AtomicUnits: snapshot.MinBondAtomicUnits}, SnapshotHeight: snapshot.SnapshotHeight,
+		})
+	}
+	return snapshots
+}
+
 func (k Keeper) serviceBondToStore(state types.ServiceBondState) (internaltypes.ServiceBondStoreState, error) {
 	address, err := k.accountAddressToStore("service bond operator", state.OperatorAddress, false)
 	if err != nil {
@@ -50,6 +70,7 @@ func (k Keeper) serviceBondToStore(state types.ServiceBondState) (internaltypes.
 		NormalActionCountSinceJail: state.NormalActionCountSinceJail,
 		LastStakeHeight:            state.LastStakeHeight,
 		LastUnstakeHeight:          state.LastUnstakeHeight,
+		BondFloorSnapshots:         bondFloorSnapshotsToStore(state.BondFloorSnapshots),
 	}, nil
 }
 
@@ -90,6 +111,7 @@ func (k Keeper) ProjectServiceBondStore(stored internaltypes.ServiceBondStoreSta
 		NormalActionCountSinceJail: stored.NormalActionCountSinceJail,
 		LastStakeHeight:            stored.LastStakeHeight,
 		LastUnstakeHeight:          stored.LastUnstakeHeight,
+		BondFloorSnapshots:         bondFloorSnapshotsFromStore(stored.BondFloorSnapshots),
 	}, nil
 }
 
@@ -187,6 +209,7 @@ func (k Keeper) unbondingToStore(state types.UnbondingState) (internaltypes.Unbo
 		MatureHeight:       state.MatureHeight,
 		Status:             int32(state.Status),
 		SlashAppliedAmount: state.SlashAppliedAmount,
+		MatureTime:         state.MatureTime,
 	}, nil
 }
 
@@ -203,6 +226,7 @@ func (k Keeper) ProjectUnbondingStore(stored internaltypes.UnbondingStoreState) 
 		MatureHeight:       stored.MatureHeight,
 		Status:             types.UnbondingStatus(stored.Status),
 		SlashAppliedAmount: stored.SlashAppliedAmount,
+		MatureTime:         stored.MatureTime,
 	}, nil
 }
 

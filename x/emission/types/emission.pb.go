@@ -178,6 +178,75 @@ func (VestingCategory) EnumDescriptor() ([]byte, []int) {
 	return fileDescriptor_d565bc002b4d9d9f, []int{3}
 }
 
+// BuilderCategory names a receiver of the builder part of a day.
+type BuilderCategory int32
+
+const (
+	// Never stored.
+	BuilderCategory_BUILDER_CATEGORY_UNSPECIFIED BuilderCategory = 0
+	// Team.
+	BuilderCategory_BUILDER_CATEGORY_TEAM BuilderCategory = 1
+	// Investors.
+	BuilderCategory_BUILDER_CATEGORY_INVESTOR BuilderCategory = 2
+	// Foundation.
+	BuilderCategory_BUILDER_CATEGORY_FOUNDATION BuilderCategory = 3
+)
+
+var BuilderCategory_name = map[int32]string{
+	0: "BUILDER_CATEGORY_UNSPECIFIED",
+	1: "BUILDER_CATEGORY_TEAM",
+	2: "BUILDER_CATEGORY_INVESTOR",
+	3: "BUILDER_CATEGORY_FOUNDATION",
+}
+
+var BuilderCategory_value = map[string]int32{
+	"BUILDER_CATEGORY_UNSPECIFIED": 0,
+	"BUILDER_CATEGORY_TEAM":        1,
+	"BUILDER_CATEGORY_INVESTOR":    2,
+	"BUILDER_CATEGORY_FOUNDATION":  3,
+}
+
+func (x BuilderCategory) String() string {
+	return proto.EnumName(BuilderCategory_name, int32(x))
+}
+
+func (BuilderCategory) EnumDescriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{4}
+}
+
+// RewardSweepKind names one of the two row by row passes over a day's rewards.
+type RewardSweepKind int32
+
+const (
+	// Never stored.
+	RewardSweepKind_REWARD_SWEEP_KIND_UNSPECIFIED RewardSweepKind = 0
+	// Turns matured rewards into stake where they replace bootstrap funds or the
+	// payee compounds them.
+	RewardSweepKind_REWARD_SWEEP_KIND_MATURITY RewardSweepKind = 1
+	// Moves unclaimed rewards past claim_expiry_days to the vault.
+	RewardSweepKind_REWARD_SWEEP_KIND_EXPIRY RewardSweepKind = 2
+)
+
+var RewardSweepKind_name = map[int32]string{
+	0: "REWARD_SWEEP_KIND_UNSPECIFIED",
+	1: "REWARD_SWEEP_KIND_MATURITY",
+	2: "REWARD_SWEEP_KIND_EXPIRY",
+}
+
+var RewardSweepKind_value = map[string]int32{
+	"REWARD_SWEEP_KIND_UNSPECIFIED": 0,
+	"REWARD_SWEEP_KIND_MATURITY":    1,
+	"REWARD_SWEEP_KIND_EXPIRY":      2,
+}
+
+func (x RewardSweepKind) String() string {
+	return proto.EnumName(RewardSweepKind_name, int32(x))
+}
+
+func (RewardSweepKind) EnumDescriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{5}
+}
+
 // WhitelistStatus tells whether orders of an entry may earn emission.
 type WhitelistStatus int32
 
@@ -207,7 +276,7 @@ func (x WhitelistStatus) String() string {
 }
 
 func (WhitelistStatus) EnumDescriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{4}
+	return fileDescriptor_d565bc002b4d9d9f, []int{6}
 }
 
 // ModelDayOutcome tells how a whitelisted model counted on a closed day.
@@ -247,7 +316,7 @@ func (x ModelDayOutcome) String() string {
 }
 
 func (ModelDayOutcome) EnumDescriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{5}
+	return fileDescriptor_d565bc002b4d9d9f, []int{7}
 }
 
 // MintLedger holds cumulative minted totals. They never decrease, so burned
@@ -427,6 +496,72 @@ func (m *VestingGrant) GetReleased() types.Amount {
 	return types.Amount{}
 }
 
+// BuilderPayee is the account one builder category is paid to (key category).
+// InitGenesis requires exactly one row per category. A change takes two steps,
+// signed by the current and by the new payee; until it is accepted the current
+// payee is paid. It covers the builder part of the daily emission only, not the
+// vesting grants, which keep their own beneficiary.
+type BuilderPayee struct {
+	Category     BuilderCategory `protobuf:"varint,1,opt,name=category,proto3,enum=emission.v1.BuilderCategory" json:"category,omitempty"`
+	PayeeAddress string          `protobuf:"bytes,2,opt,name=payee_address,json=payeeAddress,proto3" json:"payee_address,omitempty"`
+	// Empty when no change is pending.
+	PendingPayeeAddress string `protobuf:"bytes,3,opt,name=pending_payee_address,json=pendingPayeeAddress,proto3" json:"pending_payee_address,omitempty"`
+}
+
+func (m *BuilderPayee) Reset()         { *m = BuilderPayee{} }
+func (m *BuilderPayee) String() string { return proto.CompactTextString(m) }
+func (*BuilderPayee) ProtoMessage()    {}
+func (*BuilderPayee) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{2}
+}
+func (m *BuilderPayee) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *BuilderPayee) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_BuilderPayee.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *BuilderPayee) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_BuilderPayee.Merge(m, src)
+}
+func (m *BuilderPayee) XXX_Size() int {
+	return m.Size()
+}
+func (m *BuilderPayee) XXX_DiscardUnknown() {
+	xxx_messageInfo_BuilderPayee.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_BuilderPayee proto.InternalMessageInfo
+
+func (m *BuilderPayee) GetCategory() BuilderCategory {
+	if m != nil {
+		return m.Category
+	}
+	return BuilderCategory_BUILDER_CATEGORY_UNSPECIFIED
+}
+
+func (m *BuilderPayee) GetPayeeAddress() string {
+	if m != nil {
+		return m.PayeeAddress
+	}
+	return ""
+}
+
+func (m *BuilderPayee) GetPendingPayeeAddress() string {
+	if m != nil {
+		return m.PendingPayeeAddress
+	}
+	return ""
+}
+
 // BucketState is the water level carried between days.
 type BucketState struct {
 	Water types.Amount `protobuf:"bytes,1,opt,name=water,proto3" json:"water"`
@@ -437,7 +572,9 @@ type BucketState struct {
 	// Network-wide daily floor of the validator pool in the current period. It
 	// decays with the standard amounts, also after governance replaced it.
 	ValidatorFloor types.Amount `protobuf:"bytes,4,opt,name=validator_floor,json=validatorFloor,proto3" json:"validator_floor"`
-	// UTC day the state was last advanced for.
+	// UTC day the state was last advanced for, that is the last closed day; one
+	// below genesis_day before the first day is closed. A settlement routine that
+	// numbers days from zero settles index day - genesis_day + 1 next.
 	Day        uint64 `protobuf:"varint,5,opt,name=day,proto3" json:"day,omitempty"`
 	GenesisDay uint64 `protobuf:"varint,6,opt,name=genesis_day,json=genesisDay,proto3" json:"genesis_day,omitempty"`
 }
@@ -446,7 +583,7 @@ func (m *BucketState) Reset()         { *m = BucketState{} }
 func (m *BucketState) String() string { return proto.CompactTextString(m) }
 func (*BucketState) ProtoMessage()    {}
 func (*BucketState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{2}
+	return fileDescriptor_d565bc002b4d9d9f, []int{3}
 }
 func (m *BucketState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -545,16 +682,17 @@ type DayRecord struct {
 	Overflow              types.Amount `protobuf:"bytes,18,opt,name=overflow,proto3" json:"overflow"`
 	OverflowBuilderAmount types.Amount `protobuf:"bytes,19,opt,name=overflow_builder_amount,json=overflowBuilderAmount,proto3" json:"overflow_builder_amount"`
 	WaterAfter            types.Amount `protobuf:"bytes,20,opt,name=water_after,json=waterAfter,proto3" json:"water_after"`
-	// Sum of DayPayeeWeight.weight per pool. INFERENCE and CHECKER share one.
-	GpuTotalWeight       uint64 `protobuf:"varint,21,opt,name=gpu_total_weight,json=gpuTotalWeight,proto3" json:"gpu_total_weight,omitempty"`
+	// Sum of the VALIDATOR weights. The GPU node and gateway pools are divided
+	// over the models first, so their weights are in DayModelFlow.
 	ValidatorTotalWeight uint64 `protobuf:"varint,22,opt,name=validator_total_weight,json=validatorTotalWeight,proto3" json:"validator_total_weight,omitempty"`
-	GatewayTotalWeight   uint64 `protobuf:"varint,23,opt,name=gateway_total_weight,json=gatewayTotalWeight,proto3" json:"gateway_total_weight,omitempty"`
-	// Order fees collected for validators on the day. They are paid with the
-	// validator pool but are not minted and not part of the identity.
+	// Order fees collected for validators on the day, for the record only. They are
+	// credited when each order settles (ValidatorCashPoolState), not with the
+	// validator pool, are not minted and are not part of the identity.
 	ValidatorCashAmount types.Amount `protobuf:"bytes,24,opt,name=validator_cash_amount,json=validatorCashAmount,proto3" json:"validator_cash_amount"`
 	ClosedHeight        uint64       `protobuf:"varint,25,opt,name=closed_height,json=closedHeight,proto3" json:"closed_height,omitempty"`
 	MaturedHeight       uint64       `protobuf:"varint,26,opt,name=matured_height,json=maturedHeight,proto3" json:"matured_height,omitempty"`
-	// Rounding remainder carried into the next day's GPU node pool.
+	// Rounding remainder of both division steps, carried into the next day's GPU
+	// node pool.
 	RemainderCarried types.Amount `protobuf:"bytes,27,opt,name=remainder_carried,json=remainderCarried,proto3" json:"remainder_carried"`
 	// Failed settlement attempts of the day, and the reason of the last one.
 	FailedAttempts    uint32 `protobuf:"varint,28,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
@@ -565,7 +703,7 @@ func (m *DayRecord) Reset()         { *m = DayRecord{} }
 func (m *DayRecord) String() string { return proto.CompactTextString(m) }
 func (*DayRecord) ProtoMessage()    {}
 func (*DayRecord) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{3}
+	return fileDescriptor_d565bc002b4d9d9f, []int{4}
 }
 func (m *DayRecord) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -734,23 +872,9 @@ func (m *DayRecord) GetWaterAfter() types.Amount {
 	return types.Amount{}
 }
 
-func (m *DayRecord) GetGpuTotalWeight() uint64 {
-	if m != nil {
-		return m.GpuTotalWeight
-	}
-	return 0
-}
-
 func (m *DayRecord) GetValidatorTotalWeight() uint64 {
 	if m != nil {
 		return m.ValidatorTotalWeight
-	}
-	return 0
-}
-
-func (m *DayRecord) GetGatewayTotalWeight() uint64 {
-	if m != nil {
-		return m.GatewayTotalWeight
 	}
 	return 0
 }
@@ -798,27 +922,51 @@ func (m *DayRecord) GetLastFailureReason() string {
 }
 
 // DayModelFlow is the qualified net flow of one whitelisted model on one day
-// (key (day, model_id, profile_version)).
+// (key (day, model_id, profile_version)), and its part of the day's pools.
+//
+// The GPU node and gateway pools are divided in two steps when the day closes.
+// First over the models: gpu_amount = floor(DayRecord.gpu_amount *
+// counted_amount / DayRecord.qualified_flow), and gateway_amount likewise. Then
+// inside each model over its payees by weight (DayPayeeWeight). What a model
+// loses to a limit therefore never moves to another model and never stays with
+// the model's own payees: it is missing from qualified_flow, so it lowers the
+// day's pay and stays in the bucket.
 type DayModelFlow struct {
 	Day            uint64 `protobuf:"varint,1,opt,name=day,proto3" json:"day,omitempty"`
 	ModelId        []byte `protobuf:"bytes,2,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	ProfileVersion uint32 `protobuf:"varint,3,opt,name=profile_version,json=profileVersion,proto3" json:"profile_version,omitempty"`
 	// Flow that passed the per-order rules.
 	Amount types.Amount `protobuf:"bytes,4,opt,name=amount,proto3" json:"amount"`
-	// Flow used for the day's pay; zero until the day is closed.
+	// Flow used for the day's pay; zero until the day is closed. It is the lower of
+	// amount - concentration_excluded_amount and floor(model_cap * 1000000 /
+	// emission_rate_ppm), and zero for the outcomes LOW_STAKE and FEW_ENTITIES,
+	// whose payees then get nothing for the day.
 	CountedAmount types.Amount `protobuf:"bytes,5,opt,name=counted_amount,json=countedAmount,proto3" json:"counted_amount"`
 	// Lowest values over the day's pool snapshots.
 	LowestPoolStake   types.Amount    `protobuf:"bytes,6,opt,name=lowest_pool_stake,json=lowestPoolStake,proto3" json:"lowest_pool_stake"`
 	LowestEntityCount uint32          `protobuf:"varint,7,opt,name=lowest_entity_count,json=lowestEntityCount,proto3" json:"lowest_entity_count,omitempty"`
 	Outcome           ModelDayOutcome `protobuf:"varint,8,opt,name=outcome,proto3,enum=emission.v1.ModelDayOutcome" json:"outcome,omitempty"`
 	ModelCap          types.Amount    `protobuf:"bytes,9,opt,name=model_cap,json=modelCap,proto3" json:"model_cap"`
+	// Sum of DayDispatchFlow.excluded_amount of the model.
+	ConcentrationExcludedAmount types.Amount `protobuf:"bytes,10,opt,name=concentration_excluded_amount,json=concentrationExcludedAmount,proto3" json:"concentration_excluded_amount"`
+	// The model's part of the GPU node pool and of the gateway pool.
+	GpuAmount     types.Amount `protobuf:"bytes,11,opt,name=gpu_amount,json=gpuAmount,proto3" json:"gpu_amount"`
+	GatewayAmount types.Amount `protobuf:"bytes,12,opt,name=gateway_amount,json=gatewayAmount,proto3" json:"gateway_amount"`
+	// Sum of weight - excluded_weight over the model's rows. INFERENCE and CHECKER
+	// share the first.
+	GpuTotalWeight     uint64 `protobuf:"varint,13,opt,name=gpu_total_weight,json=gpuTotalWeight,proto3" json:"gpu_total_weight,omitempty"`
+	GatewayTotalWeight uint64 `protobuf:"varint,14,opt,name=gateway_total_weight,json=gatewayTotalWeight,proto3" json:"gateway_total_weight,omitempty"`
+	// The WhitelistEntry limits the day was closed with.
+	MinPoolStake     types.Amount `protobuf:"bytes,15,opt,name=min_pool_stake,json=minPoolStake,proto3" json:"min_pool_stake"`
+	MinEntities      uint32       `protobuf:"varint,16,opt,name=min_entities,json=minEntities,proto3" json:"min_entities,omitempty"`
+	CapMultiplierBps uint32       `protobuf:"varint,17,opt,name=cap_multiplier_bps,json=capMultiplierBps,proto3" json:"cap_multiplier_bps,omitempty"`
 }
 
 func (m *DayModelFlow) Reset()         { *m = DayModelFlow{} }
 func (m *DayModelFlow) String() string { return proto.CompactTextString(m) }
 func (*DayModelFlow) ProtoMessage()    {}
 func (*DayModelFlow) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{4}
+	return fileDescriptor_d565bc002b4d9d9f, []int{5}
 }
 func (m *DayModelFlow) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -910,10 +1058,72 @@ func (m *DayModelFlow) GetModelCap() types.Amount {
 	return types.Amount{}
 }
 
+func (m *DayModelFlow) GetConcentrationExcludedAmount() types.Amount {
+	if m != nil {
+		return m.ConcentrationExcludedAmount
+	}
+	return types.Amount{}
+}
+
+func (m *DayModelFlow) GetGpuAmount() types.Amount {
+	if m != nil {
+		return m.GpuAmount
+	}
+	return types.Amount{}
+}
+
+func (m *DayModelFlow) GetGatewayAmount() types.Amount {
+	if m != nil {
+		return m.GatewayAmount
+	}
+	return types.Amount{}
+}
+
+func (m *DayModelFlow) GetGpuTotalWeight() uint64 {
+	if m != nil {
+		return m.GpuTotalWeight
+	}
+	return 0
+}
+
+func (m *DayModelFlow) GetGatewayTotalWeight() uint64 {
+	if m != nil {
+		return m.GatewayTotalWeight
+	}
+	return 0
+}
+
+func (m *DayModelFlow) GetMinPoolStake() types.Amount {
+	if m != nil {
+		return m.MinPoolStake
+	}
+	return types.Amount{}
+}
+
+func (m *DayModelFlow) GetMinEntities() uint32 {
+	if m != nil {
+		return m.MinEntities
+	}
+	return 0
+}
+
+func (m *DayModelFlow) GetCapMultiplierBps() uint32 {
+	if m != nil {
+		return m.CapMultiplierBps
+	}
+	return 0
+}
+
 // DayPayeeWeight is one payee's weight in a pool of one day (key (day,
 // model_id, profile_version, payee_address, role)). A VALIDATOR row has a zero
 // model_id and profile_version and its weight is the number of blocks signed;
-// every other weight is an amount in atomic units.
+// every other weight is an amount in atomic units: the inference fee, the check
+// fees received, or the flow dispatched.
+//
+// A GPU node or gateway row earns floor(amount * (weight - excluded_weight) /
+// total weight) of its model's amount and total in DayModelFlow; a VALIDATOR row
+// earns floor((validator_amount + validator_top_up) * weight /
+// validator_total_weight) of DayRecord.
 type DayPayeeWeight struct {
 	Day            uint64     `protobuf:"varint,1,opt,name=day,proto3" json:"day,omitempty"`
 	ModelId        []byte     `protobuf:"bytes,2,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
@@ -924,13 +1134,16 @@ type DayPayeeWeight struct {
 	// Set when cheating is proven before the day matures. The part goes to the
 	// vault and is not shared among the other payees.
 	Forfeited bool `protobuf:"varint,7,opt,name=forfeited,proto3" json:"forfeited,omitempty"`
+	// Part of weight above the concentration limit, taken out of the INFERENCE row
+	// of the worker and of the GATEWAY row; zero for the other roles.
+	ExcludedWeight uint64 `protobuf:"varint,8,opt,name=excluded_weight,json=excludedWeight,proto3" json:"excluded_weight,omitempty"`
 }
 
 func (m *DayPayeeWeight) Reset()         { *m = DayPayeeWeight{} }
 func (m *DayPayeeWeight) String() string { return proto.CompactTextString(m) }
 func (*DayPayeeWeight) ProtoMessage()    {}
 func (*DayPayeeWeight) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{5}
+	return fileDescriptor_d565bc002b4d9d9f, []int{6}
 }
 func (m *DayPayeeWeight) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1008,8 +1221,18 @@ func (m *DayPayeeWeight) GetForfeited() bool {
 	return false
 }
 
+func (m *DayPayeeWeight) GetExcludedWeight() uint64 {
+	if m != nil {
+		return m.ExcludedWeight
+	}
+	return 0
+}
+
 // DayDispatchFlow is the qualified flow one gateway dispatched to one worker
-// for one model on one day, read by the concentration limit.
+// for one model on one day, read by the concentration limit. When the day closes,
+// excluded_amount leaves the model's counted flow, the GATEWAY weight of
+// gateway_address, and, as ceil(excluded_amount * inference_amount / amount), the
+// INFERENCE weight of worker_address.
 type DayDispatchFlow struct {
 	Day            uint64       `protobuf:"varint,1,opt,name=day,proto3" json:"day,omitempty"`
 	GatewayAddress string       `protobuf:"bytes,2,opt,name=gateway_address,json=gatewayAddress,proto3" json:"gateway_address,omitempty"`
@@ -1019,13 +1242,15 @@ type DayDispatchFlow struct {
 	Amount         types.Amount `protobuf:"bytes,6,opt,name=amount,proto3" json:"amount"`
 	// Part above the limit, which earns no emission.
 	ExcludedAmount types.Amount `protobuf:"bytes,7,opt,name=excluded_amount,json=excludedAmount,proto3" json:"excluded_amount"`
+	// Inference fee part of amount.
+	InferenceAmount types.Amount `protobuf:"bytes,8,opt,name=inference_amount,json=inferenceAmount,proto3" json:"inference_amount"`
 }
 
 func (m *DayDispatchFlow) Reset()         { *m = DayDispatchFlow{} }
 func (m *DayDispatchFlow) String() string { return proto.CompactTextString(m) }
 func (*DayDispatchFlow) ProtoMessage()    {}
 func (*DayDispatchFlow) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{6}
+	return fileDescriptor_d565bc002b4d9d9f, []int{7}
 }
 func (m *DayDispatchFlow) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1103,6 +1328,539 @@ func (m *DayDispatchFlow) GetExcludedAmount() types.Amount {
 	return types.Amount{}
 }
 
+func (m *DayDispatchFlow) GetInferenceAmount() types.Amount {
+	if m != nil {
+		return m.InferenceAmount
+	}
+	return types.Amount{}
+}
+
+// RewardBalance is the account of one minted reward after its day matured (key
+// (day, payee_address, role)); the rows of one payee in several models are added
+// up. It is written when the row is first touched, by the maturity sweep or by an
+// earlier claim, which then does the sweep's work for it. The order is fixed:
+// replace bootstrap funds, then compound, then claim. What can still be claimed
+// is amount - converted_amount - compounded_amount - claimed_amount -
+// expired_amount. The row stays until the day expired.
+//
+// Only minted rewards are booked here. Order fee cash takes no part in replacing
+// bootstrap funds or compounding; see ValidatorCashBalance. A DELEGATOR reward
+// has no row; see ValidatorDayReward and RewardClaimCursor.
+type RewardBalance struct {
+	Day          uint64       `protobuf:"varint,1,opt,name=day,proto3" json:"day,omitempty"`
+	PayeeAddress string       `protobuf:"bytes,2,opt,name=payee_address,json=payeeAddress,proto3" json:"payee_address,omitempty"`
+	Role         RewardRole   `protobuf:"varint,3,opt,name=role,proto3,enum=emission.v1.RewardRole" json:"role,omitempty"`
+	Amount       types.Amount `protobuf:"bytes,4,opt,name=amount,proto3" json:"amount"`
+	// Became real stake and sent the same amount of bootstrap funds back.
+	ConvertedAmount types.Amount `protobuf:"bytes,5,opt,name=converted_amount,json=convertedAmount,proto3" json:"converted_amount"`
+	// Became real stake under the payee's auto-compound setting.
+	CompoundedAmount types.Amount `protobuf:"bytes,6,opt,name=compounded_amount,json=compoundedAmount,proto3" json:"compounded_amount"`
+	ClaimedAmount    types.Amount `protobuf:"bytes,7,opt,name=claimed_amount,json=claimedAmount,proto3" json:"claimed_amount"`
+	// Moved to the vault at expiry.
+	ExpiredAmount types.Amount `protobuf:"bytes,8,opt,name=expired_amount,json=expiredAmount,proto3" json:"expired_amount"`
+}
+
+func (m *RewardBalance) Reset()         { *m = RewardBalance{} }
+func (m *RewardBalance) String() string { return proto.CompactTextString(m) }
+func (*RewardBalance) ProtoMessage()    {}
+func (*RewardBalance) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{8}
+}
+func (m *RewardBalance) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *RewardBalance) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_RewardBalance.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *RewardBalance) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_RewardBalance.Merge(m, src)
+}
+func (m *RewardBalance) XXX_Size() int {
+	return m.Size()
+}
+func (m *RewardBalance) XXX_DiscardUnknown() {
+	xxx_messageInfo_RewardBalance.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_RewardBalance proto.InternalMessageInfo
+
+func (m *RewardBalance) GetDay() uint64 {
+	if m != nil {
+		return m.Day
+	}
+	return 0
+}
+
+func (m *RewardBalance) GetPayeeAddress() string {
+	if m != nil {
+		return m.PayeeAddress
+	}
+	return ""
+}
+
+func (m *RewardBalance) GetRole() RewardRole {
+	if m != nil {
+		return m.Role
+	}
+	return RewardRole_REWARD_ROLE_UNSPECIFIED
+}
+
+func (m *RewardBalance) GetAmount() types.Amount {
+	if m != nil {
+		return m.Amount
+	}
+	return types.Amount{}
+}
+
+func (m *RewardBalance) GetConvertedAmount() types.Amount {
+	if m != nil {
+		return m.ConvertedAmount
+	}
+	return types.Amount{}
+}
+
+func (m *RewardBalance) GetCompoundedAmount() types.Amount {
+	if m != nil {
+		return m.CompoundedAmount
+	}
+	return types.Amount{}
+}
+
+func (m *RewardBalance) GetClaimedAmount() types.Amount {
+	if m != nil {
+		return m.ClaimedAmount
+	}
+	return types.Amount{}
+}
+
+func (m *RewardBalance) GetExpiredAmount() types.Amount {
+	if m != nil {
+		return m.ExpiredAmount
+	}
+	return types.Amount{}
+}
+
+// RewardSweepState is the position of one sweep (key kind). Rows are handled by
+// day, then by payee address bytes, then by role, at most
+// max_reward_rows_per_block per block over both sweeps.
+type RewardSweepState struct {
+	Kind RewardSweepKind `protobuf:"varint,1,opt,name=kind,proto3,enum=emission.v1.RewardSweepKind" json:"kind,omitempty"`
+	// Day being swept.
+	Day uint64 `protobuf:"varint,2,opt,name=day,proto3" json:"day,omitempty"`
+	// Last handled row of the day; unset at its start.
+	LastPayeeAddress string     `protobuf:"bytes,3,opt,name=last_payee_address,json=lastPayeeAddress,proto3" json:"last_payee_address,omitempty"`
+	LastRole         RewardRole `protobuf:"varint,4,opt,name=last_role,json=lastRole,proto3,enum=emission.v1.RewardRole" json:"last_role,omitempty"`
+}
+
+func (m *RewardSweepState) Reset()         { *m = RewardSweepState{} }
+func (m *RewardSweepState) String() string { return proto.CompactTextString(m) }
+func (*RewardSweepState) ProtoMessage()    {}
+func (*RewardSweepState) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{9}
+}
+func (m *RewardSweepState) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *RewardSweepState) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_RewardSweepState.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *RewardSweepState) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_RewardSweepState.Merge(m, src)
+}
+func (m *RewardSweepState) XXX_Size() int {
+	return m.Size()
+}
+func (m *RewardSweepState) XXX_DiscardUnknown() {
+	xxx_messageInfo_RewardSweepState.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_RewardSweepState proto.InternalMessageInfo
+
+func (m *RewardSweepState) GetKind() RewardSweepKind {
+	if m != nil {
+		return m.Kind
+	}
+	return RewardSweepKind_REWARD_SWEEP_KIND_UNSPECIFIED
+}
+
+func (m *RewardSweepState) GetDay() uint64 {
+	if m != nil {
+		return m.Day
+	}
+	return 0
+}
+
+func (m *RewardSweepState) GetLastPayeeAddress() string {
+	if m != nil {
+		return m.LastPayeeAddress
+	}
+	return ""
+}
+
+func (m *RewardSweepState) GetLastRole() RewardRole {
+	if m != nil {
+		return m.LastRole
+	}
+	return RewardRole_REWARD_ROLE_UNSPECIFIED
+}
+
+// ValidatorDayReward splits one validator's reward of one day between it and its
+// delegators (key (day, validator_address)). The row is opened when the
+// day starts with the values up to total_shares, which then stay fixed, so a
+// delegation counts from the next day on.
+//
+// Each of the two amounts R, minted and cash, is split the same way:
+//
+//	gross     = floor(R * delegated_total / (self_stake + delegated_total))
+//	delegator = gross - ceil(gross * commission_bps / 10000)
+//	validator = R - delegator
+//
+// and a delegator gets floor(delegator * shares / total_shares), with the shares
+// of its stakebook DelegationCheckpoint in force on the day.
+//
+// When double signing forfeits the day before it matures, the whole
+// minted_amount, the delegators' part included, goes to the vault; cash already
+// credited is not touched.
+type ValidatorDayReward struct {
+	Day              uint64 `protobuf:"varint,1,opt,name=day,proto3" json:"day,omitempty"`
+	ValidatorAddress string `protobuf:"bytes,2,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	CommissionBps    uint32 `protobuf:"varint,3,opt,name=commission_bps,json=commissionBps,proto3" json:"commission_bps,omitempty"`
+	// Own stake including bootstrap funds.
+	SelfStake      types.Amount `protobuf:"bytes,4,opt,name=self_stake,json=selfStake,proto3" json:"self_stake"`
+	DelegatedTotal types.Amount `protobuf:"bytes,5,opt,name=delegated_total,json=delegatedTotal,proto3" json:"delegated_total"`
+	// Canonical decimal integer.
+	TotalShares string `protobuf:"bytes,6,opt,name=total_shares,json=totalShares,proto3" json:"total_shares,omitempty"`
+	// The validator's VALIDATOR reward of the day; zero until the day is closed.
+	MintedAmount    types.Amount `protobuf:"bytes,7,opt,name=minted_amount,json=mintedAmount,proto3" json:"minted_amount"`
+	DelegatorMinted types.Amount `protobuf:"bytes,8,opt,name=delegator_minted,json=delegatorMinted,proto3" json:"delegator_minted"`
+	// Order fee cash credited during the day; it grows while the day is open.
+	CashAmount    types.Amount `protobuf:"bytes,9,opt,name=cash_amount,json=cashAmount,proto3" json:"cash_amount"`
+	DelegatorCash types.Amount `protobuf:"bytes,10,opt,name=delegator_cash,json=delegatorCash,proto3" json:"delegator_cash"`
+	// Paid to delegators so far. The rest, rounding dust included, moves to the
+	// vault when the day expires.
+	DelegatorMintedClaimed types.Amount `protobuf:"bytes,11,opt,name=delegator_minted_claimed,json=delegatorMintedClaimed,proto3" json:"delegator_minted_claimed"`
+	DelegatorCashClaimed   types.Amount `protobuf:"bytes,12,opt,name=delegator_cash_claimed,json=delegatorCashClaimed,proto3" json:"delegator_cash_claimed"`
+	Forfeited              bool         `protobuf:"varint,13,opt,name=forfeited,proto3" json:"forfeited,omitempty"`
+}
+
+func (m *ValidatorDayReward) Reset()         { *m = ValidatorDayReward{} }
+func (m *ValidatorDayReward) String() string { return proto.CompactTextString(m) }
+func (*ValidatorDayReward) ProtoMessage()    {}
+func (*ValidatorDayReward) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{10}
+}
+func (m *ValidatorDayReward) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ValidatorDayReward) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ValidatorDayReward.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ValidatorDayReward) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ValidatorDayReward.Merge(m, src)
+}
+func (m *ValidatorDayReward) XXX_Size() int {
+	return m.Size()
+}
+func (m *ValidatorDayReward) XXX_DiscardUnknown() {
+	xxx_messageInfo_ValidatorDayReward.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ValidatorDayReward proto.InternalMessageInfo
+
+func (m *ValidatorDayReward) GetDay() uint64 {
+	if m != nil {
+		return m.Day
+	}
+	return 0
+}
+
+func (m *ValidatorDayReward) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
+func (m *ValidatorDayReward) GetCommissionBps() uint32 {
+	if m != nil {
+		return m.CommissionBps
+	}
+	return 0
+}
+
+func (m *ValidatorDayReward) GetSelfStake() types.Amount {
+	if m != nil {
+		return m.SelfStake
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetDelegatedTotal() types.Amount {
+	if m != nil {
+		return m.DelegatedTotal
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetTotalShares() string {
+	if m != nil {
+		return m.TotalShares
+	}
+	return ""
+}
+
+func (m *ValidatorDayReward) GetMintedAmount() types.Amount {
+	if m != nil {
+		return m.MintedAmount
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetDelegatorMinted() types.Amount {
+	if m != nil {
+		return m.DelegatorMinted
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetCashAmount() types.Amount {
+	if m != nil {
+		return m.CashAmount
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetDelegatorCash() types.Amount {
+	if m != nil {
+		return m.DelegatorCash
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetDelegatorMintedClaimed() types.Amount {
+	if m != nil {
+		return m.DelegatorMintedClaimed
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetDelegatorCashClaimed() types.Amount {
+	if m != nil {
+		return m.DelegatorCashClaimed
+	}
+	return types.Amount{}
+}
+
+func (m *ValidatorDayReward) GetForfeited() bool {
+	if m != nil {
+		return m.Forfeited
+	}
+	return false
+}
+
+// RewardClaimCursor is the next unpaid day of one delegator at one validator
+// (key (delegator_address, validator_address)). Cash is paid from the day after
+// it was earned and minted rewards only once they matured, so each has its own
+// day. The row starts at the effective day of the first delegation.
+type RewardClaimCursor struct {
+	DelegatorAddress string `protobuf:"bytes,1,opt,name=delegator_address,json=delegatorAddress,proto3" json:"delegator_address,omitempty"`
+	ValidatorAddress string `protobuf:"bytes,2,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	NextMintedDay    uint64 `protobuf:"varint,3,opt,name=next_minted_day,json=nextMintedDay,proto3" json:"next_minted_day,omitempty"`
+	NextCashDay      uint64 `protobuf:"varint,4,opt,name=next_cash_day,json=nextCashDay,proto3" json:"next_cash_day,omitempty"`
+}
+
+func (m *RewardClaimCursor) Reset()         { *m = RewardClaimCursor{} }
+func (m *RewardClaimCursor) String() string { return proto.CompactTextString(m) }
+func (*RewardClaimCursor) ProtoMessage()    {}
+func (*RewardClaimCursor) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{11}
+}
+func (m *RewardClaimCursor) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *RewardClaimCursor) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_RewardClaimCursor.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *RewardClaimCursor) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_RewardClaimCursor.Merge(m, src)
+}
+func (m *RewardClaimCursor) XXX_Size() int {
+	return m.Size()
+}
+func (m *RewardClaimCursor) XXX_DiscardUnknown() {
+	xxx_messageInfo_RewardClaimCursor.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_RewardClaimCursor proto.InternalMessageInfo
+
+func (m *RewardClaimCursor) GetDelegatorAddress() string {
+	if m != nil {
+		return m.DelegatorAddress
+	}
+	return ""
+}
+
+func (m *RewardClaimCursor) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
+func (m *RewardClaimCursor) GetNextMintedDay() uint64 {
+	if m != nil {
+		return m.NextMintedDay
+	}
+	return 0
+}
+
+func (m *RewardClaimCursor) GetNextCashDay() uint64 {
+	if m != nil {
+		return m.NextCashDay
+	}
+	return 0
+}
+
+// ValidatorCashPoolState holds the validator fee of settled orders until the end
+// of the block. There it is divided equally among the validators whose signatures
+// the block carries and that meet the stake threshold; the remainder, or everything when there is
+// none, waits for the next block.
+type ValidatorCashPoolState struct {
+	Balance types.Amount `protobuf:"bytes,1,opt,name=balance,proto3" json:"balance"`
+}
+
+func (m *ValidatorCashPoolState) Reset()         { *m = ValidatorCashPoolState{} }
+func (m *ValidatorCashPoolState) String() string { return proto.CompactTextString(m) }
+func (*ValidatorCashPoolState) ProtoMessage()    {}
+func (*ValidatorCashPoolState) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{12}
+}
+func (m *ValidatorCashPoolState) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ValidatorCashPoolState) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ValidatorCashPoolState.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ValidatorCashPoolState) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ValidatorCashPoolState.Merge(m, src)
+}
+func (m *ValidatorCashPoolState) XXX_Size() int {
+	return m.Size()
+}
+func (m *ValidatorCashPoolState) XXX_DiscardUnknown() {
+	xxx_messageInfo_ValidatorCashPoolState.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ValidatorCashPoolState proto.InternalMessageInfo
+
+func (m *ValidatorCashPoolState) GetBalance() types.Amount {
+	if m != nil {
+		return m.Balance
+	}
+	return types.Amount{}
+}
+
+// ValidatorCashBalance is the order fee cash one validator can claim now (key
+// validator_address). It holds the validator's own part and does not expire; the
+// delegators' part is in ValidatorDayReward and can be claimed when the day is
+// closed.
+type ValidatorCashBalance struct {
+	ValidatorAddress string       `protobuf:"bytes,1,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	Amount           types.Amount `protobuf:"bytes,2,opt,name=amount,proto3" json:"amount"`
+}
+
+func (m *ValidatorCashBalance) Reset()         { *m = ValidatorCashBalance{} }
+func (m *ValidatorCashBalance) String() string { return proto.CompactTextString(m) }
+func (*ValidatorCashBalance) ProtoMessage()    {}
+func (*ValidatorCashBalance) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{13}
+}
+func (m *ValidatorCashBalance) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ValidatorCashBalance) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ValidatorCashBalance.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ValidatorCashBalance) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ValidatorCashBalance.Merge(m, src)
+}
+func (m *ValidatorCashBalance) XXX_Size() int {
+	return m.Size()
+}
+func (m *ValidatorCashBalance) XXX_DiscardUnknown() {
+	xxx_messageInfo_ValidatorCashBalance.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ValidatorCashBalance proto.InternalMessageInfo
+
+func (m *ValidatorCashBalance) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
+func (m *ValidatorCashBalance) GetAmount() types.Amount {
+	if m != nil {
+		return m.Amount
+	}
+	return types.Amount{}
+}
+
 // HistogramBucket counts the samples of one bucket.
 type HistogramBucket struct {
 	Index uint32 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
@@ -1113,7 +1871,7 @@ func (m *HistogramBucket) Reset()         { *m = HistogramBucket{} }
 func (m *HistogramBucket) String() string { return proto.CompactTextString(m) }
 func (*HistogramBucket) ProtoMessage()    {}
 func (*HistogramBucket) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{7}
+	return fileDescriptor_d565bc002b4d9d9f, []int{14}
 }
 func (m *HistogramBucket) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1171,7 +1929,7 @@ func (m *DayModelSamples) Reset()         { *m = DayModelSamples{} }
 func (m *DayModelSamples) String() string { return proto.CompactTextString(m) }
 func (*DayModelSamples) ProtoMessage()    {}
 func (*DayModelSamples) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{8}
+	return fileDescriptor_d565bc002b4d9d9f, []int{15}
 }
 func (m *DayModelSamples) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1248,7 +2006,7 @@ func (m *DayPayerSamples) Reset()         { *m = DayPayerSamples{} }
 func (m *DayPayerSamples) String() string { return proto.CompactTextString(m) }
 func (*DayPayerSamples) ProtoMessage()    {}
 func (*DayPayerSamples) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{9}
+	return fileDescriptor_d565bc002b4d9d9f, []int{16}
 }
 func (m *DayPayerSamples) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1329,13 +2087,17 @@ type WhitelistEntry struct {
 	// history.
 	ReferenceUnitPrice types.Amount `protobuf:"bytes,8,opt,name=reference_unit_price,json=referenceUnitPrice,proto3" json:"reference_unit_price"`
 	ReferenceQuantity  uint64       `protobuf:"varint,9,opt,name=reference_quantity,json=referenceQuantity,proto3" json:"reference_quantity,omitempty"`
+	// First UTC day the entry applies to, set by the chain to the day after the
+	// message was executed. The entry it replaces stays in force until then, so
+	// orders that were final earlier on the day keep their rule. Zero in a message.
+	EffectiveDay uint64 `protobuf:"varint,10,opt,name=effective_day,json=effectiveDay,proto3" json:"effective_day,omitempty"`
 }
 
 func (m *WhitelistEntry) Reset()         { *m = WhitelistEntry{} }
 func (m *WhitelistEntry) String() string { return proto.CompactTextString(m) }
 func (*WhitelistEntry) ProtoMessage()    {}
 func (*WhitelistEntry) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{10}
+	return fileDescriptor_d565bc002b4d9d9f, []int{17}
 }
 func (m *WhitelistEntry) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1427,6 +2189,13 @@ func (m *WhitelistEntry) GetReferenceQuantity() uint64 {
 	return 0
 }
 
+func (m *WhitelistEntry) GetEffectiveDay() uint64 {
+	if m != nil {
+		return m.EffectiveDay
+	}
+	return 0
+}
+
 // SubsidyPayer is a payer whose orders earn no emission, such as an account
 // that pays for granted credit.
 type SubsidyPayer struct {
@@ -1438,7 +2207,7 @@ func (m *SubsidyPayer) Reset()         { *m = SubsidyPayer{} }
 func (m *SubsidyPayer) String() string { return proto.CompactTextString(m) }
 func (*SubsidyPayer) ProtoMessage()    {}
 func (*SubsidyPayer) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{11}
+	return fileDescriptor_d565bc002b4d9d9f, []int{18}
 }
 func (m *SubsidyPayer) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1485,8 +2254,8 @@ func (m *SubsidyPayer) GetRegisteredHeight() uint64 {
 // expired rewards.
 type OverflowVaultState struct {
 	Balance types.Amount `protobuf:"bytes,1,opt,name=balance,proto3" json:"balance"`
-	// Year the spent amount belongs to, counted from the genesis day; the chain
-	// fixes the length of a year.
+	// Year the spent amount belongs to: floor((UTC day - genesis_day) / 365). The
+	// 365 days are a chain constant. An unused part of the cap is not carried over.
 	SpendYear   uint32       `protobuf:"varint,2,opt,name=spend_year,json=spendYear,proto3" json:"spend_year,omitempty"`
 	SpentInYear types.Amount `protobuf:"bytes,3,opt,name=spent_in_year,json=spentInYear,proto3" json:"spent_in_year"`
 	SpentTotal  types.Amount `protobuf:"bytes,4,opt,name=spent_total,json=spentTotal,proto3" json:"spent_total"`
@@ -1496,7 +2265,7 @@ func (m *OverflowVaultState) Reset()         { *m = OverflowVaultState{} }
 func (m *OverflowVaultState) String() string { return proto.CompactTextString(m) }
 func (*OverflowVaultState) ProtoMessage()    {}
 func (*OverflowVaultState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{12}
+	return fileDescriptor_d565bc002b4d9d9f, []int{19}
 }
 func (m *OverflowVaultState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1558,15 +2327,24 @@ func init() {
 	proto.RegisterEnum("emission.v1.DayStatus", DayStatus_name, DayStatus_value)
 	proto.RegisterEnum("emission.v1.MintSource", MintSource_name, MintSource_value)
 	proto.RegisterEnum("emission.v1.VestingCategory", VestingCategory_name, VestingCategory_value)
+	proto.RegisterEnum("emission.v1.BuilderCategory", BuilderCategory_name, BuilderCategory_value)
+	proto.RegisterEnum("emission.v1.RewardSweepKind", RewardSweepKind_name, RewardSweepKind_value)
 	proto.RegisterEnum("emission.v1.WhitelistStatus", WhitelistStatus_name, WhitelistStatus_value)
 	proto.RegisterEnum("emission.v1.ModelDayOutcome", ModelDayOutcome_name, ModelDayOutcome_value)
 	proto.RegisterType((*MintLedger)(nil), "emission.v1.MintLedger")
 	proto.RegisterType((*VestingGrant)(nil), "emission.v1.VestingGrant")
+	proto.RegisterType((*BuilderPayee)(nil), "emission.v1.BuilderPayee")
 	proto.RegisterType((*BucketState)(nil), "emission.v1.BucketState")
 	proto.RegisterType((*DayRecord)(nil), "emission.v1.DayRecord")
 	proto.RegisterType((*DayModelFlow)(nil), "emission.v1.DayModelFlow")
 	proto.RegisterType((*DayPayeeWeight)(nil), "emission.v1.DayPayeeWeight")
 	proto.RegisterType((*DayDispatchFlow)(nil), "emission.v1.DayDispatchFlow")
+	proto.RegisterType((*RewardBalance)(nil), "emission.v1.RewardBalance")
+	proto.RegisterType((*RewardSweepState)(nil), "emission.v1.RewardSweepState")
+	proto.RegisterType((*ValidatorDayReward)(nil), "emission.v1.ValidatorDayReward")
+	proto.RegisterType((*RewardClaimCursor)(nil), "emission.v1.RewardClaimCursor")
+	proto.RegisterType((*ValidatorCashPoolState)(nil), "emission.v1.ValidatorCashPoolState")
+	proto.RegisterType((*ValidatorCashBalance)(nil), "emission.v1.ValidatorCashBalance")
 	proto.RegisterType((*HistogramBucket)(nil), "emission.v1.HistogramBucket")
 	proto.RegisterType((*DayModelSamples)(nil), "emission.v1.DayModelSamples")
 	proto.RegisterType((*DayPayerSamples)(nil), "emission.v1.DayPayerSamples")
@@ -1578,146 +2356,188 @@ func init() {
 func init() { proto.RegisterFile("emission/v1/emission.proto", fileDescriptor_d565bc002b4d9d9f) }
 
 var fileDescriptor_d565bc002b4d9d9f = []byte{
-	// 2221 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xbc, 0x59, 0x4d, 0x6f, 0xdb, 0xc8,
-	0xf9, 0x8f, 0x64, 0xf9, 0xed, 0xb1, 0x5e, 0xe8, 0xb1, 0x63, 0xcb, 0x49, 0xec, 0xec, 0x6a, 0xb1,
-	0xf8, 0x67, 0xbd, 0xff, 0xb5, 0x9b, 0xec, 0x62, 0x11, 0x74, 0xb1, 0x6d, 0xf4, 0x42, 0xdb, 0x42,
-	0x64, 0x4b, 0xa5, 0x64, 0xbb, 0xe9, 0x85, 0x18, 0x93, 0x23, 0x69, 0x10, 0x8a, 0xe4, 0x92, 0x43,
-	0x3b, 0xea, 0x87, 0x28, 0x7a, 0xeb, 0x97, 0xe8, 0xb1, 0xe8, 0xb1, 0x87, 0x9e, 0xd2, 0x4b, 0xb1,
-	0xe8, 0xa9, 0x87, 0xb6, 0x28, 0x92, 0x7e, 0x83, 0x9e, 0x0b, 0x14, 0xf3, 0x42, 0x49, 0x96, 0xb2,
-	0xa6, 0x03, 0xec, 0xf6, 0x26, 0x3e, 0xcf, 0xef, 0xf7, 0xcc, 0xcc, 0xf3, 0x3a, 0xa4, 0xe0, 0x1e,
-	0x19, 0xd0, 0x30, 0xa4, 0x9e, 0xbb, 0x7f, 0xf9, 0x78, 0x3f, 0xfe, 0xbd, 0xe7, 0x07, 0x1e, 0xf3,
-	0xd0, 0xca, 0xe8, 0xf9, 0xf2, 0xf1, 0xbd, 0x2d, 0xcb, 0x0b, 0x07, 0x5e, 0x68, 0x0a, 0xd5, 0xbe,
-	0x7c, 0x90, 0xb8, 0x7b, 0xc5, 0x49, 0x1b, 0x3e, 0x0e, 0xf0, 0x20, 0xd6, 0xac, 0xf7, 0xbc, 0x9e,
-	0x27, 0x19, 0xfc, 0x97, 0x92, 0x6e, 0x84, 0x7d, 0x1c, 0x10, 0x9b, 0xa3, 0xf1, 0xc0, 0x8b, 0x5c,
-	0xa6, 0xe4, 0xdb, 0x63, 0x79, 0x40, 0x42, 0x66, 0x12, 0xd7, 0xf2, 0x6c, 0xea, 0xf6, 0xa4, 0xba,
-	0xf4, 0xb7, 0x14, 0xc0, 0x31, 0x75, 0x59, 0x83, 0xd8, 0x3d, 0x12, 0xa0, 0x9f, 0x40, 0xbe, 0x47,
-	0x5c, 0x12, 0xd2, 0xd0, 0x1c, 0x50, 0x97, 0x11, 0xbb, 0x98, 0xfa, 0x20, 0xf5, 0x68, 0xe5, 0xc9,
-	0xea, 0x9e, 0x34, 0xb3, 0x77, 0xf9, 0x78, 0xaf, 0x2c, 0xcc, 0x57, 0x32, 0xaf, 0xff, 0xf1, 0xf0,
-	0x8e, 0x91, 0x53, 0xf0, 0x63, 0x81, 0x46, 0x3a, 0xa0, 0x30, 0xf2, 0x7d, 0x67, 0x68, 0x86, 0xd4,
-	0x26, 0xb1, 0x8d, 0xf4, 0xcd, 0x36, 0x34, 0x49, 0x69, 0x53, 0x9b, 0x28, 0x33, 0x87, 0xb0, 0x76,
-	0x11, 0x51, 0xc7, 0x26, 0xc1, 0x35, 0x3b, 0x73, 0x37, 0xdb, 0x59, 0x55, 0x9c, 0xb1, 0xa1, 0xd2,
-	0xeb, 0x39, 0xc8, 0x9e, 0x91, 0x90, 0x51, 0xb7, 0x77, 0x18, 0x60, 0x97, 0xa1, 0x3c, 0xa4, 0xa9,
-	0x3c, 0x54, 0xc6, 0x48, 0x53, 0x1b, 0x3d, 0x85, 0x25, 0x0b, 0x33, 0xd2, 0xf3, 0x82, 0xa1, 0xd8,
-	0x66, 0xfe, 0xc9, 0x83, 0xbd, 0x89, 0x08, 0xed, 0x29, 0x72, 0x55, 0x61, 0x8c, 0x11, 0x1a, 0xd5,
-	0x61, 0xed, 0x82, 0xb8, 0xa4, 0x4b, 0x2d, 0x8a, 0x83, 0xa1, 0x89, 0x6d, 0x3b, 0x20, 0x61, 0x28,
-	0xf6, 0xb8, 0x5c, 0x29, 0xfe, 0xe5, 0x77, 0x9f, 0xad, 0xab, 0x78, 0x96, 0xa5, 0xa6, 0xcd, 0x02,
-	0xea, 0xf6, 0x0c, 0x34, 0x41, 0x52, 0x1a, 0xf4, 0x73, 0xb8, 0xef, 0x13, 0x97, 0x47, 0xc5, 0x7c,
-	0x97, 0xc9, 0x4c, 0x82, 0xc9, 0x2d, 0x45, 0xae, 0xcc, 0x5a, 0xfe, 0x0c, 0xe6, 0x99, 0xc7, 0xb0,
-	0x53, 0x9c, 0xbf, 0xd9, 0x75, 0x12, 0x85, 0xb6, 0x01, 0x42, 0x86, 0x03, 0x66, 0x32, 0x3a, 0x20,
-	0xc5, 0x05, 0xe1, 0xa5, 0x65, 0x21, 0xe9, 0xd0, 0x01, 0x41, 0x1f, 0x42, 0xd6, 0x72, 0x68, 0xb7,
-	0x6b, 0x0e, 0x3c, 0x97, 0xf5, 0xc3, 0xe2, 0xe2, 0x07, 0xa9, 0x47, 0x39, 0x63, 0x45, 0xc8, 0x8e,
-	0x85, 0x08, 0x7d, 0x04, 0x39, 0x87, 0xba, 0x04, 0x07, 0x31, 0x66, 0x49, 0x60, 0xb2, 0x52, 0xa8,
-	0x40, 0x9f, 0xc3, 0x52, 0x40, 0x1c, 0x82, 0x43, 0x62, 0x17, 0x97, 0x6f, 0xde, 0xd8, 0x08, 0x58,
-	0xfa, 0x53, 0x1a, 0x56, 0x2a, 0x91, 0xf5, 0x92, 0xb0, 0x36, 0xc3, 0x8c, 0xf0, 0xa3, 0x5d, 0x61,
-	0x46, 0x82, 0xa4, 0x0c, 0x95, 0x28, 0x54, 0x87, 0xf5, 0xc9, 0xcc, 0x0c, 0x19, 0x76, 0x6d, 0x1c,
-	0x24, 0xe6, 0x26, 0x1a, 0xe7, 0x66, 0x5b, 0x51, 0xd0, 0x73, 0xb8, 0x7b, 0x2d, 0x3b, 0x47, 0xb6,
-	0x12, 0xf2, 0x73, 0x6d, 0x22, 0x3f, 0x47, 0xc6, 0x9e, 0x41, 0xe1, 0x12, 0x3b, 0xd4, 0xc6, 0xcc,
-	0x0b, 0xcc, 0xae, 0xe3, 0x79, 0x81, 0x88, 0xf7, 0x0d, 0x66, 0xf2, 0x23, 0xfc, 0x01, 0x87, 0x23,
-	0x0d, 0xe6, 0x6c, 0x3c, 0x14, 0x11, 0xce, 0x18, 0xfc, 0x27, 0x7a, 0x08, 0x2b, 0x71, 0x15, 0x73,
-	0x8d, 0x8c, 0x23, 0x28, 0x51, 0x0d, 0x0f, 0x4b, 0xff, 0xc9, 0xc2, 0x72, 0x0d, 0x0f, 0x0d, 0x62,
-	0x79, 0x81, 0x1d, 0x1b, 0x48, 0x8d, 0x0d, 0xec, 0xc1, 0x42, 0xc8, 0x30, 0x8b, 0x42, 0x55, 0x13,
-	0x1b, 0xd7, 0x6a, 0xa2, 0x86, 0x87, 0x6d, 0xa1, 0x35, 0x14, 0x0a, 0x7d, 0x0c, 0x79, 0xd9, 0xa2,
-	0xcc, 0x4b, 0x12, 0x70, 0x98, 0x70, 0x45, 0xc6, 0xc8, 0x49, 0xe9, 0x99, 0x14, 0xa2, 0xaf, 0x60,
-	0x41, 0x0a, 0xd4, 0x11, 0xb7, 0xaf, 0x99, 0xd5, 0xd5, 0xef, 0x96, 0xe4, 0x3c, 0x56, 0xc7, 0x55,
-	0x94, 0xef, 0x0c, 0xe0, 0xfc, 0xf7, 0x18, 0xc0, 0x85, 0xef, 0x27, 0x80, 0x8b, 0xef, 0x17, 0xc0,
-	0x1f, 0x43, 0x56, 0xe4, 0xa8, 0x79, 0x41, 0xba, 0x5e, 0x40, 0x44, 0xc9, 0xdc, 0x40, 0x5f, 0x11,
-	0xe0, 0x8a, 0xc0, 0xf2, 0x86, 0xfd, 0x4d, 0x84, 0x1d, 0xda, 0xa5, 0xc4, 0xe6, 0xab, 0x5f, 0x25,
-	0x15, 0x54, 0x6e, 0x04, 0x3f, 0x70, 0xbc, 0x2b, 0xf4, 0x09, 0xcc, 0xf9, 0x78, 0x58, 0x84, 0x9b,
-	0x49, 0x1c, 0x83, 0xbe, 0x04, 0xe8, 0xf9, 0x91, 0x29, 0xa7, 0x4b, 0x71, 0xe5, 0x66, 0xc6, 0x72,
-	0xcf, 0x8f, 0xa4, 0x00, 0x55, 0x40, 0x1b, 0x3b, 0x48, 0xb1, 0xb3, 0x37, 0xb3, 0xc7, 0x1e, 0x55,
-	0x36, 0xf8, 0x5c, 0xc2, 0x8c, 0x5c, 0xe1, 0x61, 0x6c, 0x21, 0x97, 0x34, 0x97, 0x24, 0x5c, 0xf1,
-	0xcb, 0x93, 0x7b, 0x60, 0x9e, 0x6f, 0x46, 0x7e, 0x31, 0x7f, 0xdb, 0x28, 0x75, 0x3c, 0xff, 0xd4,
-	0x47, 0x4f, 0x61, 0x85, 0x11, 0x3c, 0x88, 0xd7, 0x2f, 0xdc, 0xcc, 0x06, 0x8e, 0x55, 0x8b, 0x3f,
-	0x83, 0x02, 0x75, 0x2f, 0x49, 0x38, 0x71, 0x7e, 0x2d, 0x61, 0xed, 0x18, 0xaf, 0x2c, 0xd4, 0x60,
-	0xb5, 0xeb, 0x45, 0xae, 0x8d, 0x19, 0xf5, 0xdc, 0xd8, 0xc6, 0x6a, 0xc2, 0x54, 0x1d, 0x33, 0x94,
-	0x95, 0xcf, 0x61, 0xc9, 0xbb, 0x24, 0x81, 0xc8, 0x12, 0x94, 0xd0, 0x76, 0x63, 0x20, 0x6a, 0xc2,
-	0x66, 0xfc, 0xdb, 0x8c, 0x8b, 0x46, 0x6d, 0x60, 0xed, 0x66, 0x1b, 0x77, 0x63, 0x5e, 0x45, 0xd2,
-	0xd4, 0x2e, 0x9e, 0x82, 0x4c, 0x60, 0x13, 0x77, 0x79, 0xf7, 0x5e, 0x4f, 0xf0, 0xa3, 0xc0, 0x96,
-	0x39, 0x14, 0x3d, 0x02, 0x8d, 0x27, 0xa0, 0x18, 0x55, 0xe6, 0x15, 0xa1, 0xbd, 0x3e, 0x2b, 0xde,
-	0x15, 0x7d, 0x26, 0xdf, 0xf3, 0xa3, 0x0e, 0x17, 0x9f, 0x0b, 0x29, 0xfa, 0x02, 0x36, 0x26, 0xc3,
-	0x3d, 0x81, 0xdf, 0x10, 0xf8, 0xf5, 0x89, 0xd8, 0x8e, 0x59, 0x3f, 0x82, 0xf5, 0x38, 0xc9, 0xae,
-	0x71, 0x36, 0x05, 0x07, 0x29, 0xdd, 0x24, 0xe3, 0x39, 0xdc, 0x1d, 0xaf, 0x63, 0xe1, 0xb0, 0x1f,
-	0xbb, 0xa6, 0x98, 0xd0, 0x48, 0x46, 0xac, 0x2a, 0x0e, 0xfb, 0xca, 0x31, 0x1f, 0x41, 0xce, 0x72,
-	0xbc, 0x90, 0xd8, 0x66, 0x5f, 0xae, 0xbb, 0x25, 0xd6, 0xcd, 0x4a, 0xe1, 0x91, 0x5c, 0xf1, 0x63,
-	0xc8, 0x0f, 0x30, 0x8b, 0x82, 0x31, 0xea, 0x9e, 0xec, 0xb4, 0x4a, 0xaa, 0x60, 0x35, 0x58, 0x0d,
-	0xc8, 0x00, 0x53, 0x97, 0x87, 0xcb, 0xc2, 0x41, 0x40, 0x89, 0x5d, 0xbc, 0x9f, 0x90, 0x30, 0x23,
-	0x46, 0x55, 0x12, 0xd0, 0xff, 0x41, 0xa1, 0x8b, 0xa9, 0x43, 0x6c, 0x13, 0x33, 0x46, 0x06, 0x3e,
-	0x0b, 0x8b, 0x0f, 0xc4, 0x38, 0xcf, 0x4b, 0x71, 0x59, 0x49, 0xd1, 0x1e, 0xac, 0x39, 0x38, 0x64,
-	0x26, 0x17, 0x47, 0x01, 0x31, 0x03, 0x82, 0x43, 0xcf, 0x2d, 0x6e, 0xf3, 0x8b, 0x8b, 0xb1, 0xca,
-	0x55, 0x07, 0x52, 0x63, 0x08, 0x45, 0xe9, 0x0f, 0x73, 0x90, 0xad, 0xe1, 0xe1, 0xb1, 0x67, 0x13,
-	0x47, 0xb4, 0xa1, 0xd9, 0x11, 0xf4, 0x10, 0x96, 0x06, 0x5c, 0x6d, 0x52, 0x39, 0xa3, 0xb3, 0x95,
-	0xcc, 0xeb, 0x7f, 0x17, 0xd3, 0xc6, 0xa2, 0x90, 0xd6, 0xc5, 0xe6, 0xfc, 0xc0, 0xeb, 0x52, 0x87,
-	0x5c, 0x1b, 0x3a, 0x39, 0x23, 0xaf, 0xc4, 0xf1, 0xd4, 0xd9, 0x87, 0x05, 0x15, 0x95, 0x84, 0xc1,
-	0xaa, 0x60, 0xbc, 0xd9, 0x58, 0xfc, 0x07, 0x3f, 0xb7, 0x24, 0x26, 0xcc, 0x98, 0x9c, 0x82, 0xab,
-	0x40, 0x56, 0x61, 0xd5, 0xf1, 0xae, 0xf8, 0x65, 0xdb, 0xf7, 0x3c, 0x87, 0x4f, 0x97, 0x97, 0x24,
-	0x69, 0xb4, 0x14, 0x24, 0xa3, 0xe5, 0x79, 0x4e, 0x9b, 0xe3, 0x85, 0x4b, 0xa5, 0x11, 0xe2, 0x32,
-	0xca, 0x86, 0xa6, 0x58, 0x43, 0x5d, 0xb9, 0x94, 0x7d, 0x5d, 0x68, 0xaa, 0x62, 0xd1, 0x2f, 0x61,
-	0xd1, 0x8b, 0x98, 0xe5, 0x0d, 0xe4, 0xfc, 0x98, 0xbe, 0xc7, 0x0a, 0x57, 0xd7, 0xf0, 0xb0, 0x29,
-	0x31, 0x46, 0x0c, 0x46, 0x5f, 0xc0, 0xb2, 0xf4, 0xb3, 0x85, 0xfd, 0xc4, 0xcb, 0x98, 0x40, 0x56,
-	0xb1, 0x5f, 0xfa, 0x55, 0x1a, 0xf2, 0x35, 0x3c, 0x6c, 0xe1, 0x21, 0x21, 0xaa, 0x16, 0x7e, 0xc8,
-	0x10, 0x7e, 0x0d, 0x39, 0x9f, 0x2f, 0x75, 0xeb, 0x2b, 0x71, 0x56, 0xc0, 0xe3, 0x5b, 0xf0, 0xa7,
-	0x90, 0x09, 0x3c, 0x87, 0x88, 0x30, 0xe6, 0x9f, 0x6c, 0x5e, 0x73, 0x8c, 0x41, 0xae, 0x70, 0x60,
-	0x1b, 0x9e, 0x43, 0x0c, 0x01, 0x42, 0x1b, 0xb0, 0xa0, 0xea, 0x5e, 0xde, 0x9b, 0xd4, 0x13, 0x7a,
-	0x00, 0xcb, 0x5d, 0x2f, 0xe8, 0x12, 0xca, 0xdf, 0x44, 0x78, 0x18, 0x96, 0x8c, 0xb1, 0xa0, 0xf4,
-	0xaf, 0x34, 0x14, 0x6a, 0x78, 0x58, 0xa3, 0xa1, 0x8f, 0x99, 0xd5, 0xff, 0x8e, 0xa4, 0x2e, 0x43,
-	0x61, 0x34, 0xc6, 0xd4, 0x49, 0xd2, 0x09, 0x27, 0x89, 0xe7, 0x5e, 0x7c, 0x96, 0x49, 0xa7, 0xce,
-	0xdd, 0xd2, 0xa9, 0x99, 0x77, 0x3a, 0xf5, 0xa7, 0x90, 0xbf, 0xf2, 0x82, 0x97, 0xbc, 0x13, 0xab,
-	0xbd, 0xcc, 0x27, 0xec, 0x25, 0x27, 0xf1, 0xf1, 0x56, 0xc6, 0x85, 0xb5, 0x70, 0xbb, 0xc2, 0x7a,
-	0x06, 0x05, 0xf2, 0xca, 0x72, 0x22, 0x7b, 0x5c, 0x59, 0x49, 0x57, 0xa5, 0x18, 0x2f, 0xa5, 0xa5,
-	0xaf, 0xa1, 0x70, 0x44, 0x43, 0xe6, 0xf5, 0x02, 0x3c, 0x90, 0x2f, 0x03, 0x68, 0x1d, 0xe6, 0x79,
-	0xd3, 0x7a, 0x25, 0xfc, 0x9c, 0x33, 0xe4, 0x03, 0x97, 0xca, 0x82, 0x49, 0x0b, 0xef, 0xcb, 0x07,
-	0x9e, 0xb6, 0x85, 0xb8, 0xef, 0xb4, 0xf1, 0xc0, 0x77, 0x48, 0xf8, 0x83, 0xe6, 0x6d, 0x0b, 0x50,
-	0xe4, 0x52, 0x66, 0xfa, 0x01, 0xb5, 0x88, 0x79, 0x21, 0x36, 0xcc, 0x93, 0x77, 0xee, 0xd1, 0xca,
-	0x54, 0x7d, 0x4e, 0x9d, 0x2a, 0x6e, 0xc9, 0x9c, 0xdd, 0xe2, 0x64, 0x29, 0x0e, 0xd1, 0x31, 0x68,
-	0xdf, 0x44, 0x58, 0x76, 0x84, 0xd8, 0xde, 0xfc, 0xad, 0xed, 0x15, 0x62, 0xae, 0x32, 0x57, 0xfa,
-	0x63, 0x4a, 0x38, 0x84, 0xd7, 0x71, 0xf0, 0xbf, 0x70, 0x88, 0x2a, 0xe4, 0xe0, 0xfd, 0x0a, 0x79,
-	0x94, 0x71, 0xa3, 0xa8, 0xce, 0xcb, 0x58, 0xcb, 0xa8, 0xfe, 0x79, 0x0e, 0xf2, 0xe7, 0x7d, 0xca,
-	0x88, 0x43, 0x45, 0x4f, 0x0c, 0xae, 0xef, 0x38, 0x75, 0xcb, 0x1d, 0xa7, 0xdf, 0xb9, 0xe3, 0x27,
-	0x80, 0xe2, 0xd7, 0x03, 0x33, 0xf4, 0x89, 0x65, 0xf6, 0x71, 0xd8, 0xbf, 0x56, 0x79, 0x5a, 0xac,
-	0x6f, 0xfb, 0xc4, 0x3a, 0xc2, 0x61, 0x1f, 0x7d, 0x0d, 0xf9, 0x01, 0x75, 0x27, 0xbb, 0x7f, 0xc2,
-	0xe4, 0xc9, 0x0e, 0xa8, 0x3b, 0x6e, 0xfd, 0x1f, 0x02, 0x7f, 0x96, 0x7d, 0x9f, 0x92, 0x50, 0x1d,
-	0x76, 0x65, 0x40, 0x5d, 0x5d, 0x89, 0xd0, 0xff, 0x03, 0xb2, 0xb0, 0x6f, 0x0e, 0x22, 0x87, 0x51,
-	0xdf, 0xa1, 0xfc, 0xdd, 0xc1, 0x0f, 0x45, 0x19, 0xe6, 0x0c, 0xcd, 0xc2, 0xfe, 0xf1, 0x48, 0x51,
-	0xf1, 0x43, 0xf4, 0xc5, 0xe8, 0x75, 0x6e, 0xf1, 0x1d, 0xa3, 0x61, 0xe4, 0xba, 0xa9, 0x97, 0xba,
-	0x3a, 0xac, 0x07, 0xa4, 0x4b, 0x02, 0xe2, 0x5a, 0xc4, 0x1c, 0xa7, 0x71, 0xd2, 0xeb, 0x09, 0x1a,
-	0x91, 0x4e, 0xe3, 0xe4, 0x45, 0x9f, 0xc1, 0x58, 0x6a, 0xc6, 0x39, 0x28, 0xa6, 0x4d, 0xc6, 0x58,
-	0x1d, 0x69, 0x7e, 0xa6, 0x14, 0xa5, 0x5f, 0x42, 0xb6, 0x1d, 0x5d, 0x84, 0xd4, 0x96, 0x89, 0x39,
-	0x9b, 0x35, 0xa9, 0xf7, 0xca, 0x9a, 0x4f, 0xf9, 0x65, 0xa8, 0x47, 0x43, 0x46, 0x26, 0xae, 0x4d,
-	0xb2, 0x2f, 0x68, 0x63, 0x85, 0xbc, 0x39, 0x95, 0xfe, 0x9e, 0x02, 0xd4, 0x54, 0x17, 0xd7, 0x33,
-	0x1c, 0x39, 0xea, 0x6b, 0xc3, 0x63, 0x58, 0xbc, 0xc0, 0x0e, 0x76, 0x2d, 0x92, 0xf4, 0xbd, 0x21,
-	0xc6, 0x89, 0x8f, 0x29, 0x3e, 0x71, 0x6d, 0x73, 0x48, 0x70, 0xa0, 0xb2, 0x6b, 0x59, 0x48, 0x5e,
-	0x10, 0x1c, 0xa0, 0xaf, 0x20, 0xc7, 0x1f, 0x98, 0x49, 0x5d, 0x89, 0x48, 0xf8, 0x7a, 0xb0, 0x22,
-	0xd0, 0x75, 0x57, 0x90, 0x9f, 0x82, 0x7c, 0x94, 0x17, 0xd5, 0xa4, 0xf4, 0x12, 0xfb, 0x60, 0xe2,
-	0xe2, 0xba, 0xfb, 0xdb, 0x14, 0xc0, 0x78, 0xe6, 0xa1, 0xfb, 0xb0, 0x69, 0xe8, 0xe7, 0x65, 0xa3,
-	0x66, 0x1a, 0xcd, 0x86, 0x6e, 0x9e, 0x9e, 0xb4, 0x5b, 0x7a, 0xb5, 0x7e, 0x50, 0xd7, 0x6b, 0xda,
-	0x1d, 0xb4, 0x05, 0x77, 0x27, 0x95, 0xf5, 0x93, 0x03, 0xdd, 0xd0, 0x4f, 0xaa, 0xba, 0x96, 0x42,
-	0x9b, 0xb0, 0x36, 0xa9, 0xaa, 0x1e, 0xe9, 0xd5, 0xe7, 0xba, 0xa1, 0xa5, 0xa7, 0x39, 0x67, 0xe5,
-	0x46, 0xbd, 0x56, 0xee, 0x34, 0x0d, 0x6d, 0x6e, 0x9a, 0x73, 0x58, 0xee, 0xe8, 0xe7, 0xe5, 0x17,
-	0x5a, 0x66, 0x9a, 0x53, 0xd3, 0x1b, 0xfa, 0xa1, 0xe0, 0xcc, 0xef, 0xba, 0xe2, 0x43, 0x85, 0xcc,
-	0x4c, 0x74, 0x0f, 0x36, 0x6a, 0xe5, 0x17, 0x66, 0xbb, 0x53, 0xee, 0x9c, 0xb6, 0xa7, 0xf6, 0xba,
-	0x06, 0x85, 0x09, 0x5d, 0xb3, 0xa5, 0x9f, 0x68, 0x29, 0x54, 0x84, 0xf5, 0x09, 0x61, 0xeb, 0xb4,
-	0xd2, 0xa8, 0xb7, 0x8f, 0xf4, 0x9a, 0x96, 0x46, 0x1b, 0x80, 0x26, 0x34, 0xc7, 0xe5, 0xce, 0xa9,
-	0xa1, 0xd7, 0xb4, 0xb9, 0xdd, 0xdf, 0xa8, 0xef, 0xa1, 0x6d, 0x2f, 0x0a, 0x2c, 0xe1, 0x9e, 0xe3,
-	0xfa, 0x49, 0xc7, 0x6c, 0x37, 0x4f, 0x8d, 0xea, 0xb4, 0x7b, 0x36, 0x61, 0x6d, 0x52, 0x79, 0xa8,
-	0x9f, 0xe8, 0xed, 0x7a, 0x5b, 0x4b, 0x4d, 0xb3, 0xda, 0xa7, 0xad, 0x56, 0xe3, 0x85, 0xd9, 0xae,
-	0xd7, 0x74, 0x2d, 0x8d, 0x1e, 0x40, 0x71, 0x52, 0x59, 0x39, 0xad, 0x37, 0x6a, 0xba, 0x21, 0xb5,
-	0x73, 0x7c, 0xc7, 0x93, 0xda, 0xe6, 0x99, 0x6e, 0x1c, 0x34, 0x9a, 0xe7, 0x5a, 0x66, 0x77, 0x00,
-	0x85, 0xa9, 0x8f, 0x91, 0xe8, 0x03, 0x78, 0x70, 0xa6, 0xb7, 0x3b, 0xf5, 0x93, 0x43, 0xb3, 0x5a,
-	0xee, 0xe8, 0x87, 0x4d, 0xe3, 0xc5, 0x6c, 0x04, 0x67, 0x10, 0x1d, 0xbd, 0x7c, 0xac, 0xa5, 0xd0,
-	0x36, 0x6c, 0xcd, 0xa8, 0xea, 0x27, 0x5c, 0xd4, 0x34, 0xb4, 0xf4, 0xae, 0x07, 0x85, 0xa9, 0xc6,
-	0xc0, 0x97, 0x3b, 0x3f, 0xaa, 0x77, 0xf4, 0x46, 0xbd, 0xdd, 0x79, 0x77, 0x10, 0xee, 0xc3, 0xe6,
-	0x0c, 0xa2, 0x5c, 0xed, 0xd4, 0xcf, 0x74, 0xb9, 0xe0, 0x8c, 0xb2, 0x56, 0x6f, 0x97, 0x2b, 0x0d,
-	0x1e, 0x91, 0xdd, 0xdf, 0xa7, 0xa0, 0x30, 0x75, 0x4b, 0x45, 0x1f, 0xc2, 0xf6, 0x71, 0xb3, 0xa6,
-	0x37, 0x4c, 0x1e, 0xab, 0xe6, 0x69, 0xa7, 0xda, 0x3c, 0x9e, 0x0e, 0xc2, 0x36, 0x6c, 0xcd, 0x42,
-	0xaa, 0xcd, 0xd3, 0x93, 0x8e, 0x5e, 0xd3, 0x52, 0xc2, 0xdb, 0xb3, 0xea, 0x72, 0xab, 0x25, 0xb2,
-	0xe0, 0x21, 0xdc, 0x9f, 0xd5, 0x36, 0x9a, 0xe7, 0x7c, 0x7b, 0xcf, 0x79, 0x38, 0x4a, 0xb0, 0x33,
-	0x0b, 0x38, 0xd0, 0xcf, 0x4d, 0xfd, 0xa4, 0x53, 0xef, 0xd4, 0xf5, 0xb6, 0x96, 0xa9, 0x54, 0x5f,
-	0xbf, 0xd9, 0x49, 0x7d, 0xfb, 0x66, 0x27, 0xf5, 0xcf, 0x37, 0x3b, 0xa9, 0x5f, 0xbf, 0xdd, 0xb9,
-	0xf3, 0xed, 0xdb, 0x9d, 0x3b, 0x7f, 0x7d, 0xbb, 0x73, 0xe7, 0x17, 0x9f, 0xf4, 0x28, 0xeb, 0x47,
-	0x17, 0x7b, 0x96, 0x37, 0xd8, 0xef, 0x04, 0x11, 0x69, 0xfa, 0xc4, 0xdd, 0x77, 0x3d, 0x9b, 0xec,
-	0xbf, 0x1a, 0xfd, 0x2d, 0xb0, 0xcf, 0x86, 0x3e, 0x09, 0x2f, 0x16, 0xc4, 0xe7, 0xf8, 0xcf, 0xff,
-	0x1b, 0x00, 0x00, 0xff, 0xff, 0x1d, 0x4d, 0x6c, 0x7d, 0x3b, 0x18, 0x00, 0x00,
+	// 2892 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xbc, 0x5a, 0x49, 0x73, 0xe3, 0xd6,
+	0x11, 0x1e, 0x2e, 0xd2, 0x48, 0xcd, 0x0d, 0x7a, 0xd2, 0x68, 0x38, 0x8b, 0x34, 0x36, 0x5d, 0x4e,
+	0xc6, 0x72, 0x2c, 0x79, 0xc6, 0x2e, 0xd7, 0x54, 0x1c, 0x3b, 0xc3, 0x05, 0x9a, 0xa1, 0x47, 0x12,
+	0x69, 0x90, 0x92, 0xac, 0xe4, 0x80, 0x7a, 0x02, 0x1e, 0x29, 0xd4, 0x80, 0x00, 0x0c, 0x80, 0xd2,
+	0x30, 0x3f, 0xc2, 0x95, 0x5b, 0xfe, 0x42, 0x0e, 0x39, 0xa6, 0x92, 0x7b, 0x4e, 0x93, 0x9b, 0x2b,
+	0x15, 0x57, 0xe5, 0x90, 0xa4, 0x52, 0xf6, 0xd9, 0x27, 0xff, 0x80, 0xa4, 0xde, 0x82, 0x85, 0x8b,
+	0x05, 0xca, 0x4b, 0x6e, 0x40, 0xf7, 0xd7, 0xfd, 0x1a, 0xdd, 0xfd, 0xba, 0xfb, 0x3d, 0x12, 0x6e,
+	0x93, 0x81, 0xe1, 0x79, 0x86, 0x6d, 0xed, 0x9c, 0x3f, 0xd8, 0x09, 0x9e, 0xb7, 0x1d, 0xd7, 0xf6,
+	0x6d, 0x94, 0x0b, 0xdf, 0xcf, 0x1f, 0xdc, 0xbe, 0xa5, 0xd9, 0xde, 0xc0, 0xf6, 0x54, 0xc6, 0xda,
+	0xe1, 0x2f, 0x1c, 0x77, 0xbb, 0x1c, 0xd7, 0xe1, 0x60, 0x17, 0x0f, 0x02, 0xce, 0x5a, 0xdf, 0xee,
+	0xdb, 0x5c, 0x82, 0x3e, 0x09, 0xea, 0xba, 0x77, 0x86, 0x5d, 0xa2, 0x53, 0x34, 0x1e, 0xd8, 0x43,
+	0xcb, 0x17, 0xf4, 0x8d, 0x88, 0xee, 0x12, 0xcf, 0x57, 0x89, 0xa5, 0xd9, 0xba, 0x61, 0xf5, 0x39,
+	0xbb, 0xf2, 0xcf, 0x14, 0xc0, 0xbe, 0x61, 0xf9, 0x7b, 0x44, 0xef, 0x13, 0x17, 0x7d, 0x08, 0xc5,
+	0x3e, 0xb1, 0x88, 0x67, 0x78, 0xea, 0xc0, 0xb0, 0x7c, 0xa2, 0x97, 0x53, 0xaf, 0xa4, 0xee, 0xe7,
+	0x1e, 0xae, 0x6c, 0x73, 0x35, 0xdb, 0xe7, 0x0f, 0xb6, 0xab, 0x4c, 0x7d, 0x2d, 0xfb, 0xf2, 0xdf,
+	0xf7, 0xae, 0x29, 0x05, 0x01, 0xdf, 0x67, 0x68, 0x24, 0x03, 0xf2, 0x86, 0x8e, 0x63, 0x8e, 0x54,
+	0xcf, 0xd0, 0x49, 0xa0, 0x23, 0x7d, 0xb9, 0x0e, 0x89, 0x8b, 0x74, 0x0c, 0x9d, 0x08, 0x35, 0x4f,
+	0x60, 0xf5, 0x74, 0x68, 0x98, 0x3a, 0x71, 0xc7, 0xf4, 0x64, 0x2e, 0xd7, 0xb3, 0x22, 0x64, 0x22,
+	0x45, 0x95, 0x97, 0x19, 0xc8, 0x1f, 0x11, 0xcf, 0x37, 0xac, 0xfe, 0x13, 0x17, 0x5b, 0x3e, 0x2a,
+	0x42, 0xda, 0xe0, 0x1f, 0x95, 0x55, 0xd2, 0x86, 0x8e, 0x1e, 0xc1, 0x92, 0x86, 0x7d, 0xd2, 0xb7,
+	0xdd, 0x11, 0x33, 0xb3, 0xf8, 0xf0, 0xee, 0x76, 0x2c, 0x42, 0xdb, 0x42, 0xb8, 0x2e, 0x30, 0x4a,
+	0x88, 0x46, 0x4d, 0x58, 0x3d, 0x25, 0x16, 0xe9, 0x19, 0x9a, 0x81, 0xdd, 0x91, 0x8a, 0x75, 0xdd,
+	0x25, 0x9e, 0xc7, 0x6c, 0x5c, 0xae, 0x95, 0xff, 0xf6, 0xc7, 0xb7, 0xd6, 0x44, 0x3c, 0xab, 0x9c,
+	0xd3, 0xf1, 0x5d, 0xc3, 0xea, 0x2b, 0x28, 0x26, 0x24, 0x38, 0xe8, 0x13, 0xb8, 0xe3, 0x10, 0x8b,
+	0x46, 0x45, 0x9d, 0xa5, 0x32, 0x9b, 0xa0, 0xf2, 0x96, 0x10, 0xae, 0x4d, 0x6b, 0x7e, 0x0b, 0x16,
+	0x7c, 0xdb, 0xc7, 0x66, 0x79, 0xe1, 0x72, 0xd7, 0x71, 0x14, 0xda, 0x00, 0xf0, 0x7c, 0xec, 0xfa,
+	0xaa, 0x6f, 0x0c, 0x48, 0x79, 0x91, 0x79, 0x69, 0x99, 0x51, 0xba, 0xc6, 0x80, 0xa0, 0x57, 0x21,
+	0xaf, 0x99, 0x46, 0xaf, 0xa7, 0x0e, 0x6c, 0xcb, 0x3f, 0xf3, 0xca, 0xd7, 0x5f, 0x49, 0xdd, 0x2f,
+	0x28, 0x39, 0x46, 0xdb, 0x67, 0x24, 0xf4, 0x1a, 0x14, 0x4c, 0xc3, 0x22, 0xd8, 0x0d, 0x30, 0x4b,
+	0x0c, 0x93, 0xe7, 0x44, 0x01, 0x7a, 0x07, 0x96, 0x5c, 0x62, 0x12, 0xec, 0x11, 0xbd, 0xbc, 0x7c,
+	0xb9, 0x61, 0x21, 0xb0, 0xf2, 0x45, 0x0a, 0xf2, 0x35, 0x1e, 0xe0, 0x36, 0x1e, 0x11, 0x32, 0x16,
+	0xba, 0xd4, 0x8c, 0xd0, 0x09, 0xf0, 0x8c, 0xd0, 0x7d, 0x00, 0x05, 0x87, 0xaa, 0x08, 0x3d, 0x9c,
+	0x4e, 0xf0, 0x70, 0x9e, 0xc1, 0x03, 0xa7, 0xee, 0xc1, 0x8d, 0x20, 0x5c, 0xe3, 0x6a, 0x92, 0x62,
+	0xbf, 0x2a, 0xc4, 0xda, 0x31, 0x6d, 0x95, 0xbf, 0xa6, 0x21, 0x57, 0x1b, 0x6a, 0xcf, 0x89, 0xdf,
+	0xf1, 0xb1, 0x4f, 0x68, 0xc8, 0x2e, 0xb0, 0x4f, 0xdc, 0xa4, 0x9d, 0xc7, 0x51, 0xa8, 0x09, 0x6b,
+	0xf1, 0x1d, 0xe7, 0xf9, 0xd8, 0xd2, 0xb1, 0x9b, 0xb8, 0xe7, 0x50, 0xb4, 0xe7, 0x3a, 0x42, 0x04,
+	0x3d, 0x83, 0x1b, 0x63, 0xbb, 0x2e, 0xd4, 0x95, 0xb0, 0xef, 0x56, 0x63, 0xfb, 0x2e, 0x54, 0xf6,
+	0x18, 0x4a, 0xe7, 0xd8, 0x34, 0x74, 0xec, 0xdb, 0xae, 0xda, 0x33, 0x6d, 0xdb, 0x65, 0x79, 0x7c,
+	0x89, 0x9a, 0x62, 0x88, 0xdf, 0xa5, 0x70, 0x24, 0x41, 0x46, 0xc7, 0x23, 0x96, 0xb9, 0x59, 0x85,
+	0x3e, 0xa2, 0x7b, 0x90, 0x0b, 0xaa, 0x13, 0xe5, 0xf0, 0xfc, 0x04, 0x41, 0x6a, 0xe0, 0x51, 0xe5,
+	0x8b, 0x3c, 0x2c, 0x37, 0xf0, 0x48, 0x21, 0x9a, 0xed, 0xea, 0x81, 0x82, 0x54, 0xa4, 0x60, 0x1b,
+	0x16, 0x3d, 0x1f, 0xfb, 0x43, 0x4f, 0xec, 0xf5, 0xf5, 0xb1, 0x84, 0x69, 0xe0, 0x51, 0x87, 0x71,
+	0x15, 0x81, 0x42, 0xaf, 0x43, 0x91, 0x97, 0x5e, 0xf5, 0x9c, 0xb8, 0x14, 0xc6, 0x5c, 0x91, 0x55,
+	0x0a, 0x9c, 0x7a, 0xc4, 0x89, 0xe8, 0x7d, 0x58, 0xe4, 0x04, 0xf1, 0x89, 0x1b, 0x63, 0x6a, 0x65,
+	0xf1, 0xdc, 0xe6, 0x32, 0x0f, 0xc4, 0xe7, 0x0a, 0x91, 0x6f, 0x0d, 0xe0, 0xc2, 0x0f, 0x18, 0xc0,
+	0xc5, 0x1f, 0x26, 0x80, 0xd7, 0xaf, 0x16, 0xc0, 0x9f, 0x43, 0x9e, 0xe5, 0xa8, 0x7a, 0x4a, 0x7a,
+	0xb6, 0x4b, 0x58, 0x29, 0xb8, 0x44, 0x3c, 0xc7, 0xc0, 0x35, 0x86, 0xa5, 0x8d, 0xe8, 0xd3, 0x21,
+	0x36, 0x8d, 0x9e, 0x41, 0x74, 0xba, 0xfa, 0x45, 0x52, 0xa1, 0x28, 0x84, 0xf0, 0x5d, 0xd3, 0xbe,
+	0x40, 0x6f, 0x40, 0xc6, 0xc1, 0xa3, 0x32, 0x5c, 0x2e, 0x44, 0x31, 0xe8, 0x3d, 0x80, 0xbe, 0x33,
+	0x54, 0x79, 0xd7, 0x2c, 0xe7, 0x2e, 0x97, 0x58, 0xee, 0x3b, 0x43, 0x4e, 0x40, 0x35, 0x90, 0x22,
+	0x07, 0x09, 0xe9, 0xfc, 0xe5, 0xd2, 0x91, 0x47, 0x85, 0x0e, 0xda, 0x6f, 0xb1, 0x4f, 0x2e, 0xf0,
+	0x28, 0xd0, 0x50, 0x48, 0xea, 0xb7, 0x1c, 0x2e, 0xe4, 0xab, 0x71, 0x1b, 0x7c, 0xdb, 0x51, 0x87,
+	0x4e, 0xb9, 0x38, 0x6f, 0x94, 0xba, 0xb6, 0x73, 0xe8, 0xa0, 0x47, 0x90, 0xf3, 0x09, 0x1e, 0x04,
+	0xeb, 0x97, 0x2e, 0x97, 0x06, 0x8a, 0x15, 0x8b, 0x3f, 0x86, 0x92, 0x61, 0x9d, 0x13, 0x2f, 0xf6,
+	0xfd, 0x52, 0xc2, 0xda, 0x01, 0x5e, 0x68, 0x68, 0xc0, 0x4a, 0xcf, 0x1e, 0x5a, 0x3a, 0xf6, 0x0d,
+	0xdb, 0x0a, 0x74, 0xac, 0x24, 0x4c, 0x0b, 0x91, 0x84, 0xd0, 0xf2, 0x0e, 0x2c, 0xd9, 0xe7, 0xc4,
+	0x65, 0x59, 0x82, 0x12, 0xda, 0x49, 0x00, 0x44, 0x2d, 0xb8, 0x19, 0x3c, 0xab, 0xc1, 0xa6, 0x11,
+	0x06, 0xac, 0x5e, 0xae, 0xe3, 0x46, 0x20, 0x27, 0x1a, 0x8c, 0xb0, 0xe2, 0x11, 0xf0, 0x04, 0x56,
+	0x71, 0x8f, 0x56, 0xef, 0xb5, 0x04, 0x3f, 0x32, 0x6c, 0x95, 0x42, 0xd1, 0xbb, 0xb0, 0x1e, 0x0f,
+	0xa2, 0x8f, 0x4d, 0xf5, 0x82, 0x18, 0xfd, 0x33, 0xbf, 0xbc, 0xce, 0xaa, 0xcd, 0x5a, 0x2c, 0x62,
+	0x3e, 0x36, 0x8f, 0x19, 0x8f, 0x6e, 0xf6, 0x48, 0x4a, 0xc3, 0xde, 0x59, 0x60, 0x7e, 0x39, 0x61,
+	0xb3, 0x87, 0x52, 0x75, 0xec, 0x9d, 0x09, 0xe3, 0x5f, 0x83, 0x82, 0x66, 0xda, 0x1e, 0xd1, 0xd5,
+	0x33, 0xbe, 0xf2, 0x2d, 0xb6, 0x72, 0x9e, 0x13, 0x9f, 0xf2, 0x15, 0x5f, 0x87, 0xe2, 0x00, 0xfb,
+	0x43, 0x37, 0x42, 0xdd, 0xe6, 0xd5, 0x50, 0x50, 0x05, 0xac, 0x01, 0x2b, 0x2e, 0x19, 0x60, 0xc3,
+	0xa2, 0x2e, 0xd5, 0xb0, 0xeb, 0x1a, 0x44, 0x2f, 0xdf, 0x49, 0x08, 0x6a, 0x28, 0x51, 0xe7, 0x02,
+	0xe8, 0xa7, 0x50, 0xea, 0x61, 0xc3, 0x24, 0xba, 0x8a, 0x7d, 0x9f, 0x0c, 0x1c, 0xdf, 0x2b, 0xdf,
+	0x65, 0xa3, 0x44, 0x91, 0x93, 0xab, 0x82, 0x8a, 0xb6, 0x61, 0xd5, 0xc4, 0x9e, 0xaf, 0x52, 0xf2,
+	0xd0, 0x25, 0xaa, 0x4b, 0xb0, 0x67, 0x5b, 0xe5, 0x0d, 0xda, 0x8b, 0x95, 0x15, 0xca, 0xda, 0xe5,
+	0x1c, 0x85, 0x31, 0x3e, 0xca, 0x2e, 0xdd, 0x90, 0xd6, 0x3f, 0xca, 0x2e, 0xdd, 0x94, 0xca, 0x8a,
+	0x44, 0x37, 0x7e, 0xdc, 0xe3, 0xca, 0x5a, 0xb0, 0x1d, 0xe3, 0xd4, 0xca, 0x7f, 0x17, 0x21, 0xdf,
+	0xc0, 0xa3, 0x7d, 0x5b, 0x27, 0x26, 0x2b, 0x2f, 0xd3, 0xad, 0xe5, 0x1e, 0x2c, 0x0d, 0x28, 0x5b,
+	0x35, 0x78, 0xef, 0xcd, 0xd7, 0xb2, 0x2f, 0xbf, 0x29, 0xa7, 0x95, 0xeb, 0x8c, 0xda, 0x64, 0x1f,
+	0xe4, 0xb8, 0x76, 0xcf, 0x30, 0xc9, 0x58, 0x33, 0x29, 0x28, 0x45, 0x41, 0x0e, 0xba, 0xc9, 0x0e,
+	0x2c, 0x8a, 0x48, 0x26, 0x34, 0x4c, 0x01, 0xa3, 0x45, 0x44, 0xa3, 0x0f, 0xd4, 0x57, 0x5c, 0x30,
+	0xa1, 0x77, 0x14, 0x04, 0x5c, 0x04, 0xbf, 0x0e, 0x2b, 0xa6, 0x7d, 0x41, 0x0f, 0x07, 0x8e, 0x6d,
+	0x9b, 0xb4, 0x6b, 0x3c, 0x27, 0x49, 0x2d, 0xa3, 0xc4, 0x25, 0xda, 0xb6, 0x6d, 0x76, 0x28, 0x9e,
+	0x85, 0x81, 0x2b, 0x21, 0x96, 0x6f, 0xf8, 0x23, 0x95, 0xad, 0x21, 0x46, 0x44, 0xa1, 0x5f, 0x66,
+	0x9c, 0x3a, 0x5b, 0xf4, 0x3d, 0xb8, 0x6e, 0x0f, 0x7d, 0xcd, 0x1e, 0xf0, 0xbe, 0x30, 0x39, 0xbc,
+	0x31, 0x57, 0x37, 0xf0, 0xa8, 0xc5, 0x31, 0x4a, 0x00, 0x46, 0xef, 0xc2, 0x32, 0xf7, 0xb3, 0x86,
+	0x9d, 0xc4, 0xe1, 0x91, 0x21, 0xeb, 0xd8, 0x41, 0xbf, 0x86, 0x0d, 0xcd, 0xb6, 0x34, 0x62, 0xf9,
+	0x2e, 0xaf, 0x35, 0xe4, 0x85, 0x66, 0x0e, 0xf5, 0xc8, 0x63, 0x09, 0x8d, 0xe2, 0xce, 0x98, 0xb4,
+	0x2c, 0x84, 0x85, 0xff, 0xbe, 0x6b, 0x03, 0x99, 0x2e, 0xfe, 0xf9, 0x2b, 0x15, 0xff, 0xfb, 0x30,
+	0x95, 0xbf, 0xac, 0x7d, 0x64, 0x95, 0x62, 0xdf, 0x19, 0xc6, 0x6b, 0xc5, 0xdb, 0x30, 0x33, 0xaf,
+	0x59, 0xab, 0xc8, 0x2a, 0x48, 0xf0, 0xe2, 0x12, 0x1f, 0x40, 0x71, 0x60, 0x58, 0xf1, 0x84, 0x48,
+	0x68, 0x0c, 0xf9, 0x81, 0x61, 0x45, 0xd9, 0xf0, 0x2a, 0xd0, 0x77, 0x9e, 0x0a, 0x06, 0xf1, 0x58,
+	0x5f, 0x28, 0x28, 0xb9, 0x81, 0x61, 0xc9, 0x82, 0x84, 0x7e, 0x06, 0x48, 0xc3, 0x8e, 0x3a, 0x18,
+	0x9a, 0xbe, 0xe1, 0x98, 0x06, 0x1d, 0x13, 0x1c, 0x8f, 0x15, 0xff, 0x82, 0x22, 0x69, 0xd8, 0xd9,
+	0x0f, 0x19, 0x35, 0xc7, 0xab, 0xfc, 0x39, 0x0d, 0xc5, 0x06, 0x1e, 0xb1, 0xc9, 0x59, 0x98, 0xf8,
+	0x63, 0xee, 0xc1, 0xa9, 0x13, 0x42, 0xf6, 0x4a, 0x27, 0x84, 0x37, 0x21, 0xeb, 0xda, 0x26, 0x61,
+	0xfb, 0xb0, 0xf8, 0xf0, 0xe6, 0x58, 0x66, 0x2b, 0xe4, 0x02, 0xbb, 0xba, 0x62, 0x9b, 0x44, 0x61,
+	0x20, 0xb4, 0x0e, 0x8b, 0x22, 0x1c, 0x7c, 0xa0, 0x15, 0x6f, 0xe8, 0x2e, 0x2c, 0xf7, 0x6c, 0xb7,
+	0x47, 0x0c, 0x7a, 0xf4, 0xa5, 0xfb, 0x68, 0x49, 0x89, 0x08, 0xf4, 0x53, 0xc2, 0x1c, 0x16, 0xe2,
+	0x4b, 0x3c, 0xf6, 0x01, 0x99, 0xbb, 0xa9, 0xf2, 0xfb, 0x0c, 0x94, 0x1a, 0x78, 0xd4, 0x30, 0x3c,
+	0x07, 0xfb, 0xda, 0xd9, 0xb7, 0x94, 0xaf, 0x2a, 0x94, 0xc2, 0x5c, 0x9c, 0xf3, 0x50, 0x14, 0x24,
+	0x6f, 0xf0, 0xd1, 0x71, 0xef, 0x67, 0xe6, 0xf4, 0x7e, 0x76, 0xa6, 0xf7, 0x7f, 0x09, 0xc5, 0x0b,
+	0xdb, 0x7d, 0x4e, 0x7b, 0xa9, 0xb0, 0x65, 0x21, 0xc1, 0x96, 0x02, 0xc7, 0x07, 0xa6, 0x44, 0x25,
+	0x74, 0x71, 0xbe, 0x12, 0xfa, 0x38, 0xe6, 0x4d, 0x21, 0x99, 0x34, 0xec, 0x92, 0xf1, 0x22, 0x50,
+	0x03, 0xc9, 0xb0, 0x7a, 0xc4, 0x25, 0x96, 0x46, 0x02, 0x15, 0x09, 0x03, 0x6f, 0x29, 0x14, 0xe0,
+	0xe4, 0xca, 0xcb, 0x0c, 0x14, 0x78, 0x7a, 0xd4, 0xb0, 0x89, 0x2d, 0x8d, 0xcc, 0x08, 0xd4, 0xf7,
+	0x3c, 0xbb, 0x06, 0x99, 0x99, 0x99, 0x27, 0x33, 0xaf, 0xdc, 0x89, 0x6a, 0x20, 0x69, 0xb6, 0x75,
+	0x4e, 0xdc, 0xf9, 0x7b, 0x51, 0x29, 0x14, 0x88, 0x66, 0x42, 0xcd, 0x1e, 0x38, 0x74, 0xc8, 0x8b,
+	0x94, 0x24, 0x84, 0x51, 0x8a, 0x24, 0xa2, 0xda, 0xaa, 0x99, 0xd8, 0x18, 0xcc, 0x1d, 0xcf, 0x82,
+	0x80, 0x47, 0xf2, 0xe4, 0x85, 0x63, 0xb8, 0x91, 0x7c, 0x42, 0x30, 0x0b, 0x02, 0x2e, 0x42, 0xf9,
+	0xf7, 0x14, 0x48, 0xdc, 0x9f, 0x9d, 0x0b, 0x42, 0x1c, 0x7e, 0xb4, 0x7f, 0x1b, 0xb2, 0xcf, 0x0d,
+	0x4b, 0x9f, 0x79, 0x5b, 0x11, 0x03, 0x3f, 0x33, 0x2c, 0x5d, 0x61, 0xc8, 0x20, 0xfe, 0xe9, 0x28,
+	0xfe, 0xbb, 0x80, 0xd8, 0xb8, 0x73, 0xb5, 0x9b, 0x07, 0x89, 0xca, 0xc4, 0xaf, 0x1d, 0x68, 0x1f,
+	0x65, 0x7a, 0x58, 0x36, 0x64, 0x2f, 0xcf, 0x86, 0x25, 0x8a, 0xa4, 0x4f, 0x95, 0xaf, 0x17, 0x00,
+	0x1d, 0x05, 0xf3, 0x23, 0x3b, 0x69, 0x53, 0xd0, 0x8c, 0x34, 0x95, 0x61, 0x25, 0x76, 0x38, 0x9a,
+	0x33, 0x55, 0xa3, 0xb3, 0x4c, 0x60, 0xe5, 0xeb, 0x74, 0xb4, 0x19, 0x08, 0xab, 0x58, 0x83, 0xe0,
+	0xf5, 0xba, 0x10, 0x51, 0x6b, 0x8e, 0x47, 0x3b, 0xb0, 0x47, 0xcc, 0x9e, 0xe8, 0x54, 0x09, 0xc9,
+	0xba, 0x4c, 0xa1, 0xbc, 0x4d, 0x3d, 0x86, 0x92, 0x4e, 0x4c, 0x42, 0x0b, 0x99, 0xae, 0xce, 0x75,
+	0x51, 0x56, 0x0c, 0xf1, 0xac, 0x5b, 0xd2, 0x46, 0xc7, 0x3b, 0x2a, 0xc3, 0x7b, 0x2c, 0x51, 0x97,
+	0x95, 0x1c, 0xa3, 0x75, 0x18, 0x09, 0xfd, 0x02, 0x0a, 0xfc, 0xfe, 0x72, 0xce, 0x4c, 0xcc, 0x73,
+	0x74, 0x54, 0x57, 0xc4, 0x92, 0xb6, 0x1b, 0xdc, 0x83, 0x26, 0xd5, 0x95, 0x50, 0x40, 0x5c, 0xa7,
+	0x3e, 0x82, 0x5c, 0xfc, 0x80, 0x90, 0x30, 0x35, 0x81, 0x16, 0x9d, 0x0b, 0x3e, 0x84, 0x62, 0xb4,
+	0x3a, 0xa5, 0x27, 0x0d, 0x4a, 0x85, 0x10, 0x4e, 0x4f, 0x17, 0xe8, 0x63, 0x28, 0x4f, 0x5a, 0xaf,
+	0x8a, 0x8d, 0x96, 0x34, 0x28, 0xad, 0x4f, 0x7c, 0x45, 0x9d, 0x8b, 0xa1, 0x7d, 0x58, 0x1f, 0x37,
+	0x29, 0x54, 0x98, 0x30, 0x3d, 0xad, 0x8d, 0x99, 0x16, 0xa8, 0x1b, 0xeb, 0xb2, 0x85, 0x89, 0x2e,
+	0x5b, 0xf9, 0x3a, 0x05, 0x2b, 0x3c, 0xc7, 0x19, 0xbe, 0x3e, 0x74, 0x3d, 0xdb, 0xa5, 0xc9, 0x1d,
+	0x99, 0x10, 0x24, 0x77, 0x2a, 0x29, 0xb9, 0x43, 0x91, 0x20, 0xb9, 0x7f, 0xa0, 0x3d, 0xf2, 0x13,
+	0x28, 0x59, 0xe4, 0x85, 0x1f, 0xb8, 0x97, 0x6e, 0x44, 0x71, 0x4b, 0x45, 0xc9, 0xdc, 0x79, 0x0d,
+	0x3c, 0x42, 0x15, 0x60, 0x04, 0xee, 0x33, 0x8a, 0xca, 0x32, 0x54, 0x8e, 0x12, 0xa9, 0x47, 0x1a,
+	0x78, 0x54, 0x79, 0x06, 0xeb, 0x47, 0xf1, 0xe3, 0xa1, 0x98, 0xe8, 0x7c, 0x82, 0x1e, 0xc0, 0xf5,
+	0x53, 0xde, 0x94, 0x92, 0x2e, 0x26, 0x03, 0x5c, 0xe5, 0xb3, 0x14, 0xac, 0x8d, 0x69, 0x0b, 0xba,
+	0xda, 0xcc, 0x0f, 0x4f, 0x5d, 0xf9, 0xc3, 0xa3, 0xf6, 0x94, 0x9e, 0xab, 0x3d, 0x55, 0x3e, 0x80,
+	0xd2, 0x53, 0xc3, 0xf3, 0xed, 0xbe, 0x8b, 0x07, 0xfc, 0xca, 0x15, 0xad, 0xc1, 0x02, 0x3d, 0x76,
+	0xbe, 0x60, 0xcb, 0x17, 0x14, 0xfe, 0x42, 0xa9, 0x5a, 0xa8, 0x38, 0xab, 0xf0, 0x97, 0xca, 0x67,
+	0x69, 0x36, 0x49, 0xb1, 0xa3, 0x49, 0x07, 0x0f, 0x1c, 0x93, 0x78, 0x3f, 0xea, 0x10, 0xda, 0x06,
+	0x34, 0xb4, 0x0c, 0x5f, 0x75, 0x5c, 0x43, 0x23, 0xea, 0x29, 0x33, 0x98, 0x4e, 0xa2, 0x99, 0xfb,
+	0xb9, 0x89, 0xe6, 0x31, 0xf1, 0x55, 0x41, 0x57, 0xa4, 0xd2, 0x6d, 0x2a, 0xcc, 0xc9, 0x1e, 0xda,
+	0x07, 0xe9, 0xd3, 0x21, 0xe6, 0xe7, 0xb3, 0x40, 0xdf, 0xc2, 0xdc, 0xfa, 0x4a, 0x81, 0xac, 0x50,
+	0x57, 0xf9, 0x4b, 0x8a, 0x39, 0x84, 0xf6, 0x15, 0xf7, 0xff, 0xe1, 0x10, 0x31, 0xfb, 0xb8, 0x57,
+	0x9b, 0xca, 0xc3, 0x7c, 0x09, 0xa3, 0xba, 0xc0, 0x63, 0xcd, 0xa3, 0xfa, 0x4d, 0x06, 0x8a, 0xc7,
+	0x67, 0x86, 0x4f, 0x4c, 0x83, 0x9d, 0x50, 0xdd, 0x71, 0x8b, 0x53, 0x73, 0x5a, 0x9c, 0x9e, 0x69,
+	0xf1, 0x43, 0x40, 0xc1, 0x25, 0xac, 0xea, 0x39, 0x44, 0x53, 0xcf, 0x68, 0x0d, 0x8d, 0x4f, 0xc7,
+	0x52, 0xc0, 0xef, 0x38, 0x44, 0x7b, 0x4a, 0x6b, 0xe6, 0xf4, 0xd1, 0x2b, 0xfb, 0x7d, 0x8e, 0x5e,
+	0x0b, 0xf3, 0x1e, 0xbd, 0x16, 0x67, 0x1f, 0xbd, 0xd0, 0xbb, 0xe1, 0xa5, 0xf9, 0xf5, 0x19, 0x73,
+	0x4b, 0xe8, 0xba, 0x89, 0xab, 0xf3, 0x26, 0xac, 0xb9, 0x24, 0x98, 0x87, 0xa3, 0x34, 0x4e, 0xea,
+	0x5d, 0x28, 0x14, 0x3a, 0x0c, 0x92, 0x17, 0xbd, 0x05, 0x11, 0x55, 0x0d, 0x72, 0x90, 0x75, 0xb1,
+	0xac, 0xb2, 0x12, 0x72, 0x3e, 0x16, 0x0c, 0xf4, 0x1a, 0x14, 0x48, 0xaf, 0x47, 0x34, 0xdf, 0x38,
+	0x27, 0xac, 0xce, 0x01, 0xbf, 0xcb, 0x0a, 0x89, 0xb4, 0xd0, 0xfd, 0x06, 0xf2, 0x9d, 0xe1, 0xa9,
+	0x67, 0xe8, 0x3c, 0x7b, 0xa7, 0x53, 0x2b, 0x75, 0xa5, 0xd4, 0x7a, 0x13, 0x56, 0x5c, 0xd2, 0x37,
+	0x3c, 0x9f, 0xc4, 0x6e, 0xc7, 0x78, 0xf1, 0x90, 0x22, 0x06, 0xbf, 0x20, 0xab, 0xfc, 0x2b, 0x05,
+	0xa8, 0x25, 0xee, 0x10, 0x8f, 0xf0, 0xd0, 0xf4, 0xbf, 0x6b, 0x85, 0x65, 0xbf, 0xd7, 0x39, 0xc4,
+	0xd2, 0xd5, 0x11, 0xc1, 0xae, 0x48, 0xc1, 0x65, 0x46, 0x39, 0x21, 0xd8, 0x45, 0xef, 0x43, 0x81,
+	0xbe, 0xf8, 0xaa, 0x61, 0x71, 0x44, 0xc2, 0x0f, 0x39, 0x39, 0x86, 0x6e, 0x5a, 0x4c, 0xf8, 0x11,
+	0xf0, 0x57, 0x31, 0x17, 0x25, 0xe4, 0x20, 0xb3, 0xc3, 0x67, 0x33, 0xd1, 0xd6, 0x1f, 0x52, 0x00,
+	0xd1, 0xf4, 0x88, 0xee, 0xc0, 0x4d, 0x45, 0x3e, 0xae, 0x2a, 0x0d, 0x55, 0x69, 0xed, 0xc9, 0xea,
+	0xe1, 0x41, 0xa7, 0x2d, 0xd7, 0x9b, 0xbb, 0x4d, 0xb9, 0x21, 0x5d, 0x43, 0xb7, 0xe0, 0x46, 0x9c,
+	0xd9, 0x3c, 0xd8, 0x95, 0x15, 0xf9, 0xa0, 0x2e, 0x4b, 0x29, 0x74, 0x13, 0x56, 0xe3, 0xac, 0xfa,
+	0x53, 0xb9, 0xfe, 0x4c, 0x56, 0xa4, 0xf4, 0xa4, 0xcc, 0x51, 0x75, 0xaf, 0xd9, 0xa8, 0x76, 0x5b,
+	0x8a, 0x94, 0x99, 0x94, 0x79, 0x52, 0xed, 0xca, 0xc7, 0xd5, 0x13, 0x29, 0x3b, 0x29, 0xd3, 0x90,
+	0xf7, 0xe4, 0x27, 0x4c, 0x66, 0x61, 0xcb, 0x62, 0xbf, 0x19, 0xf1, 0xf4, 0x45, 0xb7, 0x61, 0xbd,
+	0x51, 0x3d, 0x51, 0x3b, 0xdd, 0x6a, 0xf7, 0xb0, 0x33, 0x61, 0xeb, 0x2a, 0x94, 0x62, 0xbc, 0x56,
+	0x5b, 0x3e, 0x90, 0x52, 0xa8, 0x0c, 0x6b, 0x31, 0x62, 0xfb, 0xb0, 0xb6, 0xd7, 0xec, 0x3c, 0x95,
+	0x1b, 0x52, 0x1a, 0xad, 0x03, 0x8a, 0x71, 0xf6, 0xab, 0xdd, 0x43, 0x45, 0x6e, 0x48, 0x99, 0xad,
+	0xdf, 0x89, 0x9f, 0xdc, 0x3b, 0xf6, 0xd0, 0xd5, 0x98, 0x7b, 0xf6, 0x9b, 0x07, 0x5d, 0xb5, 0xd3,
+	0x3a, 0x54, 0xea, 0x93, 0xee, 0xb9, 0x09, 0xab, 0x71, 0xe6, 0x13, 0xf9, 0x40, 0xee, 0x34, 0x3b,
+	0x52, 0x6a, 0x52, 0xaa, 0x73, 0xd8, 0x6e, 0xef, 0x9d, 0xa8, 0x9d, 0x66, 0x43, 0x96, 0xd2, 0xe8,
+	0x2e, 0x94, 0xe3, 0xcc, 0xda, 0x61, 0x73, 0xaf, 0x21, 0x2b, 0x9c, 0x9b, 0xa1, 0x16, 0xc7, 0xb9,
+	0xad, 0x23, 0x59, 0xd9, 0xdd, 0x6b, 0x1d, 0x4b, 0xd9, 0xad, 0x01, 0x94, 0x26, 0x7e, 0xef, 0x46,
+	0xaf, 0xc0, 0xdd, 0x23, 0xb9, 0xd3, 0x6d, 0x1e, 0x3c, 0x51, 0xeb, 0xd5, 0xae, 0xfc, 0xa4, 0xa5,
+	0x9c, 0x4c, 0x47, 0x70, 0x0a, 0xd1, 0x95, 0xab, 0xfb, 0x52, 0x0a, 0x6d, 0xc0, 0xad, 0x29, 0x56,
+	0xf3, 0x80, 0x92, 0x5a, 0x8a, 0x94, 0xde, 0xfa, 0x2c, 0x05, 0xa5, 0x89, 0x1f, 0x69, 0xe9, 0x7a,
+	0x81, 0xb9, 0xdf, 0xbe, 0xde, 0x14, 0x22, 0x5a, 0x6f, 0x8a, 0x15, 0xad, 0x87, 0xee, 0xc1, 0x9d,
+	0x29, 0xf6, 0x6e, 0xeb, 0xf0, 0xa0, 0x51, 0xed, 0x36, 0x5b, 0x07, 0x52, 0x66, 0xcb, 0x85, 0xd2,
+	0xc4, 0x31, 0x0c, 0xbd, 0x0a, 0x1b, 0x22, 0x6f, 0x3a, 0xc7, 0xb2, 0xdc, 0x56, 0x9f, 0x35, 0x0f,
+	0x1a, 0x13, 0x06, 0x6d, 0xc2, 0xed, 0x69, 0x08, 0x0b, 0x77, 0xb3, 0x7b, 0x22, 0xa5, 0x68, 0x34,
+	0xa6, 0xf9, 0xf2, 0x27, 0xed, 0xa6, 0x72, 0x22, 0xa5, 0xb7, 0x6c, 0x28, 0x4d, 0x94, 0x50, 0xea,
+	0x83, 0xe3, 0xa7, 0xcd, 0xae, 0xbc, 0xd7, 0xec, 0x74, 0x67, 0x67, 0xe2, 0x1d, 0xb8, 0x39, 0x85,
+	0xa8, 0xd6, 0xbb, 0xcd, 0x23, 0x99, 0x7b, 0x61, 0x8a, 0xd9, 0x68, 0x76, 0xaa, 0xb5, 0x3d, 0x9a,
+	0x96, 0x5b, 0x7f, 0x4a, 0x41, 0x69, 0xe2, 0x76, 0x95, 0x7e, 0xe5, 0x7e, 0xab, 0x21, 0xef, 0xa9,
+	0x34, 0x61, 0x5b, 0x87, 0xdd, 0x7a, 0x6b, 0x7f, 0x32, 0x13, 0x37, 0xe0, 0xd6, 0x34, 0xa4, 0xde,
+	0x3a, 0x3c, 0xe8, 0xca, 0x0d, 0xfe, 0x91, 0x33, 0xd8, 0xd5, 0x76, 0x9b, 0x6d, 0x85, 0x7b, 0x70,
+	0x67, 0x9a, 0xbb, 0xd7, 0x3a, 0xa6, 0xe6, 0x3d, 0xa3, 0x39, 0x59, 0x81, 0xcd, 0x69, 0xc0, 0xae,
+	0x7c, 0xac, 0xca, 0x07, 0xdd, 0x66, 0xb7, 0x29, 0x77, 0xa4, 0x6c, 0xad, 0xfe, 0xf2, 0xcb, 0xcd,
+	0xd4, 0xe7, 0x5f, 0x6e, 0xa6, 0xfe, 0xf3, 0xe5, 0x66, 0xea, 0xb7, 0x5f, 0x6d, 0x5e, 0xfb, 0xfc,
+	0xab, 0xcd, 0x6b, 0xff, 0xf8, 0x6a, 0xf3, 0xda, 0xaf, 0xde, 0xe8, 0x1b, 0xfe, 0xd9, 0xf0, 0x74,
+	0x5b, 0xb3, 0x07, 0x3b, 0x5d, 0x77, 0x48, 0x5a, 0x0e, 0xb1, 0x76, 0x2c, 0x5b, 0x27, 0x3b, 0x2f,
+	0xc2, 0xbf, 0xdf, 0xec, 0xf8, 0x23, 0x87, 0x78, 0xa7, 0x8b, 0xec, 0x6f, 0x2f, 0xef, 0xfc, 0x2f,
+	0x00, 0x00, 0xff, 0xff, 0xb0, 0x99, 0xcc, 0x89, 0xa3, 0x23, 0x00, 0x00,
 }
 
 func (m *MintLedger) Marshal() (dAtA []byte, err error) {
@@ -1849,6 +2669,48 @@ func (m *VestingGrant) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	}
 	if m.Id != 0 {
 		i = encodeVarintEmission(dAtA, i, uint64(m.Id))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *BuilderPayee) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *BuilderPayee) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *BuilderPayee) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.PendingPayeeAddress) > 0 {
+		i -= len(m.PendingPayeeAddress)
+		copy(dAtA[i:], m.PendingPayeeAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.PendingPayeeAddress)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if len(m.PayeeAddress) > 0 {
+		i -= len(m.PayeeAddress)
+		copy(dAtA[i:], m.PayeeAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.PayeeAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Category != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.Category))
 		i--
 		dAtA[i] = 0x8
 	}
@@ -2002,26 +2864,12 @@ func (m *DayRecord) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	dAtA[i] = 0x1
 	i--
 	dAtA[i] = 0xc2
-	if m.GatewayTotalWeight != 0 {
-		i = encodeVarintEmission(dAtA, i, uint64(m.GatewayTotalWeight))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xb8
-	}
 	if m.ValidatorTotalWeight != 0 {
 		i = encodeVarintEmission(dAtA, i, uint64(m.ValidatorTotalWeight))
 		i--
 		dAtA[i] = 0x1
 		i--
 		dAtA[i] = 0xb0
-	}
-	if m.GpuTotalWeight != 0 {
-		i = encodeVarintEmission(dAtA, i, uint64(m.GpuTotalWeight))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xa8
 	}
 	{
 		size, err := m.WaterAfter.MarshalToSizedBuffer(dAtA[:i])
@@ -2241,6 +3089,70 @@ func (m *DayModelFlow) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.CapMultiplierBps != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.CapMultiplierBps))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x88
+	}
+	if m.MinEntities != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.MinEntities))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x80
+	}
+	{
+		size, err := m.MinPoolStake.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x7a
+	if m.GatewayTotalWeight != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.GatewayTotalWeight))
+		i--
+		dAtA[i] = 0x70
+	}
+	if m.GpuTotalWeight != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.GpuTotalWeight))
+		i--
+		dAtA[i] = 0x68
+	}
+	{
+		size, err := m.GatewayAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x62
+	{
+		size, err := m.GpuAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x5a
+	{
+		size, err := m.ConcentrationExcludedAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x52
 	{
 		size, err := m.ModelCap.MarshalToSizedBuffer(dAtA[:i])
 		if err != nil {
@@ -2331,6 +3243,11 @@ func (m *DayPayeeWeight) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.ExcludedWeight != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.ExcludedWeight))
+		i--
+		dAtA[i] = 0x40
+	}
 	if m.Forfeited {
 		i--
 		if m.Forfeited {
@@ -2399,6 +3316,16 @@ func (m *DayDispatchFlow) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	var l int
 	_ = l
 	{
+		size, err := m.InferenceAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x42
+	{
 		size, err := m.ExcludedAmount.MarshalToSizedBuffer(dAtA[:i])
 		if err != nil {
 			return 0, err
@@ -2448,6 +3375,398 @@ func (m *DayDispatchFlow) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 		i = encodeVarintEmission(dAtA, i, uint64(m.Day))
 		i--
 		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *RewardBalance) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *RewardBalance) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *RewardBalance) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.ExpiredAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x42
+	{
+		size, err := m.ClaimedAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x3a
+	{
+		size, err := m.CompoundedAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x32
+	{
+		size, err := m.ConvertedAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x2a
+	{
+		size, err := m.Amount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x22
+	if m.Role != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.Role))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.PayeeAddress) > 0 {
+		i -= len(m.PayeeAddress)
+		copy(dAtA[i:], m.PayeeAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.PayeeAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Day != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.Day))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *RewardSweepState) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *RewardSweepState) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *RewardSweepState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.LastRole != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.LastRole))
+		i--
+		dAtA[i] = 0x20
+	}
+	if len(m.LastPayeeAddress) > 0 {
+		i -= len(m.LastPayeeAddress)
+		copy(dAtA[i:], m.LastPayeeAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.LastPayeeAddress)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if m.Day != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.Day))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Kind != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.Kind))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *ValidatorDayReward) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ValidatorDayReward) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ValidatorDayReward) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Forfeited {
+		i--
+		if m.Forfeited {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x68
+	}
+	{
+		size, err := m.DelegatorCashClaimed.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x62
+	{
+		size, err := m.DelegatorMintedClaimed.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x5a
+	{
+		size, err := m.DelegatorCash.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x52
+	{
+		size, err := m.CashAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x4a
+	{
+		size, err := m.DelegatorMinted.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x42
+	{
+		size, err := m.MintedAmount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x3a
+	if len(m.TotalShares) > 0 {
+		i -= len(m.TotalShares)
+		copy(dAtA[i:], m.TotalShares)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.TotalShares)))
+		i--
+		dAtA[i] = 0x32
+	}
+	{
+		size, err := m.DelegatedTotal.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x2a
+	{
+		size, err := m.SelfStake.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x22
+	if m.CommissionBps != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.CommissionBps))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Day != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.Day))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *RewardClaimCursor) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *RewardClaimCursor) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *RewardClaimCursor) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.NextCashDay != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.NextCashDay))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.NextMintedDay != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.NextMintedDay))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.DelegatorAddress) > 0 {
+		i -= len(m.DelegatorAddress)
+		copy(dAtA[i:], m.DelegatorAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.DelegatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *ValidatorCashPoolState) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ValidatorCashPoolState) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ValidatorCashPoolState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Balance.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0xa
+	return len(dAtA) - i, nil
+}
+
+func (m *ValidatorCashBalance) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ValidatorCashBalance) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ValidatorCashBalance) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Amount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x12
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintEmission(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0xa
 	}
 	return len(dAtA) - i, nil
 }
@@ -2625,6 +3944,11 @@ func (m *WhitelistEntry) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.EffectiveDay != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.EffectiveDay))
+		i--
+		dAtA[i] = 0x50
+	}
 	if m.ReferenceQuantity != 0 {
 		i = encodeVarintEmission(dAtA, i, uint64(m.ReferenceQuantity))
 		i--
@@ -2842,6 +4166,26 @@ func (m *VestingGrant) Size() (n int) {
 	return n
 }
 
+func (m *BuilderPayee) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Category != 0 {
+		n += 1 + sovEmission(uint64(m.Category))
+	}
+	l = len(m.PayeeAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	l = len(m.PendingPayeeAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	return n
+}
+
 func (m *BucketState) Size() (n int) {
 	if m == nil {
 		return 0
@@ -2914,14 +4258,8 @@ func (m *DayRecord) Size() (n int) {
 	n += 2 + l + sovEmission(uint64(l))
 	l = m.WaterAfter.Size()
 	n += 2 + l + sovEmission(uint64(l))
-	if m.GpuTotalWeight != 0 {
-		n += 2 + sovEmission(uint64(m.GpuTotalWeight))
-	}
 	if m.ValidatorTotalWeight != 0 {
 		n += 2 + sovEmission(uint64(m.ValidatorTotalWeight))
-	}
-	if m.GatewayTotalWeight != 0 {
-		n += 2 + sovEmission(uint64(m.GatewayTotalWeight))
 	}
 	l = m.ValidatorCashAmount.Size()
 	n += 2 + l + sovEmission(uint64(l))
@@ -2973,6 +4311,26 @@ func (m *DayModelFlow) Size() (n int) {
 	}
 	l = m.ModelCap.Size()
 	n += 1 + l + sovEmission(uint64(l))
+	l = m.ConcentrationExcludedAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.GpuAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.GatewayAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	if m.GpuTotalWeight != 0 {
+		n += 1 + sovEmission(uint64(m.GpuTotalWeight))
+	}
+	if m.GatewayTotalWeight != 0 {
+		n += 1 + sovEmission(uint64(m.GatewayTotalWeight))
+	}
+	l = m.MinPoolStake.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	if m.MinEntities != 0 {
+		n += 2 + sovEmission(uint64(m.MinEntities))
+	}
+	if m.CapMultiplierBps != 0 {
+		n += 2 + sovEmission(uint64(m.CapMultiplierBps))
+	}
 	return n
 }
 
@@ -3005,6 +4363,9 @@ func (m *DayPayeeWeight) Size() (n int) {
 	if m.Forfeited {
 		n += 2
 	}
+	if m.ExcludedWeight != 0 {
+		n += 1 + sovEmission(uint64(m.ExcludedWeight))
+	}
 	return n
 }
 
@@ -3035,6 +4396,150 @@ func (m *DayDispatchFlow) Size() (n int) {
 	l = m.Amount.Size()
 	n += 1 + l + sovEmission(uint64(l))
 	l = m.ExcludedAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.InferenceAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	return n
+}
+
+func (m *RewardBalance) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Day != 0 {
+		n += 1 + sovEmission(uint64(m.Day))
+	}
+	l = len(m.PayeeAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	if m.Role != 0 {
+		n += 1 + sovEmission(uint64(m.Role))
+	}
+	l = m.Amount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.ConvertedAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.CompoundedAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.ClaimedAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.ExpiredAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	return n
+}
+
+func (m *RewardSweepState) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Kind != 0 {
+		n += 1 + sovEmission(uint64(m.Kind))
+	}
+	if m.Day != 0 {
+		n += 1 + sovEmission(uint64(m.Day))
+	}
+	l = len(m.LastPayeeAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	if m.LastRole != 0 {
+		n += 1 + sovEmission(uint64(m.LastRole))
+	}
+	return n
+}
+
+func (m *ValidatorDayReward) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Day != 0 {
+		n += 1 + sovEmission(uint64(m.Day))
+	}
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	if m.CommissionBps != 0 {
+		n += 1 + sovEmission(uint64(m.CommissionBps))
+	}
+	l = m.SelfStake.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.DelegatedTotal.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = len(m.TotalShares)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	l = m.MintedAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.DelegatorMinted.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.CashAmount.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.DelegatorCash.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.DelegatorMintedClaimed.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.DelegatorCashClaimed.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	if m.Forfeited {
+		n += 2
+	}
+	return n
+}
+
+func (m *RewardClaimCursor) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.DelegatorAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	if m.NextMintedDay != 0 {
+		n += 1 + sovEmission(uint64(m.NextMintedDay))
+	}
+	if m.NextCashDay != 0 {
+		n += 1 + sovEmission(uint64(m.NextCashDay))
+	}
+	return n
+}
+
+func (m *ValidatorCashPoolState) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = m.Balance.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	return n
+}
+
+func (m *ValidatorCashBalance) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	l = m.Amount.Size()
 	n += 1 + l + sovEmission(uint64(l))
 	return n
 }
@@ -3143,6 +4648,9 @@ func (m *WhitelistEntry) Size() (n int) {
 	n += 1 + l + sovEmission(uint64(l))
 	if m.ReferenceQuantity != 0 {
 		n += 1 + sovEmission(uint64(m.ReferenceQuantity))
+	}
+	if m.EffectiveDay != 0 {
+		n += 1 + sovEmission(uint64(m.EffectiveDay))
 	}
 	return n
 }
@@ -3589,6 +5097,139 @@ func (m *VestingGrant) Unmarshal(dAtA []byte) error {
 			if err := m.Released.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *BuilderPayee) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: BuilderPayee: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: BuilderPayee: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Category", wireType)
+			}
+			m.Category = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Category |= BuilderCategory(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PayeeAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PayeeAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PendingPayeeAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PendingPayeeAddress = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
@@ -4478,25 +6119,6 @@ func (m *DayRecord) Unmarshal(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
-		case 21:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field GpuTotalWeight", wireType)
-			}
-			m.GpuTotalWeight = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return ErrIntOverflowEmission
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.GpuTotalWeight |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
 		case 22:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorTotalWeight", wireType)
@@ -4512,25 +6134,6 @@ func (m *DayRecord) Unmarshal(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.ValidatorTotalWeight |= uint64(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-		case 23:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field GatewayTotalWeight", wireType)
-			}
-			m.GatewayTotalWeight = 0
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return ErrIntOverflowEmission
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				m.GatewayTotalWeight |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}
@@ -4982,6 +6585,214 @@ func (m *DayModelFlow) Unmarshal(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 10:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ConcentrationExcludedAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.ConcentrationExcludedAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 11:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field GpuAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.GpuAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 12:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field GatewayAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.GatewayAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 13:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field GpuTotalWeight", wireType)
+			}
+			m.GpuTotalWeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.GpuTotalWeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 14:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field GatewayTotalWeight", wireType)
+			}
+			m.GatewayTotalWeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.GatewayTotalWeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 15:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MinPoolStake", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.MinPoolStake.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 16:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MinEntities", wireType)
+			}
+			m.MinEntities = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.MinEntities |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 17:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CapMultiplierBps", wireType)
+			}
+			m.CapMultiplierBps = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.CapMultiplierBps |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := skipEmission(dAtA[iNdEx:])
@@ -5194,6 +7005,25 @@ func (m *DayPayeeWeight) Unmarshal(dAtA []byte) error {
 				}
 			}
 			m.Forfeited = bool(v != 0)
+		case 8:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExcludedWeight", wireType)
+			}
+			m.ExcludedWeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ExcludedWeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := skipEmission(dAtA[iNdEx:])
@@ -5443,6 +7273,1249 @@ func (m *DayDispatchFlow) Unmarshal(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			if err := m.ExcludedAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 8:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field InferenceAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.InferenceAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *RewardBalance) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: RewardBalance: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: RewardBalance: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Day", wireType)
+			}
+			m.Day = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Day |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PayeeAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PayeeAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Role", wireType)
+			}
+			m.Role = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Role |= RewardRole(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Amount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Amount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ConvertedAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.ConvertedAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 6:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CompoundedAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.CompoundedAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 7:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ClaimedAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.ClaimedAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 8:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ExpiredAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.ExpiredAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *RewardSweepState) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: RewardSweepState: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: RewardSweepState: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Kind", wireType)
+			}
+			m.Kind = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Kind |= RewardSweepKind(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Day", wireType)
+			}
+			m.Day = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Day |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field LastPayeeAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.LastPayeeAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field LastRole", wireType)
+			}
+			m.LastRole = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.LastRole |= RewardRole(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ValidatorDayReward) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ValidatorDayReward: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ValidatorDayReward: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Day", wireType)
+			}
+			m.Day = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Day |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CommissionBps", wireType)
+			}
+			m.CommissionBps = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.CommissionBps |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SelfStake", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.SelfStake.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatedTotal", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.DelegatedTotal.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 6:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalShares", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.TotalShares = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 7:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MintedAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.MintedAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 8:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatorMinted", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.DelegatorMinted.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 9:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CashAmount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.CashAmount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 10:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatorCash", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.DelegatorCash.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 11:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatorMintedClaimed", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.DelegatorMintedClaimed.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 12:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatorCashClaimed", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.DelegatorCashClaimed.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 13:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Forfeited", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Forfeited = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *RewardClaimCursor) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: RewardClaimCursor: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: RewardClaimCursor: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.DelegatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field NextMintedDay", wireType)
+			}
+			m.NextMintedDay = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.NextMintedDay |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field NextCashDay", wireType)
+			}
+			m.NextCashDay = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.NextCashDay |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ValidatorCashPoolState) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ValidatorCashPoolState: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ValidatorCashPoolState: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Balance", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Balance.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ValidatorCashBalance) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ValidatorCashBalance: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ValidatorCashBalance: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Amount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Amount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
 			iNdEx = postIndex
@@ -6172,6 +9245,25 @@ func (m *WhitelistEntry) Unmarshal(dAtA []byte) error {
 				b := dAtA[iNdEx]
 				iNdEx++
 				m.ReferenceQuantity |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 10:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EffectiveDay", wireType)
+			}
+			m.EffectiveDay = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EffectiveDay |= uint64(b&0x7F) << shift
 				if b < 0x80 {
 					break
 				}

@@ -55,6 +55,12 @@
         "beneficiary": {
           "$ref": "#/definitions/custody.v1.CustodyBeneficiary"
         },
+        "builder_payee": {
+          "$ref": "#/definitions/custody.v1.CustodyBuilderPayee"
+        },
+        "cancel_timelocked": {
+          "$ref": "#/definitions/custody.v1.CustodyCancelTimelocked"
+        },
         "claim_vested": {
           "$ref": "#/definitions/custody.v1.CustodyClaimVested"
         },
@@ -75,7 +81,7 @@
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -84,7 +90,9 @@
         "CUSTODY_ACTION_KIND_CLAIM_VESTED",
         "CUSTODY_ACTION_KIND_BENEFICIARY",
         "CUSTODY_ACTION_KIND_SET_MEMBERS",
-        "CUSTODY_ACTION_KIND_SET_LIMITS"
+        "CUSTODY_ACTION_KIND_SET_LIMITS",
+        "CUSTODY_ACTION_KIND_BUILDER_PAYEE",
+        "CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED"
       ],
       "type": "string"
     },
@@ -134,6 +142,46 @@
       ],
       "type": "string"
     },
+    "custody.v1.CustodyBuilderCategory": {
+      "default": "CUSTODY_BUILDER_CATEGORY_UNSPECIFIED",
+      "description": "CustodyBuilderCategory names a category of the daily builder emission. The\nnumeric values are those of emission.v1.BuilderCategory; this package does not\nimport that one.\n\n - CUSTODY_BUILDER_CATEGORY_UNSPECIFIED: Rejected.\n - CUSTODY_BUILDER_CATEGORY_TEAM: Team.\n - CUSTODY_BUILDER_CATEGORY_INVESTOR: Investors.\n - CUSTODY_BUILDER_CATEGORY_FOUNDATION: Foundation.",
+      "enum": [
+        "CUSTODY_BUILDER_CATEGORY_UNSPECIFIED",
+        "CUSTODY_BUILDER_CATEGORY_TEAM",
+        "CUSTODY_BUILDER_CATEGORY_INVESTOR",
+        "CUSTODY_BUILDER_CATEGORY_FOUNDATION"
+      ],
+      "type": "string"
+    },
+    "custody.v1.CustodyBuilderPayee": {
+      "description": "CustodyBuilderPayee is the content of a BUILDER_PAYEE proposal.",
+      "properties": {
+        "category": {
+          "$ref": "#/definitions/custody.v1.CustodyBuilderCategory"
+        },
+        "new_payee_address": {
+          "description": "Set for PROPOSE only.",
+          "type": "string"
+        },
+        "step": {
+          "$ref": "#/definitions/custody.v1.CustodyBeneficiaryStep"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyCancelTimelocked": {
+      "description": "CustodyCancelTimelocked is the content of a CANCEL_TIMELOCKED proposal.",
+      "properties": {
+        "operation_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyClaimVested": {
       "description": "CustodyClaimVested is the content of a CLAIM_VESTED proposal.",
       "properties": {
@@ -172,7 +220,7 @@
           "description": "Transfers within this amount per UTC day need no delay. Zero means every\ntransfer waits."
         },
         "delay_seconds": {
-          "description": "Delay of a transfer above the limit and of every settings change.",
+          "description": "Delay of a transfer above the limit, of every settings change, and of the\nPROPOSE step of BENEFICIARY and BUILDER_PAYEE, which gives away more than any\ntransfer. At least 172800 (48 hours), a chain constant: zero or a lower value\nis rejected, at genesis too. The delay in force when the threshold is reached\napplies.",
           "format": "uint64",
           "type": "string"
         },
@@ -191,7 +239,7 @@
           "type": "string"
         },
         "proposal_lifetime_seconds": {
-          "description": "Time a proposal stays open.",
+          "description": "Time a proposal stays open; must be greater than delay_seconds.",
           "format": "uint64",
           "type": "string"
         },
@@ -208,6 +256,10 @@
         "action": {
           "$ref": "#/definitions/custody.v1.CustodyAction"
         },
+        "action_hash": {
+          "description": "Digest of the proposal under TRUEOPEN_CUSTODY_ACTION_V1 (registry/v1), 64\nlowercase hex digits. It covers the chain, the account, the id, the member\nversion, the kind and every field of the action. An approval repeats it.",
+          "type": "string"
+        },
         "approval_addresses": {
           "description": "Members that approved, the proposer included, in approval order.",
           "items": {
@@ -216,7 +268,7 @@
           "type": "array"
         },
         "cancel_addresses": {
-          "description": "Members that voted to cancel. One is enough to cancel, except for a\nSET_MEMBERS proposal, which needs the threshold.",
+          "description": "Members that voted to cancel. One is enough to cancel, except for a\nSET_MEMBERS or CANCEL_TIMELOCKED proposal, which needs the threshold, so that\none member can neither protect its seat nor disable the timelock's brake.",
           "items": {
             "type": "string"
           },
@@ -327,7 +379,7 @@
       "type": "string"
     },
     "custody.v1.CustodyTotals": {
-      "description": "CustodyTotals supports the check that the balance equals recorded deposits\nminus executed transfers.",
+      "description": "CustodyTotals supports the check that the balance equals received minus paid.\nreceived counts every credit of the account, whoever sent it and by whatever\nmessage, a plain bank transfer included; the chain books it where coins enter the\naccount, not in the custody messages.",
       "properties": {
         "custody_id": {
           "format": "uint64",
@@ -428,7 +480,7 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "day": {
-          "description": "UTC day the state was last advanced for.",
+          "description": "UTC day the state was last advanced for, that is the last closed day; one\nbelow genesis_day before the first day is closed. A settlement routine that\nnumbers days from zero settles index day - genesis_day + 1 next.",
           "format": "uint64",
           "type": "string"
         },
@@ -450,18 +502,69 @@
       },
       "type": "object"
     },
+    "emission.v1.BuilderCategory": {
+      "default": "BUILDER_CATEGORY_UNSPECIFIED",
+      "description": "BuilderCategory names a receiver of the builder part of a day.\n\n - BUILDER_CATEGORY_UNSPECIFIED: Never stored.\n - BUILDER_CATEGORY_TEAM: Team.\n - BUILDER_CATEGORY_INVESTOR: Investors.\n - BUILDER_CATEGORY_FOUNDATION: Foundation.",
+      "enum": [
+        "BUILDER_CATEGORY_UNSPECIFIED",
+        "BUILDER_CATEGORY_TEAM",
+        "BUILDER_CATEGORY_INVESTOR",
+        "BUILDER_CATEGORY_FOUNDATION"
+      ],
+      "type": "string"
+    },
+    "emission.v1.BuilderPayee": {
+      "description": "BuilderPayee is the account one builder category is paid to (key category).\nInitGenesis requires exactly one row per category. A change takes two steps,\nsigned by the current and by the new payee; until it is accepted the current\npayee is paid. It covers the builder part of the daily emission only, not the\nvesting grants, which keep their own beneficiary.",
+      "properties": {
+        "category": {
+          "$ref": "#/definitions/emission.v1.BuilderCategory"
+        },
+        "payee_address": {
+          "type": "string"
+        },
+        "pending_payee_address": {
+          "description": "Empty when no change is pending.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "emission.v1.DayModelFlow": {
-      "description": "DayModelFlow is the qualified net flow of one whitelisted model on one day\n(key (day, model_id, profile_version)).",
+      "description": "DayModelFlow is the qualified net flow of one whitelisted model on one day\n(key (day, model_id, profile_version)), and its part of the day's pools.\n\nThe GPU node and gateway pools are divided in two steps when the day closes.\nFirst over the models: gpu_amount = floor(DayRecord.gpu_amount *\ncounted_amount / DayRecord.qualified_flow), and gateway_amount likewise. Then\ninside each model over its payees by weight (DayPayeeWeight). What a model\nloses to a limit therefore never moves to another model and never stays with\nthe model's own payees: it is missing from qualified_flow, so it lowers the\nday's pay and stays in the bucket.",
       "properties": {
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Flow that passed the per-order rules."
         },
+        "cap_multiplier_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "concentration_excluded_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Sum of DayDispatchFlow.excluded_amount of the model."
+        },
         "counted_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Flow used for the day's pay; zero until the day is closed."
+          "description": "Flow used for the day's pay; zero until the day is closed. It is the lower of\namount - concentration_excluded_amount and floor(model_cap * 1000000 /\nemission_rate_ppm), and zero for the outcomes LOW_STAKE and FEW_ENTITIES,\nwhose payees then get nothing for the day."
         },
         "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gateway_total_weight": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "gpu_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The model's part of the GPU node pool and of the gateway pool."
+        },
+        "gpu_total_weight": {
+          "description": "Sum of weight - excluded_weight over the model's rows. INFERENCE and CHECKER\nshare the first.",
           "format": "uint64",
           "type": "string"
         },
@@ -472,6 +575,14 @@
         "lowest_pool_stake": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Lowest values over the day's pool snapshots."
+        },
+        "min_entities": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_pool_stake": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The WhitelistEntry limits the day was closed with."
         },
         "model_cap": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -518,17 +629,8 @@
         "gateway_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
-        "gateway_total_weight": {
-          "format": "uint64",
-          "type": "string"
-        },
         "gpu_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
-        },
-        "gpu_total_weight": {
-          "description": "Sum of DayPayeeWeight.weight per pool. INFERENCE and CHECKER share one.",
-          "format": "uint64",
-          "type": "string"
         },
         "investor_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -563,7 +665,7 @@
         },
         "remainder_carried": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Rounding remainder carried into the next day's GPU node pool."
+          "description": "Rounding remainder of both division steps, carried into the next day's GPU\nnode pool."
         },
         "status": {
           "$ref": "#/definitions/emission.v1.DayStatus"
@@ -580,7 +682,7 @@
         },
         "validator_cash_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Order fees collected for validators on the day. They are paid with the\nvalidator pool but are not minted and not part of the identity."
+          "description": "Order fees collected for validators on the day, for the record only. They are\ncredited when each order settles (ValidatorCashPoolState), not with the\nvalidator pool, are not minted and are not part of the identity."
         },
         "validator_floor": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -589,6 +691,7 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "validator_total_weight": {
+          "description": "Sum of the VALIDATOR weights. The GPU node and gateway pools are divided\nover the models first, so their weights are in DayModelFlow.",
           "format": "uint64",
           "type": "string"
         },
@@ -649,7 +752,7 @@
           "description": "Daily flow of one (gateway, model, worker) exempt from the limit."
         },
         "concentration_multiple_bps": {
-          "description": "Largest share of a gateway's flow on one model a worker may earn emission\nfor, as a multiple of the worker's weight share, in basis points (10000 is\none time). Zero disables the limit.",
+          "description": "Largest share of a gateway's flow on one model a worker may earn emission\nfor, as a multiple of the worker's weight share, in basis points (10000 is\none time). Zero disables the limit. See DayDispatchFlow.",
           "format": "int64",
           "type": "integer"
         },
@@ -699,7 +802,7 @@
         },
         "overflow_annual_spend_cap": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Most the sealed overflow vault may spend per spend year."
+          "description": "Most the sealed overflow vault may spend per spend year\n(OverflowVaultState.spend_year). The value in force when a payment is made\napplies."
         },
         "relief_multiple": {
           "description": "Largest daily pay as a multiple of the current standard daily amount.",
@@ -742,7 +845,7 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "spend_year": {
-          "description": "Year the spent amount belongs to, counted from the genesis day; the chain\nfixes the length of a year.",
+          "description": "Year the spent amount belongs to: floor((UTC day - genesis_day) / 365). The\n365 days are a chain constant. An unused part of the cap is not carried over.",
           "format": "int64",
           "type": "integer"
         },
@@ -766,6 +869,19 @@
         },
         "overflow_vault": {
           "$ref": "#/definitions/emission.v1.OverflowVaultState"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryBuilderPayeesResponse": {
+      "description": "QueryBuilderPayeesResponse lists the payees by category.",
+      "properties": {
+        "payees": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.BuilderPayee",
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -816,6 +932,10 @@
         "next_params": {
           "$ref": "#/definitions/emission.v1.EmissionParamsV1"
         },
+        "next_validator_floor": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "BucketState.validator_floor that applies with next_params; unset when the\nupdate leaves it as it is."
+        },
         "params": {
           "$ref": "#/definitions/emission.v1.EmissionParamsV1"
         }
@@ -825,6 +945,10 @@
     "emission.v1.QueryRewardsResponse": {
       "description": "QueryRewardsResponse lists the rows. The totals cover every day, not only the\npage.",
       "properties": {
+        "claimable_cash": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Order fee cash that can be claimed now; not part of total_claimable."
+        },
         "next": {
           "description": "next is the start_before of the following page; zero at the end.",
           "format": "uint64",
@@ -904,6 +1028,15 @@
       },
       "type": "object"
     },
+    "emission.v1.QueryValidatorDayRewardResponse": {
+      "description": "QueryValidatorDayRewardResponse returns the row.",
+      "properties": {
+        "reward": {
+          "$ref": "#/definitions/emission.v1.ValidatorDayReward"
+        }
+      },
+      "type": "object"
+    },
     "emission.v1.QueryVestingGrantsResponse": {
       "description": "QueryVestingGrantsResponse lists the grants by id.",
       "properties": {
@@ -921,6 +1054,14 @@
       "description": "QueryWhitelistResponse lists the entries by model and profile version.",
       "properties": {
         "entries": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.WhitelistEntry",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "pending": {
+          "description": "Entries that apply from their effective_day.",
           "items": {
             "$ref": "#/definitions/emission.v1.WhitelistEntry",
             "type": "object"
@@ -951,7 +1092,17 @@
         },
         "cash_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Part of amount paid from order fees instead of a mint."
+          "description": "Order fee cash of the day for the VALIDATOR and DELEGATOR roles. It is not\npart of amount, does not wait for the maturity and never becomes stake."
+        },
+        "claimed_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "compounded_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "converted_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Parts of amount that replaced bootstrap funds, that were compounded, and that\nwere claimed."
         },
         "day": {
           "format": "uint64",
@@ -978,13 +1129,15 @@
     },
     "emission.v1.RewardState": {
       "default": "REWARD_STATE_UNSPECIFIED",
-      "description": "RewardState is the state of one reward row.\n\n - REWARD_STATE_UNSPECIFIED: Never returned.\n - REWARD_STATE_PENDING: The day is published and not matured.\n - REWARD_STATE_CLAIMABLE: The reward can be claimed.\n - REWARD_STATE_FORFEITED: The reward was forfeited.\n - REWARD_STATE_CONVERTED: The reward was converted into stake and replaced bootstrap funds.",
+      "description": "RewardState is the state of one reward row.\n\n - REWARD_STATE_UNSPECIFIED: Never returned.\n - REWARD_STATE_PENDING: The day is published and not matured.\n - REWARD_STATE_CLAIMABLE: The reward can be claimed.\n - REWARD_STATE_FORFEITED: The reward was forfeited.\n - REWARD_STATE_CONVERTED: The whole reward became stake.\n - REWARD_STATE_CLAIMED: Everything that did not become stake was claimed.\n - REWARD_STATE_EXPIRED: The unclaimed part moved to the vault.",
       "enum": [
         "REWARD_STATE_UNSPECIFIED",
         "REWARD_STATE_PENDING",
         "REWARD_STATE_CLAIMABLE",
         "REWARD_STATE_FORFEITED",
-        "REWARD_STATE_CONVERTED"
+        "REWARD_STATE_CONVERTED",
+        "REWARD_STATE_CLAIMED",
+        "REWARD_STATE_EXPIRED"
       ],
       "type": "string"
     },
@@ -996,6 +1149,58 @@
         },
         "registered_height": {
           "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.ValidatorDayReward": {
+      "description": "ValidatorDayReward splits one validator's reward of one day between it and its\ndelegators (key (day, validator_address)). The row is opened when the\nday starts with the values up to total_shares, which then stay fixed, so a\ndelegation counts from the next day on.\n\nEach of the two amounts R, minted and cash, is split the same way:\n  gross     = floor(R * delegated_total / (self_stake + delegated_total))\n  delegator = gross - ceil(gross * commission_bps / 10000)\n  validator = R - delegator\nand a delegator gets floor(delegator * shares / total_shares), with the shares\nof its stakebook DelegationCheckpoint in force on the day.\n\nWhen double signing forfeits the day before it matures, the whole\nminted_amount, the delegators' part included, goes to the vault; cash already\ncredited is not touched.",
+      "properties": {
+        "cash_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Order fee cash credited during the day; it grows while the day is open."
+        },
+        "commission_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "delegated_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "delegator_cash": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "delegator_cash_claimed": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "delegator_minted": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "delegator_minted_claimed": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Paid to delegators so far. The rest, rounding dust included, moves to the\nvault when the day expires."
+        },
+        "forfeited": {
+          "type": "boolean"
+        },
+        "minted_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The validator's VALIDATOR reward of the day; zero until the day is closed."
+        },
+        "self_stake": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Own stake including bootstrap funds."
+        },
+        "total_shares": {
+          "description": "Canonical decimal integer.",
+          "type": "string"
+        },
+        "validator_address": {
           "type": "string"
         }
       },
@@ -1077,6 +1282,11 @@
           "description": "Multiple of the model's stake share its daily pay may reach, in basis\npoints (10000 is one time).",
           "format": "int64",
           "type": "integer"
+        },
+        "effective_day": {
+          "description": "First UTC day the entry applies to, set by the chain to the day after the\nmessage was executed. The entry it replaces stays in force until then, so\norders that were final earlier on the day keep their rule. Zero in a message.",
+          "format": "uint64",
+          "type": "string"
         },
         "min_entities": {
           "format": "int64",
@@ -1225,6 +1435,23 @@
         "verified": {
           "description": "verified is true only after the proposal validation path has verified\nproof_h against the operator's active VrfKeyState public key.",
           "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.BondFloorSnapshotV1": {
+      "description": "BondFloorSnapshotV1 is the bond floor one operator joined a resource tier at.\nIt is written when the operator first meets WorkerBondFloorV1.min_bond of the\ntier. From then on the floor that applies to the operator is the lower of this\nand the current parameter, so a raised parameter reaches new operators only\nand never asks an earlier one for more. The row ends when the operator exits\nwith its whole bond; a later return takes the parameter of that time.",
+      "properties": {
+        "min_bond": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "resource_tier": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "snapshot_height": {
+          "format": "uint64",
+          "type": "string"
         }
       },
       "type": "object"
@@ -2378,10 +2605,23 @@
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Refundable deposit of a model registration. It is separate from\nmodel_profile_registration_fee, which may be zero."
         },
-        "service_unbonding_seconds": {
-          "description": "Unbonding time of a GPU node bond, in seconds. When positive it replaces\nServiceParamsV1.service_unbonding_period_blocks for new requests, so faster\nblocks do not shorten it.",
+        "role_fault_retention_seconds": {
+          "description": "Least time a role fault receipt is kept, in seconds, next to\nServiceParamsV1.record_retention_blocks: a receipt is pruned only when both\nhave passed. It must be at least service_unbonding_seconds, so a bond cannot\nleave after the receipt a slash needs is gone.",
           "format": "uint64",
           "type": "string"
+        },
+        "service_unbonding_seconds": {
+          "description": "Unbonding time of a GPU node bond, in seconds. When positive it replaces\nServiceParamsV1.service_unbonding_period_blocks for new requests, so faster\nblocks do not shorten it: the chain writes UnbondingState.mature_time from it\nwhen the request is made.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "treasury_annual_spend_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most MsgTreasurySpend may pay per spend year. A spend year is a chain\nconstant of 365 UTC days counted from the genesis day, starting at year 0;\nan unused part is not carried over. The cap in force when the payment is\nmade applies."
+        },
+        "treasury_large_spend_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "A proposal whose MsgTreasurySpend amounts add up to more than this needs the\nhigh vote tier. Zero puts every spend in the high tier."
         }
       },
       "type": "object"
@@ -2807,6 +3047,16 @@
       ],
       "type": "string"
     },
+    "hub.v1.ModelRegistrationDepositStatus": {
+      "default": "MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED",
+      "description": "ModelRegistrationDepositStatus is the lifecycle of one registration deposit.\n\n - MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED: The model was registered without a deposit.\n - MODEL_REGISTRATION_DEPOSIT_STATUS_HELD: Held by the Hub, apart from the treasury.\n - MODEL_REGISTRATION_DEPOSIT_STATUS_REFUNDED: Paid back to the proposer. Terminal.",
+      "enum": [
+        "MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED",
+        "MODEL_REGISTRATION_DEPOSIT_STATUS_HELD",
+        "MODEL_REGISTRATION_DEPOSIT_STATUS_REFUNDED"
+      ],
+      "type": "string"
+    },
     "hub.v1.ModelState": {
       "description": "ModelState is one registered model primary row.",
       "properties": {
@@ -2847,6 +3097,13 @@
         },
         "provider": {
           "type": "string"
+        },
+        "registration_deposit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Deposit proposer_address paid at registration. It keeps the amount paid, so\na later change of EconomicsParamsV1.model_registration_deposit does not\nchange the refund."
+        },
+        "registration_deposit_status": {
+          "$ref": "#/definitions/hub.v1.ModelRegistrationDepositStatus"
         },
         "registration_fee_paid": {
           "format": "uint64",
@@ -4006,6 +4263,13 @@
     "hub.v1.QueryTreasuryResponse": {
       "description": "QueryTreasuryResponse returns the treasury row; a mismatch between the module\naccount balance and the logical sub-ledgers is Internal.\nQueryTreasuryResponse defines the QueryTreasuryResponse wire type.",
       "properties": {
+        "annual_spend_cap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "spend_year": {
+          "$ref": "#/definitions/hub.v1.TreasurySpendYearState",
+          "description": "What MsgTreasurySpend paid in the current spend year, and the cap of a year.\nBoth are unset below Hub parameter schema version 4."
+        },
         "treasury": {
           "$ref": "#/definitions/hub.v1.TreasuryState"
         }
@@ -4342,6 +4606,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "recorded_time": {
+          "description": "UNIX seconds, the start of EconomicsParamsV1.role_fault_retention_seconds.\nZero on a receipt written before that parameter was set; such a receipt is\npruned by height alone.",
+          "format": "uint64",
+          "type": "string"
+        },
         "slash_summary_id": {
           "format": "trueopen-hash32",
           "maxLength": 66,
@@ -4383,6 +4652,14 @@
           "description": "Third-party bond funders the stake owner authorized, at most four.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "bond_floor_snapshots": {
+          "description": "Bond floors frozen for this operator, ascending by resource_tier.",
+          "items": {
+            "$ref": "#/definitions/hub.v1.BondFloorSnapshotV1",
+            "type": "object"
           },
           "type": "array"
         },
@@ -4768,7 +5045,7 @@
       "type": "string"
     },
     "hub.v1.SlashSummaryState": {
-      "description": "SlashSummaryState is the authoritative audit receipt for one execution of\nthe four-layer service slash waterfall. slash_summary_id is a Hash32 replay\nhandle; source_kind/source_id/effect_index are the collection key.\nSlashSummaryState defines the SlashSummaryState wire type.",
+      "description": "SlashSummaryState is the authoritative audit receipt for one execution of\nthe service slash waterfall: pending task earnings, active bond, unbonding\nentries, claimable earnings and, last, bootstrap funds. slash_summary_id is a Hash32 replay\nhandle; source_kind/source_id/effect_index are the collection key.\nSlashSummaryState defines the SlashSummaryState wire type.",
       "properties": {
         "active_bond_debit": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -4783,6 +5060,10 @@
         "bond_version": {
           "format": "uint64",
           "type": "string"
+        },
+        "bootstrap_debit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Bootstrap funds taken as the last step. They are part of applied_amount but\ndo not go to destination: they stay in the bootstrap pool account, frozen."
         },
         "claimable_earnings_debit": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -4963,8 +5244,22 @@
       },
       "type": "object"
     },
+    "hub.v1.TreasurySpendYearState": {
+      "description": "TreasurySpendYearState sums what MsgTreasurySpend paid in the current spend\nyear. It restarts from zero in a new year.",
+      "properties": {
+        "spend_year": {
+          "description": "floor((UTC day - genesis UTC day) / 365).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "spent_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
     "hub.v1.TreasuryState": {
-      "description": "TreasuryState is the protocol treasury balance and its monotonic version.\n\nV1 has no maintenance-rate controller and no automatic infrastructure\nreward: the wire API restricts Treasury outflow to x/gov approved\ntyped TreasurySpend items, and unspent budget simply stays here. The\nblock-end invariant of this contract requires this balance to equal the treasury\nmodule account balance.\nTreasuryState defines the TreasuryState wire type.",
+      "description": "TreasuryState is the protocol treasury balance and its monotonic version.\n\nV1 has no maintenance-rate controller and no automatic infrastructure\nreward: the wire API restricts Treasury outflow to governance, through typed\nTreasurySpend items or, from Hub parameter schema version 4 on,\nMsgTreasurySpend. Unspent budget simply stays here. The\nblock-end invariant of this contract requires this balance to equal the treasury\nmodule account balance.\nTreasuryState defines the TreasuryState wire type.",
       "properties": {
         "balance": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -4977,13 +5272,19 @@
       "type": "object"
     },
     "hub.v1.UnbondingState": {
-      "description": "UnbondingState is one open or matured service unbonding entry (6.4).",
+      "description": "UnbondingState is one open or matured service unbonding entry (6.4). An entry\nmatures by time when mature_time is set and by mature_height otherwise.",
       "properties": {
         "amount": {
           "format": "uint64",
           "type": "string"
         },
         "mature_height": {
+          "description": "Zero when mature_time is set.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "mature_time": {
+          "description": "UNIX seconds the entry matures at, fixed when the request is made: request\ntime + EconomicsParamsV1.service_unbonding_seconds. Zero for an entry that\nmatures by height, which includes every entry written before this field.",
           "format": "uint64",
           "type": "string"
         },
@@ -5013,7 +5314,7 @@
     },
     "hub.v1.UnbondingStatus": {
       "default": "UNBONDING_STATUS_UNSPECIFIED",
-      "description": "UnbondingStatus is the lifecycle of one service unbonding row. The numeric\nvalues are frozen, which is the sole authority for\nclosed enum values; this contract QueryServiceUnbondings filters on this exact set.\nUnbondingStatus defines the UnbondingStatus wire type.\n\n - UNBONDING_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nUNBONDING_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - UNBONDING_STATUS_OPEN: Created by MsgBeginServiceUnstake and still before mature_height.\nUNBONDING_STATUS_OPEN identifies the corresponding protocol value.\n - UNBONDING_STATUS_MATURE: mature_height reached; withdrawable via MsgWithdrawServiceUnbonded.\nUNBONDING_STATUS_MATURE identifies the corresponding protocol value.\n - UNBONDING_STATUS_WITHDRAWN: Fully withdrawn to the operator; row is replaced by UnbondingReceiptState.\nUNBONDING_STATUS_WITHDRAWN identifies the corresponding protocol value.\n - UNBONDING_STATUS_SLASHED: Fully consumed by ApplyServiceSlash; row is replaced by a receipt.\nUNBONDING_STATUS_SLASHED identifies the corresponding protocol value.",
+      "description": "UnbondingStatus is the lifecycle of one service unbonding row. The numeric\nvalues are frozen, which is the sole authority for\nclosed enum values; this contract QueryServiceUnbondings filters on this exact set.\nUnbondingStatus defines the UnbondingStatus wire type.\n\n - UNBONDING_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nUNBONDING_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - UNBONDING_STATUS_OPEN: Created by MsgBeginServiceUnstake and still before mature_time, or before\nmature_height when mature_time is zero.\nUNBONDING_STATUS_OPEN identifies the corresponding protocol value.\n - UNBONDING_STATUS_MATURE: Matured; withdrawable via MsgWithdrawServiceUnbonded.\nUNBONDING_STATUS_MATURE identifies the corresponding protocol value.\n - UNBONDING_STATUS_WITHDRAWN: Fully withdrawn to the operator; row is replaced by UnbondingReceiptState.\nUNBONDING_STATUS_WITHDRAWN identifies the corresponding protocol value.\n - UNBONDING_STATUS_SLASHED: Fully consumed by ApplyServiceSlash; row is replaced by a receipt.\nUNBONDING_STATUS_SLASHED identifies the corresponding protocol value.",
       "enum": [
         "UNBONDING_STATUS_UNSPECIFIED",
         "UNBONDING_STATUS_OPEN",
@@ -6150,6 +6451,14 @@
         "delegation": {
           "$ref": "#/definitions/stakebook.v1.Delegation"
         },
+        "redelegations": {
+          "description": "Redelegations to this validator that have not matured.",
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.RedelegationEntry",
+            "type": "object"
+          },
+          "type": "array"
+        },
         "unbonding": {
           "items": {
             "$ref": "#/definitions/stakebook.v1.UnbondingEntry",
@@ -6164,7 +6473,7 @@
       "type": "object"
     },
     "stakebook.v1.GatewayStake": {
-      "description": "GatewayStake is the stake of one gateway. Gateways take no delegation.",
+      "description": "GatewayStake is the stake of one gateway. Gateways take no delegation. A matured\nentry is paid only once the gateway has no order that is not final.",
       "properties": {
         "bootstrap": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -6269,6 +6578,10 @@
         },
         "tier": {
           "$ref": "#/definitions/stakebook.v1.VoteTier"
+        },
+        "tier_params": {
+          "$ref": "#/definitions/stakebook.v1.VoteTierParams",
+          "description": "Pass rule of the tier, frozen when voting starts. A parameter change during\nthe voting does not apply to this proposal."
         },
         "total_power": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -6573,6 +6886,42 @@
       ],
       "type": "string"
     },
+    "stakebook.v1.RedelegationEntry": {
+      "description": "RedelegationEntry follows a delegation that moved to another validator, for as\nlong as it would have been unbonding. Until mature_time a slash of\nsource_validator_address for a fault before start_time also takes its part of\namount, out of the destination shares, and those shares cannot be redelegated\nagain. They can be undelegated; the entry then follows the unbonding entry.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Amount moved, lowered by what later slashes of the source took."
+        },
+        "delegator_address": {
+          "type": "string"
+        },
+        "destination_shares": {
+          "description": "Shares of the destination that carry it, as a canonical decimal integer.",
+          "type": "string"
+        },
+        "destination_validator_address": {
+          "type": "string"
+        },
+        "id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "mature_time": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "source_validator_address": {
+          "type": "string"
+        },
+        "start_time": {
+          "description": "UNIX seconds. mature_time = start_time + validator_unbond_days.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "stakebook.v1.RoleCap": {
       "description": "RoleCap bounds the bootstrap funds of one role.",
       "properties": {
@@ -6688,7 +7037,7 @@
           "type": "integer"
         },
         "fee_in_quota_bps": {
-          "description": "Protocol fee added to the net compute amount inside and outside the quota,\nin basis points. An order freezes both when it is admitted.",
+          "description": "Protocol fee added to the net compute amount inside and outside the quota,\nin basis points. An order freezes both when it is admitted. fee_in_quota_bps\nmust not exceed fee_over_quota_bps, and neither may be lower than\ngateway_fee_bps + validator_fee_bps of the task module's TaskFeeParamsV1. An\nupdate of either parameter set is checked against the current values of the\nother and is rejected when it breaks this; raise the fee first, or lower the\nparts first.",
           "format": "int64",
           "type": "integer"
         },
@@ -6697,6 +7046,7 @@
           "type": "integer"
         },
         "gateway_unbond_days": {
+          "description": "At least 14; 21 is the intended value, the same as for validators.",
           "format": "int64",
           "type": "integer"
         },
@@ -6749,7 +7099,7 @@
       "type": "object"
     },
     "stakebook.v1.UnbondingEntry": {
-      "description": "UnbondingEntry is one amount on its way out. It gives no quota, no voting\npower and no reward, and can still be slashed.",
+      "description": "UnbondingEntry is one amount on its way out. It gives no quota, no voting\npower and no reward, and can still be slashed. The mature time is fixed when the\nentry is made; a later parameter change does not move it.",
       "properties": {
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -8125,7 +8475,7 @@
     },
     "task.v1.DispatchBasisKindV1": {
       "default": "DISPATCH_BASIS_KIND_V1_UNSPECIFIED",
-      "description": "DispatchBasisKindV1 tells how the worker of an order was chosen.\n\n - DISPATCH_BASIS_KIND_V1_UNSPECIFIED: Unset; rejected in a message.\n - DISPATCH_BASIS_KIND_V1_DRAWN: By the verifiable draw of the dispatch record.\n - DISPATCH_BASIS_KIND_V1_RENEWAL: By reference to an anchor task: same model, same worker, and itself drawn.\n - DISPATCH_BASIS_KIND_V1_COMMERCIAL: By the gateway, for example for cache affinity. The order settles as usual\nand earns no emission.",
+      "description": "DispatchBasisKindV1 tells how the worker of an order was chosen.\n\n - DISPATCH_BASIS_KIND_V1_UNSPECIFIED: Unset; rejected in a message.\n - DISPATCH_BASIS_KIND_V1_DRAWN: By the verifiable draw of the dispatch record.\n - DISPATCH_BASIS_KIND_V1_RENEWAL: By reference to an anchor task: itself drawn, and of the same payer, session,\nmodel, profile version and worker.\n - DISPATCH_BASIS_KIND_V1_COMMERCIAL: Kept with the worker of an earlier order, for example for cache affinity, and\nwithout a qualifying anchor. Never set in a message. The order settles as usual\nand earns no emission.",
       "enum": [
         "DISPATCH_BASIS_KIND_V1_UNSPECIFIED",
         "DISPATCH_BASIS_KIND_V1_DRAWN",
@@ -8403,7 +8753,7 @@
           "type": "string"
         },
         "max_order_lifetime_blocks": {
-          "description": "Maximum order_expire_height - earliest_submit_height at order admission,\nincluding takeover registration. Positive and at most 7200 blocks in V1;\nthe Session freezes this policy. Compensation does not reauthorize orders.",
+          "description": "Maximum order_expire_height - earliest_submit_height at order admission,\nincluding takeover registration. Positive and at most 10800 blocks in V1;\nthe Session freezes this policy. Compensation does not reauthorize orders.",
           "format": "uint64",
           "type": "string"
         },
@@ -8780,7 +9130,7 @@
     },
     "task.v1.EmissionExclusionReasonV1": {
       "default": "EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED",
-      "description": "EmissionExclusionReasonV1 tells why an order, or a part of it, earns no\nemission.\n\n - EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED: Nothing is excluded, or the order is not final.\n - EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED: The model profile is not on the whitelist, or not in its standard form.\n - EMISSION_EXCLUSION_REASON_V1_NOT_PAID: The order did not end with a payment.\n - EMISSION_EXCLUSION_REASON_V1_COMMERCIAL: The order was dispatched as COMMERCIAL.\n - EMISSION_EXCLUSION_REASON_V1_RENEWAL_LIMIT: The renewal group was over its time or amount limit.\n - EMISSION_EXCLUSION_REASON_V1_SUBSIDY_PAYER: The payer is a registered subsidy payer.\n - EMISSION_EXCLUSION_REASON_V1_ORDER_LIMIT: The part above the per-order limit is excluded.",
+      "description": "EmissionExclusionReasonV1 tells why an order, or a part of it, earns no\nemission.\n\n - EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED: Nothing is excluded, or the order is not final.\n - EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED: The model profile is not on the whitelist, or not in its standard form.\n - EMISSION_EXCLUSION_REASON_V1_NOT_PAID: The order did not end with a payment.\n - EMISSION_EXCLUSION_REASON_V1_COMMERCIAL: The order was dispatched as COMMERCIAL.\n - EMISSION_EXCLUSION_REASON_V1_RENEWAL_LIMIT: The renewal group was over its time or amount limit; for a renewal that\ncrosses the amount limit, the part above it is excluded.\n - EMISSION_EXCLUSION_REASON_V1_SUBSIDY_PAYER: The payer is a registered subsidy payer.\n - EMISSION_EXCLUSION_REASON_V1_ORDER_LIMIT: The part above the per-order limit is excluded.",
       "enum": [
         "EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED",
         "EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED",
@@ -10917,7 +11267,7 @@
     },
     "task.v1.SettlementItemKindV1": {
       "default": "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
-      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.\n - SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE: Kinds 10-13 are fee rule 5 only. The gateway fee, to gateway_fee_payee.\n - SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE: The validator fee, sent to the validators' daily cash pool. No beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE: The treasury part of the protocol fee. No beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL: The verify share that no payout of this task used, sent to the audit pool.\nNo beneficiary.",
+      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.\n - SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE: Kinds 10-13 are fee rule 5 only. The gateway fee, to gateway_fee_payee.\n - SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE: The validator fee, credited to the validators' cash pool of emission.v1 in\nthe block the task settles; it does not wait for the daily rewards. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE: The treasury part of the protocol fee. No beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL: The verify share that no payout of this task used, sent to the audit pool.\nNo beneficiary.",
       "enum": [
         "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
         "SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE",
@@ -11957,7 +12307,7 @@
           "type": "string"
         },
         "gateway_fee_bps": {
-          "description": "Fields 10-15 belong to fee rule 5 and are zero in a version 2 or 3 body.\nUnder fee rule 5 maintenance_rate_bps, routing_fee_bps and\nmodel_revenue_bps must be zero. The two protocol fee rates and the channel\nquota are stakebook parameters, and the verify share is the model profile's\nown; all of them are frozen in TaskBudgetState.\n\nParts of the protocol fee, each a share of the net compute amount in basis\npoints: to the gateway that recorded the task, and to the validators' daily\ncash pool. The treasury receives the rest. Their sum must not exceed\neither protocol fee rate.",
+          "description": "Fields 10-15 belong to fee rule 5 and are zero in a version 2 or 3 body.\nUnder fee rule 5 maintenance_rate_bps, routing_fee_bps and\nmodel_revenue_bps must be zero. The two protocol fee rates and the channel\nquota are stakebook parameters, and the verify share is the model profile's\nown; all of them are frozen in TaskBudgetState.\n\nParts of the protocol fee, each a share of the net compute amount in basis\npoints: to the gateway that recorded the task, and to the validators'\ncash pool of emission.v1, which credits it at settlement. The treasury\nreceives the rest. Their sum must not exceed either protocol fee rate. Those\nrates are StakebookParamsV1.fee_in_quota_bps and fee_over_quota_bps, so each\nside checks the other: an update of these two fields reads the current\nstakebook rates, an update of the stakebook rates reads these two fields, and\nthe one that would break the rule is rejected.",
           "format": "int64",
           "type": "integer"
         },
@@ -11997,7 +12347,7 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "renewal_window_seconds": {
-          "description": "Limits of one renewal group: seconds after the anchor task was recorded, and\nthe cumulative amount of its renewals. An order above either limit settles\nas usual and earns no emission.",
+          "description": "Limits of one renewal group: seconds after the anchor task was recorded, and\nthe cumulative amount of the anchor task and its renewals. What is above\neither limit settles as usual and earns no emission.",
           "format": "uint64",
           "type": "string"
         },
@@ -12291,6 +12641,13 @@
         "effective_verify_round": {
           "format": "int64",
           "type": "integer"
+        },
+        "emission_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Fee rule 5: what the task counted for emission before the daily model rules,\nand why a part or all of it did not. Both are fixed when the task is final,\nso a later whitelist change does not rewrite them. They are not part of the\nsettlement plan and no hash covers them."
+        },
+        "emission_exclusion_reason": {
+          "$ref": "#/definitions/task.v1.EmissionExclusionReasonV1"
         },
         "failure_class": {
           "$ref": "#/definitions/task.v1.TaskFailureClass"
@@ -14576,7 +14933,7 @@
     },
     "timelock.v1.OperationStatus": {
       "default": "OPERATION_STATUS_UNSPECIFIED",
-      "description": "OperationStatus is the lifecycle of one queued operation.\n\n - OPERATION_STATUS_UNSPECIFIED: Never stored.\n - OPERATION_STATUS_QUEUED: Waiting for executable_time.\n - OPERATION_STATUS_EXECUTED: Every message was executed.\n - OPERATION_STATUS_FAILED: A message failed, so none of them took effect.\n - OPERATION_STATUS_CANCELLED: Cancelled by a later proposal before it was executed.",
+      "description": "OperationStatus is the lifecycle of one queued operation.\n\n - OPERATION_STATUS_UNSPECIFIED: Never stored.\n - OPERATION_STATUS_QUEUED: Waiting for executable_time.\n - OPERATION_STATUS_EXECUTED: Every message was executed.\n - OPERATION_STATUS_FAILED: A message failed, so none of them took effect.\n - OPERATION_STATUS_CANCELLED: Cancelled by the canceller before it was executed.",
       "enum": [
         "OPERATION_STATUS_UNSPECIFIED",
         "OPERATION_STATUS_QUEUED",
@@ -14628,6 +14985,13 @@
     "timelock.v1.QueuedOperation": {
       "description": "QueuedOperation is a list of governance messages executed together, in order,\nonce executable_time is reached.",
       "properties": {
+        "cancel_reason": {
+          "type": "string"
+        },
+        "cancelled_by_address": {
+          "description": "Set when status is CANCELLED.",
+          "type": "string"
+        },
         "executable_time": {
           "format": "uint64",
           "type": "string"
@@ -14656,6 +15020,10 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "not_cancellable": {
+          "description": "Set by the chain when the operation is one MsgUpdateTimelockParams that\nchanges nothing but canceller_address. The canceller cannot cancel it, so\ngovernance can always replace a canceller.",
+          "type": "boolean"
         },
         "queued_height": {
           "format": "uint64",
@@ -14689,6 +15057,10 @@
     "timelock.v1.TimelockParamsV1": {
       "description": "TimelockParamsV1 is the governed parameter root of the timelock.",
       "properties": {
+        "canceller_address": {
+          "description": "The only address that can cancel a queued operation, meant to be a custody\naccount. It can do nothing else here: it cannot queue, change or bring\nforward an operation. Empty turns cancelling off.",
+          "type": "string"
+        },
         "delay_seconds": {
           "description": "Time between queueing and execution. A change does not move operations that\nare already queued.",
           "format": "uint64",
@@ -14899,6 +15271,29 @@
         ]
       }
     },
+    "/TrueOpen/emission/v1/builder_payees": {
+      "get": {
+        "operationId": "Query_BuilderPayees",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryBuilderPayeesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BuilderPayees returns the payees of the daily builder part.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/emission/v1/day/{day}": {
       "get": {
         "operationId": "Query_DayRecord",
@@ -14926,6 +15321,44 @@
           }
         },
         "summary": "DayRecord returns one UTC day and its model rows.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/day/{day}/validator/{validator_address}": {
+      "get": {
+        "operationId": "Query_ValidatorDayReward",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "day",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "path",
+            "name": "validator_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryValidatorDayRewardResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "ValidatorDayReward returns how one validator's day is split with its\ndelegators.",
         "tags": [
           "Query"
         ]
@@ -16660,7 +17093,7 @@
           },
           {
             "default": "UNBONDING_STATUS_UNSPECIFIED",
-            "description": " - UNBONDING_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nUNBONDING_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - UNBONDING_STATUS_OPEN: Created by MsgBeginServiceUnstake and still before mature_height.\nUNBONDING_STATUS_OPEN identifies the corresponding protocol value.\n - UNBONDING_STATUS_MATURE: mature_height reached; withdrawable via MsgWithdrawServiceUnbonded.\nUNBONDING_STATUS_MATURE identifies the corresponding protocol value.\n - UNBONDING_STATUS_WITHDRAWN: Fully withdrawn to the operator; row is replaced by UnbondingReceiptState.\nUNBONDING_STATUS_WITHDRAWN identifies the corresponding protocol value.\n - UNBONDING_STATUS_SLASHED: Fully consumed by ApplyServiceSlash; row is replaced by a receipt.\nUNBONDING_STATUS_SLASHED identifies the corresponding protocol value.",
+            "description": " - UNBONDING_STATUS_UNSPECIFIED: Never written; rejects zero-value rows.\nUNBONDING_STATUS_UNSPECIFIED identifies the corresponding protocol value.\n - UNBONDING_STATUS_OPEN: Created by MsgBeginServiceUnstake and still before mature_time, or before\nmature_height when mature_time is zero.\nUNBONDING_STATUS_OPEN identifies the corresponding protocol value.\n - UNBONDING_STATUS_MATURE: Matured; withdrawable via MsgWithdrawServiceUnbonded.\nUNBONDING_STATUS_MATURE identifies the corresponding protocol value.\n - UNBONDING_STATUS_WITHDRAWN: Fully withdrawn to the operator; row is replaced by UnbondingReceiptState.\nUNBONDING_STATUS_WITHDRAWN identifies the corresponding protocol value.\n - UNBONDING_STATUS_SLASHED: Fully consumed by ApplyServiceSlash; row is replaced by a receipt.\nUNBONDING_STATUS_SLASHED identifies the corresponding protocol value.",
             "enum": [
               "UNBONDING_STATUS_UNSPECIFIED",
               "UNBONDING_STATUS_OPEN",
@@ -20022,7 +20455,7 @@
         "parameters": [
           {
             "default": "OPERATION_STATUS_UNSPECIFIED",
-            "description": "UNSPECIFIED returns every status.\n\n - OPERATION_STATUS_UNSPECIFIED: Never stored.\n - OPERATION_STATUS_QUEUED: Waiting for executable_time.\n - OPERATION_STATUS_EXECUTED: Every message was executed.\n - OPERATION_STATUS_FAILED: A message failed, so none of them took effect.\n - OPERATION_STATUS_CANCELLED: Cancelled by a later proposal before it was executed.",
+            "description": "UNSPECIFIED returns every status.\n\n - OPERATION_STATUS_UNSPECIFIED: Never stored.\n - OPERATION_STATUS_QUEUED: Waiting for executable_time.\n - OPERATION_STATUS_EXECUTED: Every message was executed.\n - OPERATION_STATUS_FAILED: A message failed, so none of them took effect.\n - OPERATION_STATUS_CANCELLED: Cancelled by the canceller before it was executed.",
             "enum": [
               "OPERATION_STATUS_UNSPECIFIED",
               "OPERATION_STATUS_QUEUED",

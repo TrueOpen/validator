@@ -39,7 +39,8 @@ type MsgRecordDispatch struct {
 	// input_token_tolerance is non-zero.
 	InputTokensAttestations []*OrderInputTokensAttestationV1 `protobuf:"bytes,3,rep,name=input_tokens_attestations,json=inputTokensAttestations,proto3" json:"input_tokens_attestations,omitempty"`
 	// Fee rule 5: how orders of this message were dispatched, matched to an entry
-	// by order_digest. An order without an entry here is DRAWN. An entry that
+	// by order_digest. The basis follows from the order's ticket and an entry
+	// is only needed to name another anchor; see DispatchBasisV1. An entry that
 	// names no order of this message is refused, and the field must be empty under
 	// another fee rule.
 	DispatchBases []*DispatchBasisV1 `protobuf:"bytes,4,rep,name=dispatch_bases,json=dispatchBases,proto3" json:"dispatch_bases,omitempty"`

@@ -183,8 +183,120 @@ func (VoteTier) EnumDescriptor() ([]byte, []int) {
 	return fileDescriptor_4f2b19c2f62ab49b, []int{3}
 }
 
+// VotingPowerSource names where voting power comes from.
+type VotingPowerSource int32
+
+const (
+	// Never returned.
+	VotingPowerSource_VOTING_POWER_SOURCE_UNSPECIFIED VotingPowerSource = 0
+	// Active GPU node stake.
+	VotingPowerSource_VOTING_POWER_SOURCE_GPU VotingPowerSource = 1
+	// Gateway stake.
+	VotingPowerSource_VOTING_POWER_SOURCE_GATEWAY VotingPowerSource = 2
+	// A validator's own stake.
+	VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF VotingPowerSource = 3
+	// Delegations given by the address.
+	VotingPowerSource_VOTING_POWER_SOURCE_DELEGATION VotingPowerSource = 4
+	// Delegations a validator votes for by default.
+	VotingPowerSource_VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR VotingPowerSource = 5
+	// Channel stake.
+	VotingPowerSource_VOTING_POWER_SOURCE_CHANNEL VotingPowerSource = 6
+)
+
+var VotingPowerSource_name = map[int32]string{
+	0: "VOTING_POWER_SOURCE_UNSPECIFIED",
+	1: "VOTING_POWER_SOURCE_GPU",
+	2: "VOTING_POWER_SOURCE_GATEWAY",
+	3: "VOTING_POWER_SOURCE_VALIDATOR_SELF",
+	4: "VOTING_POWER_SOURCE_DELEGATION",
+	5: "VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR",
+	6: "VOTING_POWER_SOURCE_CHANNEL",
+}
+
+var VotingPowerSource_value = map[string]int32{
+	"VOTING_POWER_SOURCE_UNSPECIFIED":            0,
+	"VOTING_POWER_SOURCE_GPU":                    1,
+	"VOTING_POWER_SOURCE_GATEWAY":                2,
+	"VOTING_POWER_SOURCE_VALIDATOR_SELF":         3,
+	"VOTING_POWER_SOURCE_DELEGATION":             4,
+	"VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR": 5,
+	"VOTING_POWER_SOURCE_CHANNEL":                6,
+}
+
+func (x VotingPowerSource) String() string {
+	return proto.EnumName(VotingPowerSource_name, int32(x))
+}
+
+func (VotingPowerSource) EnumDescriptor() ([]byte, []int) {
+	return fileDescriptor_4f2b19c2f62ab49b, []int{4}
+}
+
+// VoteTierParams is the pass rule of one proposal tier.
+type VoteTierParams struct {
+	// Least voting power that must take part, in basis points of the snapshot.
+	QuorumBps uint32 `protobuf:"varint,1,opt,name=quorum_bps,json=quorumBps,proto3" json:"quorum_bps,omitempty"`
+	// Yes share of the non-abstaining votes that must be exceeded, as a fraction.
+	ThresholdNumerator   uint32 `protobuf:"varint,2,opt,name=threshold_numerator,json=thresholdNumerator,proto3" json:"threshold_numerator,omitempty"`
+	ThresholdDenominator uint32 `protobuf:"varint,3,opt,name=threshold_denominator,json=thresholdDenominator,proto3" json:"threshold_denominator,omitempty"`
+}
+
+func (m *VoteTierParams) Reset()         { *m = VoteTierParams{} }
+func (m *VoteTierParams) String() string { return proto.CompactTextString(m) }
+func (*VoteTierParams) ProtoMessage()    {}
+func (*VoteTierParams) Descriptor() ([]byte, []int) {
+	return fileDescriptor_4f2b19c2f62ab49b, []int{0}
+}
+func (m *VoteTierParams) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *VoteTierParams) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_VoteTierParams.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *VoteTierParams) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_VoteTierParams.Merge(m, src)
+}
+func (m *VoteTierParams) XXX_Size() int {
+	return m.Size()
+}
+func (m *VoteTierParams) XXX_DiscardUnknown() {
+	xxx_messageInfo_VoteTierParams.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_VoteTierParams proto.InternalMessageInfo
+
+func (m *VoteTierParams) GetQuorumBps() uint32 {
+	if m != nil {
+		return m.QuorumBps
+	}
+	return 0
+}
+
+func (m *VoteTierParams) GetThresholdNumerator() uint32 {
+	if m != nil {
+		return m.ThresholdNumerator
+	}
+	return 0
+}
+
+func (m *VoteTierParams) GetThresholdDenominator() uint32 {
+	if m != nil {
+		return m.ThresholdDenominator
+	}
+	return 0
+}
+
 // UnbondingEntry is one amount on its way out. It gives no quota, no voting
-// power and no reward, and can still be slashed.
+// power and no reward, and can still be slashed. The mature time is fixed when the
+// entry is made; a later parameter change does not move it.
 type UnbondingEntry struct {
 	Id     uint64       `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Amount types.Amount `protobuf:"bytes,2,opt,name=amount,proto3" json:"amount"`
@@ -197,7 +309,7 @@ func (m *UnbondingEntry) Reset()         { *m = UnbondingEntry{} }
 func (m *UnbondingEntry) String() string { return proto.CompactTextString(m) }
 func (*UnbondingEntry) ProtoMessage()    {}
 func (*UnbondingEntry) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{0}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{1}
 }
 func (m *UnbondingEntry) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -267,7 +379,7 @@ func (m *ChannelStake) Reset()         { *m = ChannelStake{} }
 func (m *ChannelStake) String() string { return proto.CompactTextString(m) }
 func (*ChannelStake) ProtoMessage()    {}
 func (*ChannelStake) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{1}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{2}
 }
 func (m *ChannelStake) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -341,7 +453,7 @@ func (m *ChannelDayUsage) Reset()         { *m = ChannelDayUsage{} }
 func (m *ChannelDayUsage) String() string { return proto.CompactTextString(m) }
 func (*ChannelDayUsage) ProtoMessage()    {}
 func (*ChannelDayUsage) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{2}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{3}
 }
 func (m *ChannelDayUsage) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -420,7 +532,7 @@ func (m *PayerBinding) Reset()         { *m = PayerBinding{} }
 func (m *PayerBinding) String() string { return proto.CompactTextString(m) }
 func (*PayerBinding) ProtoMessage()    {}
 func (*PayerBinding) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{3}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{4}
 }
 func (m *PayerBinding) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -488,7 +600,7 @@ func (m *PayerProposal) Reset()         { *m = PayerProposal{} }
 func (m *PayerProposal) String() string { return proto.CompactTextString(m) }
 func (*PayerProposal) ProtoMessage()    {}
 func (*PayerProposal) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{4}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{5}
 }
 func (m *PayerProposal) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -555,7 +667,7 @@ func (m *BootstrapSlot) Reset()         { *m = BootstrapSlot{} }
 func (m *BootstrapSlot) String() string { return proto.CompactTextString(m) }
 func (*BootstrapSlot) ProtoMessage()    {}
 func (*BootstrapSlot) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{5}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{6}
 }
 func (m *BootstrapSlot) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -629,7 +741,7 @@ func (m *BootstrapRoleUsage) Reset()         { *m = BootstrapRoleUsage{} }
 func (m *BootstrapRoleUsage) String() string { return proto.CompactTextString(m) }
 func (*BootstrapRoleUsage) ProtoMessage()    {}
 func (*BootstrapRoleUsage) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{6}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{7}
 }
 func (m *BootstrapRoleUsage) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -690,7 +802,7 @@ func (m *BootstrapPool) Reset()         { *m = BootstrapPool{} }
 func (m *BootstrapPool) String() string { return proto.CompactTextString(m) }
 func (*BootstrapPool) ProtoMessage()    {}
 func (*BootstrapPool) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{7}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{8}
 }
 func (m *BootstrapPool) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -779,7 +891,7 @@ func (m *BootstrapHistoryEntry) Reset()         { *m = BootstrapHistoryEntry{} }
 func (m *BootstrapHistoryEntry) String() string { return proto.CompactTextString(m) }
 func (*BootstrapHistoryEntry) ProtoMessage()    {}
 func (*BootstrapHistoryEntry) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{8}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{9}
 }
 func (m *BootstrapHistoryEntry) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -884,7 +996,7 @@ func (m *BlacklistEntry) Reset()         { *m = BlacklistEntry{} }
 func (m *BlacklistEntry) String() string { return proto.CompactTextString(m) }
 func (*BlacklistEntry) ProtoMessage()    {}
 func (*BlacklistEntry) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{9}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{10}
 }
 func (m *BlacklistEntry) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -941,7 +1053,8 @@ func (m *BlacklistEntry) GetAddedHeight() uint64 {
 	return 0
 }
 
-// GatewayStake is the stake of one gateway. Gateways take no delegation.
+// GatewayStake is the stake of one gateway. Gateways take no delegation. A matured
+// entry is paid only once the gateway has no order that is not final.
 type GatewayStake struct {
 	GatewayAddress string       `protobuf:"bytes,1,opt,name=gateway_address,json=gatewayAddress,proto3" json:"gateway_address,omitempty"`
 	Real           types.Amount `protobuf:"bytes,2,opt,name=real,proto3" json:"real"`
@@ -954,7 +1067,7 @@ func (m *GatewayStake) Reset()         { *m = GatewayStake{} }
 func (m *GatewayStake) String() string { return proto.CompactTextString(m) }
 func (*GatewayStake) ProtoMessage()    {}
 func (*GatewayStake) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{10}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{11}
 }
 func (m *GatewayStake) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1035,7 +1148,7 @@ func (m *ValidatorStake) Reset()         { *m = ValidatorStake{} }
 func (m *ValidatorStake) String() string { return proto.CompactTextString(m) }
 func (*ValidatorStake) ProtoMessage()    {}
 func (*ValidatorStake) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{11}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{12}
 }
 func (m *ValidatorStake) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1146,7 +1259,7 @@ func (m *Delegation) Reset()         { *m = Delegation{} }
 func (m *Delegation) String() string { return proto.CompactTextString(m) }
 func (*Delegation) ProtoMessage()    {}
 func (*Delegation) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{12}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{13}
 }
 func (m *Delegation) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1196,6 +1309,189 @@ func (m *Delegation) GetShares() string {
 	return ""
 }
 
+// DelegationCheckpoint is one delegator's shares at one validator from a UTC day
+// on (key (delegator_address, validator_address, effective_day)). Every change of
+// Delegation.shares writes the row of the next day, or replaces it, so a
+// delegation earns from the day after it was made and until the end of the day it
+// left. The rewards of a day use the last row at or before it. A row is removed
+// when no unexpired reward day needs it.
+type DelegationCheckpoint struct {
+	DelegatorAddress string `protobuf:"bytes,1,opt,name=delegator_address,json=delegatorAddress,proto3" json:"delegator_address,omitempty"`
+	ValidatorAddress string `protobuf:"bytes,2,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	EffectiveDay     uint64 `protobuf:"varint,3,opt,name=effective_day,json=effectiveDay,proto3" json:"effective_day,omitempty"`
+	// Canonical decimal integer; zero after the delegation ended.
+	Shares string `protobuf:"bytes,4,opt,name=shares,proto3" json:"shares,omitempty"`
+}
+
+func (m *DelegationCheckpoint) Reset()         { *m = DelegationCheckpoint{} }
+func (m *DelegationCheckpoint) String() string { return proto.CompactTextString(m) }
+func (*DelegationCheckpoint) ProtoMessage()    {}
+func (*DelegationCheckpoint) Descriptor() ([]byte, []int) {
+	return fileDescriptor_4f2b19c2f62ab49b, []int{14}
+}
+func (m *DelegationCheckpoint) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *DelegationCheckpoint) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_DelegationCheckpoint.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *DelegationCheckpoint) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_DelegationCheckpoint.Merge(m, src)
+}
+func (m *DelegationCheckpoint) XXX_Size() int {
+	return m.Size()
+}
+func (m *DelegationCheckpoint) XXX_DiscardUnknown() {
+	xxx_messageInfo_DelegationCheckpoint.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_DelegationCheckpoint proto.InternalMessageInfo
+
+func (m *DelegationCheckpoint) GetDelegatorAddress() string {
+	if m != nil {
+		return m.DelegatorAddress
+	}
+	return ""
+}
+
+func (m *DelegationCheckpoint) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
+func (m *DelegationCheckpoint) GetEffectiveDay() uint64 {
+	if m != nil {
+		return m.EffectiveDay
+	}
+	return 0
+}
+
+func (m *DelegationCheckpoint) GetShares() string {
+	if m != nil {
+		return m.Shares
+	}
+	return ""
+}
+
+// RedelegationEntry follows a delegation that moved to another validator, for as
+// long as it would have been unbonding. Until mature_time a slash of
+// source_validator_address for a fault before start_time also takes its part of
+// amount, out of the destination shares, and those shares cannot be redelegated
+// again. They can be undelegated; the entry then follows the unbonding entry.
+type RedelegationEntry struct {
+	Id                          uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	DelegatorAddress            string `protobuf:"bytes,2,opt,name=delegator_address,json=delegatorAddress,proto3" json:"delegator_address,omitempty"`
+	SourceValidatorAddress      string `protobuf:"bytes,3,opt,name=source_validator_address,json=sourceValidatorAddress,proto3" json:"source_validator_address,omitempty"`
+	DestinationValidatorAddress string `protobuf:"bytes,4,opt,name=destination_validator_address,json=destinationValidatorAddress,proto3" json:"destination_validator_address,omitempty"`
+	// Amount moved, lowered by what later slashes of the source took.
+	Amount types.Amount `protobuf:"bytes,5,opt,name=amount,proto3" json:"amount"`
+	// Shares of the destination that carry it, as a canonical decimal integer.
+	DestinationShares string `protobuf:"bytes,6,opt,name=destination_shares,json=destinationShares,proto3" json:"destination_shares,omitempty"`
+	// UNIX seconds. mature_time = start_time + validator_unbond_days.
+	StartTime  uint64 `protobuf:"varint,7,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	MatureTime uint64 `protobuf:"varint,8,opt,name=mature_time,json=matureTime,proto3" json:"mature_time,omitempty"`
+}
+
+func (m *RedelegationEntry) Reset()         { *m = RedelegationEntry{} }
+func (m *RedelegationEntry) String() string { return proto.CompactTextString(m) }
+func (*RedelegationEntry) ProtoMessage()    {}
+func (*RedelegationEntry) Descriptor() ([]byte, []int) {
+	return fileDescriptor_4f2b19c2f62ab49b, []int{15}
+}
+func (m *RedelegationEntry) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *RedelegationEntry) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_RedelegationEntry.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *RedelegationEntry) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_RedelegationEntry.Merge(m, src)
+}
+func (m *RedelegationEntry) XXX_Size() int {
+	return m.Size()
+}
+func (m *RedelegationEntry) XXX_DiscardUnknown() {
+	xxx_messageInfo_RedelegationEntry.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_RedelegationEntry proto.InternalMessageInfo
+
+func (m *RedelegationEntry) GetId() uint64 {
+	if m != nil {
+		return m.Id
+	}
+	return 0
+}
+
+func (m *RedelegationEntry) GetDelegatorAddress() string {
+	if m != nil {
+		return m.DelegatorAddress
+	}
+	return ""
+}
+
+func (m *RedelegationEntry) GetSourceValidatorAddress() string {
+	if m != nil {
+		return m.SourceValidatorAddress
+	}
+	return ""
+}
+
+func (m *RedelegationEntry) GetDestinationValidatorAddress() string {
+	if m != nil {
+		return m.DestinationValidatorAddress
+	}
+	return ""
+}
+
+func (m *RedelegationEntry) GetAmount() types.Amount {
+	if m != nil {
+		return m.Amount
+	}
+	return types.Amount{}
+}
+
+func (m *RedelegationEntry) GetDestinationShares() string {
+	if m != nil {
+		return m.DestinationShares
+	}
+	return ""
+}
+
+func (m *RedelegationEntry) GetStartTime() uint64 {
+	if m != nil {
+		return m.StartTime
+	}
+	return 0
+}
+
+func (m *RedelegationEntry) GetMatureTime() uint64 {
+	if m != nil {
+		return m.MatureTime
+	}
+	return 0
+}
+
 // DelegationUnbonding lists one delegator's amounts leaving one validator.
 type DelegationUnbonding struct {
 	DelegatorAddress string `protobuf:"bytes,1,opt,name=delegator_address,json=delegatorAddress,proto3" json:"delegator_address,omitempty"`
@@ -1208,7 +1504,7 @@ func (m *DelegationUnbonding) Reset()         { *m = DelegationUnbonding{} }
 func (m *DelegationUnbonding) String() string { return proto.CompactTextString(m) }
 func (*DelegationUnbonding) ProtoMessage()    {}
 func (*DelegationUnbonding) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{13}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{16}
 }
 func (m *DelegationUnbonding) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1270,7 +1566,7 @@ func (m *AutoCompoundSetting) Reset()         { *m = AutoCompoundSetting{} }
 func (m *AutoCompoundSetting) String() string { return proto.CompactTextString(m) }
 func (*AutoCompoundSetting) ProtoMessage()    {}
 func (*AutoCompoundSetting) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{14}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{17}
 }
 func (m *AutoCompoundSetting) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1320,19 +1616,27 @@ func (m *AutoCompoundSetting) GetAutoCompoundBps() uint32 {
 	return 0
 }
 
-// VotingCheckpoint is the voting power of one address from height on. Unbonding
-// amounts, bootstrap funds and unclaimed rewards are not counted.
+// VotingCheckpoint is the voting power one address has from one source, from
+// height on (key (address, source, validator_address, height)). Unbonding amounts,
+// bootstrap funds and unclaimed rewards are not counted. A delegation writes two
+// rows: DELEGATION for the delegator and DELEGATED_TO_VALIDATOR, the sum over its
+// delegators, for the validator. The delegator's own vote counts the first and
+// lowers the second (ProposalValidatorVoteState), and the total counts the amount
+// once. A row stays while a proposal in voting may read it.
 type VotingCheckpoint struct {
-	Address string       `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	Height  uint64       `protobuf:"varint,2,opt,name=height,proto3" json:"height,omitempty"`
-	Power   types.Amount `protobuf:"bytes,3,opt,name=power,proto3" json:"power"`
+	Address string            `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	Height  uint64            `protobuf:"varint,2,opt,name=height,proto3" json:"height,omitempty"`
+	Power   types.Amount      `protobuf:"bytes,3,opt,name=power,proto3" json:"power"`
+	Source  VotingPowerSource `protobuf:"varint,4,opt,name=source,proto3,enum=stakebook.v1.VotingPowerSource" json:"source,omitempty"`
+	// Validator of a DELEGATION row; empty for the other sources.
+	ValidatorAddress string `protobuf:"bytes,5,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
 }
 
 func (m *VotingCheckpoint) Reset()         { *m = VotingCheckpoint{} }
 func (m *VotingCheckpoint) String() string { return proto.CompactTextString(m) }
 func (*VotingCheckpoint) ProtoMessage()    {}
 func (*VotingCheckpoint) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{15}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{18}
 }
 func (m *VotingCheckpoint) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1382,6 +1686,20 @@ func (m *VotingCheckpoint) GetPower() types.Amount {
 	return types.Amount{}
 }
 
+func (m *VotingCheckpoint) GetSource() VotingPowerSource {
+	if m != nil {
+		return m.Source
+	}
+	return VotingPowerSource_VOTING_POWER_SOURCE_UNSPECIFIED
+}
+
+func (m *VotingCheckpoint) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
 // VotingTotalCheckpoint is the total voting power from height on.
 type VotingTotalCheckpoint struct {
 	Height uint64       `protobuf:"varint,1,opt,name=height,proto3" json:"height,omitempty"`
@@ -1392,7 +1710,7 @@ func (m *VotingTotalCheckpoint) Reset()         { *m = VotingTotalCheckpoint{} }
 func (m *VotingTotalCheckpoint) String() string { return proto.CompactTextString(m) }
 func (*VotingTotalCheckpoint) ProtoMessage()    {}
 func (*VotingTotalCheckpoint) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{16}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{19}
 }
 func (m *VotingTotalCheckpoint) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1448,13 +1766,16 @@ type ProposalVoteState struct {
 	VetoPower      types.Amount `protobuf:"bytes,8,opt,name=veto_power,json=vetoPower,proto3" json:"veto_power"`
 	// False while equal validator votes decide.
 	StakeVoting bool `protobuf:"varint,9,opt,name=stake_voting,json=stakeVoting,proto3" json:"stake_voting,omitempty"`
+	// Pass rule of the tier, frozen when voting starts. A parameter change during
+	// the voting does not apply to this proposal.
+	TierParams VoteTierParams `protobuf:"bytes,10,opt,name=tier_params,json=tierParams,proto3" json:"tier_params"`
 }
 
 func (m *ProposalVoteState) Reset()         { *m = ProposalVoteState{} }
 func (m *ProposalVoteState) String() string { return proto.CompactTextString(m) }
 func (*ProposalVoteState) ProtoMessage()    {}
 func (*ProposalVoteState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_4f2b19c2f62ab49b, []int{17}
+	return fileDescriptor_4f2b19c2f62ab49b, []int{20}
 }
 func (m *ProposalVoteState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1546,11 +1867,86 @@ func (m *ProposalVoteState) GetStakeVoting() bool {
 	return false
 }
 
+func (m *ProposalVoteState) GetTierParams() VoteTierParams {
+	if m != nil {
+		return m.TierParams
+	}
+	return VoteTierParams{}
+}
+
+// ProposalValidatorVoteState is the delegated power one validator does not vote
+// with on one proposal, because the delegators vote themselves (key (proposal_id,
+// validator_address)). Each such delegator adds its DELEGATION power at the
+// proposal's snapshot, once, whatever it delegates later and however often it
+// changes its vote. The validator votes with its own stake and with
+// DELEGATED_TO_VALIDATOR at the snapshot minus overridden_power.
+type ProposalValidatorVoteState struct {
+	ProposalId       uint64       `protobuf:"varint,1,opt,name=proposal_id,json=proposalId,proto3" json:"proposal_id,omitempty"`
+	ValidatorAddress string       `protobuf:"bytes,2,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	OverriddenPower  types.Amount `protobuf:"bytes,3,opt,name=overridden_power,json=overriddenPower,proto3" json:"overridden_power"`
+}
+
+func (m *ProposalValidatorVoteState) Reset()         { *m = ProposalValidatorVoteState{} }
+func (m *ProposalValidatorVoteState) String() string { return proto.CompactTextString(m) }
+func (*ProposalValidatorVoteState) ProtoMessage()    {}
+func (*ProposalValidatorVoteState) Descriptor() ([]byte, []int) {
+	return fileDescriptor_4f2b19c2f62ab49b, []int{21}
+}
+func (m *ProposalValidatorVoteState) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ProposalValidatorVoteState) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ProposalValidatorVoteState.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ProposalValidatorVoteState) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ProposalValidatorVoteState.Merge(m, src)
+}
+func (m *ProposalValidatorVoteState) XXX_Size() int {
+	return m.Size()
+}
+func (m *ProposalValidatorVoteState) XXX_DiscardUnknown() {
+	xxx_messageInfo_ProposalValidatorVoteState.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ProposalValidatorVoteState proto.InternalMessageInfo
+
+func (m *ProposalValidatorVoteState) GetProposalId() uint64 {
+	if m != nil {
+		return m.ProposalId
+	}
+	return 0
+}
+
+func (m *ProposalValidatorVoteState) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
+func (m *ProposalValidatorVoteState) GetOverriddenPower() types.Amount {
+	if m != nil {
+		return m.OverriddenPower
+	}
+	return types.Amount{}
+}
+
 func init() {
 	proto.RegisterEnum("stakebook.v1.StakeRole", StakeRole_name, StakeRole_value)
 	proto.RegisterEnum("stakebook.v1.QueueTier", QueueTier_name, QueueTier_value)
 	proto.RegisterEnum("stakebook.v1.BootstrapActionKind", BootstrapActionKind_name, BootstrapActionKind_value)
 	proto.RegisterEnum("stakebook.v1.VoteTier", VoteTier_name, VoteTier_value)
+	proto.RegisterEnum("stakebook.v1.VotingPowerSource", VotingPowerSource_name, VotingPowerSource_value)
+	proto.RegisterType((*VoteTierParams)(nil), "stakebook.v1.VoteTierParams")
 	proto.RegisterType((*UnbondingEntry)(nil), "stakebook.v1.UnbondingEntry")
 	proto.RegisterType((*ChannelStake)(nil), "stakebook.v1.ChannelStake")
 	proto.RegisterType((*ChannelDayUsage)(nil), "stakebook.v1.ChannelDayUsage")
@@ -1564,125 +1960,218 @@ func init() {
 	proto.RegisterType((*GatewayStake)(nil), "stakebook.v1.GatewayStake")
 	proto.RegisterType((*ValidatorStake)(nil), "stakebook.v1.ValidatorStake")
 	proto.RegisterType((*Delegation)(nil), "stakebook.v1.Delegation")
+	proto.RegisterType((*DelegationCheckpoint)(nil), "stakebook.v1.DelegationCheckpoint")
+	proto.RegisterType((*RedelegationEntry)(nil), "stakebook.v1.RedelegationEntry")
 	proto.RegisterType((*DelegationUnbonding)(nil), "stakebook.v1.DelegationUnbonding")
 	proto.RegisterType((*AutoCompoundSetting)(nil), "stakebook.v1.AutoCompoundSetting")
 	proto.RegisterType((*VotingCheckpoint)(nil), "stakebook.v1.VotingCheckpoint")
 	proto.RegisterType((*VotingTotalCheckpoint)(nil), "stakebook.v1.VotingTotalCheckpoint")
 	proto.RegisterType((*ProposalVoteState)(nil), "stakebook.v1.ProposalVoteState")
+	proto.RegisterType((*ProposalValidatorVoteState)(nil), "stakebook.v1.ProposalValidatorVoteState")
 }
 
 func init() { proto.RegisterFile("stakebook/v1/stakebook.proto", fileDescriptor_4f2b19c2f62ab49b) }
 
 var fileDescriptor_4f2b19c2f62ab49b = []byte{
-	// 1718 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xd4, 0x58, 0x4b, 0x6f, 0x1b, 0xc9,
-	0x11, 0xd6, 0x90, 0xb4, 0x44, 0x96, 0x48, 0x6a, 0xd4, 0xb6, 0xb4, 0x5c, 0x63, 0x2d, 0x4b, 0x34,
-	0x16, 0x31, 0x14, 0x58, 0x8a, 0xe5, 0xac, 0x91, 0x00, 0x4e, 0x90, 0x21, 0x39, 0x6b, 0x11, 0x26,
-	0x44, 0x7a, 0x48, 0x29, 0x8f, 0x43, 0x06, 0x2d, 0x4e, 0x8b, 0x1c, 0x88, 0x9c, 0x9e, 0x9d, 0x69,
-	0x72, 0xcd, 0xdc, 0x13, 0x60, 0x0f, 0x01, 0x92, 0x9f, 0x90, 0xfc, 0x80, 0x1c, 0x82, 0x9c, 0xf2,
-	0x03, 0x02, 0x1f, 0x17, 0x39, 0xe5, 0x94, 0x87, 0x8d, 0x9c, 0x73, 0xc8, 0x21, 0xd7, 0xa0, 0x1f,
-	0x33, 0x7c, 0x88, 0x2b, 0x52, 0x86, 0x03, 0x64, 0x6f, 0xec, 0xaf, 0xbf, 0xea, 0xae, 0xfe, 0xba,
-	0xaa, 0xba, 0x86, 0xf0, 0x51, 0xc8, 0xf0, 0x25, 0x39, 0xa7, 0xf4, 0xf2, 0x70, 0xf8, 0xf8, 0x30,
-	0x1e, 0x1c, 0xf8, 0x01, 0x65, 0x14, 0x65, 0xc7, 0xc0, 0xf0, 0xf1, 0xdd, 0x0f, 0xdb, 0x34, 0xec,
-	0xd3, 0xd0, 0x16, 0x73, 0x87, 0x72, 0x20, 0x89, 0x77, 0xef, 0x74, 0x68, 0x87, 0x4a, 0x9c, 0xff,
-	0x52, 0xe8, 0x76, 0xd8, 0xc5, 0x01, 0x71, 0xf8, 0xca, 0xb8, 0x4f, 0x07, 0x1e, 0x53, 0xf8, 0xbd,
-	0x31, 0x1e, 0x90, 0x90, 0xd9, 0xc4, 0x6b, 0x53, 0xc7, 0xf5, 0x3a, 0x72, 0xba, 0xf8, 0x6b, 0x0d,
-	0xf2, 0xa7, 0xde, 0x39, 0xf5, 0x38, 0x66, 0x7a, 0x2c, 0x18, 0xa1, 0x3c, 0x24, 0x5c, 0xa7, 0xa0,
-	0xed, 0x6a, 0x0f, 0x53, 0x56, 0xc2, 0x75, 0xd0, 0x21, 0xac, 0xca, 0x15, 0x0b, 0x89, 0x5d, 0xed,
-	0xe1, 0xfa, 0xd1, 0xe6, 0x81, 0x5c, 0xf2, 0x60, 0xf8, 0xf8, 0xc0, 0x10, 0x13, 0xa5, 0xd4, 0xeb,
-	0xbf, 0xde, 0x5f, 0xb1, 0x14, 0x0d, 0xdd, 0x03, 0x08, 0x19, 0x0e, 0x98, 0xcd, 0xdc, 0x3e, 0x29,
-	0x24, 0xc5, 0x42, 0x19, 0x81, 0xb4, 0xdc, 0x3e, 0x41, 0xf7, 0x61, 0xbd, 0x8f, 0xd9, 0x20, 0x20,
-	0x72, 0x3e, 0x25, 0xe6, 0x41, 0x42, 0x9c, 0x50, 0xfc, 0x8f, 0x06, 0xd9, 0x72, 0x17, 0x7b, 0x1e,
-	0xe9, 0x35, 0xb9, 0x26, 0xc8, 0x80, 0x8d, 0xb6, 0x1c, 0xdb, 0xd8, 0x71, 0x02, 0x12, 0x86, 0xc2,
-	0xbd, 0x4c, 0xa9, 0xf0, 0xe7, 0x3f, 0x3c, 0xba, 0xa3, 0xc4, 0x31, 0xe4, 0x4c, 0x93, 0x05, 0xae,
-	0xd7, 0xb1, 0xf2, 0xca, 0x40, 0xa1, 0xe8, 0x9b, 0x90, 0x0a, 0x08, 0xee, 0x2d, 0x3a, 0x82, 0x20,
-	0xa1, 0x4f, 0x20, 0x73, 0x4e, 0x29, 0x0b, 0x59, 0x80, 0x7d, 0xe1, 0xff, 0x35, 0x16, 0x63, 0x26,
-	0xfa, 0x01, 0x64, 0x06, 0x91, 0x94, 0x85, 0xd4, 0x6e, 0xf2, 0xe1, 0xfa, 0xd1, 0x47, 0x07, 0x93,
-	0xb7, 0x7a, 0x30, 0xad, 0x74, 0xb4, 0x42, 0x6c, 0x54, 0xfc, 0x45, 0x02, 0x36, 0xd4, 0xc9, 0x2b,
-	0x78, 0x74, 0x1a, 0xe2, 0xce, 0x7b, 0x39, 0xbc, 0x0e, 0x49, 0x07, 0x8f, 0xc4, 0xd9, 0x53, 0x16,
-	0xff, 0xc9, 0xe5, 0x18, 0x84, 0xc4, 0x59, 0x74, 0x38, 0x41, 0x42, 0x4f, 0x20, 0x1d, 0x90, 0x90,
-	0x04, 0x43, 0xe2, 0x88, 0xdb, 0xba, 0xc6, 0x20, 0x26, 0xa2, 0x67, 0x90, 0xeb, 0xba, 0x9d, 0x2e,
-	0x0f, 0xb9, 0xcf, 0x06, 0x94, 0xe1, 0xc2, 0xad, 0xeb, 0x2d, 0xb3, 0x8a, 0xfd, 0x92, 0x93, 0x8b,
-	0x5f, 0x24, 0x20, 0xdb, 0xc0, 0x23, 0x12, 0x94, 0x5c, 0xa1, 0x0c, 0xfa, 0x1e, 0xe4, 0x7c, 0x3e,
-	0x5e, 0x5a, 0x83, 0xac, 0xa0, 0x47, 0x0a, 0xcc, 0x11, 0x31, 0x71, 0x43, 0x11, 0x1f, 0x40, 0x8e,
-	0x5c, 0x5c, 0x90, 0x36, 0x73, 0x87, 0xc4, 0xe6, 0x72, 0xca, 0xc0, 0xce, 0xc6, 0x60, 0x05, 0x8f,
-	0x90, 0x05, 0x05, 0x3f, 0x20, 0x43, 0x97, 0x0e, 0x42, 0x7b, 0x76, 0xc3, 0xd4, 0x82, 0x0d, 0xb7,
-	0x23, 0xcb, 0xf2, 0xd4, 0xc6, 0xc5, 0x3f, 0x6a, 0x90, 0x13, 0x5a, 0x34, 0x02, 0xea, 0xd3, 0x10,
-	0xf7, 0xde, 0x47, 0x48, 0x5c, 0xd1, 0x33, 0x71, 0x23, 0x3d, 0xbf, 0x01, 0x1b, 0xbe, 0xf0, 0x86,
-	0x38, 0x76, 0x97, 0xb8, 0x9d, 0x2e, 0x53, 0x72, 0xe4, 0x23, 0xf8, 0x58, 0xa0, 0xc5, 0x7f, 0x6a,
-	0x90, 0x2b, 0x45, 0x19, 0xd2, 0xec, 0x51, 0x86, 0x8e, 0x60, 0x6d, 0x59, 0xa7, 0x23, 0xa2, 0xc8,
-	0x5e, 0xda, 0x23, 0xc2, 0xc9, 0xfc, 0xd1, 0x07, 0xd3, 0x49, 0x25, 0x6a, 0x84, 0x45, 0x7b, 0xc4,
-	0x12, 0xa4, 0x89, 0x7a, 0x95, 0x5c, 0xba, 0x5e, 0x91, 0x57, 0xbe, 0x1b, 0x8c, 0xc4, 0xb5, 0xca,
-	0x7a, 0x94, 0x91, 0x08, 0xbf, 0xd3, 0x07, 0x90, 0xc3, 0xbd, 0x1e, 0x6d, 0x63, 0xe6, 0x52, 0xcf,
-	0x76, 0x1d, 0x11, 0xc9, 0x29, 0x2b, 0x3b, 0x06, 0xab, 0x4e, 0xf1, 0x15, 0xa0, 0xf8, 0x98, 0xdc,
-	0x17, 0x99, 0xbb, 0x91, 0xdf, 0xda, 0x32, 0x7e, 0x7f, 0x02, 0x19, 0xb5, 0x24, 0x71, 0x16, 0xd5,
-	0xa9, 0x31, 0xb3, 0xf8, 0xb7, 0xc4, 0x84, 0xc2, 0x0d, 0x4a, 0x45, 0xf9, 0xc2, 0x43, 0xec, 0xf6,
-	0xf0, 0xb9, 0xda, 0xfa, 0xda, 0x85, 0x22, 0xe6, 0x3b, 0xee, 0xcf, 0xe5, 0xbe, 0x08, 0xe8, 0xcf,
-	0x88, 0xb7, 0x50, 0x6e, 0x49, 0x43, 0x26, 0x00, 0x3f, 0xaf, 0x3d, 0xe0, 0x12, 0xa9, 0x3a, 0xb9,
-	0x3b, 0x2d, 0xcd, 0x55, 0x29, 0xa3, 0x7d, 0x83, 0x58, 0xdb, 0x8f, 0x21, 0x3f, 0x71, 0x2d, 0xfc,
-	0xe6, 0xe4, 0xbd, 0x4c, 0x5c, 0x16, 0xbf, 0x3d, 0x03, 0xf4, 0xd8, 0x57, 0x5b, 0x11, 0x57, 0xaf,
-	0x77, 0x34, 0x1f, 0x1b, 0xd4, 0xf9, 0x12, 0xc5, 0x2f, 0x92, 0xb0, 0x15, 0x7b, 0x74, 0xec, 0x86,
-	0x8c, 0x06, 0x23, 0xf9, 0x54, 0xde, 0x85, 0x74, 0x48, 0x3e, 0x1b, 0x10, 0xaf, 0x4d, 0xd4, 0x83,
-	0x19, 0x8f, 0xd1, 0x77, 0x61, 0x15, 0xb7, 0xb9, 0x17, 0x2a, 0x6a, 0xf7, 0xbe, 0xe2, 0x88, 0x86,
-	0x20, 0xbd, 0x70, 0x3d, 0xc7, 0x52, 0x06, 0x93, 0x29, 0x92, 0xbc, 0x69, 0x8a, 0xa4, 0x6e, 0x96,
-	0x22, 0xb7, 0x96, 0x4b, 0x91, 0xa7, 0x00, 0x61, 0x8f, 0x32, 0x1b, 0x5f, 0x30, 0x12, 0x2c, 0xd2,
-	0x2f, 0xc3, 0xa9, 0x06, 0x67, 0x5e, 0xcd, 0x9d, 0xb5, 0xab, 0xb9, 0x83, 0xb6, 0x61, 0x55, 0xd5,
-	0x90, 0xb4, 0x98, 0x55, 0x23, 0x84, 0x20, 0x25, 0x3a, 0x84, 0x8c, 0x40, 0xc5, 0xef, 0xe2, 0xef,
-	0x34, 0xc8, 0x97, 0x7a, 0xb8, 0x7d, 0xd9, 0x73, 0x43, 0x26, 0x2f, 0xe1, 0x5d, 0x0a, 0xca, 0x23,
-	0xd8, 0xb8, 0x24, 0x23, 0xfb, 0xc2, 0xf5, 0x3a, 0x24, 0xf0, 0x03, 0x57, 0x35, 0x37, 0xd9, 0x52,
-	0xea, 0xf5, 0xbf, 0x0b, 0x09, 0x2b, 0x7f, 0x49, 0x46, 0x9f, 0x8e, 0xe7, 0xb8, 0x87, 0x01, 0xc1,
-	0x21, 0x95, 0x31, 0x9e, 0xb1, 0xd4, 0x08, 0xed, 0x41, 0x16, 0x3b, 0xce, 0xb8, 0x06, 0xca, 0xda,
-	0xb1, 0x2e, 0x30, 0x55, 0x00, 0x79, 0x33, 0xf3, 0x1c, 0x33, 0xf2, 0x39, 0x1e, 0xc5, 0xcd, 0x4c,
-	0x47, 0x8e, 0x97, 0x2f, 0xde, 0xca, 0xe0, 0xeb, 0xd5, 0xcc, 0xfc, 0x26, 0x05, 0xf9, 0x33, 0xdc,
-	0x73, 0x1d, 0xcc, 0x68, 0x20, 0xcf, 0x6e, 0xc2, 0xe6, 0x30, 0x42, 0x96, 0x3e, 0xbd, 0x1e, 0x9b,
-	0x44, 0xe7, 0xff, 0x36, 0x64, 0x42, 0xd2, 0xbb, 0xb0, 0x97, 0x11, 0x21, 0xcd, 0x99, 0x16, 0x17,
-	0xe2, 0xfb, 0x90, 0x17, 0x56, 0x4b, 0xab, 0x91, 0xe3, 0xf4, 0xd2, 0x84, 0x22, 0x1b, 0x0e, 0xe9,
-	0x91, 0x8e, 0xa8, 0x24, 0x8c, 0x32, 0xdc, 0x5b, 0xd4, 0x0d, 0xe5, 0x63, 0x7e, 0x8b, 0xd3, 0x79,
-	0xb8, 0x08, 0x3b, 0x5b, 0xf0, 0x43, 0x91, 0x7c, 0x19, 0x6b, 0x5d, 0x60, 0x4d, 0x01, 0xf1, 0xaa,
-	0xd6, 0xa6, 0xfd, 0xbe, 0x1b, 0x86, 0x3c, 0x61, 0xce, 0xfd, 0x50, 0x24, 0x5b, 0xce, 0xca, 0x8d,
-	0xd1, 0x92, 0xcf, 0x15, 0xd8, 0xf6, 0x89, 0x90, 0xd9, 0x9e, 0xa1, 0xaf, 0x09, 0xfa, 0x1d, 0x35,
-	0x5b, 0x9e, 0xb2, 0x7a, 0x0a, 0x1f, 0xcc, 0xb1, 0x12, 0x39, 0x26, 0x33, 0x6f, 0xeb, 0x8a, 0x99,
-	0xe8, 0xd8, 0xa7, 0x62, 0x21, 0xf3, 0x0e, 0xb1, 0xc0, 0x13, 0x88, 0xbc, 0x72, 0xf9, 0xc3, 0x02,
-	0xbb, 0xda, 0xc3, 0xb4, 0xa5, 0x46, 0xc5, 0xdf, 0x6b, 0x00, 0x15, 0x29, 0x12, 0x2f, 0x7c, 0x26,
-	0x6c, 0x2a, 0xc9, 0x6e, 0x12, 0x1f, 0xb1, 0x49, 0x14, 0x1f, 0x73, 0xc3, 0x2c, 0x71, 0xe3, 0x30,
-	0xdb, 0x86, 0x55, 0x75, 0x51, 0x2a, 0xeb, 0xe5, 0xa8, 0xf8, 0x0f, 0x0d, 0x6e, 0x8f, 0x9d, 0x8e,
-	0x8f, 0xfe, 0x7f, 0xe6, 0xfd, 0x33, 0x58, 0x23, 0x1e, 0x0b, 0x5c, 0xe1, 0xfe, 0xb2, 0x57, 0x16,
-	0x99, 0x14, 0x7f, 0xab, 0xc1, 0x6d, 0x63, 0xc0, 0x68, 0x99, 0xf6, 0x7d, 0x3a, 0xf0, 0x9c, 0x26,
-	0x61, 0x8c, 0x9f, 0xf1, 0x7f, 0xde, 0xbd, 0xed, 0xc3, 0x26, 0x1e, 0x30, 0xca, 0x03, 0x54, 0x6c,
-	0x2c, 0x82, 0x3a, 0x29, 0x82, 0x7a, 0x03, 0x4f, 0x38, 0x54, 0xf2, 0xc3, 0xe2, 0x2f, 0x35, 0xd0,
-	0xcf, 0x28, 0xf7, 0xab, 0xdc, 0x25, 0xed, 0x4b, 0x9f, 0xf2, 0x5a, 0xfd, 0x2e, 0x1e, 0x8e, 0x5f,
-	0xa0, 0xc4, 0xd4, 0x0b, 0xf4, 0x08, 0x6e, 0xf9, 0xf4, 0x73, 0x12, 0x2c, 0xaa, 0x14, 0x92, 0x55,
-	0xfc, 0x29, 0x6c, 0x49, 0x77, 0x44, 0xba, 0x4f, 0xf8, 0x34, 0x5e, 0x5f, 0x9b, 0xbf, 0x7e, 0x62,
-	0xa9, 0xf5, 0xff, 0x94, 0x84, 0xcd, 0xe8, 0x23, 0xe0, 0x8c, 0x32, 0xd2, 0x64, 0x98, 0x89, 0xef,
-	0x69, 0x5f, 0x81, 0x76, 0xfc, 0xe1, 0x0e, 0x11, 0x54, 0x75, 0xd0, 0x3e, 0x7f, 0x47, 0xd5, 0x26,
-	0xf9, 0xa3, 0xed, 0x69, 0xfd, 0xf9, 0x3a, 0x2d, 0x97, 0x04, 0x96, 0xe0, 0xf0, 0xc6, 0x3e, 0xf4,
-	0xb0, 0x1f, 0x76, 0x29, 0x9b, 0x69, 0xec, 0x23, 0x58, 0xbe, 0x6b, 0xe8, 0x3b, 0x20, 0xeb, 0x96,
-	0x2d, 0x0f, 0xb0, 0xa0, 0x12, 0x82, 0xe0, 0x36, 0x38, 0x95, 0x57, 0xef, 0x11, 0x09, 0x95, 0xdd,
-	0x82, 0xfe, 0x23, 0x3d, 0x22, 0xa1, 0xb4, 0x3a, 0x82, 0xb4, 0x47, 0x95, 0xd1, 0x82, 0xfe, 0x63,
-	0xcd, 0xa3, 0xd2, 0xe6, 0x19, 0xe4, 0xf0, 0x79, 0xc8, 0xb0, 0xeb, 0x29, 0xc3, 0xb5, 0x05, 0xdf,
-	0xa0, 0x8a, 0x2d, 0xad, 0x9f, 0x02, 0x0c, 0x09, 0x8b, 0xf6, 0x4c, 0x2f, 0x78, 0x39, 0x39, 0x55,
-	0xda, 0xed, 0x81, 0xfc, 0x2b, 0xc7, 0x1e, 0x8a, 0x58, 0x10, 0xed, 0x4b, 0xda, 0x5a, 0x17, 0x98,
-	0x0c, 0x8f, 0xfd, 0x9f, 0x6b, 0x90, 0x89, 0x03, 0x1f, 0xdd, 0x85, 0xed, 0x66, 0xcb, 0x78, 0x61,
-	0xda, 0x56, 0xbd, 0x66, 0xda, 0xa7, 0x27, 0xcd, 0x86, 0x59, 0xae, 0x7e, 0x5a, 0x35, 0x2b, 0xfa,
-	0x0a, 0x42, 0x90, 0x9f, 0x98, 0x7b, 0xde, 0x38, 0xd5, 0x35, 0x54, 0x80, 0x3b, 0x13, 0xd8, 0x99,
-	0x51, 0xab, 0x56, 0x8c, 0x56, 0xdd, 0xd2, 0x13, 0x68, 0x1b, 0xd0, 0x24, 0xdb, 0x68, 0x99, 0x3f,
-	0x34, 0x7e, 0xac, 0x27, 0x67, 0xf0, 0xf2, 0xb1, 0x71, 0x72, 0x62, 0xd6, 0xf4, 0xd4, 0x7e, 0x08,
-	0x99, 0x97, 0x03, 0x32, 0x10, 0x01, 0xc0, 0xdd, 0x78, 0x79, 0x6a, 0x9e, 0x9a, 0x76, 0xab, 0x6a,
-	0x5a, 0x33, 0x6e, 0x6c, 0x42, 0x6e, 0x62, 0xae, 0xf1, 0x44, 0xd7, 0x66, 0xa1, 0x23, 0x3d, 0x31,
-	0x0b, 0x3d, 0xd6, 0x93, 0xb3, 0xd0, 0xb7, 0xf4, 0xd4, 0xfe, 0xbf, 0x34, 0xb8, 0x3d, 0xa7, 0xfb,
-	0x45, 0x1f, 0xc3, 0x5e, 0xa9, 0x5e, 0x6f, 0x35, 0x5b, 0x96, 0xd1, 0xb0, 0x8d, 0x72, 0xab, 0x5a,
-	0x3f, 0xb1, 0x5f, 0x54, 0x4f, 0x2a, 0x33, 0xae, 0x3c, 0x80, 0xfb, 0xf3, 0x69, 0x46, 0xad, 0x56,
-	0x2f, 0x1b, 0x2d, 0xb3, 0xa2, 0x6b, 0xa8, 0x08, 0x3b, 0xf3, 0x49, 0x96, 0xd9, 0xa8, 0x19, 0x65,
-	0xb3, 0xa2, 0x27, 0xae, 0xe3, 0x94, 0x8d, 0x5a, 0xcd, 0xac, 0xe8, 0x49, 0xb4, 0x07, 0xf7, 0xe6,
-	0x73, 0xcc, 0x1f, 0x35, 0xaa, 0x96, 0x59, 0xd1, 0x53, 0x5f, 0x4d, 0x69, 0xd6, 0x8c, 0xe6, 0xb1,
-	0x59, 0xd1, 0x6f, 0xed, 0x37, 0x20, 0x1d, 0xa5, 0x19, 0xfa, 0x10, 0xb6, 0xce, 0xea, 0xad, 0xb9,
-	0x22, 0x6f, 0xc1, 0xe6, 0x78, 0xca, 0xaa, 0x9f, 0xb6, 0xaa, 0x27, 0xa6, 0xae, 0xf1, 0x10, 0x18,
-	0xc3, 0xc7, 0xd5, 0xe7, 0xc7, 0x7a, 0xa2, 0x54, 0x79, 0xfd, 0x66, 0x47, 0xfb, 0xf2, 0xcd, 0x8e,
-	0xf6, 0xf7, 0x37, 0x3b, 0xda, 0xaf, 0xde, 0xee, 0xac, 0x7c, 0xf9, 0x76, 0x67, 0xe5, 0x2f, 0x6f,
-	0x77, 0x56, 0x7e, 0xb2, 0xdf, 0x71, 0x59, 0x77, 0x70, 0x7e, 0xd0, 0xa6, 0xfd, 0xc3, 0x56, 0x30,
-	0x20, 0x75, 0x9f, 0x78, 0x87, 0x1e, 0x75, 0xc8, 0xe1, 0xab, 0xf1, 0x5f, 0x8e, 0x87, 0x6c, 0xe4,
-	0x93, 0xf0, 0x7c, 0x55, 0xfc, 0x07, 0xf8, 0xe4, 0xbf, 0x01, 0x00, 0x00, 0xff, 0xff, 0x59, 0x98,
-	0x0f, 0xae, 0x99, 0x14, 0x00, 0x00,
+	// 2079 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xd4, 0x59, 0x4f, 0x6f, 0xdb, 0xc8,
+	0x15, 0x0f, 0x29, 0xda, 0x96, 0x9e, 0x2d, 0x99, 0x9e, 0xc4, 0x8e, 0x37, 0xd9, 0xd8, 0x09, 0x83,
+	0x6d, 0x03, 0x17, 0xb1, 0x1b, 0x67, 0x37, 0xfd, 0x83, 0xb4, 0x28, 0x25, 0x31, 0xb6, 0x10, 0xc1,
+	0x52, 0x28, 0xd9, 0xdb, 0x16, 0x45, 0x09, 0x5a, 0x1c, 0x4b, 0x84, 0x25, 0x0e, 0x43, 0x8e, 0xb4,
+	0x51, 0xef, 0x2d, 0xb0, 0x28, 0x0a, 0xb4, 0xe8, 0xb1, 0x97, 0xb6, 0x1f, 0xa0, 0x87, 0xa2, 0xa7,
+	0xa2, 0x1f, 0x20, 0xc7, 0x45, 0x4f, 0x3d, 0xb5, 0xdd, 0x04, 0x05, 0x7a, 0xeb, 0xa1, 0x87, 0x5e,
+	0x8b, 0x99, 0x21, 0xa9, 0xbf, 0xb1, 0xe4, 0x20, 0x05, 0xb6, 0x37, 0xcd, 0x7b, 0xbf, 0xc7, 0x79,
+	0xef, 0x37, 0xef, 0x3d, 0xbe, 0xa1, 0xe0, 0xfd, 0x90, 0xda, 0xe7, 0xf8, 0x94, 0x90, 0xf3, 0xbd,
+	0xde, 0x83, 0xbd, 0x64, 0xb1, 0xeb, 0x07, 0x84, 0x12, 0xb4, 0x32, 0x10, 0xf4, 0x1e, 0xdc, 0x78,
+	0xaf, 0x41, 0xc2, 0x0e, 0x09, 0x2d, 0xae, 0xdb, 0x13, 0x0b, 0x01, 0xbc, 0x71, 0xad, 0x49, 0x9a,
+	0x44, 0xc8, 0xd9, 0xaf, 0x48, 0xba, 0x11, 0xb6, 0xec, 0x00, 0x3b, 0xec, 0xc9, 0x76, 0x87, 0x74,
+	0x3d, 0x1a, 0xc9, 0x6f, 0x0d, 0xe4, 0x01, 0x0e, 0xa9, 0x85, 0xbd, 0x06, 0x71, 0x5c, 0xaf, 0x29,
+	0xd4, 0xda, 0xaf, 0x24, 0xc8, 0x9d, 0x10, 0x8a, 0xeb, 0x2e, 0x0e, 0xaa, 0x76, 0x60, 0x77, 0x42,
+	0x74, 0x0b, 0xe0, 0x79, 0x97, 0x04, 0xdd, 0x8e, 0x75, 0xea, 0x87, 0x9b, 0xd2, 0x6d, 0xe9, 0x5e,
+	0xd6, 0xcc, 0x08, 0x49, 0xde, 0x0f, 0xd1, 0x1e, 0x5c, 0xa5, 0xad, 0x00, 0x87, 0x2d, 0xd2, 0x76,
+	0x2c, 0xaf, 0xdb, 0xc1, 0x81, 0x4d, 0x49, 0xb0, 0x29, 0x73, 0x1c, 0x4a, 0x54, 0x47, 0xb1, 0x06,
+	0x3d, 0x84, 0xf5, 0x81, 0x81, 0x83, 0x3d, 0xd2, 0x71, 0x3d, 0x6e, 0x92, 0xe2, 0x26, 0xd7, 0x12,
+	0x65, 0x71, 0xa0, 0xfb, 0xa6, 0xf2, 0xcf, 0x5f, 0x6f, 0x4b, 0xda, 0x2f, 0x24, 0xc8, 0x1d, 0x7b,
+	0xa7, 0xc4, 0x63, 0x1e, 0x1b, 0x1e, 0x0d, 0xfa, 0x28, 0x07, 0xb2, 0xeb, 0x70, 0xaf, 0x14, 0x53,
+	0x76, 0x1d, 0xb4, 0x07, 0x8b, 0x22, 0x5e, 0xee, 0xc1, 0xf2, 0xfe, 0xda, 0xae, 0x08, 0x78, 0xb7,
+	0xf7, 0x60, 0x57, 0xe7, 0x8a, 0xbc, 0xf2, 0xf2, 0xaf, 0xdb, 0x57, 0xcc, 0x08, 0xc6, 0xc2, 0x0b,
+	0xa9, 0x1d, 0x50, 0x8b, 0xba, 0x1d, 0xcc, 0x7d, 0x50, 0xcc, 0x0c, 0x97, 0xd4, 0xdd, 0x0e, 0x46,
+	0xdb, 0xb0, 0xdc, 0xb1, 0x69, 0x37, 0xc0, 0x42, 0xaf, 0x70, 0x3d, 0x08, 0x11, 0x03, 0x68, 0xff,
+	0x91, 0x60, 0xa5, 0xd0, 0xb2, 0x3d, 0x0f, 0xb7, 0x6b, 0xec, 0xc4, 0x90, 0x0e, 0xab, 0x0d, 0xb1,
+	0xb6, 0x6c, 0xc7, 0x09, 0x70, 0x28, 0x48, 0xcb, 0xe4, 0x37, 0xff, 0xfc, 0x87, 0xfb, 0xd7, 0xa2,
+	0xa3, 0xd3, 0x85, 0xa6, 0x46, 0x03, 0xd7, 0x6b, 0x9a, 0xb9, 0xc8, 0x20, 0x92, 0xa2, 0xaf, 0x80,
+	0x12, 0x60, 0xbb, 0x3d, 0x2b, 0x04, 0x0e, 0x42, 0x1f, 0x41, 0xe6, 0x94, 0x10, 0x1a, 0xd2, 0xc0,
+	0xf6, 0xb9, 0xff, 0x17, 0x58, 0x0c, 0x90, 0xe8, 0x3b, 0x90, 0xe9, 0xc6, 0x54, 0x6e, 0x2a, 0xb7,
+	0x53, 0xf7, 0x96, 0xf7, 0xdf, 0xdf, 0x1d, 0xce, 0xb9, 0xdd, 0x51, 0xa6, 0xe3, 0x27, 0x24, 0x46,
+	0xda, 0x4f, 0x64, 0x58, 0x8d, 0x22, 0x2f, 0xda, 0xfd, 0xe3, 0xd0, 0x6e, 0xbe, 0x93, 0xe0, 0x55,
+	0x48, 0x39, 0x76, 0x9f, 0xc7, 0xae, 0x98, 0xec, 0x27, 0xa3, 0xa3, 0x1b, 0x62, 0x67, 0x56, 0x70,
+	0x1c, 0x84, 0x1e, 0x42, 0x3a, 0xc0, 0x21, 0x0e, 0x7a, 0xd8, 0xe1, 0xa7, 0x75, 0x81, 0x41, 0x02,
+	0x44, 0x8f, 0x21, 0xdb, 0x72, 0x9b, 0x2d, 0x56, 0x10, 0xcf, 0xbb, 0x84, 0xda, 0x9b, 0x0b, 0x17,
+	0x5b, 0xae, 0x44, 0xe8, 0x67, 0x0c, 0xac, 0x7d, 0x2a, 0xc3, 0x4a, 0xd5, 0xee, 0xe3, 0x20, 0xef,
+	0x72, 0x66, 0xd0, 0xb7, 0x20, 0xeb, 0xb3, 0xf5, 0xdc, 0x1c, 0xac, 0x70, 0x78, 0xcc, 0xc0, 0x14,
+	0x12, 0xe5, 0x4b, 0x92, 0x78, 0x17, 0xb2, 0xf8, 0xec, 0x0c, 0x37, 0xa8, 0xdb, 0xc3, 0x16, 0xa3,
+	0x53, 0x24, 0xf6, 0x4a, 0x22, 0x2c, 0xda, 0x7d, 0x64, 0xc2, 0xa6, 0x1f, 0xe0, 0x9e, 0x4b, 0xba,
+	0xa1, 0x35, 0xbe, 0xa1, 0x32, 0x63, 0xc3, 0x8d, 0xd8, 0xb2, 0x30, 0xb2, 0xb1, 0xf6, 0x47, 0x09,
+	0xb2, 0x9c, 0x8b, 0x6a, 0x40, 0x7c, 0x12, 0xda, 0xed, 0x77, 0x91, 0x12, 0x13, 0x7c, 0xca, 0x97,
+	0xe2, 0xf3, 0xcb, 0xb0, 0xea, 0x73, 0x6f, 0xb0, 0x63, 0xb5, 0xb0, 0xdb, 0x6c, 0xd1, 0x88, 0x8e,
+	0x5c, 0x2c, 0x3e, 0xe4, 0x52, 0xed, 0x1f, 0x12, 0x64, 0xf3, 0x71, 0x85, 0xd4, 0xda, 0x84, 0xa2,
+	0x7d, 0x58, 0x9a, 0xd7, 0xe9, 0x18, 0xc8, 0xab, 0x97, 0xb4, 0x31, 0x77, 0x32, 0xb7, 0x7f, 0x7d,
+	0xb4, 0xa8, 0x78, 0x8f, 0x30, 0x49, 0x1b, 0x9b, 0x1c, 0x34, 0xd4, 0xaf, 0x52, 0x73, 0xf7, 0x2b,
+	0xfc, 0xc2, 0x77, 0x83, 0x3e, 0x3f, 0x56, 0xd1, 0x8f, 0x32, 0x42, 0xc2, 0xce, 0xf4, 0x2e, 0x64,
+	0xed, 0x76, 0x9b, 0x34, 0x6c, 0xea, 0x12, 0xcf, 0x72, 0x1d, 0x9e, 0xc9, 0x8a, 0xb9, 0x32, 0x10,
+	0x96, 0x1c, 0xed, 0x05, 0xa0, 0x24, 0x4c, 0xe6, 0x8b, 0xa8, 0xdd, 0xd8, 0x6f, 0x69, 0x1e, 0xbf,
+	0x3f, 0x82, 0x4c, 0xf4, 0x48, 0xec, 0xcc, 0xea, 0x53, 0x03, 0xa4, 0xf6, 0x37, 0x79, 0x88, 0xe1,
+	0x2a, 0x21, 0xbc, 0x7d, 0xd9, 0x3d, 0xdb, 0x6d, 0xdb, 0xa7, 0xd1, 0xd6, 0x17, 0x3e, 0x28, 0x46,
+	0xbe, 0xe5, 0xfe, 0x8c, 0xee, 0xb3, 0x80, 0xfc, 0x08, 0x7b, 0x33, 0xe9, 0x16, 0x30, 0x64, 0x00,
+	0xb0, 0x78, 0xad, 0x2e, 0xa3, 0x28, 0xea, 0x93, 0xb7, 0x47, 0xa9, 0x99, 0xa4, 0x32, 0xde, 0x37,
+	0x48, 0xb8, 0xfd, 0x00, 0x72, 0x43, 0xc7, 0xc2, 0x4e, 0x4e, 0x9c, 0xcb, 0xd0, 0x61, 0xb1, 0xd3,
+	0xd3, 0x41, 0x4d, 0x7c, 0xb5, 0x22, 0xe0, 0xe2, 0xc5, 0x8e, 0xe6, 0x12, 0x83, 0x0a, 0x7b, 0x84,
+	0xf6, 0x69, 0x0a, 0xd6, 0x13, 0x8f, 0x0e, 0xdd, 0x90, 0x92, 0xa0, 0x2f, 0x5e, 0x95, 0x37, 0x20,
+	0x1d, 0xe2, 0xe7, 0x5d, 0xec, 0x35, 0x70, 0xf4, 0xc2, 0x4c, 0xd6, 0xe8, 0x1b, 0xb0, 0x68, 0x37,
+	0x98, 0x17, 0x51, 0xd6, 0xde, 0x79, 0x43, 0x88, 0x3a, 0x07, 0x3d, 0x75, 0x3d, 0xc7, 0x8c, 0x0c,
+	0x86, 0x4b, 0x24, 0x75, 0xd9, 0x12, 0x51, 0x2e, 0x57, 0x22, 0x0b, 0xf3, 0x95, 0xc8, 0x23, 0x80,
+	0xb0, 0x4d, 0xa8, 0x65, 0x9f, 0x51, 0x1c, 0xcc, 0xe2, 0x2f, 0xc3, 0xa0, 0x3a, 0x43, 0x4e, 0xd6,
+	0xce, 0xd2, 0x64, 0xed, 0xa0, 0x0d, 0x58, 0x8c, 0x7a, 0x48, 0x9a, 0x6b, 0xa3, 0x15, 0x42, 0xa0,
+	0xf0, 0x09, 0x21, 0xc3, 0xa5, 0xfc, 0xb7, 0xf6, 0x3b, 0x09, 0x72, 0xf9, 0xb6, 0xdd, 0x38, 0x6f,
+	0xbb, 0x21, 0x15, 0x87, 0xf0, 0x36, 0x0d, 0xe5, 0x3e, 0xac, 0x9e, 0xe3, 0xbe, 0x75, 0xe6, 0x7a,
+	0x4d, 0x1c, 0xf8, 0x81, 0x1b, 0x0d, 0x37, 0x2b, 0x79, 0xe5, 0xe5, 0xbf, 0x37, 0x65, 0x33, 0x77,
+	0x8e, 0xfb, 0x4f, 0x06, 0x3a, 0xe6, 0x61, 0x80, 0xed, 0x90, 0x88, 0x1c, 0xcf, 0x98, 0xd1, 0x0a,
+	0xdd, 0x81, 0x15, 0xdb, 0x71, 0x06, 0x3d, 0x50, 0xf4, 0x8e, 0x65, 0x2e, 0x8b, 0x1a, 0x20, 0x1b,
+	0x66, 0x0e, 0x6c, 0x8a, 0x3f, 0xb1, 0xfb, 0xc9, 0x30, 0xd3, 0x14, 0xeb, 0xf9, 0x9b, 0x77, 0x64,
+	0xf0, 0xff, 0x35, 0xcc, 0xfc, 0x46, 0x81, 0xdc, 0x89, 0xdd, 0x76, 0x1d, 0x36, 0x6e, 0x8a, 0xd8,
+	0x0d, 0x58, 0xeb, 0xc5, 0x92, 0xb9, 0xa3, 0x57, 0x13, 0x93, 0x38, 0xfe, 0x0f, 0x21, 0x13, 0xe2,
+	0xf6, 0x99, 0x35, 0x0f, 0x09, 0x69, 0x86, 0x34, 0x19, 0x11, 0xdf, 0x86, 0x1c, 0xb7, 0x9a, 0x9b,
+	0x8d, 0x2c, 0x83, 0xe7, 0x87, 0x18, 0x59, 0x75, 0x70, 0x1b, 0x37, 0x79, 0x27, 0xa1, 0x84, 0xda,
+	0xed, 0x59, 0xd3, 0x50, 0x2e, 0xc1, 0xd7, 0x19, 0x9c, 0xa5, 0x0b, 0xb7, 0xb3, 0x38, 0x3e, 0xe4,
+	0xc5, 0x97, 0x31, 0x97, 0xb9, 0xac, 0xc6, 0x45, 0xac, 0xab, 0x35, 0x48, 0xa7, 0xe3, 0x86, 0x21,
+	0x2b, 0x18, 0x76, 0x3d, 0x58, 0xe4, 0x33, 0x7c, 0x76, 0x20, 0x65, 0x57, 0x84, 0x0f, 0x61, 0xc3,
+	0xc7, 0x9c, 0x66, 0x6b, 0x0c, 0xbe, 0x24, 0x46, 0xfe, 0x48, 0x5b, 0x18, 0xb1, 0x7a, 0x04, 0xd7,
+	0xa7, 0x58, 0xf1, 0x1a, 0x13, 0x95, 0xb7, 0x3e, 0x61, 0xc6, 0x27, 0xf6, 0x91, 0x5c, 0xc8, 0xbc,
+	0x45, 0x2e, 0xb0, 0x02, 0xc2, 0x2f, 0x5c, 0xf6, 0x62, 0x81, 0xdb, 0xd2, 0xbd, 0xb4, 0x19, 0xad,
+	0xb4, 0xdf, 0x4b, 0x00, 0x45, 0x41, 0x12, 0x6b, 0x7c, 0x06, 0xac, 0x45, 0x94, 0x5d, 0x26, 0x3f,
+	0x12, 0x93, 0x38, 0x3f, 0xa6, 0xa6, 0x99, 0x7c, 0xe9, 0x34, 0xdb, 0x80, 0xc5, 0xe8, 0xa0, 0xa2,
+	0xaa, 0x17, 0x2b, 0xed, 0x73, 0x09, 0xae, 0x0d, 0x9c, 0x2e, 0xb4, 0x70, 0xe3, 0xdc, 0x27, 0xac,
+	0x4d, 0x7c, 0xb1, 0xdc, 0x9f, 0x6b, 0x60, 0x1d, 0xc4, 0xa8, 0x8c, 0xc4, 0xf8, 0xa7, 0x14, 0xac,
+	0x99, 0xd8, 0x49, 0xa2, 0x9c, 0x7e, 0x35, 0x9c, 0x1a, 0xb0, 0x7c, 0xe9, 0x80, 0x4d, 0xd8, 0x0c,
+	0x49, 0x37, 0x68, 0x60, 0x6b, 0x32, 0xee, 0x59, 0x2f, 0xc0, 0x0d, 0x61, 0x79, 0x32, 0x1e, 0xfd,
+	0x0f, 0xe0, 0x96, 0x83, 0x43, 0xca, 0x2e, 0xbb, 0x2c, 0xc9, 0x27, 0x1f, 0x3c, 0x6b, 0x1c, 0xbf,
+	0x39, 0x64, 0x3e, 0xf1, 0xf4, 0x4b, 0xbf, 0x40, 0xef, 0x03, 0x1a, 0x76, 0x27, 0xe2, 0x7c, 0x91,
+	0x73, 0xbe, 0x36, 0xa4, 0x89, 0xda, 0xc0, 0xe8, 0x15, 0x7a, 0x69, 0xc6, 0x15, 0x3a, 0x3d, 0x71,
+	0x85, 0xfe, 0x5c, 0x82, 0xab, 0x83, 0x14, 0x4d, 0xaa, 0xf3, 0x0b, 0x96, 0xa1, 0x8f, 0x61, 0x09,
+	0x7b, 0x34, 0x70, 0x79, 0x85, 0xcd, 0xdb, 0x55, 0x62, 0x13, 0xed, 0xb7, 0x12, 0x5c, 0xd5, 0xbb,
+	0x94, 0x14, 0x48, 0xc7, 0x27, 0x5d, 0xcf, 0xa9, 0x61, 0x4a, 0x59, 0x8c, 0xff, 0xf3, 0x0b, 0xc6,
+	0x0e, 0xac, 0xd9, 0x5d, 0x4a, 0x58, 0x0f, 0xe5, 0x1b, 0xf3, 0xbe, 0x2b, 0x3e, 0xb5, 0xac, 0xda,
+	0x43, 0x0e, 0xe5, 0xfd, 0x50, 0xfb, 0x99, 0x0c, 0xea, 0x09, 0x61, 0x7e, 0x0d, 0xf5, 0x89, 0xb7,
+	0xf1, 0x70, 0x30, 0x24, 0xc9, 0x23, 0x43, 0xd2, 0x7d, 0x58, 0xf0, 0xc9, 0x27, 0x38, 0x98, 0xf5,
+	0x32, 0x13, 0x28, 0xf4, 0x35, 0x58, 0x14, 0x05, 0x13, 0x0d, 0x8a, 0xdb, 0xa3, 0xa1, 0x0a, 0x57,
+	0xab, 0x0c, 0x5a, 0xe3, 0x30, 0x33, 0x82, 0x4f, 0x3f, 0xf2, 0x85, 0xcb, 0x1e, 0xb9, 0xf6, 0x43,
+	0x58, 0x17, 0x7b, 0xf0, 0x37, 0xe2, 0x10, 0x27, 0x83, 0xf8, 0xa4, 0xe9, 0xf1, 0xc9, 0xf3, 0xc4,
+	0xa7, 0xfd, 0x54, 0x81, 0xb5, 0xf8, 0x9e, 0x7c, 0x42, 0x28, 0xae, 0x51, 0x9b, 0xf2, 0x7a, 0xf1,
+	0x23, 0xa1, 0x95, 0x34, 0x30, 0x88, 0x45, 0x25, 0x07, 0xed, 0xb0, 0x51, 0x33, 0xda, 0x24, 0xb7,
+	0xbf, 0x31, 0x41, 0x0a, 0xff, 0x7a, 0x67, 0x72, 0x0c, 0xbb, 0xfb, 0x86, 0x9e, 0xed, 0x87, 0x2d,
+	0x42, 0xc7, 0xee, 0xbe, 0xb1, 0x58, 0x8c, 0x7e, 0xe8, 0xeb, 0x20, 0x5e, 0xed, 0x96, 0x08, 0x60,
+	0xc6, 0xb0, 0x00, 0x1c, 0xcb, 0xa9, 0x67, 0x03, 0x4e, 0x1f, 0x87, 0x91, 0xdd, 0x8c, 0x0e, 0x93,
+	0xee, 0xe3, 0x50, 0x58, 0xed, 0x43, 0xda, 0x23, 0x91, 0xd1, 0x8c, 0x11, 0x7d, 0xc9, 0x23, 0xc2,
+	0xe6, 0x31, 0x64, 0xed, 0xd3, 0x90, 0xda, 0xae, 0x17, 0x19, 0x2e, 0xcd, 0xf8, 0x4c, 0x13, 0xa1,
+	0x85, 0xf5, 0x23, 0x80, 0x1e, 0xa6, 0xf1, 0x9e, 0xe9, 0x19, 0xc3, 0x25, 0x83, 0x0a, 0xbb, 0x3b,
+	0x20, 0xbe, 0xc5, 0x5a, 0x3d, 0x9e, 0x0b, 0x7c, 0xc2, 0x4f, 0x9b, 0xcb, 0x5c, 0x26, 0xd2, 0x03,
+	0x15, 0x60, 0x99, 0xb1, 0x6d, 0xf9, 0xfc, 0x93, 0x29, 0x1f, 0x1b, 0x26, 0xfa, 0xc3, 0xe8, 0x67,
+	0xd5, 0x84, 0xc7, 0x44, 0xa2, 0xbd, 0x94, 0xe0, 0x46, 0x92, 0x0d, 0x71, 0x2a, 0x5e, 0x22, 0x2d,
+	0xde, 0x51, 0x9f, 0xcb, 0x83, 0x4a, 0x7a, 0x38, 0x08, 0x5c, 0xc7, 0xc1, 0x31, 0xcf, 0x33, 0xca,
+	0x75, 0x75, 0x60, 0xc0, 0x29, 0xdb, 0xf9, 0xb1, 0x04, 0x99, 0xa4, 0x11, 0xa1, 0x1b, 0xb0, 0x51,
+	0xab, 0xeb, 0x4f, 0x0d, 0xcb, 0xac, 0x94, 0x0d, 0xeb, 0xf8, 0xa8, 0x56, 0x35, 0x0a, 0xa5, 0x27,
+	0x25, 0xa3, 0xa8, 0x5e, 0x41, 0x08, 0x72, 0x43, 0xba, 0x83, 0xea, 0xb1, 0x2a, 0xa1, 0x4d, 0xb8,
+	0x36, 0x24, 0x3b, 0xd1, 0xcb, 0xa5, 0xa2, 0x5e, 0xaf, 0x98, 0xaa, 0x8c, 0x36, 0x00, 0x0d, 0xa3,
+	0xf5, 0xba, 0xf1, 0xb1, 0xfe, 0x3d, 0x35, 0x35, 0x26, 0x2f, 0x1c, 0xea, 0x47, 0x47, 0x46, 0x59,
+	0x55, 0x76, 0x42, 0xc8, 0x3c, 0xeb, 0xe2, 0x2e, 0xe7, 0x9d, 0xb9, 0xf1, 0xec, 0xd8, 0x38, 0x36,
+	0xac, 0x7a, 0xc9, 0x30, 0xc7, 0xdc, 0x58, 0x83, 0xec, 0x90, 0xae, 0xfa, 0x50, 0x95, 0xc6, 0x45,
+	0xfb, 0xaa, 0x3c, 0x2e, 0x7a, 0xa0, 0xa6, 0xc6, 0x45, 0x5f, 0x55, 0x95, 0x9d, 0x7f, 0x49, 0x70,
+	0x75, 0xca, 0x85, 0x19, 0x7d, 0x00, 0x77, 0xf2, 0x95, 0x4a, 0xbd, 0x56, 0x37, 0xf5, 0xaa, 0xa5,
+	0x17, 0xea, 0xa5, 0xca, 0x91, 0xf5, 0xb4, 0x74, 0x54, 0x1c, 0x73, 0xe5, 0x2e, 0x6c, 0x4f, 0x87,
+	0xe9, 0xe5, 0x72, 0xa5, 0xa0, 0xd7, 0x8d, 0xa2, 0x2a, 0x21, 0x0d, 0xb6, 0xa6, 0x83, 0x4c, 0xa3,
+	0x5a, 0xd6, 0x0b, 0x46, 0x51, 0x95, 0x2f, 0xc2, 0x14, 0xf4, 0x72, 0xd9, 0x28, 0xaa, 0x29, 0x74,
+	0x07, 0x6e, 0x4d, 0xc7, 0x18, 0xdf, 0xad, 0x96, 0x4c, 0xa3, 0xa8, 0x2a, 0x6f, 0x86, 0xd4, 0xca,
+	0x7a, 0xed, 0xd0, 0x28, 0xaa, 0x0b, 0x3b, 0x55, 0x48, 0xc7, 0xd9, 0x8d, 0xde, 0x83, 0xf5, 0x93,
+	0x4a, 0x7d, 0x2a, 0xc9, 0xeb, 0xb0, 0x36, 0x50, 0x99, 0x95, 0xe3, 0x7a, 0xe9, 0xc8, 0x50, 0x25,
+	0x96, 0x02, 0x03, 0xf1, 0x61, 0xe9, 0xe0, 0x50, 0x95, 0x77, 0x7e, 0x29, 0xc3, 0xda, 0x44, 0x7b,
+	0x67, 0xd4, 0x9c, 0x54, 0xea, 0xa5, 0xa3, 0x03, 0xab, 0x5a, 0xf9, 0xd8, 0x30, 0xad, 0x5a, 0xe5,
+	0xd8, 0x2c, 0x8c, 0x67, 0xd4, 0x4d, 0xb8, 0x3e, 0x0d, 0x24, 0x52, 0x6b, 0x1b, 0x6e, 0x4e, 0x55,
+	0x46, 0x99, 0x24, 0xa3, 0x2f, 0x81, 0x36, 0x0d, 0x90, 0x24, 0xa1, 0x55, 0x33, 0xca, 0x4f, 0xd4,
+	0x14, 0x23, 0x77, 0x1a, 0xae, 0x68, 0x94, 0x8d, 0x03, 0x9d, 0x71, 0xa4, 0x2a, 0x68, 0x17, 0x76,
+	0x2e, 0xc0, 0x18, 0x45, 0xab, 0x5e, 0x19, 0xca, 0xee, 0x85, 0x37, 0x39, 0x17, 0xa7, 0xf3, 0x62,
+	0xbe, 0xf8, 0xf2, 0xd5, 0x96, 0xf4, 0xd9, 0xab, 0x2d, 0xe9, 0xef, 0xaf, 0xb6, 0xa4, 0x9f, 0xbf,
+	0xde, 0xba, 0xf2, 0xd9, 0xeb, 0xad, 0x2b, 0x7f, 0x79, 0xbd, 0x75, 0xe5, 0xfb, 0x3b, 0x4d, 0x97,
+	0xb6, 0xba, 0xa7, 0xbb, 0x0d, 0xd2, 0xd9, 0xab, 0x07, 0x5d, 0x5c, 0xf1, 0xb1, 0xb7, 0xe7, 0x11,
+	0x07, 0xef, 0xbd, 0x18, 0xfc, 0xb3, 0xb4, 0x47, 0xfb, 0x3e, 0x0e, 0x4f, 0x17, 0xf9, 0x5f, 0x3d,
+	0x0f, 0xff, 0x1b, 0x00, 0x00, 0xff, 0xff, 0x9f, 0x56, 0x29, 0x09, 0x80, 0x1a, 0x00, 0x00,
+}
+
+func (this *VoteTierParams) Equal(that interface{}) bool {
+	if that == nil {
+		return this == nil
+	}
+
+	that1, ok := that.(*VoteTierParams)
+	if !ok {
+		that2, ok := that.(VoteTierParams)
+		if ok {
+			that1 = &that2
+		} else {
+			return false
+		}
+	}
+	if that1 == nil {
+		return this == nil
+	} else if this == nil {
+		return false
+	}
+	if this.QuorumBps != that1.QuorumBps {
+		return false
+	}
+	if this.ThresholdNumerator != that1.ThresholdNumerator {
+		return false
+	}
+	if this.ThresholdDenominator != that1.ThresholdDenominator {
+		return false
+	}
+	return true
+}
+func (m *VoteTierParams) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *VoteTierParams) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *VoteTierParams) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.ThresholdDenominator != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.ThresholdDenominator))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.ThresholdNumerator != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.ThresholdNumerator))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.QuorumBps != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.QuorumBps))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
 }
 
 func (m *UnbondingEntry) Marshal() (dAtA []byte, err error) {
@@ -2471,6 +2960,131 @@ func (m *Delegation) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *DelegationCheckpoint) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *DelegationCheckpoint) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *DelegationCheckpoint) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.Shares) > 0 {
+		i -= len(m.Shares)
+		copy(dAtA[i:], m.Shares)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.Shares)))
+		i--
+		dAtA[i] = 0x22
+	}
+	if m.EffectiveDay != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.EffectiveDay))
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.DelegatorAddress) > 0 {
+		i -= len(m.DelegatorAddress)
+		copy(dAtA[i:], m.DelegatorAddress)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.DelegatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *RedelegationEntry) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *RedelegationEntry) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *RedelegationEntry) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.MatureTime != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.MatureTime))
+		i--
+		dAtA[i] = 0x40
+	}
+	if m.StartTime != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.StartTime))
+		i--
+		dAtA[i] = 0x38
+	}
+	if len(m.DestinationShares) > 0 {
+		i -= len(m.DestinationShares)
+		copy(dAtA[i:], m.DestinationShares)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.DestinationShares)))
+		i--
+		dAtA[i] = 0x32
+	}
+	{
+		size, err := m.Amount.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintStakebook(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x2a
+	if len(m.DestinationValidatorAddress) > 0 {
+		i -= len(m.DestinationValidatorAddress)
+		copy(dAtA[i:], m.DestinationValidatorAddress)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.DestinationValidatorAddress)))
+		i--
+		dAtA[i] = 0x22
+	}
+	if len(m.SourceValidatorAddress) > 0 {
+		i -= len(m.SourceValidatorAddress)
+		copy(dAtA[i:], m.SourceValidatorAddress)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.SourceValidatorAddress)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if len(m.DelegatorAddress) > 0 {
+		i -= len(m.DelegatorAddress)
+		copy(dAtA[i:], m.DelegatorAddress)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.DelegatorAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Id != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.Id))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func (m *DelegationUnbonding) Marshal() (dAtA []byte, err error) {
 	size := m.Size()
 	dAtA = make([]byte, size)
@@ -2582,6 +3196,18 @@ func (m *VotingCheckpoint) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0x2a
+	}
+	if m.Source != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.Source))
+		i--
+		dAtA[i] = 0x20
+	}
 	{
 		size, err := m.Power.MarshalToSizedBuffer(dAtA[:i])
 		if err != nil {
@@ -2665,6 +3291,16 @@ func (m *ProposalVoteState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	{
+		size, err := m.TierParams.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintStakebook(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x52
 	if m.StakeVoting {
 		i--
 		if m.StakeVoting {
@@ -2743,6 +3379,51 @@ func (m *ProposalVoteState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *ProposalValidatorVoteState) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ProposalValidatorVoteState) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ProposalValidatorVoteState) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.OverriddenPower.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintStakebook(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x1a
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintStakebook(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.ProposalId != 0 {
+		i = encodeVarintStakebook(dAtA, i, uint64(m.ProposalId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func encodeVarintStakebook(dAtA []byte, offset int, v uint64) int {
 	offset -= sovStakebook(v)
 	base := offset
@@ -2754,6 +3435,24 @@ func encodeVarintStakebook(dAtA []byte, offset int, v uint64) int {
 	dAtA[offset] = uint8(v)
 	return base
 }
+func (m *VoteTierParams) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.QuorumBps != 0 {
+		n += 1 + sovStakebook(uint64(m.QuorumBps))
+	}
+	if m.ThresholdNumerator != 0 {
+		n += 1 + sovStakebook(uint64(m.ThresholdNumerator))
+	}
+	if m.ThresholdDenominator != 0 {
+		n += 1 + sovStakebook(uint64(m.ThresholdDenominator))
+	}
+	return n
+}
+
 func (m *UnbondingEntry) Size() (n int) {
 	if m == nil {
 		return 0
@@ -3071,6 +3770,66 @@ func (m *Delegation) Size() (n int) {
 	return n
 }
 
+func (m *DelegationCheckpoint) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.DelegatorAddress)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	if m.EffectiveDay != 0 {
+		n += 1 + sovStakebook(uint64(m.EffectiveDay))
+	}
+	l = len(m.Shares)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	return n
+}
+
+func (m *RedelegationEntry) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Id != 0 {
+		n += 1 + sovStakebook(uint64(m.Id))
+	}
+	l = len(m.DelegatorAddress)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	l = len(m.SourceValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	l = len(m.DestinationValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	l = m.Amount.Size()
+	n += 1 + l + sovStakebook(uint64(l))
+	l = len(m.DestinationShares)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	if m.StartTime != 0 {
+		n += 1 + sovStakebook(uint64(m.StartTime))
+	}
+	if m.MatureTime != 0 {
+		n += 1 + sovStakebook(uint64(m.MatureTime))
+	}
+	return n
+}
+
 func (m *DelegationUnbonding) Size() (n int) {
 	if m == nil {
 		return 0
@@ -3128,6 +3887,13 @@ func (m *VotingCheckpoint) Size() (n int) {
 	}
 	l = m.Power.Size()
 	n += 1 + l + sovStakebook(uint64(l))
+	if m.Source != 0 {
+		n += 1 + sovStakebook(uint64(m.Source))
+	}
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
 	return n
 }
 
@@ -3173,6 +3939,26 @@ func (m *ProposalVoteState) Size() (n int) {
 	if m.StakeVoting {
 		n += 2
 	}
+	l = m.TierParams.Size()
+	n += 1 + l + sovStakebook(uint64(l))
+	return n
+}
+
+func (m *ProposalValidatorVoteState) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.ProposalId != 0 {
+		n += 1 + sovStakebook(uint64(m.ProposalId))
+	}
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovStakebook(uint64(l))
+	}
+	l = m.OverriddenPower.Size()
+	n += 1 + l + sovStakebook(uint64(l))
 	return n
 }
 
@@ -3181,6 +3967,113 @@ func sovStakebook(x uint64) (n int) {
 }
 func sozStakebook(x uint64) (n int) {
 	return sovStakebook(uint64((x << 1) ^ uint64((int64(x) >> 63))))
+}
+func (m *VoteTierParams) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowStakebook
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: VoteTierParams: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: VoteTierParams: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field QuorumBps", wireType)
+			}
+			m.QuorumBps = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.QuorumBps |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ThresholdNumerator", wireType)
+			}
+			m.ThresholdNumerator = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ThresholdNumerator |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ThresholdDenominator", wireType)
+			}
+			m.ThresholdDenominator = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ThresholdDenominator |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipStakebook(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
 }
 func (m *UnbondingEntry) Unmarshal(dAtA []byte) error {
 	l := len(dAtA)
@@ -5592,6 +6485,439 @@ func (m *Delegation) Unmarshal(dAtA []byte) error {
 	}
 	return nil
 }
+func (m *DelegationCheckpoint) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowStakebook
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: DelegationCheckpoint: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: DelegationCheckpoint: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.DelegatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EffectiveDay", wireType)
+			}
+			m.EffectiveDay = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EffectiveDay |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Shares", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Shares = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipStakebook(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *RedelegationEntry) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowStakebook
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: RedelegationEntry: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: RedelegationEntry: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Id", wireType)
+			}
+			m.Id = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Id |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DelegatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.DelegatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SourceValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.SourceValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DestinationValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.DestinationValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Amount", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Amount.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 6:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DestinationShares", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.DestinationShares = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field StartTime", wireType)
+			}
+			m.StartTime = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.StartTime |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 8:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MatureTime", wireType)
+			}
+			m.MatureTime = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.MatureTime |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipStakebook(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
 func (m *DelegationUnbonding) Unmarshal(dAtA []byte) error {
 	l := len(dAtA)
 	iNdEx := 0
@@ -5972,6 +7298,57 @@ func (m *VotingCheckpoint) Unmarshal(dAtA []byte) error {
 			if err := m.Power.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
+			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Source", wireType)
+			}
+			m.Source = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Source |= VotingPowerSource(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
@@ -6367,6 +7744,173 @@ func (m *ProposalVoteState) Unmarshal(dAtA []byte) error {
 				}
 			}
 			m.StakeVoting = bool(v != 0)
+		case 10:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TierParams", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.TierParams.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipStakebook(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ProposalValidatorVoteState) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowStakebook
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ProposalValidatorVoteState: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ProposalValidatorVoteState: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ProposalId", wireType)
+			}
+			m.ProposalId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.ProposalId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field OverriddenPower", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowStakebook
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthStakebook
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.OverriddenPower.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipStakebook(dAtA[iNdEx:])

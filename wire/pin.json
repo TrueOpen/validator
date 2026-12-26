@@ -20,35 +20,35 @@
     "sources": [
       {
         "pull_request": 82,
-        "commit": "7bd7cd517eded291ef98de98fc7791eb849c8fe4"
+        "commit": "f7f772cc316446aab7f5a92018f4a233f588cb87"
       },
       {
         "pull_request": 83,
-        "commit": "aeb2d5b13b485413b940812671ca800ee2737890"
+        "commit": "b570f2e1df9ea45ef137c1acfe230fd465d19515"
       },
       {
         "pull_request": 84,
-        "commit": "14737af88e2511b9588c59c65220aa4b2e3f10d4"
+        "commit": "11ebc119956b04007a18a89203f219b4a176751d"
       },
       {
         "pull_request": 85,
-        "commit": "1153f9e37112ab786f75523e4598ae4797dd8035"
+        "commit": "a2d4edf783b8a56767d7694db36afbf1e55134ad"
       },
       {
         "pull_request": 86,
-        "commit": "cbfe1d3739fa1d45c7051dcd53e31b0cd8af8f66"
+        "commit": "142264acb562b3ee07425ab820e864afe4f7a55c"
       }
     ]
   },
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 2030886,
-    "sha256": "20e4efb23da7fac59cb050a6d6aedd672fba7229393957af661118f30be8e14c"
+    "bytes": 2092180,
+    "sha256": "9da76ec72de77efccbc4cf2a685ad409363afa82395a02bf622ea3d260757bfe"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 220425,
-    "sha256": "235b16972cf11bfa10a85e62a659be4c78d17701b2604753829ba12aa47fd950"
+    "bytes": 223135,
+    "sha256": "6e56b0081c6f1fa62da0b609a26466782bcb1aa120db26cd68f412368bae8197"
   },
   "released_packages": [
     "custody.v1",

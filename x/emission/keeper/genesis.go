@@ -38,6 +38,9 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	if err := k.importDays(ctx, gs); err != nil {
 		return err
 	}
+	if err := k.importRewards(ctx, gs); err != nil {
+		return err
+	}
 	if err := k.importVesting(ctx, gs); err != nil {
 		return err
 	}
@@ -66,6 +69,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if err := k.exportDays(ctx, gs); err != nil {
+		return nil, err
+	}
+	if err := k.exportRewards(ctx, gs); err != nil {
 		return nil, err
 	}
 	if err := k.exportVesting(ctx, gs); err != nil {

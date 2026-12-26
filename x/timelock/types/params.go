@@ -1,6 +1,10 @@
 package types
 
-import "fmt"
+import (
+	"fmt"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
 
 const (
 	// TimelockParamsSchemaVersionV1 is the only parameter body version.
@@ -39,6 +43,12 @@ func (p TimelockParamsV1) Validate() error {
 		p.MaxExecutionsPerBlock == 0 || p.MaxExecutionsPerBlock > maxExecutionsLimit ||
 		p.MaxOperationGas == 0 || p.MaxOperationGas > maxOperationGasLimit {
 		return fmt.Errorf("an operation limit is out of range")
+	}
+	// An empty canceller turns cancelling off.
+	if p.CancellerAddress != "" {
+		if _, err := shared.CanonicalBech32Address("canceller_address", p.CancellerAddress); err != nil {
+			return err
+		}
 	}
 	return nil
 }

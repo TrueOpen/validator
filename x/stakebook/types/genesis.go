@@ -28,7 +28,9 @@ func (gs GenesisState) Issued() bool {
 	return pool.Available != zero || pool.Allocated != zero || pool.Frozen != zero || gs.StakeVotingActive ||
 		len(gs.ChannelStakes)+len(gs.ChannelDayUsages)+len(gs.PayerBindings)+len(gs.PayerProposals)+
 			len(gs.BootstrapSlots)+len(gs.BootstrapHistory)+len(gs.Blacklist)+len(gs.GatewayStakes)+
-			len(gs.ValidatorStakes)+len(gs.Delegations)+len(gs.DelegationUnbondings)+len(gs.AutoCompoundSettings) != 0
+			len(gs.ValidatorStakes)+len(gs.Delegations)+len(gs.DelegationUnbondings)+len(gs.AutoCompoundSettings)+
+			len(gs.VotingCheckpoints)+len(gs.VotingTotalCheckpoints)+len(gs.ProposalVotes)+
+			len(gs.DelegationCheckpoints)+len(gs.Redelegations)+len(gs.ProposalValidatorVotes) != 0
 }
 
 // Validate checks what does not need the store. Duplicate keys and addresses
@@ -43,10 +45,10 @@ func (gs GenesisState) Validate() error {
 	if gs.NextUnbondingId == 0 || gs.NextAllocationId == 0 || gs.NextHistorySequence == 0 {
 		return fmt.Errorf("the next ids must be positive")
 	}
-	// The snapshot rows do not say where the voting power came from, so their
-	// form is still going to change. Nothing writes them yet.
-	if len(gs.VotingCheckpoints)+len(gs.VotingTotalCheckpoints)+len(gs.ProposalVotes) != 0 {
-		return fmt.Errorf("voting snapshots are not supported by this binary")
+	for i, entry := range gs.Redelegations {
+		if entry.Id == 0 || entry.Id >= gs.NextUnbondingId {
+			return fmt.Errorf("redelegations[%d]: id must be in [1, next_unbonding_id)", i)
+		}
 	}
 	return modulekit.ValidateAmounts(gs)
 }

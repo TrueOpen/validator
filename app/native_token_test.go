@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -123,6 +124,23 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 		ModelId: model, ProfileVersion: 1, StandardSpecHash: model, MinPoolStake: amount, MinEntities: 3,
 		CapMultiplierBps: 10_000, Status: emissiontypes.WhitelistStatus_WHITELIST_STATUS_ACTIVE, ReferenceUnitPrice: amount, ReferenceQuantity: 1,
 	}}
+	emission.PendingWhitelist = []emissiontypes.WhitelistEntry{emission.Whitelist[0]}
+	emission.PendingWhitelist[0].EffectiveDay = 20_601
+	emission.BuilderPayees = []emissiontypes.BuilderPayee{
+		{Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM, PayeeAddress: addressOf(1)},
+		{Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_INVESTOR, PayeeAddress: addressOf(2)},
+		{Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION, PayeeAddress: addressOf(3), PendingPayeeAddress: addressOf(4)},
+	}
+	emission.RewardBalances = []emissiontypes.RewardBalance{{
+		Day: 20_590, PayeeAddress: addressOf(3), Role: emissiontypes.RewardRole_REWARD_ROLE_INFERENCE, Amount: amount, ClaimedAmount: amount,
+	}}
+	emission.RewardSweeps = []emissiontypes.RewardSweepState{{Kind: emissiontypes.RewardSweepKind_REWARD_SWEEP_KIND_MATURITY, Day: 20_590}}
+	emission.ValidatorDayRewards = []emissiontypes.ValidatorDayReward{{
+		Day: 20_600, ValidatorAddress: addressOf(8), CommissionBps: 500, SelfStake: amount, DelegatedTotal: amount, TotalShares: "7",
+	}}
+	emission.RewardClaimCursors = []emissiontypes.RewardClaimCursor{{DelegatorAddress: addressOf(9), ValidatorAddress: addressOf(8), NextMintedDay: 20_600, NextCashDay: 20_600}}
+	emission.ValidatorCashPool = emissiontypes.ValidatorCashPoolState{Balance: amount}
+	emission.ValidatorCashBalances = []emissiontypes.ValidatorCashBalance{{ValidatorAddress: addressOf(8), Amount: amount}}
 	emission.SubsidyPayers = []emissiontypes.SubsidyPayer{{PayerAddress: addressOf(2), RegisteredHeight: 1}}
 	emission.DayModelFlows = []emissiontypes.DayModelFlow{{
 		Day: 20_600, ModelId: model, ProfileVersion: 1, Amount: amount, CountedAmount: amount, LowestPoolStake: amount, ModelCap: amount,
@@ -136,6 +154,7 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	}}
 	emission.DayModelSamples = []emissiontypes.DayModelSamples{{Day: 20_600, ModelId: model, ProfileVersion: 1}}
 	emission.DayPayerSamples = []emissiontypes.DayPayerSamples{{Day: 20_600, ModelId: model, ProfileVersion: 1, PayerAddress: addressOf(5), Count: 2}}
+	zeroUnsetAmounts(reflect.ValueOf(emission))
 	state[emissiontypes.ModuleName] = cdc.MustMarshalJSON(emission)
 
 	stakebook := stakebooktypes.DefaultGenesis()
@@ -147,6 +166,19 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	}}
 	stakebook.Delegations = []stakebooktypes.Delegation{{DelegatorAddress: addressOf(9), ValidatorAddress: addressOf(8), Shares: "7"}}
 	stakebook.AutoCompoundSettings = []stakebooktypes.AutoCompoundSetting{{Address: addressOf(8), Role: stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR, AutoCompoundBps: 100}}
+	stakebook.DelegationCheckpoints = []stakebooktypes.DelegationCheckpoint{{DelegatorAddress: addressOf(9), ValidatorAddress: addressOf(8), EffectiveDay: 20_600, Shares: "7"}}
+	stakebook.NextUnbondingId = 2
+	stakebook.Redelegations = []stakebooktypes.RedelegationEntry{{
+		Id: 1, DelegatorAddress: addressOf(9), SourceValidatorAddress: addressOf(7), DestinationValidatorAddress: addressOf(8), Amount: amount, DestinationShares: "7", StartTime: 1, MatureTime: 2,
+	}}
+	stakebook.VotingCheckpoints = []stakebooktypes.VotingCheckpoint{
+		{Address: addressOf(8), Height: 1, Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF},
+		{Address: addressOf(9), Height: 1, Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATION, ValidatorAddress: addressOf(8)},
+	}
+	stakebook.VotingTotalCheckpoints = []stakebooktypes.VotingTotalCheckpoint{{Height: 1, Power: amount}}
+	stakebook.ProposalVotes = []stakebooktypes.ProposalVoteState{{ProposalId: 1}}
+	stakebook.ProposalValidatorVotes = []stakebooktypes.ProposalValidatorVoteState{{ProposalId: 1, ValidatorAddress: addressOf(8), OverriddenPower: amount}}
+	zeroUnsetAmounts(reflect.ValueOf(stakebook))
 	state[stakebooktypes.ModuleName] = cdc.MustMarshalJSON(stakebook)
 
 	members := []string{addressOf(1), addressOf(2)}
@@ -161,6 +193,31 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 
 	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(nativeGenesisSupply)), addressOf(1))
 	return state, valHash
+}
+
+// zeroUnsetAmounts writes "0" into every amount a fixture leaves out, because
+// genesis refuses an empty one.
+func zeroUnsetAmounts(value reflect.Value) {
+	switch value.Kind() {
+	case reflect.Pointer:
+		if !value.IsNil() {
+			zeroUnsetAmounts(value.Elem())
+		}
+	case reflect.Slice:
+		for i := 0; i < value.Len(); i++ {
+			zeroUnsetAmounts(value.Index(i))
+		}
+	case reflect.Struct:
+		if amount, ok := value.Addr().Interface().(*shared.Amount); ok {
+			if amount.AtomicUnits == "" {
+				*amount = shared.NewAmount(0)
+			}
+			return
+		}
+		for i := 0; i < value.NumField(); i++ {
+			zeroUnsetAmounts(value.Field(i))
+		}
+	}
 }
 
 func addBankSupply(t *testing.T, app *App, state map[string]json.RawMessage, coin sdk.Coin, holder string) {
@@ -235,6 +292,12 @@ func TestNativeTokenGenesisIsRefusedWhenItDoesNotAddUp(t *testing.T) {
 		"supply above the ledger": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			addBankSupply(t, app, state, coin, holder)
 		}, "exceeds the minted total"},
+		"no builder payees": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
+			var gs emissiontypes.GenesisState
+			app.AppCodec().MustUnmarshalJSON(state[emissiontypes.ModuleName], &gs)
+			gs.BuilderPayees = nil
+			state[emissiontypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+		}, "builder_payees must hold one row"},
 		"uto1 without the native token": {false, func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			addBankSupply(t, app, state, coin, holder)
 		}, "native token is disabled"},

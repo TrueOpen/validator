@@ -20,6 +20,9 @@ type OperatorStore struct {
 	Delegations          collections.Map[collections.Pair[string, string], types.Delegation]
 	DelegationUnbondings collections.Map[collections.Pair[string, string], types.DelegationUnbonding]
 	AutoCompoundSettings collections.Map[roleKey, types.AutoCompoundSetting]
+	// DelegationCheckpoints is keyed by delegator, validator and effective day.
+	DelegationCheckpoints collections.Map[collections.Triple[string, string, uint64], types.DelegationCheckpoint]
+	Redelegations         collections.Map[uint64, types.RedelegationEntry]
 }
 
 func newOperatorStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec address.Codec) OperatorStore {
@@ -32,6 +35,9 @@ func newOperatorStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCod
 		DelegationUnbondings: collections.NewMap(sb, types.DelegationUnbondingsPrefix, "delegation_unbondings", pairKey, codec.CollValue[types.DelegationUnbonding](cdc)),
 		AutoCompoundSettings: collections.NewMap(sb, types.AutoCompoundPrefix, "auto_compound_settings",
 			collections.PairKeyCodec(addressKey, collections.Uint32Key), codec.CollValue[types.AutoCompoundSetting](cdc)),
+		DelegationCheckpoints: collections.NewMap(sb, types.DelegationCheckpointsPrefix, "delegation_checkpoints",
+			collections.TripleKeyCodec(addressKey, addressKey, collections.Uint64Key), codec.CollValue[types.DelegationCheckpoint](cdc)),
+		Redelegations: collections.NewMap(sb, types.RedelegationsPrefix, "redelegations", collections.Uint64Key, codec.CollValue[types.RedelegationEntry](cdc)),
 	}
 }
 
@@ -56,6 +62,16 @@ func (s OperatorStore) importOperators(ctx context.Context, gs types.GenesisStat
 		}); err != nil {
 		return err
 	}
+	if err := modulekit.ImportRows(ctx, "delegation_checkpoints", s.DelegationCheckpoints, gs.DelegationCheckpoints,
+		func(v types.DelegationCheckpoint) collections.Triple[string, string, uint64] {
+			return collections.Join3(v.DelegatorAddress, v.ValidatorAddress, v.EffectiveDay)
+		}); err != nil {
+		return err
+	}
+	if err := modulekit.ImportRows(ctx, "redelegations", s.Redelegations, gs.Redelegations,
+		func(v types.RedelegationEntry) uint64 { return v.Id }); err != nil {
+		return err
+	}
 	return modulekit.ImportRows(ctx, "auto_compound_settings", s.AutoCompoundSettings, gs.AutoCompoundSettings,
 		func(v types.AutoCompoundSetting) roleKey { return collections.Join(v.Address, uint32(v.Role)) })
 }
@@ -71,6 +87,12 @@ func (s OperatorStore) exportOperators(ctx context.Context, gs *types.GenesisSta
 		return err
 	}
 	if gs.DelegationUnbondings, err = modulekit.ExportRows(ctx, "delegation_unbondings", s.DelegationUnbondings); err != nil {
+		return err
+	}
+	if gs.DelegationCheckpoints, err = modulekit.ExportRows(ctx, "delegation_checkpoints", s.DelegationCheckpoints); err != nil {
+		return err
+	}
+	if gs.Redelegations, err = modulekit.ExportRows(ctx, "redelegations", s.Redelegations); err != nil {
 		return err
 	}
 	gs.AutoCompoundSettings, err = modulekit.ExportRows(ctx, "auto_compound_settings", s.AutoCompoundSettings)

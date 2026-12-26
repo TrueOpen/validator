@@ -62,7 +62,7 @@ const _ = grpc.SupportPackageIsVersion4
 type MsgClient interface {
 	// QueueTimelocked queues messages for execution after the delay.
 	QueueTimelocked(ctx context.Context, in *MsgQueueTimelocked, opts ...grpc.CallOption) (*MsgQueueTimelockedResponse, error)
-	// CancelTimelocked cancels one queued operation.
+	// CancelTimelocked cancels one queued operation; signed by the canceller.
 	CancelTimelocked(ctx context.Context, in *MsgCancelTimelocked, opts ...grpc.CallOption) (*MsgCancelTimelockedResponse, error)
 	// UpdateTimelockParams applies one governed parameter version.
 	UpdateTimelockParams(ctx context.Context, in *MsgUpdateTimelockParams, opts ...grpc.CallOption) (*MsgUpdateTimelockParamsResponse, error)
@@ -107,7 +107,7 @@ func (c *msgClient) UpdateTimelockParams(ctx context.Context, in *MsgUpdateTimel
 type MsgServer interface {
 	// QueueTimelocked queues messages for execution after the delay.
 	QueueTimelocked(context.Context, *MsgQueueTimelocked) (*MsgQueueTimelockedResponse, error)
-	// CancelTimelocked cancels one queued operation.
+	// CancelTimelocked cancels one queued operation; signed by the canceller.
 	CancelTimelocked(context.Context, *MsgCancelTimelocked) (*MsgCancelTimelockedResponse, error)
 	// UpdateTimelockParams applies one governed parameter version.
 	UpdateTimelockParams(context.Context, *MsgUpdateTimelockParams) (*MsgUpdateTimelockParamsResponse, error)

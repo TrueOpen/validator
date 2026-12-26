@@ -81,6 +81,7 @@ const (
 	DomainCommitV1                        = "TRUEOPEN_COMMIT_V1"
 	DomainConfirmBridgeCutoverV1          = "TRUEOPEN_CONFIRM_BRIDGE_CUTOVER_V1"
 	DomainConsensusClusterV1              = "TRUEOPEN_CONSENSUS_CLUSTER_V1"
+	DomainCustodyActionV1                 = "TRUEOPEN_CUSTODY_ACTION_V1"
 	DomainDailySupportConfirmationIDV1    = "TRUEOPEN_DAILY_SUPPORT_CONFIRMATION_ID_V1"
 	DomainDailySupportConfirmationV1      = "TRUEOPEN_DAILY_SUPPORT_CONFIRMATION_V1"
 	DomainDataUnavailableAggregateV1      = "TRUEOPEN_DATA_UNAVAILABLE_AGGREGATE_V1"

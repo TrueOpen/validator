@@ -40,6 +40,9 @@ func (gs GenesisState) Validate() error {
 		if err := validateMembers(custody.MemberAddresses, custody.Threshold); err != nil {
 			return fmt.Errorf("custodies[%d]: %w", i, err)
 		}
+		if err := custody.Limits.validateTimes(); err != nil {
+			return fmt.Errorf("custodies[%d]: %w", i, err)
+		}
 		known[custody.Id] = struct{}{}
 	}
 	for i, proposal := range gs.Proposals {
@@ -61,6 +64,20 @@ func (gs GenesisState) Validate() error {
 		}
 	}
 	return modulekit.ValidateAmounts(gs)
+}
+
+// MinDelaySeconds is the shortest delay a custody account may have. It is a
+// chain constant.
+const MinDelaySeconds = uint64(48 * 60 * 60)
+
+func (l CustodyLimits) validateTimes() error {
+	if l.DelaySeconds < MinDelaySeconds {
+		return fmt.Errorf("delay_seconds must be at least %d", MinDelaySeconds)
+	}
+	if l.ProposalLifetimeSeconds <= l.DelaySeconds {
+		return fmt.Errorf("proposal_lifetime_seconds must be greater than delay_seconds")
+	}
+	return nil
 }
 
 func validateMembers(members []string, threshold uint32) error {

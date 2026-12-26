@@ -47,8 +47,15 @@ var (
 	DayDispatchFlowsPrefix = collections.NewPrefix(21)
 	DayModelSamplesPrefix  = collections.NewPrefix(22)
 	DayPayerSamplesPrefix  = collections.NewPrefix(23)
-	// 24-39 reserved for the daily ledger: payee index, reward balances,
-	// maturity and expiry queues, builder payees, validator day rewards.
+	BuilderPayeesPrefix    = collections.NewPrefix(24)
+
+	RewardBalancesPrefix        = collections.NewPrefix(25)
+	RewardSweepsPrefix          = collections.NewPrefix(26)
+	ValidatorDayRewardsPrefix   = collections.NewPrefix(27)
+	RewardClaimCursorsPrefix    = collections.NewPrefix(28)
+	ValidatorCashPoolKey        = collections.NewPrefix(29)
+	ValidatorCashBalancesPrefix = collections.NewPrefix(30)
+	// 31-39 reserved for the daily ledger: days by payee.
 
 	// 40-47: genesis allocations (vesting_store.go).
 	VestingGrantsPrefix = collections.NewPrefix(40)
@@ -57,5 +64,7 @@ var (
 	// 48-63: admission of models (whitelist_store.go).
 	WhitelistPrefix     = collections.NewPrefix(48)
 	SubsidyPayersPrefix = collections.NewPrefix(49)
-	// 50-63 reserved: pool samples of the day.
+	// PendingWhitelistPrefix holds the entries that wait for their effective day.
+	PendingWhitelistPrefix = collections.NewPrefix(50)
+	// 51-63 reserved: pool samples of the day.
 )
