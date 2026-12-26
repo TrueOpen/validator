@@ -43,7 +43,8 @@ func DefaultParams() StakebookParamsV1 {
 		MaxCommissionBps:          1_000,
 		CommissionNoticeDays:      7,
 		BootstrapRoleCaps: []RoleCap{
-			{Role: StakeRole_STAKE_ROLE_GPU, Cap: to1(315_000_000), PerAddressCap: zero},
+			// One GPU address gets at most the bond of the largest card.
+			{Role: StakeRole_STAKE_ROLE_GPU, Cap: to1(315_000_000), PerAddressCap: to1(300_000)},
 			// Validators and gateways share 210 million; the split follows the
 			// preset of seven seats at 30 million each.
 			{Role: StakeRole_STAKE_ROLE_VALIDATOR, Cap: to1(120_000_000), PerAddressCap: zero},
