@@ -62,12 +62,19 @@ func (s ModelState) Validate() error {
 		return fmt.Errorf("pending support threshold must raise the effective threshold")
 	}
 	switch s.StatusSource {
-	case ModelStatusSourceAutoSupport, ModelStatusSourceGovernance, ModelStatusSourceEmergency:
+	case ModelStatusSourceAutoSupport, ModelStatusSourceGovernance, ModelStatusSourceEmergency, ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER:
 	default:
 		return fmt.Errorf("invalid model status_source %q", s.StatusSource)
 	}
 	if !validModelStatusSource(s.Status, s.StatusSource) {
 		return fmt.Errorf("model status %s is incompatible with status_source %s", s.Status, s.StatusSource)
+	}
+	deposit, err := OptionalAmount(s.RegistrationDeposit)
+	if err != nil {
+		return fmt.Errorf("model registration_deposit: %w", err)
+	}
+	if (deposit == 0) != (s.RegistrationDepositStatus == ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED) {
+		return fmt.Errorf("model registration deposit and its status must be present together")
 	}
 	return nil
 }
@@ -294,8 +301,10 @@ func validModelStatusSource(status ModelProfileStatus, source ModelStatusSource)
 	switch status {
 	case ModelStatusRegistered, ModelStatusActive:
 		return source == ModelStatusSourceAutoSupport
-	case ModelStatusFrozen, ModelStatusDelisted:
+	case ModelStatusFrozen:
 		return source == ModelStatusSourceGovernance
+	case ModelStatusDelisted:
+		return source == ModelStatusSourceGovernance || source == ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER
 	case ModelStatusEmergencyFrozen:
 		return source == ModelStatusSourceEmergency
 	default:

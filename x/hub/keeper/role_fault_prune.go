@@ -13,6 +13,15 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+// faultRecordedTime is the recorded_time of a new fault, zero below schema
+// version 4.
+func (k Keeper) faultRecordedTime(ctx context.Context) (uint64, error) {
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, err
+	}
+	return blockSeconds(ctx), nil
+}
+
 func (k Keeper) scheduleRoleFaultPrune(ctx context.Context, state types.RoleFaultState) error {
 	params, err := k.Params.Get(ctx)
 	if err != nil {
@@ -90,6 +99,21 @@ func (k Keeper) processRoleFaultPrune(ctx context.Context, key types.RoleFaultPr
 	earliest, err := checkedAdd(state.RecordedHeight, retention)
 	if retention == 0 || err != nil || key.K1() < earliest {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "role fault prune schedule precedes frozen retention")
+	}
+	economics, enabled, err := k.economicsParams(ctx)
+	if err != nil {
+		return err
+	}
+	if enabled && state.RecordedTime != 0 {
+		// The receipt outlives the bond it may still have to slash, however fast
+		// blocks come. A row recorded before schema version 4 goes by height only.
+		if keepUntil, now := saturatingAdd(state.RecordedTime, economics.RoleFaultRetentionSeconds), blockSeconds(ctx); now < keepUntil {
+			if err := k.RoleFaultPruneIndex.Remove(ctx, key); err != nil {
+				return err
+			}
+			// One block a second at most is a guess; a wrong one costs another visit.
+			return k.RoleFaultPruneIndex.Set(ctx, types.NewRoleFaultPruneKey(saturatingAdd(currentHeight, keepUntil-now), faultID))
+		}
 	}
 	if k.roleFaultConsumers == nil {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "role fault consumer gate is unavailable")
