@@ -28,6 +28,14 @@ func (k Keeper) UsableBootstrapOf(ctx context.Context, holder sdk.AccAddress, ro
 	return k.operatorBootstrapHeld(ctx, holder.String(), types.StakeRole(role))
 }
 
+func (k Keeper) barFromBootstrap(ctx context.Context, holder sdk.AccAddress, reason string) error {
+	if host, ok := k.hubKeeper.(*operatorHost); ok {
+		host.barred[holder.String()] = reason
+	}
+	_, err := k.takeStubBootstrap(ctx, holder, uint32(types.StakeRole_STAKE_ROLE_VALIDATOR), ^uint64(0))
+	return err
+}
+
 func (k Keeper) takeStubBootstrap(ctx context.Context, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
 	if types.StakeRole(role) == types.StakeRole_STAKE_ROLE_GATEWAY {
 		row, err := k.GatewayStakes.Get(ctx, holder.String())
