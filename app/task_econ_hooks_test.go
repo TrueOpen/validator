@@ -110,6 +110,26 @@ func TestTaskEconHooksReachTheModules(t *testing.T) {
 	before, err := shared.ParseAmount(pool.Balance)
 	require.NoError(t, err)
 	require.Equal(t, shared.NewAmount(before+3), after.Balance)
+
+	// The per-order limit reaches the samples of the model.
+	limiter, ok := hooks.Policy.(tasktypes.OrderEmissionLimiter)
+	require.True(t, ok)
+	require.NoError(t, app.EmissionKeeper.DayRecords.Set(ctx, 20_600, emissiontypes.DayRecord{
+		Day: 20_600, Status: emissiontypes.DayStatus_DAY_STATUS_OPEN, Params: emissiontypes.DefaultParams(),
+	}))
+	samples := func() (total uint64) {
+		row, err := app.EmissionKeeper.DayModelSamples.Get(ctx, collections.Join(uint64(20_600), collections.Join(model, uint32(1))))
+		require.NoError(t, err)
+		for _, bucket := range row.QuantityBuckets {
+			total += bucket.Count
+		}
+		return total
+	}
+	sampled := samples()
+	counted, err := limiter.LimitOrderAmount(ctx, account(5), model, 1, 1, 4, 100)
+	require.NoError(t, err)
+	require.Equal(t, uint64(25), counted, "the reference quantity of the genesis is one")
+	require.Equal(t, sampled+1, samples())
 }
 
 // Every field is set to a value of its own, so a field the conversion forgets or
@@ -299,7 +319,43 @@ func TestEconModulesUpgradeRefusesWorkWithoutABond(t *testing.T) {
 	require.ErrorContains(t, app.econModulesUpgrade().afterMigrations(ctx), "economics upgrade refused")
 }
 
+// What feeRule5Ready relies on: the app cuts a large order, and a closed day leaves
+// out the flow above the concentration limit. Both reach the ledger as in a block.
 func TestFeeRule5NeedsTheOrderLimits(t *testing.T) {
-	_, limited := any(taskEmissionPolicy{}).(tasktypes.OrderEmissionLimiter)
-	require.True(t, limited || !feeRule5Ready, "fee rule 5 is declared ready without limits on concentrated orders")
+	const day = uint64(20_601)
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(int64(day)*86_400+5, 0)})
+	require.NoError(t, app.EmissionKeeper.BeginBlocker(ctx))
+	record, err := app.EmissionKeeper.DayRecords.Get(ctx, day)
+	require.NoError(t, err)
+	require.NotZero(t, record.Params.ConcentrationMultipleBps)
+
+	account := func(b byte) sdk.AccAddress { return append([]byte{b}, make([]byte, 19)...) }
+	model := append([]byte{1}, make([]byte, 31)...)
+	key := collections.Join(model, uint32(1))
+	const sent = uint64(100_000_000_000)
+	hooks := app.taskEconHooks()
+	counted, err := hooks.Policy.(tasktypes.OrderEmissionLimiter).LimitOrderAmount(ctx, account(5), model, 1, 7, 1_000_000_000, sent)
+	require.NoError(t, err)
+	require.Less(t, counted, sent)
+
+	require.NoError(t, hooks.Ledger.OnOrderFinal(ctx, tasktypes.OrderFlow{
+		TaskID: []byte{9}, Day: day, ModelID: model, ProfileVersion: 1, Payer: account(5), Gateway: account(4), Worker: account(3),
+		ComputeAmount: sent, InferenceFee: sent, Basis: tasktypes.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN,
+	}))
+	require.NoError(t, app.EmissionKeeper.ShareTotals.Set(ctx, collections.Join(day, key), 100))
+	require.NoError(t, app.EmissionKeeper.WorkerShares.Set(ctx, collections.Join3(day, key, account(3).String()), emissiontypes.ShareDenominator/100))
+	next := ctx.WithBlockTime(ctx.BlockTime().Add(24 * time.Hour))
+	require.NoError(t, app.EmissionKeeper.BeginBlocker(next))
+	record, err = app.EmissionKeeper.DayRecords.Get(next, day)
+	require.NoError(t, err)
+	require.Equal(t, emissiontypes.DayStatus_DAY_STATUS_PUBLISHED, record.Status, record.LastFailureReason)
+	row, err := app.EmissionKeeper.DayDispatchFlows.Get(next, collections.Join4(day, account(4).String(), key, account(3).String()))
+	require.NoError(t, err)
+	excluded, err := shared.ParseAmount(row.ExcludedAmount)
+	require.NoError(t, err)
+	require.Greater(t, excluded, sent*9/10)
 }

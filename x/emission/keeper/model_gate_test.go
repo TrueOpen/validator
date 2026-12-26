@@ -145,7 +145,7 @@ func gateEntry(model byte, stake uint64, entities, multiplier uint32) types.Whit
 	return types.WhitelistEntry{
 		ModelId: gateModelID(model), ProfileVersion: 1, StandardSpecHash: gateModelID(0xee),
 		MinPoolStake: shared.NewAmount(stake), MinEntities: entities, CapMultiplierBps: multiplier,
-		Status: types.WhitelistStatus_WHITELIST_STATUS_ACTIVE, ReferenceUnitPrice: shared.NewAmount(1), ReferenceQuantity: 1,
+		Status: types.WhitelistStatus_WHITELIST_STATUS_ACTIVE, ReferenceUnitPrice: shared.NewAmount(1_000_000), ReferenceQuantity: 1_000_000,
 	}
 }
 

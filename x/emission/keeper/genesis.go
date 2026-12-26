@@ -44,6 +44,9 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	if err := k.importVesting(ctx, gs); err != nil {
 		return err
 	}
+	if err := k.importEligibility(ctx, gs); err != nil {
+		return err
+	}
 	return k.importWhitelist(ctx, gs)
 }
 

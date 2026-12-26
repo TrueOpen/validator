@@ -100,14 +100,24 @@ func emissionOrderFlow(flow tasktypes.OrderFlow) emissiontypes.OrderFlow {
 	return converted
 }
 
-// taskEmissionPolicy answers from the lists of x/emission. It sets no limit per
-// order.
+// taskEmissionPolicy answers from the lists and the order samples of x/emission.
 type taskEmissionPolicy struct {
 	emission  emissionkeeper.Keeper
 	addresses address.Codec
 }
 
-var _ tasktypes.EmissionPolicyKeeper = taskEmissionPolicy{}
+// The second interface is optional for x/task: without this line a changed
+// signature would switch the limit per order off.
+var (
+	_ tasktypes.EmissionPolicyKeeper = taskEmissionPolicy{}
+	_ tasktypes.OrderEmissionLimiter = taskEmissionPolicy{}
+)
+
+func (p taskEmissionPolicy) LimitOrderAmount(ctx context.Context, payer sdk.AccAddress, modelID []byte, profileVersion uint32, priceBid, units, amount uint64) (uint64, error) {
+	return p.emission.LimitOrder(ctx, emissiontypes.OrderSize{
+		ModelID: modelID, ProfileVersion: profileVersion, Payer: payer, UnitPrice: priceBid, Units: units, Amount: amount,
+	})
+}
 
 func (p taskEmissionPolicy) WhitelistedSpec(ctx context.Context, modelID []byte, profileVersion uint32) ([]byte, bool, error) {
 	entry, found, err := p.emission.WhitelistEntryInForce(ctx, modelID, profileVersion)

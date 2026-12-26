@@ -58,6 +58,9 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 		if err := addUnique(groups, anchor, "duplicate renewal group %s", anchor); err != nil {
 			return err
 		}
+		if _, ok := bases[anchor]; !ok {
+			return fmt.Errorf("renewal group %s has no anchor task", anchor)
+		}
 		for _, field := range []struct {
 			name  string
 			value []byte

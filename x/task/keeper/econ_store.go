@@ -13,7 +13,8 @@ type econStores struct {
 	// DispatchBasis tells how each fee rule 5 task got its Worker. It is written
 	// at admission and removed with the task.
 	DispatchBasis collections.Map[types.TaskKey, types.TaskDispatchBasisState]
-	// RenewalGroups and ImmediatePaid are written by econ_renewal.go and
+	// RenewalGroups counts each drawn task and its renewals; see econ_renewal.go.
+	// A group is removed with its anchor. ImmediatePaid belongs to
 	// econ_immediate.go.
 	RenewalGroups collections.Map[types.TaskKey, types.RenewalGroupState]
 	ImmediatePaid collections.Map[collections.Pair[types.AddrKey, uint64], types.ImmediatePaidState]

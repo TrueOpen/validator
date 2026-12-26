@@ -326,7 +326,7 @@ func (k Keeper) emissionAmount(ctx context.Context, hooks EconHooks, flow types.
 		if err != nil {
 			return 0, 0, err
 		}
-		limit, err := limiter.LimitOrderAmount(ctx, flow.ModelID, flow.ProfileVersion, price, units, compute)
+		limit, err := limiter.LimitOrderAmount(ctx, flow.Payer, flow.ModelID, flow.ProfileVersion, price, units, compute)
 		if err != nil {
 			return 0, 0, err
 		}

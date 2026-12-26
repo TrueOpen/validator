@@ -38,6 +38,7 @@ type Keeper struct {
 	RewardStore
 	VestingStore
 	WhitelistStore
+	EligibilityStore
 }
 
 func NewKeeper(
@@ -70,10 +71,11 @@ func NewKeeper(
 		NextValidatorFloor: collections.NewItem(sb, types.NextValidatorFloorKey, "next_validator_floor", codec.CollValue[shared.Amount](cdc)),
 		MintLedger:         collections.NewItem(sb, types.MintLedgerKey, "mint_ledger", codec.CollValue[types.MintLedger](cdc)),
 
-		DayStore:       newDayStore(sb, cdc, addressCodec),
-		RewardStore:    newRewardStore(sb, cdc, addressCodec),
-		VestingStore:   newVestingStore(sb, cdc),
-		WhitelistStore: newWhitelistStore(sb, cdc, addressCodec),
+		DayStore:         newDayStore(sb, cdc, addressCodec),
+		RewardStore:      newRewardStore(sb, cdc, addressCodec),
+		VestingStore:     newVestingStore(sb, cdc),
+		WhitelistStore:   newWhitelistStore(sb, cdc, addressCodec),
+		EligibilityStore: newEligibilityStore(sb, addressCodec),
 	}
 	schema, err := sb.Build()
 	if err != nil {

@@ -73,8 +73,12 @@ func validateFeeRule5Params(p TaskFeeParamsV1) error {
 	if p.ImmediateExposureBps > BasisPointsMaximum {
 		return fmt.Errorf("fee.immediate_exposure_bps must be <= %d", BasisPointsMaximum)
 	}
-	if _, err := shared.ParseAmount(p.RenewalMaxAmount); err != nil {
+	renewalMax, err := shared.ParseAmount(p.RenewalMaxAmount)
+	if err != nil {
 		return fmt.Errorf("fee.renewal_max_amount: %w", err)
+	}
+	if renewalMax == 0 || p.RenewalWindowSeconds == 0 {
+		return fmt.Errorf("fee.renewal_max_amount and fee.renewal_window_seconds must be positive")
 	}
 	return nil
 }

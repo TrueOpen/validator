@@ -100,6 +100,9 @@ func (p EmissionParamsV1) Validate() error {
 		p.OutlierBucketWidthBps == 0 || p.OutlierBucketWidthBps > maxBasisPoints || p.OutlierPayerDailySamples == 0 {
 		return fmt.Errorf("outlier parameters are invalid")
 	}
+	if p.OutlierBucketWidthBps < minOutlierBucketWidthBps {
+		return fmt.Errorf("outlier_bucket_width_bps must be at least %d", minOutlierBucketWidthBps)
+	}
 	// The model cap is divided by the rate, so a rate of zero has no meaning.
 	if p.EmissionRatePpm == 0 {
 		return fmt.Errorf("emission_rate_ppm must be positive")

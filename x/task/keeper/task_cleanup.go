@@ -1070,7 +1070,7 @@ func (k Keeper) removeCompactedTaskDetails(ctx context.Context, taskKey types.Ta
 		k.TaskBuilderSelection.Remove,
 		k.TaskAssignment.Remove,
 		k.TaskBudget.Remove,
-		k.Econ.DispatchBasis.Remove,
+		k.removeFeeRule5Rows,
 		k.UnpinTaskParams,
 		k.TaskCore.Remove,
 	} {

@@ -116,7 +116,7 @@ func (s *econStub) WhitelistedSpec(context.Context, []byte, uint32) ([]byte, boo
 func (s *econStub) IsSubsidyPayer(context.Context, sdk.AccAddress) (bool, error) {
 	return s.subsidy, s.call("IsSubsidyPayer")
 }
-func (s *econStub) LimitOrderAmount(_ context.Context, _ []byte, _ uint32, _, _, amount uint64) (uint64, error) {
+func (s *econStub) LimitOrderAmount(_ context.Context, _ sdk.AccAddress, _ []byte, _ uint32, _, _, amount uint64) (uint64, error) {
 	if s.limit != 0 {
 		return min(s.limit, amount), nil
 	}

@@ -140,6 +140,11 @@ func checkMainnetEmission(emission emissiontypes.GenesisState) error {
 	if want := (emissiontypes.MintTotals{Genesis: mainnetGenesisMint}); totals != want {
 		return fmt.Errorf("the chain must mint %d%s at genesis and nothing else, the ledger says %+v", want.Genesis, shared.NativeDenom, totals)
 	}
+	for i, entry := range append(emission.Whitelist[:len(emission.Whitelist):len(emission.Whitelist)], emission.PendingWhitelist...) {
+		if err := entry.ValidateReference(); err != nil {
+			return fmt.Errorf("whitelist entry %d: %w", i, err)
+		}
+	}
 	granted := map[emissiontypes.VestingCategory]uint64{}
 	for i, grant := range emission.VestingGrants {
 		terms, released, err := grant.Schedule()

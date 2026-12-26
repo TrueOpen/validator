@@ -165,6 +165,8 @@ type modelGateModel struct {
 	stake uint64
 	// members holds the addresses each counted node is known by.
 	members [][]string
+	// workers are the nodes dispatch can draw for the model.
+	workers []workerWeight
 }
 
 func (k Keeper) samplePool(ctx context.Context, pool types.HubPoolKeeper, snapshot hubtypes.CandidatePoolSnapshotState, day, second uint64) error {
@@ -188,6 +190,9 @@ func (k Keeper) samplePool(ctx context.Context, pool types.HubPoolKeeper, snapsh
 	for _, model := range models {
 		reading := collections.Join(model.stake, countEntities(model.members))
 		if err := k.ModelGateReadings.Set(ctx, collections.Join3(day, model.key, second), reading); err != nil {
+			return err
+		}
+		if err := k.recordWorkerShares(ctx, day, model.key, model.workers); err != nil {
 			return err
 		}
 	}
@@ -271,6 +276,7 @@ func addMemberToModels(ctx context.Context, pool types.HubPoolKeeper, snapshot h
 		if err != nil || weight == 0 {
 			continue
 		}
+		models[model].workers = append(models[model].workers, workerWeight{operator: member.OperatorAddress, weight: uint64(weight)})
 		minimum, err := shared.ParseAmount(profile.MinStakeSnapshot)
 		if err != nil || active < minimum {
 			continue
