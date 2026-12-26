@@ -11,9 +11,45 @@ import (
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
 
-// maxChannelQueryRows bounds each list of ChannelSlot and PayerChannel, which
-// have no paging. Longer lists are cut.
-const maxChannelQueryRows = 200
+const (
+	defaultChannelPage = 50
+	// maxChannelPage bounds the rows of one page and the rows read for it.
+	maxChannelPage = 200
+)
+
+// channelPage walks one list of a query. Its rows are keyed by address.
+type channelPage struct {
+	limit, rows, read int
+	last, next        string
+}
+
+func newChannelPage(limit uint32) channelPage {
+	if limit == 0 {
+		limit = defaultChannelPage
+	}
+	return channelPage{limit: int(min(limit, maxChannelPage))}
+}
+
+// full reports that key belongs to the next page. A page can hold fewer rows
+// than the limit when it read rows that no longer count.
+func (p *channelPage) full(key string) bool {
+	if p.rows == p.limit || p.read == maxChannelPage {
+		p.next = p.last
+		return true
+	}
+	p.read++
+	p.last = key
+	return false
+}
+
+// pageRange covers the rows of owner after the address startAfter.
+func (q *queryServer) pageRange(owner, field, startAfter string) (*collections.PairRange[string, string], error) {
+	rows := collections.NewPrefixedPairRange[string, string](owner)
+	if startAfter == "" {
+		return rows, nil
+	}
+	return rows.StartExclusive(startAfter), q.queryAddress(field, startAfter)
+}
 
 func queueTier(params types.StakebookParamsV1, stake types.ChannelStake) (types.QueueTier, error) {
 	real, bootstrap, err := stakeSlots(stake)
@@ -56,6 +92,15 @@ func (q *queryServer) ChannelSlot(ctx context.Context, req *types.QueryChannelSl
 	if err := q.queryAddress("channel_address", req.ChannelAddress); err != nil {
 		return nil, err
 	}
+	payers, proposals := newChannelPage(req.Limit), newChannelPage(req.Limit)
+	payerRows, err := q.pageRange(req.ChannelAddress, "payers_start_after", req.PayersStartAfter)
+	if err != nil {
+		return nil, err
+	}
+	proposalRows, err := q.pageRange(req.ChannelAddress, "proposals_start_after", req.ProposalsStartAfter)
+	if err != nil {
+		return nil, err
+	}
 	params, err := q.k.Params.Get(ctx)
 	if err != nil {
 		return nil, err
@@ -85,27 +130,33 @@ func (q *queryServer) ChannelSlot(ctx context.Context, req *types.QueryChannelSl
 		Used: shared.NewAmount(usage.used), Reserved: shared.NewAmount(usage.reserved), Remaining: shared.NewAmount(usage.free(quota)),
 		QueueTier: tier, NextResetTime: (day + 1) * secondsPerDay,
 	}
-	byChannel := collections.NewPrefixedPairRange[string, string](req.ChannelAddress)
-	scanned := 0
-	if err := q.k.ChannelPayers.Walk(ctx, byChannel, func(key collections.Pair[string, string]) (bool, error) {
+	if err := q.k.ChannelPayers.Walk(ctx, payerRows, func(key collections.Pair[string, string]) (bool, error) {
+		if payers.full(key.K2()) {
+			return true, nil
+		}
 		binding, err := q.k.PayerBindings.Get(ctx, key.K2())
 		if err != nil {
 			return true, err
 		}
 		if binding.ChannelAddress == req.ChannelAddress || channelInForce(binding, day) == req.ChannelAddress {
 			response.Payers = append(response.Payers, binding)
+			payers.rows++
 		}
-		scanned++
-		return scanned == maxChannelQueryRows, nil
+		return false, nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := q.k.PayerProposals.Walk(ctx, byChannel, func(_ collections.Pair[string, string], offer types.PayerProposal) (bool, error) {
+	if err := q.k.PayerProposals.Walk(ctx, proposalRows, func(key collections.Pair[string, string], offer types.PayerProposal) (bool, error) {
+		if proposals.full(key.K2()) {
+			return true, nil
+		}
 		response.Proposals = append(response.Proposals, offer)
-		return len(response.Proposals) == maxChannelQueryRows, nil
+		proposals.rows++
+		return false, nil
 	}); err != nil {
 		return nil, err
 	}
+	response.NextPayers, response.NextProposals = payers.next, proposals.next
 	return response, nil
 }
 
@@ -121,6 +172,11 @@ func (q *queryServer) PayerChannel(ctx context.Context, req *types.QueryPayerCha
 	if err != nil {
 		return nil, err
 	}
+	page := newChannelPage(req.Limit)
+	offers, err := q.pageRange(req.PayerAddress, "start_after", req.StartAfter)
+	if err != nil {
+		return nil, err
+	}
 	response := &types.QueryPayerChannelResponse{}
 	binding, found, err := q.k.payerBinding(ctx, req.PayerAddress)
 	if err != nil {
@@ -130,16 +186,21 @@ func (q *queryServer) PayerChannel(ctx context.Context, req *types.QueryPayerCha
 	if found && (binding.ChannelAddress != "" || channelInForce(binding, day) != "") {
 		response.Binding = &binding
 	}
-	if err := q.k.PayerOffers.Walk(ctx, collections.NewPrefixedPairRange[string, string](req.PayerAddress), func(key collections.Pair[string, string]) (bool, error) {
+	if err := q.k.PayerOffers.Walk(ctx, offers, func(key collections.Pair[string, string]) (bool, error) {
+		if page.full(key.K2()) {
+			return true, nil
+		}
 		offer, err := q.k.PayerProposals.Get(ctx, collections.Join(key.K2(), key.K1()))
 		if err != nil {
 			return true, err
 		}
 		response.Proposals = append(response.Proposals, offer)
-		return len(response.Proposals) == maxChannelQueryRows, nil
+		page.rows++
+		return false, nil
 	}); err != nil {
 		return nil, err
 	}
+	response.Next = page.next
 	return response, nil
 }
 

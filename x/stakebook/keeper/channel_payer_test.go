@@ -2,9 +2,12 @@ package keeper
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
@@ -202,20 +205,116 @@ func TestPayerMessagesCheckAddresses(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrInvalidAddress)
 }
 
-func TestChannelListsAreBounded(t *testing.T) {
+// TestChannelListsArePaged reads every list with several limits and compares the
+// joined pages with the rows the test made.
+func TestChannelListsArePaged(t *testing.T) {
+	const rows = maxChannelPage + 5
 	f := newFixture(t)
 	hub := f.account(0, 0)
-	for i := 1; i <= maxChannelQueryRows+3; i++ {
-		other := f.account(i, 0)
-		f.bind(hub, other)
-		f.propose(other, hub)
-		f.propose(hub, f.account(1_000+i, 0))
+	var payers, offered []string
+	for i := 1; i <= rows; i++ {
+		payer, other := f.account(i, 0), f.account(1_000+i, 0)
+		f.bind(hub, payer)
+		f.propose(payer, hub)
+		f.propose(hub, other)
+		payers, offered = append(payers, payer), append(offered, other)
 	}
-	slot := f.slot(hub)
-	require.Len(t, slot.Payers, maxChannelQueryRows)
-	require.Len(t, slot.Proposals, maxChannelQueryRows)
-	response, err := NewQueryServerImpl(f.k).PayerChannel(f.ctx, &types.QueryPayerChannelRequest{PayerAddress: hub})
-	require.NoError(t, err)
-	require.Nil(t, response.Binding)
-	require.Len(t, response.Proposals, maxChannelQueryRows)
+	// A neighbour's rows never show up.
+	f.bind(f.account(5_000, 0), f.account(5_001, 0))
+	f.sortByBytes(payers)
+	f.sortByBytes(offered)
+	queries := NewQueryServerImpl(f.k)
+
+	for _, limit := range []uint32{0, 1, 7, 41, maxChannelPage, maxChannelPage + 1, math.MaxUint32} {
+		size := int(limit)
+		if size == 0 {
+			size = defaultChannelPage
+		}
+		size = min(size, maxChannelPage)
+		var gotPayers, gotOffered, gotOffers []string
+		for after := ""; ; {
+			page, err := queries.ChannelSlot(f.ctx, &types.QueryChannelSlotRequest{ChannelAddress: hub, PayersStartAfter: after, Limit: limit})
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(page.Payers), size)
+			require.Len(t, page.Proposals, size, "the other list starts over")
+			for _, row := range page.Payers {
+				gotPayers = append(gotPayers, row.PayerAddress)
+			}
+			if after = page.NextPayers; after == "" {
+				break
+			}
+		}
+		for after := ""; ; {
+			page, err := queries.ChannelSlot(f.ctx, &types.QueryChannelSlotRequest{ChannelAddress: hub, ProposalsStartAfter: after, Limit: limit})
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(page.Proposals), size)
+			for _, row := range page.Proposals {
+				gotOffered = append(gotOffered, row.PayerAddress)
+			}
+			if after = page.NextProposals; after == "" {
+				break
+			}
+		}
+		for after := ""; ; {
+			page, err := queries.PayerChannel(f.ctx, &types.QueryPayerChannelRequest{PayerAddress: hub, StartAfter: after, Limit: limit})
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(page.Proposals), size)
+			for _, row := range page.Proposals {
+				gotOffers = append(gotOffers, row.ChannelAddress)
+			}
+			if after = page.Next; after == "" {
+				break
+			}
+		}
+		require.Equal(t, payers, gotPayers, limit)
+		require.Equal(t, offered, gotOffered, limit)
+		require.Equal(t, payers, gotOffers, limit)
+	}
+
+	for _, call := range []func() error{
+		func() error {
+			_, err := queries.ChannelSlot(f.ctx, &types.QueryChannelSlotRequest{ChannelAddress: hub, PayersStartAfter: "x"})
+			return err
+		},
+		func() error {
+			_, err := queries.ChannelSlot(f.ctx, &types.QueryChannelSlotRequest{ChannelAddress: hub, ProposalsStartAfter: "x"})
+			return err
+		},
+		func() error {
+			_, err := queries.PayerChannel(f.ctx, &types.QueryPayerChannelRequest{PayerAddress: hub, StartAfter: "x"})
+			return err
+		},
+	} {
+		require.Equal(t, codes.InvalidArgument, status.Code(call()))
+	}
+}
+
+// TestPayersThatLeftDoNotEndTheList has a full page of old index rows ahead of
+// the payers that stayed.
+func TestPayersThatLeftDoNotEndTheList(t *testing.T) {
+	f := newFixture(t)
+	hub := f.account(0, 0)
+	var payers []string
+	for i := 1; i <= maxChannelPage+20; i++ {
+		payers = append(payers, f.account(i, 0))
+		f.bind(hub, payers[i-1])
+	}
+	f.sortByBytes(payers)
+	for _, payer := range payers[:maxChannelPage+5] {
+		_, err := f.unbind(payer, hub, payer)
+		require.NoError(t, err)
+	}
+	f.at(testDay+1, 0)
+	var got []string
+	for after := ""; ; {
+		page, err := NewQueryServerImpl(f.k).ChannelSlot(f.ctx, &types.QueryChannelSlotRequest{ChannelAddress: hub, PayersStartAfter: after, Limit: 10})
+		require.NoError(t, err)
+		for _, row := range page.Payers {
+			got = append(got, row.PayerAddress)
+		}
+		if after = page.NextPayers; after == "" {
+			break
+		}
+	}
+	require.Equal(t, payers[maxChannelPage+5:], got)
 }
