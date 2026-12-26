@@ -46,6 +46,9 @@ type sweepIsolationStores struct {
 	RowHolds collections.Map[sweepRowHoldKey, uint64Pair]
 	// FailureCounts is index or step name -> (failures, height of the last).
 	FailureCounts collections.Map[string, uint64Pair]
+	// UnrefundedTasks is (close height, task) of the tasks closed in quarantine
+	// whose refund could not be settled.
+	UnrefundedTasks collections.KeySet[types.DeadlineIndexKey]
 }
 
 func newSweepIsolationStores(sb *collections.SchemaBuilder) sweepIsolationStores {
@@ -54,6 +57,8 @@ func newSweepIsolationStores(sb *collections.SchemaBuilder) sweepIsolationStores
 		RowHolds: collections.NewMap(sb, types.SweepRowHoldsKey, "sweep_row_holds",
 			collections.PairKeyCodec(collections.StringKey, collections.BytesKey), pair),
 		FailureCounts: collections.NewMap(sb, types.SweepFailureCountsKey, "sweep_failure_counts", collections.StringKey, pair),
+		UnrefundedTasks: collections.NewKeySet(sb, types.UnrefundedTasksKey, "unrefunded_tasks",
+			collections.PairKeyCodec(collections.Uint64Key, collections.BytesKey)),
 	}
 }
 

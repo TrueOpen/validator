@@ -617,4 +617,5 @@ var (
 var (
 	SweepRowHoldsKey      = MustVersionedStorePrefix("sweep_row_holds", CurrentStoreSchemaVersion)
 	SweepFailureCountsKey = MustVersionedStorePrefix("sweep_failure_counts", CurrentStoreSchemaVersion)
+	UnrefundedTasksKey    = MustVersionedStorePrefix("unrefunded_tasks", CurrentStoreSchemaVersion)
 )

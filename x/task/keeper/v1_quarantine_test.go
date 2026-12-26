@@ -697,6 +697,8 @@ func TestV1QuarantinedTaskWhoseRefundFailsStillReleasesItsBatch(t *testing.T) {
 	held := f.heldTask(t)
 	expire := held + types.RecommendedBillingAttestMaxHoldBlocks
 	windowKey := types.NewVerifyRoundKey(f.taskKey, types.VerifyRoundV1)
+	window, err := f.keeper.VerifierCandidateWindow.Get(f.ctx, windowKey)
+	require.NoError(t, err)
 	require.NoError(t, f.keeper.VerifierCandidateWindow.Remove(f.ctx, windowKey))
 	threshold := uint64(types.V1QueueFailureQuarantineThreshold)
 	f.quietBlocks(t, expire, expire+threshold-1)
@@ -733,6 +735,43 @@ func TestV1QuarantinedTaskWhoseRefundFailsStillReleasesItsBatch(t *testing.T) {
 	var exported types.GenesisState
 	require.NoError(t, f.keeper.exportV1Genesis(f.ctx, &exported))
 	require.NoError(t, types.ValidateV1Genesis(exported))
+
+	// The refund is tried again with growing waits, and then no more.
+	row := types.NewDeadlineIndexKey(end, f.taskKey)
+	listed := func() bool {
+		has, err := f.keeper.Sweep.UnrefundedTasks.Has(f.ctx, row)
+		require.NoError(t, err)
+		return has
+	}
+	wait, at := uint64(deadlineSweepFailureRetryBlocksV1), end
+	for attempt := 2; attempt <= maxSweepRowAttempts; attempt++ {
+		require.False(t, hasEvent(f.block(t, at+wait-1), EventTypeSweepRowHeld))
+		at, wait = at+wait, wait*2
+		require.True(t, hasEvent(f.block(t, at), EventTypeSweepRowHeld), attempt)
+	}
+	require.True(t, listed())
+	require.False(t, hasEvent(f.block(t, at+100*wait), EventTypeSweepRowHeld), "it is not tried without end")
+
+	// An upgrade repairs the record and releases the holds: the user is refunded.
+	require.NoError(t, f.keeper.VerifierCandidateWindow.Set(f.ctx, windowKey, window))
+	require.NoError(t, f.keeper.Sweep.UnrefundedTasks.Clear(f.ctx, nil))
+	require.NoError(t, f.keeper.QueueUnrefundedTasks(f.ctx))
+	require.True(t, listed(), "the list can be rebuilt from the audit records")
+	require.NoError(t, f.keeper.ReleaseSweepRowHolds(f.ctx))
+	require.True(t, hasEvent(f.block(t, at+100*wait+1), EventTypeQuarantineRefundSettled))
+	require.False(t, listed())
+	settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(v1Reserved), settlement.RefundAmount)
+	require.Equal(t, shared.NewAmount(0), settlement.WorkerNet)
+	balance, frozen := f.sessionBalance(t)
+	require.Equal(t, v1Reserved, balance)
+	require.Zero(t, frozen)
+	require.Empty(t, *f.faults)
+	require.Len(t, f.hooks.concluded, calls+1, "the hooks do not hear of it again")
+	f.requireConserved(t)
+	require.NoError(t, f.keeper.QueueUnrefundedTasks(f.ctx))
+	require.False(t, listed(), "a settled task is not listed")
 }
 
 // An arrears row is retried when its wait is over, with doubling waits, and
