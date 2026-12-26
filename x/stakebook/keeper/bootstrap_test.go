@@ -341,17 +341,17 @@ func TestRewardReplacement(t *testing.T) {
 		// Open work does not matter: the total behind the holder stays the same.
 		f.hub.busy[string(holder)] = true
 
-		used, err := f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, 300)
+		used, err := f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", holder, role, 300)
 		require.NoError(t, err)
 		require.Equal(t, uint64(300), used)
 		require.Equal(t, uint64(700), f.held(t, holder, role))
 
-		used, err = f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, 900)
+		used, err = f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", holder, role, 900)
 		require.NoError(t, err)
 		require.Equal(t, uint64(700), used, "200 stay with the holder's claimable rewards")
 		require.Zero(t, f.held(t, holder, role))
 
-		used, err = f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, 900)
+		used, err = f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", holder, role, 900)
 		require.NoError(t, err)
 		require.Zero(t, used)
 
@@ -388,12 +388,35 @@ func TestReplacementThatFailsChangesNothing(t *testing.T) {
 	f.hub.refuse = true
 	require.ErrorContains(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1, bootstrapStart+30), "the hub refuses")
 	require.ErrorContains(t, f.k.RecallBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1), "the hub refuses")
-	_, err := f.k.ReplaceBootstrap(f.ctx, "emission", bootstrapHolder(1), roleGPU, 10)
+	_, err := f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", bootstrapHolder(1), roleGPU, 10)
 	require.ErrorContains(t, err, "the bond has ended")
-	_, err = f.k.ReplaceBootstrap(f.ctx, "empty", bootstrapHolder(2), roleGateway, 10)
+	_, err = f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "empty", bootstrapHolder(2), roleGateway, 10)
 	require.ErrorContains(t, err, "insufficient funds")
 	require.Equal(t, before, f.dump())
 	require.Equal(t, money, f.hub.modules["emission"])
+}
+
+func TestReplacementEventNamesTheRewardDay(t *testing.T) {
+	f := newBootstrapFixture(t)
+	holder := bootstrapHolder(1)
+	f.lend(t, holder, roleGPU, 100, bootstrapStart+30)
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	_, err := f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", holder, roleGPU, 30)
+	require.NoError(t, err)
+	_, err = f.k.ReplaceBootstrapByDeposit(f.ctx, holder, roleGPU, 20)
+	require.NoError(t, err)
+	var got []*types.EventBootstrapReplaced
+	for _, event := range f.ctx.EventManager().ABCIEvents() {
+		if parsed, err := sdk.ParseTypedEvent(event); err == nil {
+			if replaced, ok := parsed.(*types.EventBootstrapReplaced); ok {
+				got = append(got, replaced)
+			}
+		}
+	}
+	require.Equal(t, []*types.EventBootstrapReplaced{
+		{Address: f.address(t, holder), Role: types.StakeRole_STAKE_ROLE_GPU, Amount: shared.NewAmount(30), FromRewards: true, Day: bootstrapStart - 7},
+		{Address: f.address(t, holder), Role: types.StakeRole_STAKE_ROLE_GPU, Amount: shared.NewAmount(20)},
+	}, got)
 }
 
 func TestDepositReplaces(t *testing.T) {
@@ -782,7 +805,7 @@ func TestDisabledChainKeepsTheBootstrapBook(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrDisabled)
 	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 1, bootstrapStart+9), types.ErrDisabled)
 	require.ErrorIs(t, f.k.RecallBootstrapFor(f.ctx, f.operator, holder, roleGPU, 1), types.ErrDisabled)
-	_, err = f.k.ReplaceBootstrap(f.ctx, "emission", holder, roleGPU, 1)
+	_, err = f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", holder, roleGPU, 1)
 	require.ErrorIs(t, err, types.ErrDisabled)
 	_, err = f.k.ReplaceBootstrapByDeposit(f.ctx, holder, roleGPU, 1)
 	require.ErrorIs(t, err, types.ErrDisabled)
@@ -803,7 +826,7 @@ func TestBootstrapExportAndReimport(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		f.lend(t, bootstrapHolder(i), uint32(i%4)+1, 100+uint64(i), bootstrapStart+1+uint64(i%3))
 	}
-	_, err := f.k.ReplaceBootstrap(f.ctx, "emission", bootstrapHolder(1), roleValidator, 50)
+	_, err := f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", bootstrapHolder(1), roleValidator, 50)
 	require.NoError(t, err)
 	_, err = f.k.SlashBootstrap(f.ctx, bootstrapHolder(4), roleGPU, 7, true)
 	require.NoError(t, err)
@@ -934,7 +957,7 @@ func TestRandomBook(t *testing.T) {
 				if role == roleChannel {
 					continue
 				}
-				used, err := f.k.ReplaceBootstrap(f.ctx, "emission", holder, role, amount)
+				used, err := f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", holder, role, amount)
 				require.NoError(t, err)
 				require.Equal(t, min(amount, before), used)
 				replaced += used

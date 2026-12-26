@@ -530,13 +530,13 @@ func (k Keeper) bootstrapInUse(ctx context.Context, holder sdk.AccAddress, addre
 	return false, nil
 }
 
-// ReplaceBootstrap turns up to amount of a matured reward, held by sourceModule,
-// into the holder's own stake while the holder has bootstrap funds in the role.
+// ReplaceBootstrap turns up to amount of a matured reward of a UTC day, held by
+// sourceModule, into the holder's own stake while the holder has bootstrap funds in the role.
 // The same amount of bootstrap funds returns to the pool, so the total behind
 // the holder does not change. It returns the part it used, 0 without a slot; an
 // error means that nothing changed. The caller must confine an error to this one
 // holder: the hub may refuse to credit a node whose bond has ended.
-func (k Keeper) ReplaceBootstrap(ctx context.Context, sourceModule string, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
+func (k Keeper) ReplaceBootstrap(ctx context.Context, day uint64, sourceModule string, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
 	if !k.Enabled(ctx) {
 		return 0, types.ErrDisabled
 	}
@@ -557,7 +557,7 @@ func (k Keeper) ReplaceBootstrap(ctx context.Context, sourceModule string, holde
 			if err != nil {
 				return err
 			}
-			if err := k.replaceSlot(ctx, slot, used, true); err != nil {
+			if err := k.replaceSlot(ctx, slot, used, true, day); err != nil {
 				return err
 			}
 			return hub.CreditServiceBond(ctx, holder, used, sourceModule)
@@ -569,7 +569,7 @@ func (k Keeper) ReplaceBootstrap(ctx context.Context, sourceModule string, holde
 		if _, _, err := k.addOperatorStake(ctx, slot.Address, slot.Role, used); err != nil {
 			return err
 		}
-		return k.replaceSlot(ctx, slot, used, true)
+		return k.replaceSlot(ctx, slot, used, true, day)
 	})
 	if err != nil {
 		return 0, err
@@ -594,19 +594,19 @@ func (k Keeper) ReplaceBootstrapByDeposit(ctx context.Context, holder sdk.AccAdd
 		return 0, nil
 	}
 	if err := inBootstrapCache(ctx, func(ctx context.Context) error {
-		return k.replaceSlot(ctx, slot, used, false)
+		return k.replaceSlot(ctx, slot, used, false, 0)
 	}); err != nil {
 		return 0, err
 	}
 	return used, nil
 }
 
-func (k Keeper) replaceSlot(ctx context.Context, slot types.BootstrapSlot, units uint64, fromRewards bool) error {
+func (k Keeper) replaceSlot(ctx context.Context, slot types.BootstrapSlot, units uint64, fromRewards bool, day uint64) error {
 	if err := k.takeBootstrap(ctx, slot, units, types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_REPLACED); err != nil {
 		return err
 	}
 	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventBootstrapReplaced{
-		Address: slot.Address, Role: slot.Role, Amount: shared.NewAmount(units), FromRewards: fromRewards,
+		Address: slot.Address, Role: slot.Role, Amount: shared.NewAmount(units), FromRewards: fromRewards, Day: day,
 	})
 }
 
