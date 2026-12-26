@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"cosmossdk.io/collections"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -9,6 +10,12 @@ import (
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/stretchr/testify/require"
+
+	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
 
 func TestProposalReaderFollowsGov(t *testing.T) {
@@ -75,4 +82,65 @@ func TestBlocksReleaseAProposalGovDoesNotHave(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, inGov, open)
 	}
+}
+
+func TestGenesisStakesNeedTheirCoins(t *testing.T) {
+	app := newTestApp(t)
+	state, _ := nativeTokenGenesis(t, app)
+	var gs stakebooktypes.GenesisState
+	app.AppCodec().MustUnmarshalJSON(state[stakebooktypes.ModuleName], &gs)
+	gs.NextUnbondingId = 3
+	gs.GatewayStakes = []stakebooktypes.GatewayStake{{GatewayAddress: gs.ChannelStakes[0].ChannelAddress, Real: shared.NewAmount(0), Bootstrap: shared.NewAmount(0),
+		Unbonding: []stakebooktypes.UnbondingEntry{{Id: 2, Amount: shared.NewAmount(1), StartTime: 1, MatureTime: 2}}}}
+	state[stakebooktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+	require.ErrorContains(t, initChain(app, state), "less than the 22 of all stakes")
+}
+
+func TestActivateEconomics(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(20_600*86_400, 0)})
+	require.NoError(t, app.activateEconomics(ctx, proposedEconomics()))
+	params, err := app.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, hubtypes.HubParamsSchemaVersionV4, params.SchemaVersion)
+
+	plain := newTestApp(t)
+	state, valHash = minimalGenesisMap(t, plain)
+	require.NoError(t, initChain(plain, state))
+	commitFirstBlocks(t, plain, valHash, 1)
+	ctx = plain.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2})
+	before, err := plain.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.NoError(t, plain.activateEconomics(ctx, proposedEconomics()))
+	after, err := plain.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "a chain without the native token is left alone")
+}
+
+// The hub copy x/stakebook holds must see open tasks. Without them it refuses to
+// answer, and no bootstrap funds behind a GPU node ever come back.
+func TestStakebookHubSeesTheTasks(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewContext(true)
+	hub := ProvideStakebookHub(app.HubKeeper)
+	hub.connect(app.TaskKeeper)
+	busy, err := hub.HasOpenServiceDuties(ctx, sdk.AccAddress(make([]byte, 20)))
+	require.NoError(t, err)
+	require.False(t, busy)
+	gateway, validator, err := hub.ProtocolFeeParts(ctx)
+	require.NoError(t, err)
+	require.Zero(t, gateway+validator)
+
+	supply, err := emissionkeeper.NewQueryServerImpl(app.EmissionKeeper).Supply(ctx, &emissiontypes.QuerySupplyRequest{})
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(nativeGenesisSupply), supply.MintedTotal)
+	day, err := app.EmissionKeeper.GenesisDay(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(20_500), day)
 }

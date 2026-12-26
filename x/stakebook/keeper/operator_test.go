@@ -58,7 +58,6 @@ type operatorHost struct {
 	validators map[string]stakingtypes.Validator
 	bonded     []string
 	oldest     uint64
-	expired    bool // the bootstrap funds are due back
 }
 
 func (h *operatorHost) GetModuleAddress(name string) sdk.AccAddress { return address.Module(name)[:20] }
@@ -192,7 +191,9 @@ func (f *operatorFixture) deposit(n int, role types.StakeRole, amount uint64) {
 }
 
 // lend gives a validator bootstrap funds from a pool that is filled for it.
-func (f *operatorFixture) lend(n int, amount uint64) {
+func (f *operatorFixture) lend(n int, amount uint64) { f.lendAs(opValidator, n, amount) }
+
+func (f *operatorFixture) lendAs(role types.StakeRole, n int, amount uint64) {
 	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(f, err)
 	params.BootstrapOperatorAddress = opAddr(250).String()
@@ -204,7 +205,7 @@ func (f *operatorFixture) lend(n int, amount uint64) {
 	pool.Available = shared.NewAmount(available + amount)
 	require.NoError(f, f.k.BootstrapPool.Set(f.ctx, pool))
 	f.host.money[f.host.GetModuleAddress(types.BootstrapPoolModuleName).String()] += amount
-	require.NoError(f, f.k.AllocateBootstrapFor(f.ctx, opAddr(250), opAddr(n), uint32(opValidator), amount, f.today()+30))
+	require.NoError(f, f.k.AllocateBootstrapFor(f.ctx, opAddr(250), opAddr(n), uint32(role), amount, f.today()+30))
 }
 
 // recorded is the newest voting power row of one source.
@@ -500,16 +501,10 @@ func TestValidatorDepositReplacesBootstrap(t *testing.T) {
 func TestExpiredBootstrapFundsGetNoNewOrder(t *testing.T) {
 	f := newOperatorFixture(t)
 	f.setThreshold(100)
-	lend := func(n int) {
-		book, err := f.k.loadGateway(f.ctx, f.user(n))
-		require.NoError(t, err)
-		book.bootstrap, book.row.Bootstrap = 40, shared.NewAmount(40)
-		require.NoError(t, f.k.saveGateway(f.ctx, book))
-	}
 	f.deposit(1, opGateway, 60)
 	f.deposit(2, opGateway, 100)
-	lend(1)
-	lend(2)
+	f.lendAs(opGateway, 1, 40)
+	f.lendAs(opGateway, 2, 40)
 	meets := func(n int) bool {
 		may, err := f.k.GatewayMayDispatch(f.ctx, opAddr(n))
 		require.NoError(t, err)
@@ -520,7 +515,7 @@ func TestExpiredBootstrapFundsGetNoNewOrder(t *testing.T) {
 	}
 	require.True(t, meets(1))
 	require.True(t, meets(2))
-	f.host.expired = true
+	f.pass(31 * opDay)
 	require.False(t, meets(1), "it needs the expired funds")
 	require.True(t, meets(2), "its own money is enough")
 	f.deposit(1, opGateway, 40)

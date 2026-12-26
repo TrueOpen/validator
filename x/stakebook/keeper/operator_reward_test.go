@@ -23,6 +23,7 @@ import (
 
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
@@ -39,15 +40,21 @@ func (b rewardBank) IssueNative(_ context.Context, amount uint64) error {
 }
 func (b rewardBank) NativeSupply(context.Context) (uint64, error) { return b.money["supply"], nil }
 
-// rewardStakes is the real keeper without bootstrap funds. A set refuse makes
+// rewardHub is a hub whose candidate pool has no snapshot yet.
+type rewardHub struct {
+	*operatorHost
+	emissiontypes.HubPoolKeeper
+}
+
+func (rewardHub) GetCurrentCandidatePool(sdk.Context) (hubtypes.CandidatePoolSnapshotState, bool) {
+	return hubtypes.CandidatePoolSnapshotState{}, false
+}
+
+// rewardStakes is the real keeper. A set refuse makes
 // x/emission fail to open its day.
 type rewardStakes struct {
 	Keeper
 	refuse *bool
-}
-
-func (rewardStakes) ReplaceBootstrap(context.Context, uint64, string, sdk.AccAddress, uint32, uint64) (uint64, error) {
-	return 0, nil
 }
 
 func (s rewardStakes) ValidatorDaySnapshot(ctx context.Context, validator sdk.AccAddress) (uint64, uint64, string, uint32, error) {
@@ -73,7 +80,7 @@ func newRewardFixture(t *testing.T) *rewardFixture {
 	f := &rewardFixture{operatorFixture: operatorFixtureOn(t, host, k, ctx, key)}
 	f.rewards = emissionkeeper.NewKeeper(runtime.NewKVStoreService(emissionKey), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()),
 		addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()), address.Module("gov")[:20],
-		host, rewardBank{host}, host, rewardStakes{k, &f.refuse})
+		host, rewardBank{host}, rewardHub{operatorHost: host}, rewardStakes{k, &f.refuse})
 	k.SetOperatorLinks(host, f.rewards)
 
 	genesis := emissiontypes.DefaultGenesis()

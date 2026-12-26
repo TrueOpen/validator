@@ -3,17 +3,25 @@ package app
 import (
 	"fmt"
 
+	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
 
 // ensureNativeTokenState checks what no single module can see. A chain without
 // the native token has no uto1 and nothing recorded in the economic modules. A
-// chain with it holds no more uto1 than the mint ledger accounts for.
+// chain with it holds no more uto1 than the mint ledger accounts for, and the
+// stakebook account covers every stake.
 func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 	supply := app.BankKeeper.GetSupply(ctx, shared.NativeDenom).Amount
 	emission, err := app.EmissionKeeper.ExportGenesis(ctx)
+	if err != nil {
+		return err
+	}
+	stakebook, err := app.StakebookKeeper.ExportGenesis(ctx)
 	if err != nil {
 		return err
 	}
@@ -28,11 +36,15 @@ func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 		if !supply.IsUint64() || supply.Uint64() > totals.Total() {
 			return fmt.Errorf("%s supply %s exceeds the minted total %d", shared.NativeDenom, supply, totals.Total())
 		}
+		held, err := stakebook.HeldStake()
+		if err != nil {
+			return fmt.Errorf("stakebook: %w", err)
+		}
+		account := authtypes.NewModuleAddress(stakebooktypes.ModuleName)
+		if balance := app.BankKeeper.GetBalance(ctx, account, shared.NativeDenom).Amount; balance.LT(sdkmath.NewIntFromUint64(held)) {
+			return fmt.Errorf("the stakebook account holds %s%s, less than the %d of all stakes", balance, shared.NativeDenom, held)
+		}
 		return nil
-	}
-	stakebook, err := app.StakebookKeeper.ExportGenesis(ctx)
-	if err != nil {
-		return err
 	}
 	custody, err := app.CustodyKeeper.ExportGenesis(ctx)
 	if err != nil {

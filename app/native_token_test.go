@@ -211,7 +211,8 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	custody.Totals = []custodytypes.CustodyTotals{{CustodyId: 1, Received: amount, Paid: shared.NewAmount(0)}}
 	state[custodytypes.ModuleName] = cdc.MustMarshalJSON(custody)
 
-	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(nativeGenesisSupply-7)), addressOf(1))
+	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(nativeGenesisSupply-7-21)), addressOf(1))
+	addBankSupply(t, app, state, sdk.NewInt64Coin(shared.NativeDenom, 21), authtypes.NewModuleAddress(stakebooktypes.ModuleName).String())
 	addBankSupply(t, app, state, sdk.NewInt64Coin(shared.NativeDenom, 7), authtypes.NewModuleAddress(emissiontypes.VestingModuleName).String())
 	return state, valHash
 }
