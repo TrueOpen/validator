@@ -170,8 +170,21 @@ func (app *App) plannedUpgrades() []upgrade {
 		// results hash. Schedule this plan only with a binary that carries
 		// both changes; a change that misses it needs a plan of its own.
 		{name: ServiceVerdictShieldGuardUpgradeName},
+		// v0.6.20: the consequences of audit material never submitted become
+		// parameters. No migration, store, module version or parameter change:
+		// late_unsubmitted_rule stays 0, the rule in force before, until
+		// governance changes it.
+		//
+		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): an
+		// old binary refuses a parameter update that carries the new fields.
+		{name: LateMaterialPenaltyParamsUpgradeName},
 	}
 }
+
+// LateMaterialPenaltyParamsUpgradeName is the governance plan name of the
+// upgrade that makes the consequences of audit material never submitted
+// parameters. It runs no migration of its own.
+const LateMaterialPenaltyParamsUpgradeName = "v0.6.20-late-material-penalty-params"
 
 // ServiceVerdictShieldGuardUpgradeName is the governance plan name of the
 // upgrade to the binary that accepts reference verdicts signed by a service

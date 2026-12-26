@@ -417,9 +417,14 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 // 情形 1/2): one entry per settlement period; the first
 // anchor_timeout_free_count periods in the window are free, every later one
 // is charged anchor_timeout_slash_bps of the bond, into the security fund. The
-// batch is not forfeited.
+// batch is not forfeited. Under late_unsubmitted_rule 1 the slash is
+// late_submission_slash_bps, and nothing is booked while that is zero.
 func (k Keeper) v1ChargeLateSubmission(ctx context.Context, params types.TaskParamsV1, lock types.MaterialLockState, taskKey types.TaskKey, height uint64) error {
 	v := params.Verification
+	lateBps, booked := v.LateSubmissionSlash()
+	if !booked {
+		return nil
+	}
 	workerKey, err := k.v1WorkerKey(lock.Worker)
 	if err != nil {
 		return err
@@ -459,7 +464,7 @@ func (k Keeper) v1ChargeLateSubmission(ctx context.Context, params types.TaskPar
 	slashed := uint64(0)
 	bps := uint32(0)
 	if charged {
-		bps = v.AnchorTimeoutSlashBps
+		bps = lateBps
 		hub, ok := k.v1C2Hub()
 		if !ok {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "the Hub keeper does not support V1 penalties")

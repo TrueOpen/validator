@@ -293,3 +293,31 @@ func TestUpgrade_ServiceVerdictShieldGuardPlanIsANoOp(t *testing.T) {
 	require.Equal(t, versionsBefore, versionsAfter)
 	advanceBlock(t, app, valHash)
 }
+
+// The v0.6.20 plan carries no migration: the parameters it makes possible stay
+// unset until governance sets them.
+func TestUpgrade_LateMaterialPenaltyParamsPlanIsANoOp(t *testing.T) {
+	app, valHash := bootUpgradeApp(t)
+	registered := false
+	for _, planned := range app.plannedUpgrades() {
+		if planned.name == LateMaterialPenaltyParamsUpgradeName {
+			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil && planned.afterMigrationsWithPlan == nil
+		}
+	}
+	require.True(t, registered, "the v0.6.20 plan must be registered without store upgrades or a post-migration step")
+	require.True(t, app.UpgradeKeeper.HasHandler(LateMaterialPenaltyParamsUpgradeName))
+
+	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	upgradeHeight := app.LastBlockHeight() + 1
+	scheduleUpgrade(t, app, LateMaterialPenaltyParamsUpgradeName, upgradeHeight)
+	require.Equal(t, upgradeHeight, advanceBlock(t, app, valHash))
+
+	done, err := app.UpgradeKeeper.GetDoneHeight(upgradeCtx(app), LateMaterialPenaltyParamsUpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, upgradeHeight, done)
+	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
+	require.NoError(t, err)
+	require.Equal(t, versionsBefore, versionsAfter)
+	advanceBlock(t, app, valHash)
+}
