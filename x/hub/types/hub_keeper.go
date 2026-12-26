@@ -128,6 +128,10 @@ type ServiceBondSnapshot struct {
 	// ActiveTaskLiabilityCount is the node's in-flight duties, the bound on a
 	// node without a bond under stakeless admission.
 	ActiveTaskLiabilityCount uint32
+	// BondFloorSnapshots are the tier floors the operator joined under
+	// (BondFloorFor). EffectiveActiveBond and AvailableBond include usable
+	// bootstrap funds; ActiveBond and Amount are the operator's own.
+	BondFloorSnapshots []BondFloorSnapshotV1
 }
 
 type CurrentServiceKeySnapshot struct {
@@ -236,7 +240,8 @@ type TaskRoleFaultFact struct {
 	DutyMissHeight uint64
 }
 
-// ServiceBondFacts is the raw bond of one operator at the current epoch.
+// ServiceBondFacts is the slashable bond of one operator at the current epoch,
+// bootstrap funds included.
 type ServiceBondFacts struct {
 	ActiveBond       uint64
 	EffectiveBond    uint64

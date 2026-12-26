@@ -70,9 +70,12 @@ func (k Keeper) captureCandidateWeightInputs(ctx context.Context, operator strin
 	if err != nil {
 		return nil, err
 	}
-	available := types.AvailableBond(bond, epoch)
+	effective, available, err := k.effectiveServiceBond(ctx, bond, epoch)
+	if err != nil {
+		return nil, err
+	}
 	inputs := &types.CandidateWeightInputsV1{
-		ActiveBond: shared.NewAmount(types.EffectiveActiveBond(bond, epoch)), AvailableBond: shared.NewAmount(available),
+		ActiveBond: shared.NewAmount(effective), AvailableBond: shared.NewAmount(available),
 		PerformanceScorePpm: uint32(types.PerformanceScoreDefaultPpm), PerformanceMethodVersion: uint32(types.PerformanceScoreMethodVersionV1),
 		CandidateJailFactorPpm: shared.CandidateJailFactorPPM(uint64(bond.JailCount)),
 		Unbonding:              bond.Status == types.ServiceBondStatusUnbonding,

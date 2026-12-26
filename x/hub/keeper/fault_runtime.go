@@ -252,7 +252,15 @@ func (k Keeper) applyRoleFault(ctx context.Context, roleAddress, role, faultType
 			if err != nil {
 				return roleFaultApplyResult{}, err
 			}
-			requested := types.SlashByFraction(bond.ActiveBond, uint64(slashBps), types.ObjectiveForgerySlashDenom)
+			bootstrap, err := k.bootstrapBehind(ctx, roleAddress)
+			if err != nil {
+				return roleFaultApplyResult{}, err
+			}
+			base, err := checkedAdd(bond.ActiveBond, bootstrap)
+			if err != nil {
+				return roleFaultApplyResult{}, err
+			}
+			requested := types.SlashByFraction(base, uint64(slashBps), types.ObjectiveForgerySlashDenom)
 			slashable = requested > 0
 			if slashable {
 				slash, err = k.applyServiceSlashInCache(ctx, ApplyServiceSlashRequest{OperatorAddress: roleAddress, Duty: duty, TaskID: prospective.TaskId, Requested: requested, Height: height, SummaryID: prospective.FaultId, SourceKind: types.SlashSourceKind_SLASH_SOURCE_KIND_ROLE_FAULT, SourceID: prospective.FaultId, Destination: types.SlashDestination_SLASH_DESTINATION_TREASURY})
@@ -513,6 +521,9 @@ func (k Keeper) incJail(ctx context.Context, operatorAddress, duty string, heigh
 		return ServiceJailSnapshot{}, false, err
 	}
 	if tombstoned {
+		if err := k.barFromBootstrap(ctx, operatorAddress); err != nil {
+			return ServiceJailSnapshot{}, false, err
+		}
 		if err := k.invalidateCandidatePoolsForOperator(ctx, operatorAddress, height); err != nil {
 			return ServiceJailSnapshot{}, false, err
 		}
@@ -589,11 +600,11 @@ func (k Keeper) advanceJailClearCounter(ctx context.Context, operatorAddress str
 		// Leaving jail restores the live status that register/top-up produce.
 		// Promotion to ACTIVE stays owned by support activation.
 		bond.Status = types.ServiceBondStatusRegistered
-		stakeless, err := k.stakelessAdmission(ctx)
+		mayLive, err := k.zeroBondMayLive(ctx, bond)
 		if err != nil {
 			return ServiceJailSnapshot{}, err
 		}
-		applyPostSlashBondStatus(&bond, stakeless)
+		applyPostSlashBondStatus(&bond, mayLive)
 	}
 	if err := bond.Validate(); err != nil {
 		return ServiceJailSnapshot{}, err
@@ -721,6 +732,9 @@ func (k Keeper) SetTombstone(ctx context.Context, roleAddress string, height uin
 			return err
 		}
 	}
+	if err := k.barFromBootstrap(ctx, roleAddress); err != nil {
+		return err
+	}
 	if err := k.invalidateCandidatePoolsForOperator(ctx, roleAddress, height); err != nil {
 		return err
 	}
@@ -821,7 +835,10 @@ func (k Keeper) jailEpisodeCovers(ctx context.Context, operatorAddress, faultTyp
 	if dutyAssignedHeight > escalated {
 		return false, nil
 	}
-	if params, paramsErr := k.Params.Get(ctx); paramsErr == nil && params.Service.RecordRetentionBlocks > 0 {
+	// With a retention counted in time the record of a miss outlives this many
+	// blocks, so the height cutoff would jail twice for one episode.
+	if params, paramsErr := k.Params.Get(ctx); paramsErr == nil && params.Service.RecordRetentionBlocks > 0 &&
+		!(params.EconomicsEnabled() && params.Economics.RoleFaultRetentionSeconds != 0) {
 		if escalated > params.Service.RecordRetentionBlocks && dutyAssignedHeight < escalated-params.Service.RecordRetentionBlocks {
 			return false, nil
 		}
@@ -919,6 +936,9 @@ func (k Keeper) buildRoleFaultState(ctx context.Context, operatorAddress, role, 
 		OperatorAddress: operatorAddress, Duty: duty, FaultClass: faultClass,
 		ClassificationSource: classificationSource, EvidenceDigest: evidenceDigest, RecordedHeight: height,
 		Status: types.RoleFaultStatus_ROLE_FAULT_STATUS_CONFIRMED,
+	}
+	if state.RecordedTime, err = k.faultRecordedTime(ctx); err != nil {
+		return types.RoleFaultState{}, nil, err
 	}
 	if err := state.Validate(); err != nil {
 		return types.RoleFaultState{}, nil, err

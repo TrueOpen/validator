@@ -1,0 +1,348 @@
+package keeper
+
+import (
+	"context"
+	"fmt"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	"github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
+
+// This file holds what the economic model (Hub parameter schema version 4) adds
+// to every service bond read: the bootstrap funds behind a node. With no
+// bootstrap keeper, or below schema version 4, each helper returns the real
+// amount alone, so every result is the one it was before.
+
+// economicsHooks is shared by every value copy derived from one Keeper: the
+// modules it points at are built after Hub.
+type economicsHooks struct {
+	bootstrap  types.BootstrapFunds
+	bonds      types.ServiceBondObserver
+	genesisDay types.GenesisDayReader
+}
+
+// SetEconomicsHooks is called once while the app is built.
+func (k Keeper) SetEconomicsHooks(bootstrap types.BootstrapFunds, bonds types.ServiceBondObserver, genesisDay types.GenesisDayReader) {
+	k.economics.bootstrap, k.economics.bonds, k.economics.genesisDay = bootstrap, bonds, genesisDay
+}
+
+// CheckEconomicsWiring fails when the app left out SetEconomicsHooks.
+func (k Keeper) CheckEconomicsWiring() error {
+	if k.economics.bootstrap == nil || k.economics.bonds == nil || k.economics.genesisDay == nil {
+		return fmt.Errorf("hub: SetEconomicsHooks was not called with every dependency")
+	}
+	return nil
+}
+
+// economicsParams returns the economics group, false below schema version 4.
+func (k Keeper) economicsParams(ctx context.Context) (types.EconomicsParamsV1, bool, error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil || !params.EconomicsEnabled() {
+		return types.EconomicsParamsV1{}, false, err
+	}
+	return *params.Economics, true, nil
+}
+
+func (k Keeper) requireEconomics(ctx context.Context) (types.EconomicsParamsV1, error) {
+	economics, enabled, err := k.economicsParams(ctx)
+	if err != nil {
+		return types.EconomicsParamsV1{}, err
+	}
+	if !enabled {
+		return types.EconomicsParamsV1{}, errNeedsHubSchemaV4
+	}
+	return economics, nil
+}
+
+// blockSeconds is the block time in UNIX seconds, zero before the epoch.
+func blockSeconds(ctx context.Context) uint64 {
+	return uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0))
+}
+
+func (k Keeper) readBootstrap(ctx context.Context, operator string, usable bool) (uint64, error) {
+	if k.economics.bootstrap == nil {
+		return 0, nil
+	}
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, err
+	}
+	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
+	if err != nil {
+		return 0, err
+	}
+	if usable {
+		return k.economics.bootstrap.UsableBootstrapOf(ctx, raw, types.BootstrapRoleGPU)
+	}
+	return k.economics.bootstrap.BootstrapOf(ctx, raw, types.BootstrapRoleGPU)
+}
+
+// bootstrapBehind is the bootstrap amount a slash can reach.
+func (k Keeper) bootstrapBehind(ctx context.Context, operator string) (uint64, error) {
+	return k.readBootstrap(ctx, operator, false)
+}
+
+// usableBootstrap is the bootstrap amount that may back new work. A slot that
+// waits to be taken back is not in it, so its node runs out of open orders.
+func (k Keeper) usableBootstrap(ctx context.Context, operator string) (uint64, error) {
+	return k.readBootstrap(ctx, operator, true)
+}
+
+// effectiveServiceBond is the bond admission and dispatch count: the real bond
+// in force in the epoch plus the usable bootstrap funds, and what is left of the
+// sum after open reservations.
+func (k Keeper) effectiveServiceBond(ctx context.Context, bond types.ServiceBondState, epoch uint64) (effective, available uint64, err error) {
+	bootstrap, err := k.usableBootstrap(ctx, bond.OperatorAddress)
+	if err != nil {
+		return 0, 0, err
+	}
+	return backedServiceBond(bond, epoch, bootstrap)
+}
+
+// backedServiceBond is the single source of what candidate eligibility, unstake
+// gating and reservations have left. Reserved liability may exceed the effective
+// bond right after a slash; the rest is then zero and no reservation is released.
+func backedServiceBond(bond types.ServiceBondState, epoch, bootstrap uint64) (effective, available uint64, err error) {
+	effective, err = checkedAdd(types.EffectiveActiveBond(bond, epoch), bootstrap)
+	if err != nil {
+		return 0, 0, fmt.Errorf("effective service bond: %w", err)
+	}
+	if effective > bond.ReservedLiability {
+		available = effective - bond.ReservedLiability
+	}
+	return effective, available, nil
+}
+
+// unstakeAllowance is how much real bond may start unbonding: the part of the
+// effective real bond that bootstrap funds and the rest do not need for open
+// reservations.
+func (k Keeper) unstakeAllowance(ctx context.Context, bond types.ServiceBondState, epoch uint64) (uint64, error) {
+	_, available, err := k.effectiveServiceBond(ctx, bond, epoch)
+	if err != nil {
+		return 0, err
+	}
+	return min(available, types.EffectiveActiveBond(bond, epoch)), nil
+}
+
+// zeroBondAllowed reports whether the operator may hold a zero real bond: under
+// stakeless admission, or while bootstrap funds stand behind it.
+func (k Keeper) zeroBondAllowed(ctx context.Context, operator string) (bool, error) {
+	stakeless, err := k.stakelessAdmission(ctx)
+	if err != nil || stakeless {
+		return stakeless, err
+	}
+	bootstrap, err := k.bootstrapBehind(ctx, operator)
+	return bootstrap > 0, err
+}
+
+// zeroBondMayLive reports whether this bond keeps its status at a zero amount.
+// A jailed node keeps it only on bootstrap funds.
+func (k Keeper) zeroBondMayLive(ctx context.Context, bond types.ServiceBondState) (bool, error) {
+	if types.IsLiveServiceBondStatus(bond.Status) {
+		return k.zeroBondAllowed(ctx, bond.OperatorAddress)
+	}
+	if bond.Status != types.ServiceBondStatusJailed {
+		return false, nil
+	}
+	bootstrap, err := k.bootstrapBehind(ctx, bond.OperatorAddress)
+	return bootstrap > 0, err
+}
+
+// recordBondFloors writes the bond floor of each tier the operator meets for the
+// first time. A later raise of the floor then does not take work away from it.
+// The floors and the bond funders end when the operator has left.
+func (k Keeper) recordBondFloors(ctx context.Context, bond *types.ServiceBondState) error {
+	params, err := k.Params.Get(ctx)
+	if err != nil || !params.EconomicsEnabled() {
+		return err
+	}
+	if bond.Status == types.ServiceBondStatusExited {
+		bond.BondFloorSnapshots, bond.BondFunderAddresses = nil, nil
+		return nil
+	}
+	if !types.IsCandidateEligibleBondStatus(bond.Status) {
+		return nil
+	}
+	bootstrap, err := k.usableBootstrap(ctx, bond.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	// The amount staked counts, not the part already in force: a floor raised in
+	// the epoch a new bond waits out must not catch it.
+	held, err := checkedAdd(bond.ActiveBond, bootstrap)
+	if err != nil {
+		return err
+	}
+	bond.BondFloorSnapshots, err = types.AddBondFloorSnapshots(
+		bond.BondFloorSnapshots, params.Service.WorkerBondFloorByTier, held, candidatePoolContextHeight(ctx),
+	)
+	return err
+}
+
+// notifyServiceBondChanged passes a changed active real bond on to voting power.
+func (k Keeper) notifyServiceBondChanged(ctx context.Context, operator string, before, after uint64) error {
+	if before == after || k.economics.bonds == nil {
+		return nil
+	}
+	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
+	if err != nil {
+		return err
+	}
+	return k.economics.bonds.OnServiceBondChanged(ctx, raw, after)
+}
+
+// barFromBootstrap ends the operator's bootstrap funds for good, at a permanent
+// exit from the network.
+func (k Keeper) barFromBootstrap(ctx context.Context, operator string) error {
+	if k.economics.bootstrap == nil {
+		return nil
+	}
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return err
+	}
+	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
+	if err != nil {
+		return err
+	}
+	_, err = k.economics.bootstrap.SlashBootstrap(ctx, raw, types.BootstrapRoleGPU, 0, true)
+	return err
+}
+
+// OnBootstrapChanged brings what Hub derives from an operator's bond in line
+// after its bootstrap funds changed: support weight, candidate slot, dispatch
+// weight and bond floors. The stakebook calls it after a grant and after a
+// recall. It must not call it from SlashBootstrap or around CreditServiceBond:
+// Hub is then in the middle of its own bond update and does this itself.
+func (k Keeper) OnBootstrapChanged(ctx context.Context, operator sdk.AccAddress) error {
+	address, err := k.addressCodec.BytesToString(operator)
+	if err != nil {
+		return err
+	}
+	bond, exists, err := k.loadServiceBond(ctx, address)
+	if err != nil || !exists {
+		return err
+	}
+	if _, live, err := k.loadCortexNode(ctx, address); err != nil || !live {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	cacheCtx, write := sdkCtx.CacheContext()
+	cache := sdk.WrapSDKContext(cacheCtx)
+	// A node whose bootstrap funds were all it had leaves with them, as one whose
+	// bond was slashed away does.
+	mayLive, err := k.zeroBondMayLive(cache, bond)
+	if err != nil {
+		return err
+	}
+	applyPostSlashBondStatus(&bond, mayLive)
+	if err := k.afterBondBackingChange(cache, bond, sdkContextHeight(cacheCtx)); err != nil {
+		return err
+	}
+	if bond.Status == types.ServiceBondStatusExited {
+		if err := k.removeCortexIdentityOnTerminalBond(cache, address); err != nil {
+			return err
+		}
+	}
+	write()
+	return nil
+}
+
+func (k Keeper) afterBondBackingChange(ctx context.Context, bond types.ServiceBondState, height uint64) error {
+	if err := k.WriteServiceBondValue(ctx, types.NewServiceBondKey(bond.OperatorAddress), bond); err != nil {
+		return err
+	}
+	if err := k.reconcileSupportsAfterBondChange(ctx, bond.OperatorAddress, bond.ActiveBond, height, types.ModelSupportDeactivateBondBelowMin); err != nil {
+		return err
+	}
+	return k.syncCandidateSlotMembership(ctx, bond.OperatorAddress, height)
+}
+
+// CreditServiceBond moves amount from the sourceModule account into the
+// holder's active bond. The stakebook uses it to turn matured rewards into the
+// holder's own stake in place of the same amount of bootstrap funds, so the
+// credit is in force at once: the total behind the holder does not grow. It
+// fails, changing nothing, for a node that has left or is leaving.
+func (k Keeper) CreditServiceBond(ctx context.Context, holder sdk.AccAddress, amount uint64, sourceModule string) error {
+	if _, err := k.requireEconomics(ctx); err != nil {
+		return err
+	}
+	if amount == 0 || sourceModule == "" || sourceModule == types.ServiceBondModuleName {
+		return types.ErrInvalidServiceBond.Wrap("a positive amount and another module account are required")
+	}
+	operator, err := k.addressCodec.BytesToString(holder)
+	if err != nil {
+		return err
+	}
+	bond, exists, err := k.loadServiceBond(ctx, operator)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return types.ErrServiceBondNotFound.Wrap(operator)
+	}
+	if !types.IsCandidateEligibleBondStatus(bond.Status) {
+		return types.ErrInvalidServiceBond.Wrapf("a bond in status %s takes no credit", bond.Status)
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	cacheCtx, write := sdkCtx.CacheContext()
+	cache := sdk.WrapSDKContext(cacheCtx)
+	height := sdkContextHeight(cacheCtx)
+	epochLength, err := k.epochLengthBlocks(cache)
+	if err != nil {
+		return err
+	}
+	types.NormalizeEffectiveActiveBond(&bond, epochForHeight(height, epochLength))
+	if bond.ActiveBond, err = checkedAdd(bond.ActiveBond, amount); err != nil {
+		return fmt.Errorf("service bond amount: %w", err)
+	}
+	if bond.EffectiveActiveBond, err = checkedAdd(bond.EffectiveActiveBond, amount); err != nil {
+		return fmt.Errorf("effective service bond amount: %w", err)
+	}
+	// bond_version stays: an order frozen on the bond before this credit pinned
+	// the total behind the holder, which is the same after it.
+	if err := bond.Validate(); err != nil {
+		return err
+	}
+	if err := k.sendModuleToModule(cache, sourceModule, types.ServiceBondModuleName, amount); err != nil {
+		return err
+	}
+	if err := k.afterBondBackingChange(cache, bond, height); err != nil {
+		return err
+	}
+	emitServiceStakeChangedEventWithAmount(cache, bond, amount)
+	write()
+	return nil
+}
+
+// HasOpenServiceDuties reports whether an order, check, batch, audit or penalty
+// that is not final still counts on the holder's bond. It fails when it cannot
+// see the task module.
+func (k Keeper) HasOpenServiceDuties(ctx context.Context, holder sdk.AccAddress) (bool, error) {
+	operator, err := k.addressCodec.BytesToString(holder)
+	if err != nil {
+		return false, err
+	}
+	bond, exists, err := k.loadServiceBond(ctx, operator)
+	if err != nil || !exists {
+		return false, err
+	}
+	if bond.ReservedLiability != 0 {
+		return true, nil
+	}
+	node, live, err := k.loadCortexNode(ctx, operator)
+	if err != nil {
+		return false, err
+	}
+	if live && (node.ActiveTaskLiabilityCount != 0 || node.PendingStageDutyCount != 0) {
+		return true, nil
+	}
+	pending, err := k.hasPendingServiceKeyResponsibility(ctx, shared.ParticipantType_PARTICIPANT_TYPE_CORTEX, operator)
+	if err != nil || pending {
+		return pending, err
+	}
+	if k.workerSettlement == nil {
+		return false, fmt.Errorf("the task module is not wired to this hub keeper")
+	}
+	return k.workerSettlement.WorkerHasOpenObligations(ctx, operator)
+}

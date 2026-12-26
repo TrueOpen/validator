@@ -152,7 +152,11 @@ func (k Keeper) syncCandidateSlotMembershipOnBondExit(ctx context.Context, opera
 		return err
 	}
 	epoch := epochForHeight(height, normalizedEpochLengthBlocks(params))
-	if candidateBondChangeRequiresMembershipSync(bond, epoch) {
+	bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+	if err != nil {
+		return err
+	}
+	if candidateBondChangeRequiresMembershipSync(bond, epoch) && (bootstrap == 0 || !types.IsCandidateEligibleBondStatus(bond.Status)) {
 		return k.syncCandidateSlotMembership(ctx, operatorAddress, height)
 	}
 	return nil
@@ -179,7 +183,11 @@ func (k Keeper) isGlobalCandidateMember(ctx context.Context, operatorAddress str
 	}
 	switch bond.Status {
 	case types.ServiceBondStatusRegistered, types.ServiceBondStatusActive, types.ServiceBondStatusJailed:
-		if types.EffectiveActiveBond(bond, currentEpoch) > 0 {
+		effective, _, err := k.effectiveServiceBond(ctx, bond, currentEpoch)
+		if err != nil {
+			return false, err
+		}
+		if effective > 0 {
 			return true, nil
 		}
 		params, err := k.Params.Get(ctx)
