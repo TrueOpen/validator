@@ -33,6 +33,9 @@ type TaskOrderCostsV1 struct {
 	// buckets, the Worker quota or the minimum order value.
 	RoutingFeeMax   shared.Amount
 	ModelRevenueMax shared.Amount
+	// ProtocolFeeMax is set under fee rule 5 only, where it replaces the two
+	// maxima above.
+	ProtocolFeeMax shared.Amount
 }
 
 // TaskOrderCosts derives the Phase 0 worker, verifier and competition values

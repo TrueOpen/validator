@@ -163,9 +163,7 @@ func (v paramsVector) digestOf(fields [][]byte) string {
 // paramsFixtureUnsupported names the released vectors whose parameter bodies
 // this binary refuses, so its producers never frame them. Their published
 // preimages and digests are still checked against each other.
-var paramsFixtureUnsupported = map[string]string{
-	"task_params_v1_fee_rule_5": "fee rule 5, refused by TaskFeeParamsV1 validation",
-}
+var paramsFixtureUnsupported = map[string]string{}
 
 // produced returns the vectors the producers of this binary must reproduce.
 func (f paramsFixture) produced() []paramsVector {

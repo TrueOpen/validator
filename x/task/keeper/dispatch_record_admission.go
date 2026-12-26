@@ -267,7 +267,15 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 	if err := k.acquireTaskBuilderEvidenceResponsibilities(ctx, admission.core, admission.selection); err != nil {
 		return err
 	}
+	if admission.budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		if err := k.admitFeeRule5Task(ctx, &admission, state); err != nil {
+			return err
+		}
+	}
 	if err := k.TaskBudget.Set(ctx, taskKey, admission.budget); err != nil {
+		return err
+	}
+	if err := k.openGatewayOrder(ctx, taskKey, state.BuilderAddress, admission.budget.QuotaDay); err != nil {
 		return err
 	}
 	if err := k.consumeOrderSequence(ctx, admission.order.SessionId, admission.order.OrderSequence, admission.taskID[:]); err != nil {

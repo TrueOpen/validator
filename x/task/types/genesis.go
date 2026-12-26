@@ -36,9 +36,6 @@ func DefaultGenesis() *GenesisState {
 // cross-row and cross-module checks that require collections, Hub snapshots, or
 // recomputed indexes.
 func (gs GenesisState) Validate() error {
-	if gs.FeeRule_5 != nil {
-		return fmt.Errorf("fee_rule_5 state is not supported")
-	}
 	// A genesis written before the anchor parameters existed is accepted:
 	// InitGenesis fills them (ensureAnchorParamsInitialized: default shares,
 	// recommended windows), so validate the body it will hold.
@@ -114,7 +111,10 @@ func (gs GenesisState) Validate() error {
 	if err != nil {
 		return err
 	}
-	return validateExtendedGenesisRows(gs, cores, assignments, verifierAssignments)
+	if err := validateExtendedGenesisRows(gs, cores, assignments, verifierAssignments); err != nil {
+		return err
+	}
+	return validateFeeRule5Genesis(gs)
 }
 
 func validateSessionRows(gs GenesisState) error {

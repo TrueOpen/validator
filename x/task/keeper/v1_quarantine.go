@@ -505,7 +505,7 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	refunded := false
 	settleCtx, settleWrite := sdkCtx.CacheContext()
 	settled := meta
-	if err := k.v1SettleTask(sdk.WrapSDKContext(settleCtx), taskKey, &settled, false, 0, height); err != nil {
+	if err := k.v1SettleTask(sdk.WrapSDKContext(settleCtx), taskKey, &settled, false, 0, nil, height); err != nil {
 		sdkCtx.Logger().Error("V1 quarantined task could not be refunded; it is only taken out of its batch",
 			"task_id", hex.EncodeToString(taskKey), "error", err.Error())
 		meta.SettlementHeldForBilling = false

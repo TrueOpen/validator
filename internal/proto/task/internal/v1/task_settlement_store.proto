@@ -47,4 +47,22 @@ message TaskSettlementStoreState {
   bytes model_revenue_payee = 37;
   string model_revenue_atomic_units = 38;
   bool worker_net_held_for_batch = 39;
+  // Fields 40-55 carry TaskSettlementState fields 39-54. They are empty on every
+  // row whose fee rule is not 5.
+  string compute_amount_atomic_units = 40;
+  string in_quota_amount_atomic_units = 41;
+  uint32 fee_in_quota_bps = 42;
+  uint32 fee_over_quota_bps = 43;
+  string protocol_fee_atomic_units = 44;
+  uint32 gateway_fee_bps = 45;
+  bytes gateway_fee_payee = 46;
+  string gateway_fee_atomic_units = 47;
+  uint32 validator_fee_bps = 48;
+  string validator_fee_atomic_units = 49;
+  string treasury_fee_atomic_units = 50;
+  uint32 verify_share_bps = 51;
+  string verify_pool_amount_atomic_units = 52;
+  bytes channel_address = 53;
+  string emission_amount_atomic_units = 54;
+  int32 emission_exclusion_reason = 55;
 }

@@ -481,6 +481,12 @@ func (k Keeper) ExpireTaskOnChainHalt(
 	if err := k.TaskCore.Set(ctx, taskKey, core); err != nil {
 		return 0, "", err
 	}
+	if err := k.closeGatewayOrder(ctx, taskKey); err != nil {
+		return 0, "", err
+	}
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		k.closeChannelQuota(ctx, core, budget, 0)
+	}
 
 	return reservedAmt, TerminalStatusExpiredChainHalt, nil
 }
