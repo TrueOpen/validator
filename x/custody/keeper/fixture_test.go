@@ -69,6 +69,8 @@ type host struct {
 	refuse    error
 	panicking bool
 	vested    uint64
+	slot      uint64 // what the only bootstrap slot holds
+	inUse     uint64 // the part of it that a recall leaves for now
 }
 
 func (h *host) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
@@ -114,7 +116,15 @@ func (h *host) AllocateBootstrapFor(_ context.Context, operator, holder sdk.AccA
 }
 
 func (h *host) RecallBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error {
-	return h.call("recall %s %s %d %d", operator, holder, role, amount)
+	if err := h.call("recall %s %s %d %d", operator, holder, role, amount); err != nil {
+		return err
+	}
+	h.slot = max(h.slot-amount, min(h.slot, h.inUse))
+	return nil
+}
+
+func (h *host) BootstrapOf(context.Context, sdk.AccAddress, uint32) (uint64, error) {
+	return h.slot, nil
 }
 
 func (h *host) ClaimVestedFor(_ context.Context, beneficiary sdk.AccAddress, grant uint64) (uint64, error) {
@@ -185,8 +195,8 @@ func emptyFixture(t *testing.T) *fixture {
 	key, bankKey := storetypes.NewKVStoreKey(types.StoreKey), storetypes.NewKVStoreKey("fakebank")
 	ctx := testutil.DefaultContextWithKeys(
 		map[string]*storetypes.KVStoreKey{types.StoreKey: key, "fakebank": bankKey}, nil, nil,
-	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("custody-test-1").WithEventManager(sdk.NewEventManager())
-	h := &host{key: bankKey, enabled: true}
+	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("trueopen-test-1").WithEventManager(sdk.NewEventManager())
+	h := &host{key: bankKey, enabled: true, slot: 1_000}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
 		Dependencies{Bank: h, Hub: h, Emission: h, Stakebook: h, BuilderPayee: h, Timelock: h})
 	h.restrict = k.BookTransfer

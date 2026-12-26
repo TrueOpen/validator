@@ -72,7 +72,7 @@ func TestARepeatedApprovalCountsOnce(t *testing.T) {
 func TestApprovalMustNameTheAction(t *testing.T) {
 	f := newFixture(t)
 	p, other := f.transfer(0, 1), f.transfer(0, 2)
-	hash, err := types.ActionHash("custody-test-1", 1, p.Id, 1, p.Action)
+	hash, err := types.ActionHash("trueopen-test-1", 1, p.Id, 1, p.Action)
 	require.NoError(t, err)
 	require.Equal(t, hash, p.ActionHash)
 	for name, mutate := range map[string]func(*types.MsgCustodyApprove){
@@ -420,4 +420,165 @@ func TestBlockedAddressesGetNothing(t *testing.T) {
 	f.endBlock()
 	require.Equal(t, failed, f.get(p.Id).Status)
 	require.Zero(t, f.balance(f.to))
+}
+
+// setLimits proposes the limits in force with one change.
+func (f *fixture) setLimits(member int, change func(*types.CustodyLimits)) types.CustodyProposal {
+	f.t.Helper()
+	limits := f.custody().Limits
+	change(&limits)
+	response, err := f.msg.CustodySetLimits(f.ctx, &types.MsgCustodySetLimits{
+		MemberAddress: f.members[member], CustodyId: 1,
+		DailyLimit: limits.DailyLimit, UnlimitedDaily: limits.UnlimitedDaily,
+		DelaySeconds: limits.DelaySeconds, ProposalLifetimeSeconds: limits.ProposalLifetimeSeconds,
+		HotOperatorAddress: limits.HotOperatorAddress, HotDailyLimit: limits.HotDailyLimit,
+		HotDestinationAddresses: limits.HotDestinationAddresses,
+	})
+	require.NoError(f.t, err)
+	return f.get(response.ProposalId)
+}
+
+func stopHotKey(l *types.CustodyLimits) { l.HotOperatorAddress = "" }
+
+func TestOnlyTighteningTheLimitsSkipsTheDelay(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change    func(*types.CustodyLimits)
+		immediate bool
+	}{
+		"hot key off":        {stopHotKey, true},
+		"lower daily limit":  {func(l *types.CustodyLimits) { l.DailyLimit = shared.NewAmount(dailyLimit - 1) }, true},
+		"lower hot limit":    {func(l *types.CustodyLimits) { l.HotDailyLimit = shared.NewAmount(hotLimit - 1) }, true},
+		"destination away":   {func(l *types.CustodyLimits) { l.HotDestinationAddresses = nil }, true},
+		"higher daily limit": {func(l *types.CustodyLimits) { l.DailyLimit = shared.NewAmount(dailyLimit + 1) }, false},
+		"higher hot limit":   {func(l *types.CustodyLimits) { l.HotDailyLimit = shared.NewAmount(hotLimit + 1) }, false},
+		"no daily limit": {func(l *types.CustodyLimits) {
+			l.DailyLimit, l.UnlimitedDaily = shared.NewAmount(0), true
+		}, false},
+		"another hot key": {func(l *types.CustodyLimits) { l.HotOperatorAddress = addressOf(0x72) }, false},
+		"new destination": {func(l *types.CustodyLimits) {
+			l.HotDestinationAddresses = sorted(l.HotDestinationAddresses[0], addressOf(0x73))
+		}, false},
+		"longer delay":    {func(l *types.CustodyLimits) { l.DelaySeconds++ }, false},
+		"longer lifetime": {func(l *types.CustodyLimits) { l.ProposalLifetimeSeconds++ }, false},
+		"hot key off and a higher daily limit": {func(l *types.CustodyLimits) {
+			stopHotKey(l)
+			l.DailyLimit = shared.NewAmount(dailyLimit + 1)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			before := f.custody().Limits
+			p := f.setLimits(0, tc.change)
+			_, err := f.approve(f.members[1], p)
+			require.NoError(t, err)
+			require.Equal(t, before, f.custody().Limits, "one approval short")
+			p = f.pass(p)
+			if tc.immediate {
+				require.Equal(t, executed, p.Status)
+				require.Equal(t, *p.Action.GetSetLimits(), f.custody().Limits)
+				return
+			}
+			require.Equal(t, waiting, p.Status)
+			require.Equal(t, before, f.custody().Limits)
+			// Loosening keeps its brake: one member stops it.
+			status, err := f.cancel(f.members[4], p.Id)
+			require.NoError(t, err)
+			require.Equal(t, cancelled, status)
+		})
+	}
+
+	fromUnlimited := newFixture(t, func(c *types.Custody) {
+		c.Limits.DailyLimit, c.Limits.UnlimitedDaily = shared.NewAmount(0), true
+	})
+	require.Equal(t, executed, fromUnlimited.pass(fromUnlimited.setLimits(0, func(l *types.CustodyLimits) {
+		l.DailyLimit, l.UnlimitedDaily = shared.NewAmount(startBalance), false
+	})).Status)
+}
+
+func TestAStolenHotKeyIsStoppedAtOnce(t *testing.T) {
+	f := newFixture(t)
+	withdraw := func() error {
+		_, err := f.msg.CustodyHotWithdraw(f.ctx, &types.MsgCustodyHotWithdraw{HotOperatorAddress: f.hot, CustodyId: 1, RecipientAddress: f.to, Amount: shared.NewAmount(1)})
+		return err
+	}
+	require.NoError(t, withdraw())
+	// Both keep the hot key, so either would bring it back.
+	raise := func(l *types.CustodyLimits) { l.DailyLimit = shared.NewAmount(dailyLimit * 2) }
+	delayed, collecting := f.pass(f.setLimits(1, raise)), f.setLimits(2, raise)
+	transfer := f.transfer(3, 1)
+
+	stop := f.setLimits(0, stopHotKey)
+	status, err := f.cancel(f.members[4], stop.Id)
+	require.NoError(t, err)
+	require.Equal(t, open, status, "one member cannot keep the hot key alive")
+	require.Equal(t, executed, f.pass(stop).Status)
+	require.ErrorIs(t, withdraw(), types.ErrNotHotOperator)
+
+	require.Equal(t, cancelled, f.get(delayed.Id).Status)
+	require.Equal(t, cancelled, f.get(collecting.Id).Status)
+	require.Equal(t, open, f.get(transfer.Id).Status, "other actions go on")
+	f.at(delaySeconds)
+	f.endBlock()
+	require.Empty(t, f.custody().Limits.HotOperatorAddress)
+
+	restore := f.pass(f.setLimits(0, func(l *types.CustodyLimits) { l.HotOperatorAddress = f.hot }))
+	require.Equal(t, waiting, restore.Status, "turning it on again waits")
+}
+
+func TestTheThresholdCancelsATightening(t *testing.T) {
+	f := newFixture(t)
+	p := f.setLimits(0, stopHotKey)
+	for i, want := range []types.CustodyProposalStatus{open, open, cancelled} {
+		status, err := f.cancel(f.members[i+2], p.Id)
+		require.NoError(t, err)
+		require.Equal(t, want, status)
+	}
+	require.Equal(t, f.hot, f.custody().Limits.HotOperatorAddress)
+}
+
+func TestTheRulesCanBeTurnedOff(t *testing.T) {
+	f := newFixture(t)
+	f.k.rules = types.Rules{}
+	f.msg = NewMsgServerImpl(f.k)
+	p := f.pass(f.setLimits(0, stopHotKey))
+	require.Equal(t, waiting, p.Status)
+	status, err := f.cancel(f.members[4], p.Id)
+	require.NoError(t, err)
+	require.Equal(t, cancelled, status)
+}
+
+func TestAMainnetNeedsAMajorityThreshold(t *testing.T) {
+	set := func(f *fixture, members int, threshold uint32) error {
+		_, err := f.msg.CustodySetMembers(f.ctx, &types.MsgCustodySetMembers{
+			MemberAddress: f.members[0], CustodyId: 1, MemberAddresses: f.members[:members], Threshold: threshold,
+		})
+		return err
+	}
+	f := newFixture(t)
+	require.NoError(t, set(f, 5, 1), "a test chain is free to choose")
+	f.ctx = f.ctx.WithChainID("trueopen-1")
+	for _, tc := range []struct {
+		members   int
+		threshold uint32
+		ok        bool
+	}{{5, 1, false}, {5, 2, false}, {4, 1, false}, {4, 2, true}, {3, 1, false}, {3, 2, true}, {5, 4, true}, {1, 1, false}, {3, 4, false}} {
+		if err := set(f, tc.members, tc.threshold); tc.ok {
+			require.NoError(t, err, "%d of %d", tc.threshold, tc.members)
+		} else {
+			require.ErrorIs(t, err, types.ErrInvalidAction, "%d of %d", tc.threshold, tc.members)
+		}
+	}
+
+	for chainID, refused := range map[string]bool{"trueopen-1": true, "": true, "trueopen-testnet-1": false, "trueopen-devnet-1": false} {
+		source := newFixture(t, func(c *types.Custody) { c.Threshold = 1 })
+		gs, err := source.k.ExportGenesis(source.ctx)
+		require.NoError(t, err)
+		target := emptyFixture(t)
+		err = target.k.InitGenesis(target.ctx.WithChainID(chainID), *gs)
+		if refused {
+			require.ErrorContains(t, err, "threshold must be at least 3 for 5 members", chainID)
+		} else {
+			require.NoError(t, err, chainID)
+		}
+	}
 }

@@ -47,8 +47,9 @@ func ListableActionKind(kind CustodyActionKind) bool {
 	return known
 }
 
-// CancelNeedsThreshold reports whether one member is not enough to cancel. One
-// member must neither protect its seat nor disable the timelock's brake.
+// CancelNeedsThreshold reports whether one member is never enough to cancel
+// this kind. One member must neither protect its seat nor disable the timelock's
+// brake. The keeper adds the changes that tighten the limits.
 func CancelNeedsThreshold(kind CustodyActionKind) bool {
 	return kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS ||
 		kind == CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED

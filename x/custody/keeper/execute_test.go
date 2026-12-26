@@ -106,18 +106,43 @@ func TestEveryActionReachesItsModule(t *testing.T) {
 			}
 			require.Equal(t, executed, p.Status)
 			require.Equal(t, []string{tc.call}, f.host.calls)
-			var event *types.EventCustodyExecuted
-			for _, raw := range f.ctx.EventManager().ABCIEvents() {
-				if message, err := sdk.ParseTypedEvent(raw); err == nil {
-					if found, ok := message.(*types.EventCustodyExecuted); ok {
-						event = found
-					}
-				}
-			}
-			require.NotNil(t, event)
+			event := f.executedEvent()
 			require.Equal(t, shared.NewAmount(tc.amount), event.Amount)
 			require.Equal(t, tc.amount != 0, event.DestinationAddress != "")
 		})
+	}
+}
+
+// executedEvent is the last EventCustodyExecuted.
+func (f *fixture) executedEvent() (event *types.EventCustodyExecuted) {
+	f.t.Helper()
+	for _, raw := range f.ctx.EventManager().ABCIEvents() {
+		if message, err := sdk.ParseTypedEvent(raw); err == nil {
+			if found, ok := message.(*types.EventCustodyExecuted); ok {
+				event = found
+			}
+		}
+	}
+	require.NotNil(f.t, event)
+	return event
+}
+
+func TestARecallReportsOnlyWhatCameBack(t *testing.T) {
+	for _, tc := range []struct{ inUse, returned uint64 }{{0, 30}, {1_000, 0}, {980, 20}} {
+		f := newFixture(t)
+		f.host.inUse = tc.inUse
+		p, err := f.send(actionCases(f)["recall"].content)
+		require.NoError(t, err)
+		require.Equal(t, executed, f.pass(p).Status)
+		event := f.executedEvent()
+		require.Equal(t, shared.NewAmount(tc.returned), event.Amount)
+		if tc.returned == 0 {
+			require.Equal(t, f.self.String(), event.SourceAddress)
+			require.Empty(t, event.DestinationAddress)
+		} else {
+			require.Equal(t, f.to, event.SourceAddress)
+			require.NotEmpty(t, event.DestinationAddress)
+		}
 	}
 }
 

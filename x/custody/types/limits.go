@@ -15,7 +15,7 @@ const (
 	MinDelaySeconds = uint64(48 * 60 * 60)
 	// MinApprovalWindowSeconds is what the proposal lifetime must exceed the
 	// delay by at least. With less, the members could not collect the approvals
-	// of a delayed action in time, and because changing the limits is itself a
+	// of a delayed action in time, and because loosening the limits is itself a
 	// delayed action, the account could never be repaired.
 	MinApprovalWindowSeconds = uint64(24 * 60 * 60)
 	// MaxDelaySeconds and MaxProposalLifetimeSeconds keep a mistyped limit from

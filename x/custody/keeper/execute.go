@@ -84,8 +84,11 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 		if err != nil {
 			return still, err
 		}
-		return movement{amount, content.Address, moduleAddress(stakebooktypes.BootstrapPoolModuleName)},
-			k.deps.Stakebook.RecallBootstrapFor(ctx, self, holder, uint32(content.Role), amount)
+		returned, err := k.recall(ctx, self, holder, uint32(content.Role), amount)
+		if err != nil || returned == 0 {
+			return still, err
+		}
+		return movement{returned, content.Address, moduleAddress(stakebooktypes.BootstrapPoolModuleName)}, nil
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED:
 		amount, err := k.deps.Emission.ClaimVestedFor(ctx, self, p.Action.GetClaimVested().GrantId)
@@ -128,20 +131,55 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 		if err := k.Custodies.Set(ctx, custody.Id, custody); err != nil {
 			return still, err
 		}
-		return still, k.voidOthers(ctx, custody.Id, p.Id)
+		return still, k.closeOthers(ctx, custody.Id, p.Id, types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_VOIDED, "the members changed",
+			func(types.CustodyActionKind) bool { return true })
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
-		custody.Limits = *p.Action.GetSetLimits()
-		return still, k.Custodies.Set(ctx, custody.Id, custody)
+		next := *p.Action.GetSetLimits()
+		tightens, err := custody.Limits.Tightens(next)
+		if err != nil {
+			return still, err
+		}
+		custody.Limits = next
+		if err := k.Custodies.Set(ctx, custody.Id, custody); err != nil || !tightens {
+			return still, err
+		}
+		// A proposal replaces all limits, so one written before this change would
+		// bring back what the members just turned off.
+		return still, k.closeOthers(ctx, custody.Id, p.Id, types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_CANCELLED, "the limits were tightened",
+			func(kind types.CustodyActionKind) bool {
+				return kind == types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS
+			})
 
 	default:
 		return still, types.ErrInvalidAction.Wrap(p.Kind.String())
 	}
 }
 
-// voidOthers closes every other open proposal of the account. Their number is
-// bounded by MaxMembers and MaxOpenProposalsPerMember.
-func (k Keeper) voidOthers(ctx context.Context, custodyID, except uint64) error {
+// recall returns what came back at once. The rest of amount returns when the
+// holder's open work is done, and x/stakebook reports it then.
+func (k Keeper) recall(ctx context.Context, self, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
+	slots, ok := k.deps.Stakebook.(types.BootstrapReader)
+	if !ok {
+		return 0, types.ErrNotImplemented.Wrap("bootstrap slots")
+	}
+	before, err := slots.BootstrapOf(ctx, holder, role)
+	if err != nil {
+		return 0, err
+	}
+	if err := k.deps.Stakebook.RecallBootstrapFor(ctx, self, holder, role, amount); err != nil {
+		return 0, err
+	}
+	after, err := slots.BootstrapOf(ctx, holder, role)
+	if err != nil || after >= before {
+		return 0, err
+	}
+	return before - after, nil
+}
+
+// closeOthers closes the other open proposals of the account whose kind matches.
+// Their number is bounded by MaxMembers and MaxOpenProposalsPerMember.
+func (k Keeper) closeOthers(ctx context.Context, custodyID, except uint64, status types.CustodyProposalStatus, reason string, matches func(types.CustodyActionKind) bool) error {
 	var ids []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewPrefixedTripleRange[uint64, string, uint64](custodyID),
 		func(key activeKey) (bool, error) {
@@ -157,7 +195,10 @@ func (k Keeper) voidOthers(ctx context.Context, custodyID, except uint64) error 
 		if err != nil {
 			return err
 		}
-		if err := k.closeProposal(ctx, p, types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_VOIDED, "the members changed"); err != nil {
+		if !matches(p.Kind) {
+			continue
+		}
+		if err := k.closeProposal(ctx, p, status, reason); err != nil {
 			return err
 		}
 	}
