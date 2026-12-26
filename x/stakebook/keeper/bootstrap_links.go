@@ -13,11 +13,9 @@ import (
 
 // This file is where the bootstrap book meets the stakes of channels, gateways and
 // validators. Those are written at the same time in channel_stake.go and
-// operator_stake.go, which declare the same methods, so the two sides do not
-// compile together until one of each pair is gone. Keep setChannelBootstrap of
-// channel_stake.go, which also follows the quota, and addOperatorStake of
-// operator_stake.go, which also follows the voting power. Keep
-// replaceBootstrapByDeposit of this file.
+// operator_stake.go, which declare the same two methods, so the sides do not
+// compile together until this file is deleted: setChannelBootstrap there also
+// follows the quota, and addOperatorStake the voting power.
 
 // setChannelBootstrap writes the bootstrap part of a channel's stake.
 func (k Keeper) setChannelBootstrap(ctx context.Context, channel string, amount uint64) error {
@@ -65,13 +63,4 @@ func (k Keeper) addOperatorStake(ctx context.Context, address string, role types
 		return 0, 0, err
 	}
 	return real, bootstrap, k.ValidatorStakes.Set(ctx, address, row)
-}
-
-// replaceBootstrapByDeposit is ReplaceBootstrapByDeposit for the channel stakes.
-func (k Keeper) replaceBootstrapByDeposit(ctx context.Context, holder string, role types.StakeRole, deposited uint64) (uint64, error) {
-	address, err := k.addressCodec.StringToBytes(holder)
-	if err != nil {
-		return 0, err
-	}
-	return k.ReplaceBootstrapByDeposit(ctx, address, uint32(role), deposited)
 }
