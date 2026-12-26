@@ -102,6 +102,7 @@ func queryCommand() *cobra.Command {
 		server.QueryBlocksCmd(),
 		authcmd.QueryTxCmd(),
 		server.QueryBlockResultsCmd(),
+		queryHeldRowsCmd(),
 	)
 
 	return cmd

@@ -170,6 +170,16 @@ func (app *App) plannedUpgrades() []upgrade {
 		// results hash. Schedule this plan only with a binary that carries
 		// both changes; a change that misses it needs a plan of its own.
 		{name: ServiceVerdictShieldGuardUpgradeName},
+		// v0.6.19: a record that a block step cannot process is kept to itself.
+		// New working rows live in the existing task and shield stores; no
+		// module version or parameter changes. The plan lists the tasks that
+		// were closed in quarantine without a refund before the list existed.
+		//
+		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): the
+		// rules are not gated by height, and the binaries write different state.
+		{name: RecordIsolationUpgradeName, afterMigrations: func(ctx sdk.Context) error {
+			return app.TaskKeeper.QueueUnrefundedTasks(ctx)
+		}},
 		// v0.6.20: the consequences of audit material never submitted become
 		// parameters. No migration, store, module version or parameter change:
 		// late_unsubmitted_rule stays 0, the rule in force before, until
@@ -180,6 +190,11 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: LateMaterialPenaltyParamsUpgradeName},
 	}
 }
+
+// RecordIsolationUpgradeName is the governance plan name of the upgrade to the
+// binary whose block steps isolate a failing record and which retries the
+// refund of a task that was closed in quarantine without one.
+const RecordIsolationUpgradeName = "v0.6.19-record-isolation"
 
 // LateMaterialPenaltyParamsUpgradeName is the governance plan name of the
 // upgrade that makes the consequences of audit material never submitted

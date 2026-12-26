@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -134,16 +136,12 @@ func (k Keeper) processEpochTaskSummaries(ctx context.Context, currentHeight, li
 		if key.K1() > currentHeight {
 			break
 		}
-		sdkCtx := sdk.UnwrapSDKContext(ctx)
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		if stepErr := k.processEpochTaskSummaryStep(cache, key.K2(), key.K1(), currentHeight); stepErr != nil {
-			// The failed step's writes are discarded with its cache context.
+		if stepErr := blockstep.Run(ctx, func(ctx context.Context) error {
+			return k.processEpochTaskSummaryStep(ctx, key.K2(), key.K1(), currentHeight)
+		}); stepErr != nil {
 			if err := k.deferFailedEpochTaskSummaryRow(ctx, key, currentHeight, stepErr); err != nil {
 				return visited, err
 			}
-		} else {
-			write()
 		}
 		visited++
 	}
@@ -180,7 +178,10 @@ func (k Keeper) deferFailedEpochTaskSummaryRow(
 	if err := k.EpochTaskSummaryScheduleIndex.Remove(ctx, key); err != nil {
 		return err
 	}
-	return k.EpochTaskSummaryScheduleIndex.Set(ctx, types.NewEpochTaskSummaryScheduleKey(retryHeight, key.K2()))
+	if err := k.EpochTaskSummaryScheduleIndex.Set(ctx, types.NewEpochTaskSummaryScheduleKey(retryHeight, key.K2())); err != nil {
+		return err
+	}
+	return k.reportSweepRow(ctx, keySetName(k.EpochTaskSummaryScheduleIndex), strconv.FormatUint(key.K2(), 10), 0, currentHeight, retryHeight, cause)
 }
 
 func (k Keeper) processEpochTaskSummariesWithBudget(ctx context.Context, currentHeight, limit, bytesLimit uint64) (deadlineSweepUsage, error) {

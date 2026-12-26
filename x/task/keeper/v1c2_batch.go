@@ -53,29 +53,20 @@ func (k Keeper) v1StartPublication(ctx context.Context, key collections.Pair[typ
 // batch with nothing left to wait for is queued for payment, any other waits
 // (CLOSING) for its last task or for its pending effects.
 func (k Keeper) v1ProcessBatchPublications(ctx context.Context, height uint64, limit int) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Triple[uint64, types.AddrKey, uint64]], error) {
-		return k.V1C2.BatchPubDue.Iterate(c, nil)
-	}, func(key collections.Triple[uint64, types.AddrKey, uint64]) uint64 { return key.K1() },
-		func(key collections.Triple[uint64, types.AddrKey, uint64]) collections.Triple[uint64, types.AddrKey, uint64] {
-			return collections.Join3(key.K1(), types.AddrKey(v1CloneBytes(key.K2())), key.K3())
-		}, height, limit)
-	if err != nil {
-		return err
-	}
-	for _, due := range keys {
+	return sweepDueRows(ctx, k, k.V1C2.BatchPubDue, dueBy(tripleHeight[types.AddrKey, uint64], height), height, limit, func(ctx context.Context, due collections.Triple[uint64, types.AddrKey, uint64]) error {
 		if err := k.V1C2.BatchPubDue.Remove(ctx, due); err != nil {
 			return err
 		}
 		key := collections.Join(due.K2(), due.K3())
 		batch, err := k.WorkerBatch.Get(ctx, key)
 		if errIsNotFound(err) {
-			continue
+			return nil
 		}
 		if err != nil {
 			return err
 		}
 		if batch.Status != batchPublishing || batch.PublicationEndHeight != due.K1() {
-			continue
+			return nil
 		}
 		batch.Status = batchClosing
 		if workerBatchPayable(batch) {
@@ -92,8 +83,8 @@ func (k Keeper) v1ProcessBatchPublications(ctx context.Context, height uint64, l
 		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	}, nil)
 }
 
 // v1TaskOfBatch reports whether a batch member task runs under the V1

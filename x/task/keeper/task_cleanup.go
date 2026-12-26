@@ -1109,18 +1109,10 @@ func (k Keeper) SweepTaskTerminalSummaryPrune(ctx context.Context, currentHeight
 		limit = max
 	}
 	visited := uint64(0)
-	iter, err := k.TaskTerminalSummaryPruneIndex.Iterate(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer iter.Close()
-	for ; iter.Valid() && visited < limit; iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
+	for visited < limit {
+		key, _, found, err := nextSweepRow(ctx, k, k.TaskTerminalSummaryPruneIndex, nil, pairHeight[[]byte], currentHeight)
+		if err != nil || !found {
 			return visited, err
-		}
-		if key.K1() > currentHeight {
-			break
 		}
 		visited++
 		sdkCtx := sdk.UnwrapSDKContext(ctx)

@@ -12,22 +12,6 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-func (k Keeper) firstDueTaskFailurePrune(ctx context.Context, currentHeight uint64) (deadlineQueueHead, bool, error) {
-	iter, err := k.TaskFailureClassWindowPruneIndex.Iterate(ctx, nil)
-	if err != nil {
-		return deadlineQueueHead{}, false, err
-	}
-	defer iter.Close()
-	if !iter.Valid() {
-		return deadlineQueueHead{}, false, nil
-	}
-	key, err := iter.Key()
-	if err != nil || key.K1() > currentHeight {
-		return deadlineQueueHead{}, false, err
-	}
-	return deadlineQueueHead{deadline: key.K1(), primaryID: key.K2()}, true, nil
-}
-
 func (k Keeper) SweepTaskFailureClassPrune(ctx context.Context, currentHeight, limit uint64) (uint64, error) {
 	if limit == 0 {
 		return 0, nil
@@ -42,21 +26,9 @@ func (k Keeper) SweepTaskFailureClassPrune(ctx context.Context, currentHeight, l
 	retention := k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).FreezeFailureIndexRetentionBlocks
 	visited := uint64(0)
 	for visited < limit {
-		iter, err := k.TaskFailureClassWindowPruneIndex.Iterate(ctx, nil)
-		if err != nil {
+		key, _, found, err := nextSweepRow(ctx, k, k.TaskFailureClassWindowPruneIndex, nil, tripleHeight[[]byte, uint32], currentHeight)
+		if err != nil || !found {
 			return visited, err
-		}
-		if !iter.Valid() {
-			iter.Close()
-			break
-		}
-		key, err := iter.Key()
-		iter.Close()
-		if err != nil {
-			return visited, err
-		}
-		if key.K1() > currentHeight {
-			break
 		}
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()

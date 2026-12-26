@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -11,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -329,70 +331,23 @@ func (k Keeper) v1RetryQuarantinedArrears(ctx context.Context, seq, height uint6
 // cache of its own. It runs before the queues, so an item sent back takes its
 // turn in the same block.
 func (k Keeper) v1ProcessQuarantine(ctx context.Context, height uint64, limit uint32) error {
-	var tasks []collections.Triple[uint64, uint32, types.TaskKey]
-	iter, err := k.V1.Quarantine.Iterate(ctx, nil)
-	if err != nil {
+	if err := sweepDueRows(ctx, k, k.V1.Quarantine, dueBy(tripleHeight[uint32, types.TaskKey], height), height, int(limit),
+		func(ctx context.Context, key collections.Triple[uint64, uint32, types.TaskKey]) error {
+			limit--
+			return k.v1QuarantinedTaskDue(ctx, key, height)
+		},
+		func(ctx context.Context, key collections.Triple[uint64, uint32, types.TaskKey], _ error) error {
+			return k.v1PostponeQuarantinedTask(ctx, key, height)
+		}); err != nil {
 		return err
 	}
-	for ; iter.Valid() && uint32(len(tasks)) < limit; iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			_ = iter.Close()
-			return err
-		}
-		if key.K1() > height {
-			break
-		}
-		tasks = append(tasks, collections.Join3(key.K1(), key.K2(), append(types.TaskKey(nil), key.K3()...)))
-	}
-	if err := iter.Close(); err != nil {
-		return err
-	}
-	var rows []collections.Pair[uint64, uint64]
-	due, err := k.V1.ArrearsRetryDue.Iterate(ctx, nil)
-	if err != nil {
-		return err
-	}
-	for ; due.Valid() && uint32(len(tasks)+len(rows)) < limit; due.Next() {
-		key, err := due.Key()
-		if err != nil {
-			_ = due.Close()
-			return err
-		}
-		if key.K1() > height {
-			break
-		}
-		rows = append(rows, key)
-	}
-	if err := due.Close(); err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range tasks {
-		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.v1QuarantinedTaskDue(sdk.WrapSDKContext(cacheCtx), key, height); err != nil {
-			sdkCtx.Logger().Error("V1 quarantined task could not be retried; it waits another maximum backoff",
-				"task_id", hex.EncodeToString(key.K3()), "error", err.Error())
-			if err := k.v1PostponeQuarantinedTask(ctx, key, height); err != nil {
-				return err
-			}
-			continue
-		}
-		write()
-	}
-	for _, key := range rows {
-		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.v1RetryQuarantinedArrears(sdk.WrapSDKContext(cacheCtx), key.K2(), height, true); err != nil {
-			sdkCtx.Logger().Error("V1 quarantined arrears row could not be retried; it waits another maximum backoff",
-				"seq", key.K2(), "error", err.Error())
-			if err := k.v1PostponeQuarantinedArrears(ctx, key, height); err != nil {
-				return err
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+	return sweepDueRows(ctx, k, k.V1.ArrearsRetryDue, dueBy(pairHeight[uint64], height), height, int(limit),
+		func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
+			return k.v1RetryQuarantinedArrears(ctx, key.K2(), height, true)
+		},
+		func(ctx context.Context, key collections.Pair[uint64, uint64], _ error) error {
+			return k.v1PostponeQuarantinedArrears(ctx, key, height)
+		})
 }
 
 // v1QuarantinedTaskDue handles a quarantined task whose wait is over.
@@ -470,7 +425,8 @@ func (k Keeper) v1PostponeQuarantinedArrears(ctx context.Context, key collection
 // closed without a fault, the user is refunded in full and the Worker is paid
 // nothing for the task, which also ends its place in the Worker batch. Should
 // even that settlement fail, the task is still taken out of its batch so that
-// the rest of the batch is paid, and its reservation stays in escrow.
+// the rest of the batch is paid, and its reservation stays in escrow until
+// v1RetryRefunds settles the refund.
 //
 // A task closed that way can only ever be settled as a refund. An upgrade
 // that repairs it must not settle it as paid to the Worker: its batch member
@@ -494,32 +450,40 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	meta.ForceClosedHeight = height
 	switch queue {
 	case types.V1QueueKindV1_V1_QUEUE_KIND_V1_DRAW:
-		// The task no longer waits on its draw height.
-		if err := k.v1LeaveDrawHeight(ctx, meta.AnchorHeight); err != nil {
-			return err
+		// The task no longer waits on its draw height. The count there only
+		// tells when the height can be removed, so it never holds up the refund.
+		if cause := blockstep.Run(ctx, func(ctx context.Context) error {
+			return k.v1LeaveDrawHeight(ctx, meta.AnchorHeight)
+		}); cause != nil {
+			if err := k.reportSweepRow(ctx, k.V1.DrawHeight.GetName(), strconv.FormatUint(meta.AnchorHeight, 10), 0, height, 0, cause); err != nil {
+				return err
+			}
 		}
 	case types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT:
 		meta.SlowDueHeight = 0
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	refunded := false
-	settleCtx, settleWrite := sdkCtx.CacheContext()
 	settled := meta
-	if err := k.v1SettleTask(sdk.WrapSDKContext(settleCtx), taskKey, &settled, false, 0, height); err != nil {
+	settleErr := blockstep.Run(ctx, func(ctx context.Context) error {
+		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, height)
+	})
+	refunded := settleErr == nil
+	if refunded {
+		meta = settled
+	} else {
 		sdkCtx.Logger().Error("V1 quarantined task could not be refunded; it is only taken out of its batch",
-			"task_id", hex.EncodeToString(taskKey), "error", err.Error())
+			"task_id", hex.EncodeToString(taskKey), "error", settleErr.Error())
 		meta.SettlementHeldForBilling = false
-		batchCtx, batchWrite := sdkCtx.CacheContext()
-		if err := k.closeWorkerBatchTask(sdk.WrapSDKContext(batchCtx), taskKey, 0, false,
-			types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED, false, height); err != nil {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error {
+			return k.closeWorkerBatchTask(ctx, taskKey, 0, false,
+				types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED, false, height)
+		}); err != nil {
 			sdkCtx.Logger().Error("V1 quarantined task could not be taken out of its batch",
 				"task_id", hex.EncodeToString(taskKey), "error", err.Error())
-		} else {
-			batchWrite()
 		}
-	} else {
-		settleWrite()
-		meta, refunded = settled, true
+		if err := k.holdUnrefundedTask(ctx, taskKey, height, settleErr); err != nil {
+			return err
+		}
 	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return err
@@ -537,13 +501,12 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	if !meta.Sampled || meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
 		return nil
 	}
-	hookCtx, hookWrite := sdkCtx.CacheContext()
-	if err := k.v1Hooks().OnAuditConcluded(sdk.WrapSDKContext(hookCtx), meta); err != nil {
+	if err := blockstep.Run(ctx, func(ctx context.Context) error {
+		return k.v1Hooks().OnAuditConcluded(ctx, meta)
+	}); err != nil {
 		sdkCtx.Logger().Error("V1 audit hooks failed on a quarantined task closed after its conclusion; the close stands",
 			"task_id", hex.EncodeToString(taskKey), "error", err.Error())
-		return nil
 	}
-	hookWrite()
 	return nil
 }
 

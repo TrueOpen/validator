@@ -8,6 +8,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -243,6 +244,17 @@ func (k Keeper) v1PoolTopUp(ctx context.Context, height uint64, params types.Tas
 	})
 }
 
+func (k Keeper) v1ArrearsRow(ctx context.Context, seq uint64) (row types.VerifierArrearsState, net, maint uint64, err error) {
+	if row, err = k.V1.Arrears.Get(ctx, seq); err != nil {
+		return row, 0, 0, err
+	}
+	if net, err = shared.ParseAmount(row.NetDue); err != nil {
+		return row, 0, 0, err
+	}
+	maint, err = shared.ParseAmount(row.MaintDue)
+	return row, net, maint, err
+}
+
 // v1PoolPayArrears pays arrears first in, first out while the pool covers the
 // row at the head: at most limit rows per block. A row whose payment fails
 // although the pool covers it is skipped, so the rows behind it are still
@@ -253,50 +265,39 @@ func (k Keeper) v1PoolPayArrears(ctx context.Context, height uint64, limit uint3
 	if err != nil || arrears == 0 {
 		return err
 	}
-	iter, err := k.V1.Arrears.Iterate(ctx, nil)
+	rows, err := dueSweepRows(ctx, k, k.V1.Arrears, nil, func(uint64) bool { return true }, height, int(limit))
 	if err != nil {
-		return err
-	}
-	rows := make([]types.VerifierArrearsState, 0, limit)
-	for ; iter.Valid() && uint32(len(rows)) < limit; iter.Next() {
-		row, err := iter.Value()
-		if err != nil {
-			_ = iter.Close()
-			return err
-		}
-		rows = append(rows, row)
-	}
-	if err := iter.Close(); err != nil {
 		return err
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	changed := false
-	for _, row := range rows {
-		net, err := shared.ParseAmount(row.NetDue)
+	for _, item := range rows {
+		row, net, maint, err := k.v1ArrearsRow(ctx, item.key)
+		if err == nil && (maint > ^uint64(0)-net || net+maint > arrears) {
+			err = errorsmod.Wrap(types.ErrInvariantBroken, "verifier arrears row exceeds the arrears total")
+		}
 		if err != nil {
-			return err
+			// There is no telling what this row is owed. It keeps its place and
+			// the rows behind it are paid.
+			if err := k.holdSweepRow(ctx, item.ref, height, err); err != nil {
+				return err
+			}
+			continue
 		}
-		maint, err := shared.ParseAmount(row.MaintDue)
-		if err != nil {
-			return err
-		}
-		due, overflow := checkedAddUint64(net, maint)
-		if overflow || due > arrears {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "verifier arrears row exceeds the arrears total")
-		}
+		due := net + maint
 		if balance < due {
 			// The queue waits for funds; nobody behind this row is paid first.
 			break
 		}
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		payErr := k.v1PoolDisburse(cache, row.TaskId, row.SessionId, row.Beneficiary, net, maint, height)
-		if payErr == nil {
-			payErr = emitTypedEvent(cache, &types.EventVerifierFeePaid{
+		payErr := blockstep.Run(ctx, func(ctx context.Context) error {
+			if err := k.v1PoolDisburse(ctx, row.TaskId, row.SessionId, row.Beneficiary, net, maint, height); err != nil {
+				return err
+			}
+			return emitTypedEvent(ctx, &types.EventVerifierFeePaid{
 				TaskId: append([]byte(nil), row.TaskId...), Verifier: row.Verifier, Beneficiary: row.Beneficiary,
 				Net: row.NetDue, Maintenance: row.MaintDue, ArrearsSeq: row.Seq,
 			})
-		}
+		})
 		changed = true
 		if payErr != nil {
 			sdkCtx.Logger().Error("V1 arrears payment failed; the row is skipped", "seq", row.Seq, "error", payErr.Error())
@@ -313,9 +314,13 @@ func (k Keeper) v1PoolPayArrears(ctx context.Context, height uint64, limit uint3
 			}
 			continue
 		}
-		write()
 		if err := k.V1.Arrears.Remove(ctx, row.Seq); err != nil {
 			return err
+		}
+		if item.ref.attempts != 0 {
+			if err := k.Sweep.RowHolds.Remove(ctx, item.ref.holdKey()); err != nil {
+				return err
+			}
 		}
 		balance -= due
 		arrears -= due

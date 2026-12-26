@@ -259,7 +259,7 @@ func TestClaimOrderHeightLifetime(t *testing.T) {
 			replay, err := server.ClaimDispatchCompensation(f.ctx, request)
 			require.NoError(t, err)
 			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, replay.Status)
-			key, found, err := nextDueHeightIndex(f.ctx, f.keeper.DispatchClaimPrune, nil, ^uint64(0))
+			key, _, found, err := nextSweepRow(f.ctx, f.keeper, f.keeper.DispatchClaimPrune, nil, pairHeight[[]byte], ^uint64(0))
 			require.NoError(t, err)
 			require.True(t, found)
 			require.GreaterOrEqual(t, key.K1(), row.ClaimWindowCloseHeight)
