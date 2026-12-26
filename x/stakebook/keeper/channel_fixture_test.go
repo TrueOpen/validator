@@ -33,6 +33,7 @@ type fakeHost struct {
 	enabled  bool
 	balances map[string]uint64
 	blocked  map[string]bool
+	power    map[string]uint64 // for the stand-in voting snapshots
 }
 
 func moduleAddress(name string) sdk.AccAddress { return address.Module(name)[:20] }
@@ -75,7 +76,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	host := &fakeHost{enabled: true, balances: map[string]uint64{}, blocked: map[string]bool{string(moduleAddress(types.ModuleName)): true}}
+	host := &fakeHost{enabled: true, balances: map[string]uint64{}, blocked: map[string]bool{string(moduleAddress(types.ModuleName)): true}, power: map[string]uint64{}}
 	f := newFixtureWithHub(t, host, host)
 	require.NoError(t, f.k.InitGenesis(f.ctx, *types.DefaultGenesis()))
 	return f
@@ -205,4 +206,10 @@ func (f *fixture) usage(channel string, day uint64) (used, reserved, highest uin
 func (f *fixture) endBlock() {
 	f.t.Helper()
 	require.NoError(f.t, f.k.pruneChannelUsage(f.ctx))
+}
+
+// requireVotingPower compares the voting snapshots with every stake.
+func (f *fixture) requireVotingPower() {
+	f.t.Helper()
+	require.NoError(f.t, f.k.CheckVotingPower(f.ctx))
 }

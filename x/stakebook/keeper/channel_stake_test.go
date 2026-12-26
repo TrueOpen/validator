@@ -204,6 +204,34 @@ func TestBootstrapStakeGivesQuotaButNoTier(t *testing.T) {
 	f.requireRoundTrip()
 }
 
+// TestVotingPowerFollowsRealStake checks the snapshots after each kind of
+// change. Bootstrap funds and unbonding amounts give no voting power.
+func TestVotingPowerFollowsRealStake(t *testing.T) {
+	f := newFixture(t)
+	owner, other := f.account(1, 10_000), f.account(2, 10_000)
+	must := func(err error) {
+		t.Helper()
+		require.NoError(t, err)
+		f.requireVotingPower()
+	}
+	_, err := f.deposit(owner, "", 1_500)
+	must(err)
+	_, err = f.deposit(other, owner, 700)
+	must(err)
+	must(f.k.setChannelBootstrap(f.ctx, owner, 900))
+	must(f.k.setChannelBootstrap(f.ctx, owner, 0))
+	must(f.k.setChannelBootstrap(f.ctx, other, 900))
+	_, err = f.unbond(owner, 200)
+	must(err)
+	_, err = f.unbond(owner, 2_000)
+	must(err)
+	f.at(testDay+15, 0)
+	require.Equal(t, shared.NewAmount(2_200), f.withdraw(owner).Amount)
+	must(nil)
+	_, err = f.deposit(owner, "", 1)
+	must(err)
+}
+
 func TestQueueTierReadsRealStakeOnly(t *testing.T) {
 	params := types.DefaultParams()
 	const to1 = 1_000_000
@@ -281,7 +309,7 @@ func TestRandomChannelOperations(t *testing.T) {
 			all = append(all, f.account(i, perAccount))
 		}
 		pick := func() string { return all[rng.Intn(accounts)] }
-		day, second := testDay, uint64(100)
+		day := testDay
 		holds := []hold{}
 		held := map[string]map[uint64]uint64{}
 		for step := 0; step < 400; step++ {
@@ -318,13 +346,14 @@ func TestRandomChannelOperations(t *testing.T) {
 			}
 			if rng.Intn(12) == 0 {
 				day += uint64(rng.Intn(4))
-				second = uint64(rng.Intn(int(secondsPerDay)))
+				second := uint64(rng.Intn(int(secondsPerDay)))
 				if day == testDay {
 					second = 100 + uint64(step)
 				}
 				f.at(day, second)
 			}
 			f.endBlock()
+			f.requireVotingPower()
 
 			exported, err := f.k.ExportGenesis(f.ctx)
 			require.NoError(t, err)
@@ -368,6 +397,7 @@ func TestRandomChannelOperations(t *testing.T) {
 			f.withdraw(one)
 		}
 		require.Zero(t, f.host.balances[string(moduleAddress(types.ModuleName))])
+		f.requireVotingPower()
 	}
 }
 

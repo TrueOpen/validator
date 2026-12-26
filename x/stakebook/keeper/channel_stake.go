@@ -89,8 +89,9 @@ func (k Keeper) channelStake(ctx context.Context, channel string) (types.Channel
 	return stake, err
 }
 
-// storeChannelStake writes the row and records the day's highest quota from the
-// stake before and after the change. An empty row is removed.
+// storeChannelStake is the only writer of a channel's row outside genesis. It
+// records the day's highest quota from the stake before and after the change and
+// reports a changed real stake to the voting snapshots. An empty row is removed.
 func (k Keeper) storeChannelStake(ctx context.Context, before, after types.ChannelStake) error {
 	quotaBefore, err := k.channelQuota(ctx, before)
 	if err != nil {
@@ -105,14 +106,43 @@ func (k Keeper) storeChannelStake(ctx context.Context, before, after types.Chann
 			return err
 		}
 	}
+	realBefore, _, err := stakeSlots(before)
+	if err != nil {
+		return err
+	}
 	real, bootstrap, err := stakeSlots(after)
 	if err != nil {
 		return err
 	}
 	if real == 0 && bootstrap == 0 && len(after.Unbonding) == 0 {
-		return k.ChannelStakes.Remove(ctx, after.ChannelAddress)
+		err = k.ChannelStakes.Remove(ctx, after.ChannelAddress)
+	} else {
+		err = k.ChannelStakes.Set(ctx, after.ChannelAddress, after)
 	}
-	return k.ChannelStakes.Set(ctx, after.ChannelAddress, after)
+	if err != nil || real == realBefore {
+		return err
+	}
+	return k.recordChannelPower(ctx, after.ChannelAddress, real)
+}
+
+// channelPowerRecorder is the voting snapshots' side of a stake change. It takes
+// the new absolute value, without bootstrap funds and unbonding amounts.
+type channelPowerRecorder interface {
+	onRealStakeChanged(ctx context.Context, holder sdk.AccAddress, source types.VotingPowerSource, validator string, power uint64, shares string) error
+}
+
+// recordChannelPower looks the method up because the voting change adds it to
+// Keeper. While the binary has no snapshots there is nothing to record.
+func (k Keeper) recordChannelPower(ctx context.Context, channel string, real uint64) error {
+	recorder, ok := any(k).(channelPowerRecorder)
+	if !ok {
+		return nil
+	}
+	holder, err := k.address("channel_address", channel)
+	if err != nil {
+		return err
+	}
+	return recorder.onRealStakeChanged(ctx, holder, types.VotingPowerSource_VOTING_POWER_SOURCE_CHANNEL, "", real, "")
 }
 
 // setChannelBootstrap writes the bootstrap part of a channel's stake. The
@@ -205,7 +235,6 @@ func (k Keeper) depositChannelStake(ctx context.Context, depositor sdk.AccAddres
 	if err := k.storeChannelStake(ctx, before, after); err != nil {
 		return nil, err
 	}
-	// Call site for C10: onRealStakeChanged(channel, CHANNEL).
 	custody, err := k.stakeAccount()
 	if err != nil {
 		return nil, err
@@ -258,7 +287,6 @@ func (k Keeper) requestChannelUnbond(ctx context.Context, channel string, amount
 	if err := k.storeChannelStake(ctx, before, after); err != nil {
 		return 0, 0, err
 	}
-	// Call site for C10: onRealStakeChanged(channel, CHANNEL).
 	return id, matureTime, k.ChannelUnbondQueue.Set(ctx, collections.Join(matureTime, id), channel)
 }
 
