@@ -76,7 +76,8 @@ max-concurrent-replays = {{ .TaskEventGRPC.MaxConcurrentReplays }}
 
 [beacon]
 
-# Mainnet builds fail fast without config/vrf_key.json when this is true.
+# When true, "noded start" refuses to run without a usable config/vrf_key.json
+# on a production chain, and with a mainnet build on any chain.
 # Validators keep the default true. RPC, seed, and other non-proposing nodes
 # must set false; committed chain params still enforce every proposal.
 vrf-key-required = {{ .Beacon.VrfKeyRequired }}
