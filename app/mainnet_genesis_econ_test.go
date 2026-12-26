@@ -4,69 +4,167 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"time"
 
 	sdkmath "cosmossdk.io/math"
+	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	"github.com/stretchr/testify/require"
 
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
+// mainnetGenesis is the least a genesis of a chain with real value must say.
+type mainnetGenesis struct {
+	hub       *hubtypes.GenesisState
+	task      *tasktypes.GenesisState
+	timelock  *timelocktypes.GenesisState
+	emission  *emissiontypes.GenesisState
+	stakebook *stakebooktypes.GenesisState
+	custody   *custodytypes.GenesisState
+	bank      *banktypes.GenesisState
+	slashing  *slashingtypes.GenesisState
+	gov       *govv1.GenesisState
+}
+
+func newMainnetGenesis() mainnetGenesis {
+	const to1 = emissiontypes.UTO1PerTO1
+	g := mainnetGenesis{
+		hub: hubtypes.DefaultGenesis(), task: tasktypes.DefaultGenesis(), timelock: timelocktypes.DefaultGenesis(),
+		emission: emissiontypes.DefaultGenesis(), stakebook: stakebooktypes.DefaultGenesis(), custody: custodytypes.DefaultGenesis(),
+		bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
+	}
+	params := &g.hub.Params
+	params.Beacon.VrfRequiredFromHeight = 1
+	params.Phase0.BusinessDenom, params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
+	economics := proposedEconomics()
+	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
+	params.Service.WorkerQuotaPeriodValueBpsOfBond = hubtypes.RecommendedWorkerQuotaPeriodValueBpsOfBond
+	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
+	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
+	g.timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
+	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
+	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
+		return emissiontypes.VestingGrant{Category: category, Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
+	}
+	g.emission.VestingGrants = []emissiontypes.VestingGrant{
+		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM, 800_000_000, 12),
+		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM, 40_000_000, 12),
+		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_INVESTOR, 630_000_000, 6),
+	}
+	g.stakebook.BootstrapPool.Available = shared.NewAmount(1_050_000_000 * to1)
+	for id, amount := range map[uint64]uint64{1: 840_000_000 * to1, 2: 420_000_000 * to1, 3: 0} {
+		address := custodytypes.CustodyAddress(id).String()
+		g.custody.Custodies = append(g.custody.Custodies, custodytypes.Custody{Id: id, Address: address})
+		if amount != 0 {
+			g.custody.Totals = append(g.custody.Totals, custodytypes.CustodyTotals{CustodyId: id, Received: shared.NewAmount(amount), Paid: shared.NewAmount(0)})
+			g.bank.Balances = append(g.bank.Balances, banktypes.Balance{Address: address, Coins: sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(amount)))})
+		}
+	}
+	week := 7 * 24 * time.Hour
+	g.gov.Params.VotingPeriod = &week
+	g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 1_000_000))
+	g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply+1)))
+	return g
+}
+
+func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage {
+	return map[string]json.RawMessage{
+		hubtypes.ModuleName: cdc.MustMarshalJSON(g.hub), tasktypes.ModuleName: cdc.MustMarshalJSON(g.task),
+		timelocktypes.ModuleName: cdc.MustMarshalJSON(g.timelock), emissiontypes.ModuleName: cdc.MustMarshalJSON(g.emission),
+		stakebooktypes.ModuleName: cdc.MustMarshalJSON(g.stakebook), custodytypes.ModuleName: cdc.MustMarshalJSON(g.custody),
+		banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
+		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
+	}
+}
+
 func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	cdc := newTestApp(t).appCodec
-	var taskGenesis *tasktypes.GenesisState
-	check := func(chainID string, change func(*hubtypes.GenesisState, *timelocktypes.GenesisState, *emissiontypes.GenesisState), drop ...string) error {
-		hub, timelock, emission := hubtypes.DefaultGenesis(), timelocktypes.DefaultGenesis(), emissiontypes.DefaultGenesis()
-		hub.Params.Beacon.VrfRequiredFromHeight = 1
-		hub.Params.Phase0.BusinessDenom, hub.Params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
-		timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
-		emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
-		change(hub, timelock, emission)
-		modules := map[string]json.RawMessage{
-			hubtypes.ModuleName: cdc.MustMarshalJSON(hub), timelocktypes.ModuleName: cdc.MustMarshalJSON(timelock), emissiontypes.ModuleName: cdc.MustMarshalJSON(emission),
-		}
-		if taskGenesis != nil {
-			modules[tasktypes.ModuleName] = cdc.MustMarshalJSON(taskGenesis)
-		}
+	check := func(chainID string, change func(*mainnetGenesis), drop ...string) error {
+		genesis := newMainnetGenesis()
+		change(&genesis)
+		sections := genesis.sections(cdc)
 		for _, name := range drop {
-			delete(modules, name)
+			delete(sections, name)
 		}
-		raw, err := json.Marshal(modules)
+		raw, err := json.Marshal(sections)
 		require.NoError(t, err)
 		return CheckMainnetGenesis(cdc, chainID, 1, raw)
 	}
-	same := func(*hubtypes.GenesisState, *timelocktypes.GenesisState, *emissiontypes.GenesisState) {}
-	noCanceller := func(_ *hubtypes.GenesisState, timelock *timelocktypes.GenesisState, _ *emissiontypes.GenesisState) {
-		timelock.Params.CancellerAddress = ""
+	same := func(*mainnetGenesis) {}
+	require.NoError(t, check("trueopen-1", same))
+	for name := range newMainnetGenesis().sections(cdc) {
+		if name != hubtypes.ModuleName {
+			require.ErrorContains(t, check("trueopen-1", same, name), "has no "+name+" section")
+		}
 	}
-	require.NoError(t, check("trueopen-1", same))
-	require.ErrorContains(t, check("trueopen-1", same, timelocktypes.ModuleName), "no timelock section")
-	require.ErrorContains(t, check("trueopen-1", noCanceller), "canceller_address")
-	require.NoError(t, check("trueopen-testnet-1", noCanceller))
-	require.ErrorContains(t, check("trueopen-1", func(_ *hubtypes.GenesisState, timelock *timelocktypes.GenesisState, _ *emissiontypes.GenesisState) {
-		timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1
-	}), "delay_seconds")
-	require.Error(t, check("trueopen-1", same, emissiontypes.ModuleName))
-
-	task := tasktypes.DefaultGenesis()
-	taskGenesis = task
-	require.NoError(t, check("trueopen-1", same))
-	task.Params = task.Params.WithFeeRuleV5()
-	require.ErrorContains(t, check("trueopen-1", same), "fee rule 5, which is not ready")
-	require.NoError(t, check("trueopen-testnet-1", same), "a chain without real value may try it")
-	taskGenesis = nil
+	one := shared.NewAmount(1)
+	for want, change := range map[string]func(*mainnetGenesis){
+		"canceller_address":                     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
+		"delay_seconds":                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"fee rule 5 is not ready":               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
+		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
+		"got 7200 and 1799":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
+		"native_token_enabled must be true":     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
+		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
+		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },
+		"bootstrap_pool must have":              func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Available = one },
+		"allocated or frozen":                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
+		"stake_voting_active must be false":     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
+		"slash_fraction_double_sign":            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
+		"12 cliff and 24 linear months":         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
+		"must start unreleased":                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
+		"CATEGORY_TEAM must add up to":          func(g *mainnetGenesis) { g.emission.VestingGrants = g.emission.VestingGrants[1:] },
+		"CATEGORY_INVESTOR must add up to":      func(g *mainnetGenesis) { g.emission.VestingGrants[2].Total = one },
+		"owes no rewards":                       func(g *mainnetGenesis) { g.emission.ValidatorCashPool.Balance = one },
+		"custody 1 holds 1uto1":                 func(g *mainnetGenesis) { setCustody(g, 1, 1, false) },
+		"custody 1 must hold the liquidity":     func(g *mainnetGenesis) { setCustody(g, 1, 1, true) },
+		"for liquidity and the foundation":      func(g *mainnetGenesis) { setCustody(g, 2, 1, true) },
+		"has paid before":                       func(g *mainnetGenesis) { g.custody.Totals[0].Paid = one },
+		"a new chain has no proposals":          func(g *mainnetGenesis) { g.gov.Proposals = []*govv1.Proposal{{Id: 1}} },
+		": min_deposit must be":                 func(g *mainnetGenesis) { g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
+		"expedited_min_deposit must be a":       func(g *mainnetGenesis) { g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
+		"turns expedited proposals off": func(g *mainnetGenesis) {
+			g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply)))
+		},
+		"voting_period must be": func(g *mainnetGenesis) { *g.gov.Params.VotingPeriod -= time.Second },
+		"quorum must be":        func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.149" },
+		"threshold must be":     func(g *mainnetGenesis) { g.gov.Params.Threshold = "0.499" },
+	} {
+		require.ErrorContains(t, check("trueopen-1", change), want)
+		require.NoError(t, check("trueopen-testnet-1", change), "a chain without real value may do as it likes")
+	}
 	for _, change := range []func(*emissiontypes.MintLedger){
 		func(l *emissiontypes.MintLedger) { l.GenesisMinted = shared.NewAmount(nativeGenesisSupply - 1) },
-		func(l *emissiontypes.MintLedger) { l.SupplySideMinted = shared.NewAmount(1) },
-		func(l *emissiontypes.MintLedger) { l.BuilderSideMinted = shared.NewAmount(1) },
+		func(l *emissiontypes.MintLedger) { l.SupplySideMinted = one },
+		func(l *emissiontypes.MintLedger) { l.BuilderSideMinted = one },
 	} {
-		require.ErrorContains(t, check("trueopen-1", func(_ *hubtypes.GenesisState, _ *timelocktypes.GenesisState, emission *emissiontypes.GenesisState) {
-			change(&emission.MintLedger)
-		}), "and nothing else")
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.MintLedger) }), "and nothing else")
+	}
+}
+
+// setCustody changes the balance of a custody account, and its totals too if booked.
+func setCustody(g *mainnetGenesis, id, amount uint64, booked bool) {
+	address := custodytypes.CustodyAddress(id).String()
+	for i := range g.bank.Balances {
+		if g.bank.Balances[i].Address == address {
+			g.bank.Balances[i].Coins = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(amount)))
+		}
+	}
+	for i := range g.custody.Totals {
+		if booked && g.custody.Totals[i].CustodyId == id {
+			g.custody.Totals[i].Received = shared.NewAmount(amount)
+		}
 	}
 }
 

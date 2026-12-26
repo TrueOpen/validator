@@ -47,14 +47,38 @@ gas compared; that is evidence, not proof for every transaction.
   model until the last of them is final, since Hub does not know their models.
   Nothing else waits for them.
 
+## Open proposals at the upgrade height
+
+From the upgrade on, a proposal may carry an economic message only inside
+`MsgQueueTimelocked`. That is checked when a proposal is submitted, so a proposal
+from before the upgrade was never held to it: without further care it would pass
+later and take effect at once, without the 48 hours.
+
+The upgrade handler therefore ends every open proposal, in its deposit or voting
+period, that the check refuses now. Such a proposal gets the status failed with the
+reason, its deposits are returned in full, its votes are removed, and an
+`active_proposal` or `inactive_proposal` event with `proposal_result=proposal_failed`
+is emitted. Every other proposal goes on. On a chain with the native token this also
+covers the contents `ExecuteTreasurySpendV1` and `ReplaceBuilderSetV1`, which the
+economics group retires.
+
+Announce it before the upgrade: a parameter change that is still open at that height
+has to be submitted again, wrapped. Better let such votes end first.
+
+## Block work and faults of one node
+
+Block steps that fail on their own are dropped and reported, and the chain goes on.
+A failed read of the store is not such a failure: the node stops with the error, as
+it does elsewhere, because going on would give it a state of its own. Restart it, and
+restore the data directory if it stops again at the same place.
+
 ## Before turning fee rule 5 on
 
-Fee rule 5 lets orders earn emission. The upgrade above leaves it off, a vote
+Fee rule 5 lets orders earn emission. It needs dispatch challenge windows of at least
+3,600 and 900 blocks; 7,200 and 1,800 are recommended, and a mainnet genesis must have
+them from the start. The upgrade above leaves it off, a vote
 cannot change `fee.fee_rule_version`, and a mainnet genesis with it is refused
 while `feeRule5Ready` in `app/mainnet_genesis_econ.go` is false. Only an upgrade
 handler that calls `MigrateFeeRuleV5` can start it on a running chain. Set
 `feeRule5Ready` to true only when the limits on concentrated orders are in force
 and every other point of the release checklist is done.
-
-Until then a gateway's matured stake stays locked on a chain with the native token,
-because x/task lists a gateway's open orders only under fee rule 5.

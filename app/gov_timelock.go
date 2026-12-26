@@ -72,6 +72,13 @@ func NewProposalTimelockDecorator(contentsRetired func(context.Context) (bool, e
 	return ProposalTimelockDecorator{contentsRetired: contentsRetired}
 }
 
+func (app *App) proposalTimelockDecorator() ProposalTimelockDecorator {
+	return NewProposalTimelockDecorator(func(ctx context.Context) (bool, error) {
+		params, err := app.HubKeeper.Params.Get(ctx)
+		return params.SchemaVersion >= hubParamsSchemaVersionWithoutContents, err
+	})
+}
+
 // installProposalTimelockGuard puts the check in front of the ante handler that
 // is already installed.
 func (app *App) installProposalTimelockGuard() {
@@ -79,10 +86,7 @@ func (app *App) installProposalTimelockGuard() {
 	if existing == nil {
 		return
 	}
-	guard := NewProposalTimelockDecorator(func(ctx context.Context) (bool, error) {
-		params, err := app.HubKeeper.Params.Get(ctx)
-		return params.SchemaVersion >= hubParamsSchemaVersionWithoutContents, err
-	})
+	guard := app.proposalTimelockDecorator()
 	app.App.BaseApp.SetAnteHandler(func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
 		return guard.AnteHandle(ctx, tx, simulate, existing)
 	})

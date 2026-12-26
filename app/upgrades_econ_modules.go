@@ -45,9 +45,13 @@ func (app *App) activateEconomics(ctx sdk.Context, economics hubtypes.EconomicsP
 	return app.HubKeeper.MigrateHubEconomics(ctx, economics)
 }
 
-// econModulesUpgrade adds the four module stores. It also lists the tasks closed
-// without their refund, which this binary retries; listing them twice is harmless. Their default genesis leaves
-// the modules idle on a chain without the native token.
+// econModulesUpgrade adds the four module stores, whose default genesis leaves the
+// modules idle on a chain without the native token. It also
+//   - lists the tasks closed without their refund, which this binary retries;
+//   - lists the open orders of every gateway, which x/stakebook asks for before it
+//     pays a stake out;
+//   - ends the open proposals that skip the timelock. That comes after the economics
+//     are on, because they decide which proposal contents are retired.
 func (app *App) econModulesUpgrade() upgrade {
 	return upgrade{
 		name: EconModulesUpgradeName,
@@ -62,6 +66,12 @@ func (app *App) econModulesUpgrade() upgrade {
 				return err
 			}
 			if err := app.activateEconomics(ctx, proposedEconomics()); err != nil {
+				return err
+			}
+			if err := app.TaskKeeper.RebuildGatewayOrders(ctx); err != nil {
+				return err
+			}
+			if err := app.endUntimelockedProposals(ctx); err != nil {
 				return err
 			}
 			if err := app.ensureNativeTokenState(ctx); err != nil {

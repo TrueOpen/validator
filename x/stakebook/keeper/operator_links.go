@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -29,6 +30,14 @@ type operatorLinks struct {
 // validator earns; without rewards no share checkpoint is ever removed.
 func (k Keeper) SetOperatorLinks(validators types.ConsensusValidators, rewards types.RewardHistory) {
 	k.links.validators, k.links.rewards = validators, rewards
+}
+
+// CheckOperatorWiring fails when the app forgot SetOperatorLinks.
+func (k Keeper) CheckOperatorWiring() error {
+	if k.links == nil || k.links.validators == nil || k.links.rewards == nil {
+		return fmt.Errorf("stakebook: SetOperatorLinks was not called")
+	}
+	return nil
 }
 
 func (k Keeper) consensusValidators() (types.ConsensusValidators, error) {

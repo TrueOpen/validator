@@ -42,8 +42,11 @@ func (app *App) wireEconModules(stakebookHub StakebookHub) error {
 		return err
 	}
 	app.StakebookKeeper.SetVotingReaders(app.CustodyKeeper, openProposals{app.GovKeeper})
+	if err := app.StakebookKeeper.CheckVotingWiring(); err != nil {
+		return err
+	}
 	app.StakebookKeeper.SetOperatorLinks(app.StakingKeeper, app.EmissionKeeper)
-	return app.StakebookKeeper.CheckVotingWiring()
+	return app.StakebookKeeper.CheckOperatorWiring()
 }
 
 // openProposals reads the state of a proposal in x/gov.

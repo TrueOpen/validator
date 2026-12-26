@@ -13,6 +13,7 @@ import (
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
 
@@ -92,6 +93,17 @@ func TestGenesisStakesNeedTheirCoins(t *testing.T) {
 		Unbonding: []stakebooktypes.UnbondingEntry{{Id: 2, Amount: shared.NewAmount(1), StartTime: 1, MatureTime: 2}}}}
 	state[stakebooktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
 	require.ErrorContains(t, initChain(app, state), "less than the 22 of all stakes")
+}
+
+// Without x/staking behind the stakebook no validator earns and nobody can delegate.
+func TestStakebookSeesTheConsensusValidators(t *testing.T) {
+	app, ctx, _, cons := doubleSignChain(t)
+	_, err := app.StakebookKeeper.RewardValidators(ctx)
+	require.NoError(t, err)
+	_, _, err = app.StakebookKeeper.RewardSigner(ctx, cons)
+	require.NoError(t, err)
+	require.NoError(t, app.StakebookKeeper.CheckOperatorWiring())
+	require.ErrorContains(t, stakebookkeeper.Keeper{}.CheckOperatorWiring(), "SetOperatorLinks was not called")
 }
 
 func TestActivateEconomicsLeavesOtherChainsAlone(t *testing.T) {
