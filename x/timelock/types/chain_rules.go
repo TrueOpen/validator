@@ -2,7 +2,6 @@ package types
 
 import (
 	"fmt"
-	"strings"
 
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 )
@@ -13,23 +12,14 @@ const (
 	// RecommendedTestnetDelaySeconds is the delay the upgrade that adds the module
 	// writes on a test network, where nobody needs two days to object.
 	RecommendedTestnetDelaySeconds = uint64(10 * 60)
-
-	publicTestnetChainIDPrefix = "trueopen-testnet-"
 )
-
-// RequiresMainnetDelay reports whether the chain has real value. Any unknown
-// name counts. IsMainnetChainID alone does not answer this: it also counts the
-// public testnet, to keep development keys off it.
-func RequiresMainnetDelay(chainID string) bool {
-	return shieldtypes.IsMainnetChainID(chainID) && !strings.HasPrefix(chainID, publicTestnetChainIDPrefix)
-}
 
 // ValidateForChain adds the minimum delay of a mainnet to Validate.
 func (p TimelockParamsV1) ValidateForChain(chainID string) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	if RequiresMainnetDelay(chainID) && p.DelaySeconds < MainnetMinDelaySeconds {
+	if shieldtypes.RequiresMainnetSafeguards(chainID) && p.DelaySeconds < MainnetMinDelaySeconds {
 		return fmt.Errorf("delay_seconds must be at least %d on chain %q", MainnetMinDelaySeconds, chainID)
 	}
 	return nil
