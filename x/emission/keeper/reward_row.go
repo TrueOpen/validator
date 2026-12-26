@@ -221,7 +221,7 @@ func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee s
 		ConvertedAmount: zeroAmount, CompoundedAmount: zeroAmount, ClaimedAmount: zeroAmount, ExpiredAmount: zeroAmount,
 	}
 	if toStake && sum.amount != 0 {
-		converted, compounded, err := k.rewardToStake(ctx, payee, role, sum.amount)
+		converted, compounded, err := k.rewardToStake(ctx, record.Day, payee, role, sum.amount)
 		if err != nil {
 			return row, err
 		}
@@ -230,7 +230,7 @@ func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee s
 	return row, k.RewardBalances.Set(ctx, key, row)
 }
 
-func (k Keeper) rewardToStake(ctx context.Context, payee string, role types.RewardRole, amount uint64) (converted, compounded uint64, err error) {
+func (k Keeper) rewardToStake(ctx context.Context, day uint64, payee string, role types.RewardRole, amount uint64) (converted, compounded uint64, err error) {
 	holder, err := k.addressCodec.StringToBytes(payee)
 	if err != nil {
 		return 0, 0, err
@@ -239,7 +239,7 @@ func (k Keeper) rewardToStake(ctx context.Context, payee string, role types.Rewa
 	if err != nil {
 		return 0, 0, err
 	}
-	if converted, err = k.stakebookKeeper.ReplaceBootstrap(ctx, types.ModuleName, holder, stakeRole, amount); err != nil {
+	if converted, err = k.stakebookKeeper.ReplaceBootstrap(ctx, day, types.ModuleName, holder, stakeRole, amount); err != nil {
 		return 0, 0, err
 	}
 	if converted > amount {

@@ -89,6 +89,13 @@ func (i NativeTokenIssuer) SendCoinsFromModuleToAccount(ctx context.Context, sen
 	return i.bank.SendCoinsFromModuleToAccount(ctx, sender, recipient, amount)
 }
 
+// GetBalance and BlockedAddr serve the vesting check of the emission genesis.
+func (i NativeTokenIssuer) GetBalance(ctx context.Context, addr sdk.AccAddress, denom string) sdk.Coin {
+	return i.bank.GetBalance(ctx, addr, denom)
+}
+
+func (i NativeTokenIssuer) BlockedAddr(addr sdk.AccAddress) bool { return i.bank.BlockedAddr(addr) }
+
 // EconBankKeeperBindings names the bank access of everything that asks for one
 // by interface.
 var EconBankKeeperBindings = []depinject.Config{
