@@ -26,6 +26,7 @@ var msgRegistrations = []struct {
 	{&MsgSetAutoCompound{}, "trueopen/x/stakebook/MsgSetAutoCompound"},
 	{&MsgAllocateBootstrap{}, "trueopen/x/stakebook/MsgAllocateBootstrap"},
 	{&MsgRecallBootstrap{}, "trueopen/x/stakebook/MsgRecallBootstrap"},
+	{&MsgRemoveBlacklistEntry{}, "trueopen/x/stakebook/MsgRemoveBlacklistEntry"},
 	{&MsgUpdateStakebookParams{}, "trueopen/x/stakebook/MsgUpdateStakebookParams"},
 }
 
