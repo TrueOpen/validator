@@ -51,6 +51,8 @@ var timelockedMsgTypeURLs = map[string]bool{
 	"/hub.v1.MsgTreasurySpend":               true,
 	"/hub.v1.MsgReplaceBuilderSet":           true,
 	"/task.v1.MsgUpdateTaskParams":           true,
+	// The community pool collects a share of the transaction fees.
+	"/cosmos.distribution.v1beta1.MsgCommunityPoolSpend": true,
 }
 
 // hubParamsSchemaVersionWithoutContents is the HubParamsV2 schema version from

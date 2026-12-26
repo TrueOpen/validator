@@ -5,8 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"sort"
 	"testing"
 	"time"
@@ -29,6 +27,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/TrueOpen/node/internal/testutil/sessionfixture"
+	"github.com/TrueOpen/node/internal/testutil/wirefixture"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
@@ -37,13 +36,13 @@ import (
 )
 
 // directGovernanceMsgTypeURLs are the governance messages a proposal may carry
-// without the timelock. None of them sets an economic parameter or pays anybody.
+// without the timelock: none of them sets a parameter of the economic model or
+// pays from a protocol fund.
 var directGovernanceMsgTypeURLs = []string{
 	"/cosmos.auth.v1beta1.MsgUpdateParams",
 	"/cosmos.bank.v1beta1.MsgSetSendEnabled",
 	"/cosmos.bank.v1beta1.MsgUpdateParams",
 	"/cosmos.consensus.v1.MsgUpdateParams",
-	"/cosmos.distribution.v1beta1.MsgCommunityPoolSpend",
 	"/cosmos.distribution.v1beta1.MsgUpdateParams",
 	"/cosmos.gov.v1.MsgExecLegacyContent",
 	"/cosmos.gov.v1.MsgUpdateParams",
@@ -316,12 +315,11 @@ func TestTimelockedProposalsRunOnTheRealChain(t *testing.T) {
 	}
 }
 
-// TestCancelTimelockedMatchesPinnedWire checks the wallet signing bytes. The
-// vector is testdata/timelock/v1 of the wire commit the contract comes from.
+// TestCancelTimelockedMatchesPinnedWire checks the wallet signing bytes against
+// testdata/timelock/v1 of the pinned wire module.
 func TestCancelTimelockedMatchesPinnedWire(t *testing.T) {
 	app := bootAppMinimal(t)
-	raw, err := os.ReadFile(filepath.Join("..", "x", "timelock", "testdata", "wallet_messages_amino_v1.json"))
-	require.NoError(t, err)
+	raw := wirefixture.Read(t, "../timelock/v1", "wallet_messages_amino_v1.json")
 	var document struct {
 		Cases []sessionfixture.AminoCase `json:"cases"`
 	}
