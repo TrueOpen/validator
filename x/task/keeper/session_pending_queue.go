@@ -20,6 +20,7 @@ type sessionPendingQueue struct {
 	lastPair     *types.SessionHeightIndexKey
 	lastCancel   *types.OrderCancelIndexKeyTriple
 	row          sessionPendingRow
+	ref          sweepRowRef
 	lastAdvanced bool
 }
 
@@ -40,33 +41,23 @@ func (q *sessionPendingQueue) head(ctx context.Context, height uint64) (deadline
 	if q.action == sessionPendingCancel {
 		return q.cancelHead(ctx, height)
 	}
-	key, found, err := nextDueHeightIndex(ctx, q.set, q.lastPair, height)
+	key, ref, found, err := nextSweepRow(ctx, q.k, q.set, q.lastPair, pairHeight[[]byte], height)
 	if err != nil || !found {
 		return deadlineQueueHead{}, false, err
 	}
-	q.lastPair = &key
+	q.lastPair, q.ref = &key, ref
 	q.row = sessionPendingRow{height: key.K1(), sessionID: key.K2()}
 	return deadlineQueueHead{deadline: key.K1(), primaryID: key.K2()}, true, nil
 }
 
+func (q *sessionPendingQueue) heldRow() sweepRowRef { return q.ref }
+
 func (q *sessionPendingQueue) cancelHead(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
-	keyRange := new(collections.Range[types.OrderCancelIndexKeyTriple])
-	if q.lastCancel != nil {
-		keyRange = new(collections.Range[types.OrderCancelIndexKeyTriple]).StartExclusive(*q.lastCancel)
-	}
-	iter, err := q.k.OrderCancelIndex.Iterate(ctx, keyRange)
-	if err != nil {
+	key, ref, found, err := nextSweepRow(ctx, q.k, q.k.OrderCancelIndex, q.lastCancel, tripleHeight[[]byte, uint64], height)
+	if err != nil || !found {
 		return deadlineQueueHead{}, false, err
 	}
-	defer iter.Close()
-	if !iter.Valid() {
-		return deadlineQueueHead{}, false, nil
-	}
-	key, err := iter.Key()
-	if err != nil || key.K1() > height {
-		return deadlineQueueHead{}, false, err
-	}
-	q.lastCancel = &key
+	q.lastCancel, q.ref = &key, ref
 	q.row = sessionPendingRow{height: key.K1(), sessionID: key.K2(), sequence: key.K3()}
 	primary := append(append([]byte(nil), key.K2()...), shared.Uint64BE(key.K3())...)
 	return deadlineQueueHead{deadline: key.K1(), primaryID: primary}, true, nil

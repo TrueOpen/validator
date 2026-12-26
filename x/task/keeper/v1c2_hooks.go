@@ -285,30 +285,6 @@ func v1SaturatingAdd(a, b uint64) uint64 {
 	return ^uint64(0)
 }
 
-// v1DueHead collects, in key order, up to limit keys of a deadline index whose
-// first component is at most height. clone copies a key out of the iterator.
-func v1DueHead[K any](ctx context.Context, iterate func(context.Context) (collections.KeySetIterator[K], error), first func(K) uint64,
-	clone func(K) K, height uint64, limit int,
-) ([]K, error) {
-	iter, err := iterate(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var due []K
-	for ; iter.Valid() && len(due) < limit; iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			_ = iter.Close()
-			return nil, err
-		}
-		if first(key) > height {
-			break
-		}
-		due = append(due, clone(key))
-	}
-	return due, iter.Close()
-}
-
 func v1CloneBytes(b []byte) []byte { return append([]byte(nil), b...) }
 
 // v1ValidateModelAuditConfigsForV1 checks every model audit configuration
