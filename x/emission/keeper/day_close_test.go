@@ -292,7 +292,20 @@ func TestGateResultGoesIntoTheModelRow(t *testing.T) {
 	require.ErrorContains(t, err, "counted")
 }
 
-// TestBeginBlockerWithoutAGate runs the block step the application calls. A day
+func TestGenesisDay(t *testing.T) {
+	f := newLedger(t)
+	day, err := f.k.GenesisDay(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, testGenesisDay, day)
+	unset := newStore(t)
+	_, err = unset.k.GenesisDay(unset.ctx)
+	require.Error(t, err)
+	require.NoError(t, unset.k.Bucket.Set(unset.ctx, types.BucketState{}))
+	_, err = unset.k.GenesisDay(unset.ctx)
+	require.ErrorIs(t, err, types.ErrDayNotOpen)
+}
+
+// TestBeginBlockerRunsTheLedger runs the block step the application calls. A day
 // without flow needs no gate.
 func TestBeginBlockerRunsTheLedger(t *testing.T) {
 	f := newLedger(t)

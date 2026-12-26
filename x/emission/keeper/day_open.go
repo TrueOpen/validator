@@ -73,6 +73,19 @@ func (k Keeper) logFailedStep(ctx context.Context, step string, err error) {
 	sdk.UnwrapSDKContext(ctx).Logger().Error("daily ledger step failed", "module", types.ModuleName, "step", step, "err", err)
 }
 
+// GenesisDay is the UTC day the ledger starts on. It is an error, not zero, when
+// the genesis file set none.
+func (k Keeper) GenesisDay(ctx context.Context) (uint64, error) {
+	bucket, err := k.Bucket.Get(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if bucket.GenesisDay == 0 {
+		return 0, types.ErrDayNotOpen.Wrap("the bucket has no genesis_day")
+	}
+	return bucket.GenesisDay, nil
+}
+
 // latestDay returns the record of the newest day, which is the only open one
 // unless closing is behind.
 func (k Keeper) latestDay(ctx context.Context) (record types.DayRecord, found bool, err error) {
@@ -105,12 +118,12 @@ func (k Keeper) openDay(ctx context.Context) (types.DayRecord, error) {
 // openDays writes the record of today, and of every day without a block since
 // the newest one. Those days are then closed like any other, with no flow.
 func (k Keeper) openDays(ctx context.Context, today uint64) error {
+	if _, err := k.GenesisDay(ctx); err != nil {
+		return err
+	}
 	bucket, err := k.Bucket.Get(ctx)
 	if err != nil {
 		return err
-	}
-	if bucket.GenesisDay == 0 {
-		return fmt.Errorf("the bucket has no genesis_day")
 	}
 	latest, found, err := k.latestDay(ctx)
 	if err != nil {
