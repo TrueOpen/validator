@@ -72,7 +72,7 @@ func TestARepeatedApprovalCountsOnce(t *testing.T) {
 func TestApprovalMustNameTheAction(t *testing.T) {
 	f := newFixture(t)
 	p, other := f.transfer(0, 1), f.transfer(0, 2)
-	hash, err := types.ActionHash("custody-test-1", 1, p.Id, 1, p.Action)
+	hash, err := types.ActionHash("trueopen-test-1", 1, p.Id, 1, p.Action)
 	require.NoError(t, err)
 	require.Equal(t, hash, p.ActionHash)
 	for name, mutate := range map[string]func(*types.MsgCustodyApprove){
