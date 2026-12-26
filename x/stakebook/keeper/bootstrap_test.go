@@ -273,6 +273,19 @@ func TestPresetHasNoOperator(t *testing.T) {
 	require.Equal(t, "105000000000000", types.DefaultParams().BootstrapDailyAllocationCap.AtomicUnits)
 }
 
+func TestPresetLimitsOneGPUAddress(t *testing.T) {
+	const to1 = uint64(1_000_000)
+	for _, entry := range types.DefaultParams().BootstrapRoleCaps {
+		limit, err := shared.ParseAmount(entry.PerAddressCap)
+		require.NoError(t, err)
+		if uint32(entry.Role) == roleGPU {
+			require.Equal(t, 300_000*to1, limit)
+		} else {
+			require.Zero(t, limit)
+		}
+	}
+}
+
 func TestTopUpAndExtend(t *testing.T) {
 	f := newBootstrapFixture(t)
 	server, holder := NewMsgServerImpl(f.k), bootstrapHolder(1)
@@ -569,6 +582,47 @@ func TestAlwaysBusyHolderGivesTheLoanBack(t *testing.T) {
 	}
 }
 
+// TestRecallEndsASlotInUse: long before the expiry day the operator can stop a
+// loan that is always in use. It backs no new work at once and is back once the
+// accepted work is done.
+func TestRecallEndsASlotInUse(t *testing.T) {
+	for _, role := range []uint32{roleGPU, roleGateway} {
+		f := newBootstrapFixture(t)
+		holder := bootstrapHolder(1)
+		key := string(holder)
+		f.lend(t, holder, role, 100, bootstrapStart+300)
+		f.hub.busy[key], f.hub.told = true, nil
+		recall := func(amount uint64) error { return f.k.RecallBootstrapFor(f.ctx, f.operator, holder, role, amount) }
+
+		require.ErrorIs(t, recall(99), types.ErrBootstrapInUse, "a part cannot be split off")
+		usable, err := f.k.UsableBootstrapOf(f.ctx, holder, role)
+		require.NoError(t, err)
+		require.Equal(t, uint64(100), usable)
+
+		require.NoError(t, recall(100))
+		usable, err = f.k.UsableBootstrapOf(f.ctx, holder, role)
+		require.NoError(t, err)
+		require.Zero(t, usable, "in the same block")
+		require.Equal(t, uint64(100), f.held(t, holder, role), "accepted work keeps its backing")
+		require.Equal(t, types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_RECALLED, f.lastAction(t))
+		require.ErrorIs(t, recall(100), types.ErrBootstrapInUse)
+		for i := 0; i < 3; i++ {
+			require.NoError(t, f.k.EndBlocker(f.ctx))
+		}
+		require.Equal(t, uint64(100), f.held(t, holder, role))
+		if role == roleGPU {
+			require.Equal(t, []string{key}, f.hub.told, "the hub hears of it once")
+		}
+
+		f.hub.busy[key] = false
+		require.NoError(t, f.k.EndBlocker(f.ctx))
+		require.Zero(t, f.held(t, holder, role))
+		available, allocated, _ := f.pool(t)
+		require.Equal(t, []uint64{bootstrapPoolSize, 0}, []uint64{available, allocated})
+		require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
+	}
+}
+
 func TestRecallFromAHolderThatDoesNotNeedIt(t *testing.T) {
 	f := newBootstrapFixture(t)
 	holder := bootstrapHolder(1)
@@ -671,8 +725,6 @@ func TestRecall(t *testing.T) {
 	f.hub.busy[string(holder)] = false
 	_, err = recall(0)
 	require.ErrorIs(t, err, types.ErrBootstrapInput)
-	_, err = recall(1_001)
-	require.ErrorIs(t, err, types.ErrBootstrapSlot)
 	require.ErrorIs(t, f.k.RecallBootstrapFor(f.ctx, holder, holder, roleGPU, 1), types.ErrBootstrapOperator)
 	require.Equal(t, before, f.dump())
 
@@ -694,8 +746,9 @@ func TestRecall(t *testing.T) {
 
 	// A recall of everything leaves no expiry row behind.
 	f.lend(t, holder, roleGPU, 10, bootstrapStart+3)
-	_, err = recall(10)
-	require.NoError(t, err)
+	response, err = recall(11)
+	require.NoError(t, err, "rewards may have shrunk the slot since the operator looked")
+	require.Equal(t, shared.NewAmount(0), response.SlotAmount)
 	f.atDay(bootstrapStart + 3)
 	require.NoError(t, f.k.expireBootstrap(f.ctx))
 	require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
@@ -956,12 +1009,24 @@ func TestRandomBook(t *testing.T) {
 				}
 			case 3:
 				busy := f.hub.busy[string(holder)] && (role == roleGPU || role == roleGateway)
-				err := f.k.RecallBootstrapFor(f.ctx, f.operator, holder, role, amount)
-				if amount > 0 && amount <= before && !busy {
-					require.NoError(t, err)
-					require.Equal(t, before-amount, f.held(t, holder, role))
-				} else {
+				if random.Intn(3) == 0 {
+					amount = before
+				}
+				usable, err := f.k.UsableBootstrapOf(f.ctx, holder, role)
+				require.NoError(t, err)
+				err = f.k.RecallBootstrapFor(f.ctx, f.operator, holder, role, amount)
+				switch {
+				case amount == 0 || before == 0 || busy && (amount < before || usable == 0):
 					require.Error(t, err)
+				case busy:
+					require.NoError(t, err)
+					require.Equal(t, before, f.held(t, holder, role))
+					usable, err = f.k.UsableBootstrapOf(f.ctx, holder, role)
+					require.NoError(t, err)
+					require.Zero(t, usable)
+				default:
+					require.NoError(t, err)
+					require.Equal(t, before-min(amount, before), f.held(t, holder, role))
 				}
 			case 4:
 				if role == roleChannel {
