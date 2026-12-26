@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Late and unsubmitted material penalties become governance parameters.**
+  Upgrade plan `v0.6.20-late-material-penalty-params`; no migration, store or
+  module version change. Task parameters `verification.late_unsubmitted_rule`,
+  `late_unsubmitted_slash_tier2_bps`, `late_unsubmitted_tombstone_count`,
+  `late_unsubmitted_forfeit_batch`, `late_unsubmitted_jail_blocks` and
+  `late_submission_slash_bps`. Rule 0, the value of every existing parameter
+  body, keeps the current rules and every parameter hash; under rule 1 each
+  penalty is a parameter and may be zero.
 - **Configurable write buffer for application.db.** The new `app.toml` setting
   `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
   the state database in MiB (at most 256). The default 0 keeps the database's
