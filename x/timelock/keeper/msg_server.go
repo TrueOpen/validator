@@ -1,11 +1,78 @@
 package keeper
 
-import "github.com/TrueOpen/node/x/timelock/types"
+import (
+	"bytes"
+	"context"
 
-// msgServer answers every message it has no method for with Unimplemented.
+	shared "github.com/TrueOpen/node/x/shared/types"
+	"github.com/TrueOpen/node/x/timelock/types"
+)
+
 type msgServer struct {
 	types.UnimplementedMsgServer
 	k Keeper
 }
 
 func NewMsgServerImpl(k Keeper) types.MsgServer { return &msgServer{k: k} }
+
+func (k Keeper) requireAuthority(address string) error {
+	got, err := k.addressCodec.StringToBytes(address)
+	if err != nil || !bytes.Equal(got, k.authority) {
+		return types.ErrInvalidAuthority.Wrapf("%q", address)
+	}
+	return nil
+}
+
+func (m *msgServer) QueueTimelocked(ctx context.Context, req *types.MsgQueueTimelocked) (*types.MsgQueueTimelockedResponse, error) {
+	if err := m.k.requireAuthority(req.Authority); err != nil {
+		return nil, err
+	}
+	operation, err := m.k.queueOperation(ctx, req.Messages)
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgQueueTimelockedResponse{OperationId: operation.Id, ExecutableTime: operation.ExecutableTime}, nil
+}
+
+func (m *msgServer) CancelTimelocked(ctx context.Context, req *types.MsgCancelTimelocked) (*types.MsgCancelTimelockedResponse, error) {
+	if err := m.k.CancelTimelockedFor(ctx, req.CancellerAddress, req.OperationId, req.Reason); err != nil {
+		return nil, err
+	}
+	return &types.MsgCancelTimelockedResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
+}
+
+func (m *msgServer) UpdateTimelockParams(ctx context.Context, req *types.MsgUpdateTimelockParams) (*types.MsgUpdateTimelockParamsResponse, error) {
+	if err := m.k.requireAuthority(req.Authority); err != nil {
+		return nil, err
+	}
+	meta, err := m.k.ParamsMeta.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.ExpectedVersion != meta.ParamsVersion {
+		return nil, types.ErrParamsVersionMismatch.Wrapf("expected %d, current %d", req.ExpectedVersion, meta.ParamsVersion)
+	}
+	if err := m.k.checkParams(req.Params); err != nil {
+		return nil, types.ErrInvalidParams.Wrap(err.Error())
+	}
+	version, overflow := shared.CheckedAddUint64(meta.ParamsVersion, 1)
+	if overflow {
+		return nil, types.ErrInvariantBroken.Wrap("params version overflow")
+	}
+	height, err := blockHeight(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.k.Params.Set(ctx, req.Params); err != nil {
+		return nil, err
+	}
+	if err := m.k.ParamsMeta.Set(ctx, types.TimelockParamsMetaState{ParamsVersion: version, UpdatedHeight: height}); err != nil {
+		return nil, err
+	}
+	if err := emitTypedEvent(ctx, &types.EventTimelockParamsUpdated{OldVersion: meta.ParamsVersion, NewVersion: version}); err != nil {
+		return nil, err
+	}
+	return &types.MsgUpdateTimelockParamsResponse{
+		NewVersion: version, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
+	}, nil
+}

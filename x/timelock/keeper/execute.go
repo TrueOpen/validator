@@ -1,0 +1,157 @@
+package keeper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	"github.com/TrueOpen/node/x/shared/modulekit"
+	"github.com/TrueOpen/node/x/timelock/types"
+)
+
+// EndBlocker executes the operations that are due, oldest first, at most
+// max_executions_per_block of them. It never returns an error: a failed
+// operation is recorded as failed, and an internal fault leaves the operation
+// queued for the next block.
+func (k Keeper) EndBlocker(ctx context.Context) error {
+	var (
+		params types.TimelockParamsV1
+		due    []queueKey
+	)
+	modulekit.RunSteps(ctx, []modulekit.Step{{Name: "read the queue", Run: func(ctx context.Context) (err error) {
+		if params, err = k.Params.Get(ctx); err != nil {
+			return err
+		}
+		due, err = k.dueOperations(ctx, params.MaxExecutionsPerBlock)
+		return err
+	}}}, reportFailure)
+
+	steps := make([]modulekit.Step, len(due))
+	for i, key := range due {
+		steps[i] = modulekit.Step{
+			Name: fmt.Sprintf("operation %d", key.K2()),
+			Run:  func(ctx context.Context) error { return k.executeOperation(ctx, key, params.MaxOperationGas) },
+		}
+	}
+	modulekit.RunSteps(ctx, steps, reportFailure)
+	return nil
+}
+
+func reportFailure(ctx context.Context, step string, err error) {
+	sdk.UnwrapSDKContext(ctx).Logger().Error("timelock step failed", "step", step, "error", err)
+}
+
+func (k Keeper) dueOperations(ctx context.Context, limit uint32) ([]queueKey, error) {
+	now, err := blockUnix(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var due []queueKey
+	err = k.Queue.Walk(ctx, collections.NewPrefixUntilPairRange[uint64, uint64](now), func(key queueKey) (bool, error) {
+		due = append(due, key)
+		return uint64(len(due)) >= uint64(limit), nil
+	})
+	return due, err
+}
+
+// executeOperation runs one due operation and records the outcome. The error it
+// returns is an internal fault, not a failed message.
+func (k Keeper) executeOperation(ctx context.Context, key queueKey, gasLimit uint64) error {
+	id := key.K2()
+	if err := k.Queue.Remove(ctx, key); err != nil {
+		return err
+	}
+	operation, err := k.Operations.Get(ctx, id)
+	if errors.Is(err, collections.ErrNotFound) || errors.Is(err, collections.ErrEncoding) {
+		// An unreadable row cannot be recorded as failed. Dropping it from the
+		// queue keeps it from taking a slot in every block.
+		reportFailure(ctx, fmt.Sprintf("operation %d", id), err)
+		return emitTypedEvent(ctx, &types.EventOperationFailed{OperationId: id, FailureReason: "the operation cannot be read"})
+	}
+	if err != nil {
+		return err
+	}
+	// An operation executed earlier in this block may have cancelled it.
+	if operation.Status != types.OperationStatus_OPERATION_STATUS_QUEUED {
+		return nil
+	}
+	if operation.FinishedHeight, err = blockHeight(ctx); err != nil {
+		return err
+	}
+	// A message type this binary no longer knows would also make the row
+	// impossible to export, so x/gov drops such messages, and so does this.
+	if err := operation.UnpackInterfaces(k.cdc); err != nil {
+		reportFailure(ctx, fmt.Sprintf("operation %d", id), err)
+		operation.Messages = nil
+		return k.recordFailure(ctx, operation, 0, "the messages cannot be decoded")
+	}
+
+	// The final status is written before the messages run, so none of them can
+	// cancel the operation it belongs to. A failure discards it with the rest.
+	cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
+	operation.Status = types.OperationStatus_OPERATION_STATUS_EXECUTED
+	if err := k.Operations.Set(cacheCtx, id, operation); err != nil {
+		return err
+	}
+	index, err := k.runMessages(cacheCtx.WithGasMeter(storetypes.NewGasMeter(gasLimit)), operation)
+	if err != nil {
+		return k.recordFailure(ctx, operation, index, err.Error())
+	}
+	write()
+	return emitTypedEvent(ctx, &types.EventOperationExecuted{OperationId: id})
+}
+
+func (k Keeper) recordFailure(ctx context.Context, operation types.QueuedOperation, index uint32, reason string) error {
+	operation.Status = types.OperationStatus_OPERATION_STATUS_FAILED
+	operation.FailedMessageIndex = index
+	operation.FailureReason = types.FailureReason(reason)
+	if err := k.Operations.Set(ctx, operation.Id, operation); err != nil {
+		return err
+	}
+	return emitTypedEvent(ctx, &types.EventOperationFailed{
+		OperationId: operation.Id, FailedMessageIndex: index, FailureReason: operation.FailureReason,
+	})
+}
+
+// runMessages checks the messages again, since the binary may have changed
+// while they waited, and hands them to the same router x/gov uses.
+func (k Keeper) runMessages(ctx sdk.Context, operation types.QueuedOperation) (uint32, error) {
+	messages, index, err := k.unpackMessages(operation.Messages)
+	if err != nil {
+		return index, err
+	}
+	for i, msg := range messages {
+		if err := k.runMessage(ctx, msg); err != nil {
+			return uint32(i), err
+		}
+	}
+	return 0, nil
+}
+
+func (k Keeper) runMessage(ctx sdk.Context, msg sdk.Msg) (err error) {
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			return
+		}
+		// The reason is consensus state, and a panic value may print a memory
+		// address, so only a fixed text is stored.
+		if _, outOfGas := recovered.(storetypes.ErrorOutOfGas); outOfGas {
+			err = fmt.Errorf("out of gas: the operation limit is %d", ctx.GasMeter().Limit())
+			return
+		}
+		ctx.Logger().Error("timelocked message panicked", "type", sdk.MsgTypeURL(msg), "panic", recovered)
+		err = fmt.Errorf("%s panicked", sdk.MsgTypeURL(msg))
+	}()
+	result, err := k.router.Handler(msg)(ctx, msg)
+	if err != nil {
+		return err
+	}
+	// The handler collects its events apart from the context it is given.
+	ctx.EventManager().EmitEvents(result.GetEvents())
+	return nil
+}
