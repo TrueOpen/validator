@@ -105,6 +105,26 @@ func TestTaskEconHooksReachTheModules(t *testing.T) {
 	before, err := shared.ParseAmount(pool.Balance)
 	require.NoError(t, err)
 	require.Equal(t, shared.NewAmount(before+3), after.Balance)
+
+	// The per-order limit reaches the samples of the model.
+	limiter, ok := hooks.Policy.(tasktypes.OrderEmissionLimiter)
+	require.True(t, ok)
+	require.NoError(t, app.EmissionKeeper.DayRecords.Set(ctx, 20_600, emissiontypes.DayRecord{
+		Day: 20_600, Status: emissiontypes.DayStatus_DAY_STATUS_OPEN, Params: emissiontypes.DefaultParams(),
+	}))
+	samples := func() (total uint64) {
+		row, err := app.EmissionKeeper.DayModelSamples.Get(ctx, collections.Join(uint64(20_600), collections.Join(model, uint32(1))))
+		require.NoError(t, err)
+		for _, bucket := range row.QuantityBuckets {
+			total += bucket.Count
+		}
+		return total
+	}
+	sampled := samples()
+	counted, err := limiter.LimitOrderAmount(ctx, account(5), model, 1, 1, 4, 100)
+	require.NoError(t, err)
+	require.Equal(t, uint64(25), counted, "the reference quantity of the genesis is one")
+	require.Equal(t, sampled+1, samples())
 }
 
 // Every field is set to a value of its own, so a field the conversion forgets or

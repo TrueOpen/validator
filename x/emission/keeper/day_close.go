@@ -81,7 +81,12 @@ func (k Keeper) closeNextDay(ctx context.Context, today uint64, gate modelGateFu
 	if err != nil {
 		return err
 	}
-	if failure := isolated(ctx, func(ctx context.Context) error { return k.settleDay(ctx, record, bucket, gate) }); failure != nil {
+	if failure := isolated(ctx, func(ctx context.Context) error {
+		if limited, err := k.limitConcentration(ctx, record); err != nil || !limited {
+			return err
+		}
+		return k.settleDay(ctx, record, bucket, gate)
+	}); failure != nil {
 		k.countFailure(ctx, ledgerFailure{day: day, step: stepClose}, failure)
 	}
 	return nil

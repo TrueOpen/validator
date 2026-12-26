@@ -82,9 +82,11 @@ type EmissionPolicyKeeper interface {
 
 // OrderEmissionLimiter may be implemented by the EmissionPolicyKeeper. It
 // returns the part of an order's compute amount that is within the per-order
-// limit of its model. Without it no order is cut.
+// limit of its model. Without it no order is cut. It is called once for an order
+// that earns emission otherwise, and may count the order as a sample for the
+// limits of later days.
 type OrderEmissionLimiter interface {
-	LimitOrderAmount(ctx context.Context, modelID []byte, profileVersion uint32, priceBid, units, amount uint64) (counted uint64, err error)
+	LimitOrderAmount(ctx context.Context, payer sdk.AccAddress, modelID []byte, profileVersion uint32, priceBid, units, amount uint64) (counted uint64, err error)
 }
 
 // GatewayStakeKeeper tells whether a gateway may record orders.

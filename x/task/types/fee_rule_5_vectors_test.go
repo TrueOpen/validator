@@ -189,14 +189,16 @@ func TestFeeRule5ParamsBounds(t *testing.T) {
 	require.NoError(t, good.Validate())
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, tasktypes.DefaultTaskParams().Fee.FeeRuleVersion, "the default stays on fee rule 3")
 	for name, change := range map[string]func(*tasktypes.TaskFeeParamsV1){
-		"maintenance":    func(p *tasktypes.TaskFeeParamsV1) { p.MaintenanceRateBps = 1 },
-		"routing":        func(p *tasktypes.TaskFeeParamsV1) { p.RoutingFeeBps = 1 },
-		"model revenue":  func(p *tasktypes.TaskFeeParamsV1) { p.ModelRevenueBps = 1 },
-		"rate sum":       func(p *tasktypes.TaskFeeParamsV1) { p.GatewayFeeBps, p.ValidatorFeeBps = 5_001, 5_000 },
-		"rate overflow":  func(p *tasktypes.TaskFeeParamsV1) { p.GatewayFeeBps, p.ValidatorFeeBps = 1<<31, 1<<31 },
-		"exposure":       func(p *tasktypes.TaskFeeParamsV1) { p.ImmediateExposureBps = 10_001 },
-		"renewal amount": func(p *tasktypes.TaskFeeParamsV1) { p.RenewalMaxAmount = shared.Amount{AtomicUnits: "01"} },
-		"fee rule 4":     func(p *tasktypes.TaskFeeParamsV1) { p.FeeRuleVersion = 4 },
+		"maintenance":       func(p *tasktypes.TaskFeeParamsV1) { p.MaintenanceRateBps = 1 },
+		"routing":           func(p *tasktypes.TaskFeeParamsV1) { p.RoutingFeeBps = 1 },
+		"model revenue":     func(p *tasktypes.TaskFeeParamsV1) { p.ModelRevenueBps = 1 },
+		"rate sum":          func(p *tasktypes.TaskFeeParamsV1) { p.GatewayFeeBps, p.ValidatorFeeBps = 5_001, 5_000 },
+		"rate overflow":     func(p *tasktypes.TaskFeeParamsV1) { p.GatewayFeeBps, p.ValidatorFeeBps = 1<<31, 1<<31 },
+		"exposure":          func(p *tasktypes.TaskFeeParamsV1) { p.ImmediateExposureBps = 10_001 },
+		"no renewal limit":  func(p *tasktypes.TaskFeeParamsV1) { p.RenewalMaxAmount = shared.NewAmount(0) },
+		"no renewal window": func(p *tasktypes.TaskFeeParamsV1) { p.RenewalWindowSeconds = 0 },
+		"renewal amount":    func(p *tasktypes.TaskFeeParamsV1) { p.RenewalMaxAmount = shared.Amount{AtomicUnits: "01"} },
+		"fee rule 4":        func(p *tasktypes.TaskFeeParamsV1) { p.FeeRuleVersion = 4 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			params := good
