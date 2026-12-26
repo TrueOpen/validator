@@ -5,7 +5,6 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -204,16 +203,7 @@ func (k Keeper) v1ScheduleBatchPrune(ctx context.Context, key collections.Pair[t
 // or a pending effect is looked at again a period later. At most limit
 // batches per block.
 func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, params types.TaskParamsV1) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Triple[uint64, types.AddrKey, uint64]], error) {
-		return k.V1C2.BatchPruneDue.Iterate(c, nil)
-	}, func(key collections.Triple[uint64, types.AddrKey, uint64]) uint64 { return key.K1() },
-		func(key collections.Triple[uint64, types.AddrKey, uint64]) collections.Triple[uint64, types.AddrKey, uint64] {
-			return collections.Join3(key.K1(), types.AddrKey(v1CloneBytes(key.K2())), key.K3())
-		}, height, limit)
-	if err != nil {
-		return err
-	}
-	for _, due := range keys {
+	return sweepDueRows(ctx, k, k.V1C2.BatchPruneDue, dueBy(tripleHeight[types.AddrKey, uint64], height), height, limit, func(ctx context.Context, due collections.Triple[uint64, types.AddrKey, uint64]) error {
 		if err := k.V1C2.BatchPruneDue.Remove(ctx, due); err != nil {
 			return err
 		}
@@ -238,12 +228,12 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			if !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 || hasMembers || pending {
 				later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
 				if overflow {
-					continue
+					return nil
 				}
 				if err := k.V1C2.BatchPruneDue.Set(ctx, collections.Join3(later, key.K1(), key.K2())); err != nil {
 					return err
 				}
-				continue
+				return nil
 			}
 			if batch.PublicationEndHeight != 0 {
 				if err := k.V1C2.BatchPubDue.Remove(ctx, collections.Join3(batch.PublicationEndHeight, key.K1(), key.K2())); err != nil {
@@ -263,8 +253,8 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 		if err := k.V1C2.DisputeCounts.Remove(ctx, key); err != nil {
 			return err
 		}
-	}
-	return nil
+		return nil
+	}, nil)
 }
 
 // ---- Hub penalty summaries (问题 2) --------------------------------------------
@@ -286,20 +276,12 @@ func (k Keeper) v1PrunePenaltySummaries(ctx context.Context, height uint64, limi
 	if !ok {
 		return nil
 	}
-	keys, err := v1DueTasks(ctx, k.V1C2.PenaltyPruneDue, height, uint32(limit))
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
+	return sweepDueRows(ctx, k, k.V1C2.PenaltyPruneDue, dueBy(pairHeight[types.Hash32Key], height), height, limit, func(ctx context.Context, key collections.Pair[uint64, types.Hash32Key]) error {
 		if err := k.V1C2.PenaltyPruneDue.Remove(ctx, key); err != nil {
 			return err
 		}
-		if err := hub.DeleteV1PenaltySummary(ctx, key.K2()); err != nil {
-			sdkCtx.Logger().Error("V1 penalty summary could not be removed", "error", err.Error())
-		}
-	}
-	return nil
+		return hub.DeleteV1PenaltySummary(ctx, key.K2())
+	}, nil)
 }
 
 // v1PeriodHasPendingEffect reports whether a pending effect of the Worker

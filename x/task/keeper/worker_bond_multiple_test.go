@@ -121,7 +121,7 @@ func TestDispatchPerformanceSkipsTimeoutOfUnderBondedMember(t *testing.T) {
 	counts := func(multiple uint32) []hubtypes.DispatchAttemptCount {
 		f.hub.quotaTerms.BondOrderValueMultiple = multiple
 		f.hub.attemptFacts = nil
-		f.keeper.recordDispatchPerformance(f.ctx, state, signed.Order, value, false)
+		f.keeper.recordDispatchPerformance(f.ctx, state, signed.Order, value, false, false)
 		require.Len(t, f.hub.attemptFacts, 1)
 		var out []hubtypes.DispatchAttemptCount
 		for _, attempt := range f.hub.attemptFacts[0].Attempts {

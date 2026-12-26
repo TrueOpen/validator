@@ -289,13 +289,7 @@ func (k Keeper) setModelStatusWithSource(ctx context.Context, modelID []byte, ne
 		// transition in flight at a time: clear it here rather than reject the
 		// governance action, which must win over a not-yet-effective threshold
 		// change.
-		if state.PendingEffectiveHeight != 0 {
-			if err := k.ModelSupportRecheckIndex.Remove(ctx, types.NewModelSupportRecheckIndexKey(state.PendingEffectiveHeight, state.ModelId)); err != nil && !errors.Is(err, collections.ErrNotFound) {
-				return types.ModelState{}, err
-			}
-			state.PendingSupportMinStake, state.PendingEffectiveHeight = 0, 0
-		}
-		if err := k.ModelSupportRecheckCursor.Remove(ctx, state.ModelId); err != nil && !errors.Is(err, collections.ErrNotFound) {
+		if err := k.clearModelSupportRecheck(ctx, &state); err != nil {
 			return types.ModelState{}, err
 		}
 		if err := k.EnqueueModelSupportDeactivation(ctx, state.ModelId); err != nil {

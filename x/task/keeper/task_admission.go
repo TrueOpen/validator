@@ -31,6 +31,13 @@ type dispatchOrderAdmission struct {
 	// signature; the input token attestation must come from the same key.
 	signed types.SignedOrderV2
 	signer []byte
+	// renewalAnchor is the anchor task MsgRecordDispatch named for this order
+	// (fee rule 5); empty when it named none.
+	renewalAnchor []byte
+	// pools are the candidate pools the message has read (fee rule 5).
+	pools dispatchPools
+	// followsDraw is set for a fee rule 5 order whose attempts follow the draw.
+	followsDraw bool
 }
 
 // prepareDispatchOrder validates user authority and derives every Task-owned fact
@@ -99,12 +106,19 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 	if err != nil {
 		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
 	}
-	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV3 {
+	var costs types.TaskOrderCostsV1
+	var feeRule5Rates types.FeeRuleV5Rates
+	switch params.Fee.FeeRuleVersion {
+	case types.TaskFeeRuleVersionV3:
+		if costs, err = types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps, params.Fee.RoutingFeeBps, params.Fee.ModelRevenueBps); err != nil {
+			return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
+		}
+	case types.TaskFeeRuleVersionV5:
+		if costs, feeRule5Rates, err = k.feeRule5OrderCosts(ctx, order, params, profile.PricingProfile.VerifyRatioBps); err != nil {
+			return result, err
+		}
+	default:
 		return result, fmt.Errorf("unsupported Task fee rule version")
-	}
-	costs, err := types.TaskOrderCosts(order, profile.PricingProfile.VerifyRatioBps, params.Fee.RoutingFeeBps, params.Fee.ModelRevenueBps)
-	if err != nil {
-		return result, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ORDER_AMOUNT_INVALID, err)
 	}
 	orderValue := costs.OrderValue
 	orderValueNumber, err := shared.ParseAmount(orderValue)
@@ -181,6 +195,14 @@ func (k Keeper) prepareDispatchOrder(ctx context.Context, signed types.SignedOrd
 			RoutingFeeMax: costs.RoutingFeeMax, ModelRevenueMax: costs.ModelRevenueMax,
 			RoutingFeePayee: builder, ModelRevenuePayee: modelRevenuePayee,
 		},
+	}
+	if params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		// The channel quota is held when the record is written, not here.
+		budget := &result.budget
+		budget.ModelRevenuePayee = ""
+		budget.FeeInQuotaBpsSnapshot, budget.FeeOverQuotaBpsSnapshot = feeRule5Rates.InQuotaBps, feeRule5Rates.OverQuotaBps
+		budget.GatewayFeeBpsSnapshot, budget.ValidatorFeeBpsSnapshot = feeRule5Rates.GatewayBps, feeRule5Rates.ValidatorBps
+		budget.ProtocolFeeMax, budget.QuotaReserved = costs.ProtocolFeeMax, shared.NewAmount(0)
 	}
 	return result, nil
 }

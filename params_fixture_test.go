@@ -163,10 +163,7 @@ func (v paramsVector) digestOf(fields [][]byte) string {
 // paramsFixtureUnsupported names the released vectors whose parameter bodies
 // this binary refuses, so its producers never frame them. Their published
 // preimages and digests are still checked against each other.
-var paramsFixtureUnsupported = map[string]string{
-	"hub_params_v2_economics":   "Hub parameter schema version 4, refused by HubParamsV2.Validate",
-	"task_params_v1_fee_rule_5": "fee rule 5, refused by TaskFeeParamsV1 validation",
-}
+var paramsFixtureUnsupported = map[string]string{}
 
 // produced returns the vectors the producers of this binary must reproduce.
 func (f paramsFixture) produced() []paramsVector {
@@ -587,6 +584,15 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 		for _, published := range frame.Fields {
 			if published.Name == "schema_version" && published.Value != nil {
 				paramsTaskSchemaVersion = *published.Value
+			}
+		}
+	}
+
+	if descriptor.FullName() == "hub.v1.HubParamsV2" {
+		paramsHubSchemaVersion = 0
+		for _, published := range frame.Fields {
+			if published.Name == "schema_version" && published.Value != nil {
+				paramsHubSchemaVersion = *published.Value
 			}
 		}
 	}

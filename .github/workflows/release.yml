@@ -61,17 +61,32 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME}"
           COMMIT="${GITHUB_SHA}"
+          # Mainnet releases start at v1.0.0; v0.* and *-testnet* tags are for
+          # test networks. See docs/runbooks/release_artifacts.md.
+          case "$VERSION" in
+            v0.* | *-testnet*) BUILD_TAGS="" ;;
+            *) BUILD_TAGS="mainnet" ;;
+          esac
           mkdir -p dist
           go build \
+            -tags "${BUILD_TAGS}" \
             -mod=readonly \
             -trimpath \
             -ldflags "-s -w \
               -X github.com/cosmos/cosmos-sdk/version.Name=node \
               -X github.com/cosmos/cosmos-sdk/version.AppName=noded \
               -X github.com/cosmos/cosmos-sdk/version.Version=${VERSION} \
-              -X github.com/cosmos/cosmos-sdk/version.Commit=${COMMIT}" \
+              -X github.com/cosmos/cosmos-sdk/version.Commit=${COMMIT} \
+              -X github.com/cosmos/cosmos-sdk/version.BuildTags=${BUILD_TAGS}" \
             -o dist/noded \
             ./cmd/noded
+          # Read the tag back from the binary itself, not from the ldflags.
+          if [ -n "$BUILD_TAGS" ]; then
+            go version -m dist/noded | grep -qE "build[[:space:]]+-tags=${BUILD_TAGS}$"
+          elif go version -m dist/noded | grep -qE "build[[:space:]]+-tags=.*mainnet"; then
+            echo "$VERSION must not carry the mainnet tag" >&2
+            exit 1
+          fi
           tar -czf "noded-${VERSION}-${GOOS}-${GOARCH}.tar.gz" -C dist noded
           rm -rf dist
 

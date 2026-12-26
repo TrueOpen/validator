@@ -9,7 +9,7 @@ import (
 )
 
 func TestGenesisRefusesSchemaV4State(t *testing.T) {
-	require.NoError(t, requireNoSchemaV4State(*DefaultGenesis()))
+	require.NoError(t, validateSchemaV4State(*DefaultGenesis()))
 	require.NoError(t, requireNoSchemaV4State(GenesisState{
 		Models: []ModelState{{RegistrationDeposit: shared.NewAmount(0)}}, SlashSummaries: []SlashSummaryState{{}},
 	}))

@@ -7,8 +7,8 @@ import (
 )
 
 // TaskFeeRuleVersionV5 charges the protocol fee on top of the order value, at
-// one rate inside the channel's daily quota and at a higher one beyond it.
-// Nothing registers or settles this version yet.
+// one rate inside the channel's daily quota and at a higher one beyond it. A
+// chain takes it at genesis or through MigrateFeeRuleV5 in an upgrade handler.
 const TaskFeeRuleVersionV5 = uint64(5)
 
 // FeeRuleV5Rates are the rates an order freezes at admission, in basis points

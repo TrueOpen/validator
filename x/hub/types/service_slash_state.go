@@ -79,7 +79,11 @@ func (s SlashSummaryState) Validate() error {
 	if err != nil {
 		return fmt.Errorf("slash summary unfilled_amount: %w", err)
 	}
-	layerTotal, err := checkedSlashSummaryAdd(pending, active, unbonding, claimable)
+	bootstrap, err := OptionalAmount(s.BootstrapDebit)
+	if err != nil {
+		return fmt.Errorf("slash summary bootstrap_debit: %w", err)
+	}
+	layerTotal, err := checkedSlashSummaryAdd(pending, active, unbonding, claimable, bootstrap)
 	if err != nil || layerTotal != applied {
 		return fmt.Errorf("slash summary layer debit total does not match applied_amount")
 	}

@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 
@@ -10,6 +11,7 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -736,9 +738,14 @@ func (k Keeper) processAnchorPanelDue(ctx context.Context, currentHeight, limit 
 		visited++
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.advanceAnchorPanel(sdk.WrapSDKContext(cacheCtx), taskKey, currentHeight); err != nil {
+		if err := blockstep.Call(sdk.WrapSDKContext(cacheCtx), func(ctx context.Context) error {
+			return k.advanceAnchorPanel(ctx, taskKey, currentHeight)
+		}); err != nil {
 			sdkCtx.Logger().Error("panel audit step failed; the task is left to its verdict deadline",
 				"task", fmt.Sprintf("%x", []byte(taskKey)), "err", err)
+			if err := k.reportSweepRow(ctx, keySetName(k.AnchorPanelDueIndex), hex.EncodeToString(taskKey), 0, currentHeight, 0, err); err != nil {
+				return visited, err
+			}
 			if err := removeDeadlineIndex(ctx, k.AnchorPanelDueIndex, taskKey, head.deadline); err != nil {
 				return visited, err
 			}

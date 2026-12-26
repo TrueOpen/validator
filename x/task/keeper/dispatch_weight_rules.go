@@ -156,7 +156,13 @@ func (k Keeper) notePerformance(ctx context.Context, what string, update func(co
 
 // recordDispatchPerformance counts every attempt of an accepted record in the
 // task's bucket.
-func (k Keeper) recordDispatchPerformance(ctx context.Context, state types.DispatchRecordState, order types.TaskOrderV3, orderValue uint64, stakeless bool) {
+//
+// A timeout is the word of the gateway alone: the member signed nothing. What stands
+// behind it is that the draw put the member there to be asked. offDraw says that a
+// record does not follow the draw; its timeouts count for nobody, or a gateway could
+// raise the reject rate of any member it names. A rejection still counts, because a
+// skip challenge makes the gateway show the member's signature.
+func (k Keeper) recordDispatchPerformance(ctx context.Context, state types.DispatchRecordState, order types.TaskOrderV3, orderValue uint64, stakeless, offDraw bool) {
 	k.notePerformance(ctx, "dispatch attempts", func(ctx context.Context) error {
 		bucket, _, err := k.taskPerformanceBucket(ctx, order.ModelId, order.ProfileVersion)
 		if err != nil {
@@ -170,7 +176,10 @@ func (k Keeper) recordDispatchPerformance(ctx context.Context, state types.Dispa
 					continue
 				}
 				count := dispatchAttemptCount(attempt)
-				if attempt.Outcome == types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_TIMEOUT && multiple != 0 &&
+				timeout := attempt.Outcome == types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_TIMEOUT
+				if timeout && offDraw {
+					count = hubtypes.DispatchAttemptUncounted
+				} else if timeout && multiple != 0 &&
 					k.bondBelowOrderMultiple(ctx, attempt.Member.OperatorAddress, orderValue, stakeless, multiple) {
 					// The member's bond in force is below
 					// worker_bond_order_value_multiple times this order's value:

@@ -14,25 +14,17 @@ type paramsHistoryPruneQueue struct {
 	k    Keeper
 	last *collections.Pair[uint64, uint64]
 	row  collections.Pair[uint64, uint64]
+	ref  sweepRowRef
 }
 
+func (q *paramsHistoryPruneQueue) heldRow() sweepRowRef { return q.ref }
+
 func (q *paramsHistoryPruneQueue) head(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
-	r := new(collections.Range[collections.Pair[uint64, uint64]])
-	if q.last != nil {
-		r = r.StartExclusive(*q.last)
-	}
-	iter, err := q.k.ParamsHistoryPruneIndex.Iterate(ctx, r)
-	if err != nil {
+	key, ref, found, err := nextSweepRow(ctx, q.k, q.k.ParamsHistoryPruneIndex, q.last, pairHeight[uint64], height)
+	if err != nil || !found {
 		return deadlineQueueHead{}, false, err
 	}
-	defer iter.Close()
-	if !iter.Valid() {
-		return deadlineQueueHead{}, false, nil
-	}
-	key, err := iter.Key()
-	if err != nil || key.K1() > height {
-		return deadlineQueueHead{}, false, err
-	}
+	q.ref = ref
 	q.row = key
 	q.last = &key
 	return deadlineQueueHead{deadline: key.K1(), primaryID: shared.Uint64BE(key.K2())}, true, nil

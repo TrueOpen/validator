@@ -685,6 +685,17 @@ func (k Keeper) applySettlementPlan(
 		return types.TaskSettlementState{}, err
 	}
 
+	feeRule5 := plan.FeeRuleVersion == types.TaskFeeRuleVersionV5
+	if feeRule5 && batched {
+		immediate := false
+		if err := k.runEconHook(ctx, "pay_at_finality", inputs.Core.TaskId, func(ctx context.Context) (err error) {
+			immediate, err = k.payAtFinality(ctx, inputs, plan)
+			return err
+		}); err == nil && immediate {
+			batched = false
+		}
+	}
+
 	settlement := types.TaskSettlementState{
 		TaskId: append([]byte(nil), inputs.Core.TaskId...), SettlementId: append([]byte(nil), settlementID...),
 		FeeRuleVersion: plan.FeeRuleVersion, EffectiveVerifyRound: plan.EffectiveVerifyRound,
@@ -704,6 +715,14 @@ func (k Keeper) applySettlementPlan(
 		WorkerNetHeldForBatch: batched,
 	}
 	setSettlementFeeFields(&settlement, plan)
+	if feeRule5 {
+		compute, err := shared.ParseAmount(plan.ComputeAmount)
+		if err != nil {
+			return types.TaskSettlementState{}, err
+		}
+		settlement.EmissionAmount, settlement.EmissionExclusionReason, settlement.EmissionDay = k.reportOrderFinal(ctx, inputs.Core, inputs.Budget,
+			inputs.Assignment.WinnerWorker, plan.GeneratedTokenCount, compute, inputs.CheckerFees)
+	}
 	if inputs.Assignment.WinnerWorker != "" {
 		settlement.XWorkerOperatorAddress = &types.TaskSettlementState_WorkerOperatorAddress{
 			WorkerOperatorAddress: inputs.Assignment.WinnerWorker,
@@ -866,6 +885,9 @@ func (k Keeper) applySettlementPlan(
 	if err := k.TaskCore.Set(ctx, taskKey, core); err != nil {
 		return types.TaskSettlementState{}, err
 	}
+	if err := k.closeGatewayOrder(ctx, taskKey); err != nil {
+		return types.TaskSettlementState{}, err
+	}
 	cleanupHeight, overflow := checkedHeightAdd(finalityHeight, core.EvidenceRetentionBlocksSnapshot)
 	if overflow {
 		return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, "evidence cleanup height overflows")
@@ -911,7 +933,7 @@ func (k Keeper) applySettlementPlan(
 	return settlement, nil
 }
 
-// setSettlementFeeFields copies SettlementPlanV1 fields 20-28 into the
+// setSettlementFeeFields copies SettlementPlanV1 fields 20-42 into the
 // settlement row, so the plan can be rebuilt from it byte for byte.
 func setSettlementFeeFields(settlement *types.TaskSettlementState, plan types.SettlementPlanV1) {
 	settlement.WorkerVerifyShareGross = plan.WorkerVerifyShareGross
@@ -919,6 +941,7 @@ func setSettlementFeeFields(settlement *types.TaskSettlementState, plan types.Se
 	settlement.UnpaidSeatTotal = plan.UnpaidSeatTotal
 	settlement.RoutingFeeBps, settlement.RoutingFeePayee, settlement.RoutingFee = plan.RoutingFeeBps, plan.RoutingFeePayee, plan.RoutingFee
 	settlement.ModelRevenueBps, settlement.ModelRevenuePayee, settlement.ModelRevenue = plan.ModelRevenueBps, plan.ModelRevenuePayee, plan.ModelRevenue
+	types.CopyFeeRule5PlanFields(settlement, plan)
 }
 
 // settlementClaim is one amount of a settlement plan that becomes a Hub
@@ -931,7 +954,8 @@ type settlementClaim struct {
 
 // settlementClaims lists, once, every amount of the plan that becomes a Hub
 // earnings claim: the Worker net, each Verifier net, each gas reimbursement
-// and, under fee rule 3, the routing fee and the model revenue. Maintenance is
+// and, under fee rule 3, the routing fee and the model revenue, or under fee
+// rule 5 the gateway fee. Maintenance is
 // Treasury's and the refund the user's, so neither is a claim. Both the credit
 // vector and the claimable total are derived from this one list.
 func settlementClaims(worker string, plan types.SettlementPlanV1) []settlementClaim {
@@ -947,6 +971,9 @@ func settlementClaims(worker string, plan types.SettlementPlanV1) []settlementCl
 		claims = append(claims,
 			settlementClaim{beneficiary: plan.RoutingFeePayee, amount: plan.RoutingFee},
 			settlementClaim{beneficiary: plan.ModelRevenuePayee, amount: plan.ModelRevenue})
+	}
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		claims = append(claims, settlementClaim{beneficiary: plan.GatewayFeePayee, amount: plan.GatewayFee})
 	}
 	return claims
 }
@@ -1017,6 +1044,7 @@ func sortedEarningsCredits(totals map[string]uint64) ([]hubtypes.TaskEarningsCre
 //	                             pays from, except a Worker net held for its batch
 //	held Worker net           -> the batch holding account
 //	maintenance               -> Treasury
+//	fee rule 5 pool parts     -> Treasury, validator cash pool, audit pool
 //	refund                    -> available session balance
 //
 // The earnings ledger is only a claim, never a transfer, so omitting the Rewards
@@ -1044,7 +1072,16 @@ func (k Keeper) finalizeSettledBudget(ctx context.Context, inputs settlementInpu
 	if err := k.sendFromTaskEscrow(ctx, shared.TaskChallengeEffectModuleName, inputs.BatchHeldWorkerNet); err != nil {
 		return err
 	}
-	if inputs.V1Draw {
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		if err := k.payFeeRule5Pools(ctx, plan); err != nil {
+			return err
+		}
+		used, err := shared.ParseAmount(plan.InQuotaAmount)
+		if err != nil {
+			return err
+		}
+		k.closeChannelQuota(ctx, inputs.Core, inputs.Budget, used)
+	} else if inputs.V1Draw {
 		// V1 protocol: the user's verify share and the pool's share of the
 		// Worker's network fee leave the escrow for the audit pool.
 		if maintenance, err = k.v1FundAuditPool(ctx, inputs, plan, maintenance); err != nil {

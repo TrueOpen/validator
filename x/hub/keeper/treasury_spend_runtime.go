@@ -42,6 +42,21 @@ type TreasurySpendExecutionResult struct {
 }
 
 func (k Keeper) initTreasurySpendGenesis(ctx context.Context, genesis types.GenesisState) error {
+	for _, record := range genesis.TreasurySpendRecords {
+		if err := k.EconTreasurySpendRecord.Set(ctx, record.Sequence, record); err != nil {
+			return err
+		}
+	}
+	if genesis.TreasurySpendYear != nil {
+		if err := k.EconTreasurySpendYear.Set(ctx, *genesis.TreasurySpendYear); err != nil {
+			return err
+		}
+	}
+	if genesis.NextTreasurySpendSequence != 0 {
+		if err := k.EconTreasurySpendSequence.Set(ctx, genesis.NextTreasurySpendSequence); err != nil {
+			return err
+		}
+	}
 	for _, state := range genesis.TreasurySpendReceipts {
 		if err := k.storeTreasurySpendReceipt(ctx, types.NewTreasurySpendReceiptKey(state.ProposalId, state.ItemIndex), state); err != nil {
 			return err
@@ -107,6 +122,9 @@ func (k Keeper) ExecuteTreasurySpendV1(
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	if sdkCtx.BlockHeight() <= 0 || sdkCtx.ChainID() == "" {
 		return TreasurySpendExecutionResult{}, fmt.Errorf("treasury spend requires a positive height and non-empty chain_id")
+	}
+	if err := k.requireTypedContentsOpen(ctx); err != nil {
+		return TreasurySpendExecutionResult{}, err
 	}
 	height := uint64(sdkCtx.BlockHeight())
 	digest, recipient, amount, err := k.validateTreasurySpendAction(sdkCtx, execution, action)
@@ -352,11 +370,7 @@ func (k Keeper) validateTreasurySpendAction(
 	if err != nil || amount == 0 {
 		return nil, nil, 0, fmt.Errorf("treasury spend amount must be a positive canonical Amount")
 	}
-	switch action.PurposeCode {
-	case types.TreasuryPurposeCode_TREASURY_PURPOSE_CODE_INFRASTRUCTURE,
-		types.TreasuryPurposeCode_TREASURY_PURPOSE_CODE_SECURITY_RESPONSE,
-		types.TreasuryPurposeCode_TREASURY_PURPOSE_CODE_GOVERNANCE_OPERATION:
-	default:
+	if !types.IsTreasuryPurposeCode(action.PurposeCode) {
 		return nil, nil, 0, fmt.Errorf("treasury spend purpose_code is not in the V1 closed set")
 	}
 	if action.ExpiryHeight == 0 || action.NotBeforeHeight > action.ExpiryHeight {

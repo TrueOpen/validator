@@ -55,4 +55,9 @@ var (
 	ErrUnbondingNotFound        = errors.Register(ModuleName, 1156, "unbonding entry not found")
 	ErrCandidatePoolUnavailable = errors.Register(ModuleName, 1157, "candidate pool body is unavailable for acquisition")
 	ErrDuplicateBeaconHeight    = errors.Register(ModuleName, 1158, "duplicate beacon at height")
+	// Hub parameter schema version 4.
+	ErrModelDepositNotRefundable = errors.Register(ModuleName, 1160, "model registration deposit is not refundable")
+	ErrModelNotDelistable        = errors.Register(ModuleName, 1161, "model cannot be delisted by its proposer")
+	ErrInvalidTreasurySpend      = errors.Register(ModuleName, 1162, "invalid treasury spend")
+	ErrTreasurySpendLimit        = errors.Register(ModuleName, 1163, "treasury spend limit exceeded")
 )

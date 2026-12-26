@@ -204,13 +204,14 @@ func DefaultHubParams() HubParamsV2 {
 }
 
 func (p HubParamsV2) Validate() error {
-	if p.SchemaVersion != 2 && p.SchemaVersion != HubParamsSchemaVersionV3 {
-		return fmt.Errorf("schema_version must be 2 or %d", HubParamsSchemaVersionV3)
+	if p.SchemaVersion < 2 || p.SchemaVersion > HubParamsSchemaVersionV4 {
+		return fmt.Errorf("schema_version must be between 2 and %d", HubParamsSchemaVersionV4)
 	}
-	// The economics group belongs to schema version 4, which this binary does
-	// not accept. The commitment does not frame it below that version.
-	if p.Economics != nil {
-		return fmt.Errorf("economics needs a schema_version this binary does not support")
+	if err := validateEconomicsParams(p); err != nil {
+		return err
+	}
+	if err := validateStepFailureLimit(p); err != nil {
+		return err
 	}
 	if err := validateV1C3ServiceParams(p); err != nil {
 		return err
@@ -624,7 +625,7 @@ func canonicalHubParamsValues(p HubParamsV2) []canonicalHubParamsValue {
 		hubParamsScalar(shared.Uint32BE(p.Reward.RewardAuditRetentionEpochs)),
 		hubParamsAmount(p.Reward.MinClaimAmount),
 	}
-	return []canonicalHubParamsValue{
+	return append([]canonicalHubParamsValue{
 		hubParamsScalar(shared.Uint32BE(p.SchemaVersion)),
 		hubParamsMessage(hubParamsScalar(shared.Uint64BE(p.Epoch.EpochLengthBlocks)), hubParamsScalar(shared.Uint64BE(p.Epoch.DeltaWBlocks)), hubParamsScalar(shared.Uint64BE(p.Epoch.DeltaMBlocks))),
 		hubParamsMessage(
@@ -713,7 +714,7 @@ func canonicalHubParamsValues(p HubParamsV2) []canonicalHubParamsValue {
 			hubParamsScalar(shared.Uint32BE(p.Model.MaxRepoTypeBytes)), hubParamsScalar(shared.Uint32BE(p.Model.MaxManifestUriBytes)),
 		),
 		canonicalDispatchWeightParams(p.DispatchWeight),
-	}
+	}, append(economicsCanonicalValues(p), stepFailureLimitCanonicalValues(p)...)...)
 }
 
 func HubParamsHash(chainID string, version uint64, params HubParamsV2) ([]byte, error) {

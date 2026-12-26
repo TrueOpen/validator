@@ -31,9 +31,11 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 	if len(req.Entries) == 0 || uint64(len(req.Entries)) > uint64(params.Dispatch.MaxDispatchEntriesPerRecord) || uint64(req.Size()) > params.Dispatch.MaxDispatchRecordBytes {
 		return nil, status.Error(codes.InvalidArgument, "dispatch batch exceeds its item or byte limit")
 	}
-	if len(req.DispatchBases) != 0 {
-		return nil, status.Error(codes.InvalidArgument, "dispatch_bases belongs to fee rule 5, which is not supported")
+	anchors, err := renewalAnchors(req, params)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	bases := orderBases{anchors: anchors, pools: dispatchPools{}}
 	if _, _, err := m.k.canonicalAddress("submitter_address", req.SubmitterAddress); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -51,6 +53,9 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 	}
 	if authority.CompensationBalance < minimum {
 		return nil, status.Error(codes.FailedPrecondition, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_BUILDER_COMPENSATION_BELOW_MIN.String())
+	}
+	if err := m.k.requireGatewayStake(ctx, params, authority.Binding.OperatorAddress); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if v1TaskEnabled(params) {
 		// V1 protocol: a transaction of an active Task Builder that passed
@@ -80,7 +85,7 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 			if dependency := dispatchBatchDependency(rejectedSequences, *order); dependency != nil {
 				err = dependency
 			} else {
-				mutation, err = m.k.admitDispatchItem(sdk.WrapSDKContext(itemCtx), branch.Dispatch, authority, params, height, identity, uint32(i), req.InputTokensAttestations)
+				mutation, err = m.k.admitDispatchItem(sdk.WrapSDKContext(itemCtx), branch.Dispatch, authority, params, height, identity, uint32(i), req.InputTokensAttestations, bases)
 			}
 		case *types.DispatchRecordEntryV1_Takeover:
 			if branch.Takeover == nil || branch.Takeover.SignedOrder == nil {
@@ -155,7 +160,7 @@ func (k Keeper) dispatchSubmitterAuthority(ctx context.Context, submitter string
 	return hubtypes.DispatchBuilderAuthority{}, fmt.Errorf("submitter is not a current BuilderSet service")
 }
 
-func (k Keeper) admitDispatchItem(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte, itemIndex uint32, attestations []*types.OrderInputTokensAttestationV1) (shared.MutationStatusV1, error) {
+func (k Keeper) admitDispatchItem(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte, itemIndex uint32, attestations []*types.OrderInputTokensAttestationV1, bases orderBases) (shared.MutationStatusV1, error) {
 	order := entry.SignedOrder.Order
 	taskID, err := types.DeriveTaskIDFromRawSession(order.SessionId, order.OrderSequence)
 	if err != nil {
@@ -185,6 +190,7 @@ func (k Keeper) admitDispatchItem(ctx context.Context, entry *types.DispatchEntr
 	if err != nil {
 		return 0, err
 	}
+	admission.renewalAnchor, admission.pools = bases.anchors[admission.taskHash], bases.pools
 	if err := k.applyDispatchRecord(ctx, admission, state, liability, params, itemIndex); err != nil {
 		return 0, err
 	}

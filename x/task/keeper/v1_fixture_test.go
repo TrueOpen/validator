@@ -80,6 +80,7 @@ type v1HubState struct {
 	treasury       uint64
 	builders       []string
 	stakeless      bool
+	native         bool
 	retention      uint64
 	vrfFrom        uint64
 	earnings       map[string]uint64
@@ -147,6 +148,7 @@ func (s v1HubStub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 	params := s.anchorOnlyHubStub.GetHubParams(ctx)
 	params.BusinessDenom = v1TestDenom
 	params.DispatchWeight.StakelessAdmission = s.st.stakeless
+	params.NativeTokenEnabled = s.st.native
 	return params
 }
 
@@ -586,4 +588,3 @@ func v1AnyDue(ctx context.Context, set collections.KeySet[types.DeadlineIndexKey
 	defer iter.Close()
 	return iter.Valid(), nil
 }
-

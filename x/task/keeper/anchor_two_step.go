@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -610,7 +612,9 @@ func (k Keeper) processAnchorSamplingDue(ctx context.Context, currentHeight, lim
 		visited++
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()
-		err = k.advanceAnchorSampling(sdk.WrapSDKContext(cacheCtx), taskKey, currentHeight)
+		err = blockstep.Call(sdk.WrapSDKContext(cacheCtx), func(ctx context.Context) error {
+			return k.advanceAnchorSampling(ctx, taskKey, currentHeight)
+		})
 		if err == nil {
 			// A step must take the row out of the due range or move it; a row
 			// left in place would be revisited for free in every later block.
@@ -621,6 +625,9 @@ func (k Keeper) processAnchorSamplingDue(ctx context.Context, currentHeight, lim
 		if err != nil {
 			sdkCtx.Logger().Error("anchor sampling step failed; the audit is left to its verdict deadline",
 				"task", fmt.Sprintf("%x", []byte(taskKey)), "err", err)
+			if err := k.reportSweepRow(ctx, keySetName(k.AnchorSamplingDueIndex), hex.EncodeToString(taskKey), 0, currentHeight, 0, err); err != nil {
+				return visited, err
+			}
 			if err := removeDeadlineIndex(ctx, k.AnchorSamplingDueIndex, taskKey, head.deadline); err != nil {
 				return visited, err
 			}
