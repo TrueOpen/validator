@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"errors"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -30,7 +31,10 @@ func (m *msgServer) ClaimVested(ctx context.Context, req *types.MsgClaimVested) 
 }
 
 func (m *msgServer) ProposeBeneficiary(ctx context.Context, req *types.MsgProposeBeneficiary) (*types.MsgProposeBeneficiaryResponse, error) {
-	before, err := m.k.vestingGrant(ctx, req.GrantId)
+	if !m.k.Enabled(ctx) {
+		return nil, types.ErrDisabled
+	}
+	before, err := m.k.beneficiaryChange(ctx, req.GrantId)
 	if err != nil {
 		return nil, err
 	}
@@ -45,12 +49,12 @@ func (m *msgServer) ProposeBeneficiary(ctx context.Context, req *types.MsgPropos
 	if err := m.k.ProposeBeneficiaryFor(ctx, beneficiary, req.GrantId, next); err != nil {
 		return nil, err
 	}
-	after, err := m.k.vestingGrant(ctx, req.GrantId)
+	after, err := m.k.beneficiaryChange(ctx, req.GrantId)
 	if err != nil {
 		return nil, err
 	}
 	return &types.MsgProposeBeneficiaryResponse{
-		Status: vestingStatus(before.PendingBeneficiaryAddress != after.PendingBeneficiaryAddress),
+		Status: vestingStatus(before != after),
 	}, nil
 }
 
@@ -70,6 +74,13 @@ func (q *queryServer) VestingGrants(ctx context.Context, req *types.QueryVesting
 	now := sdk.UnwrapSDKContext(ctx).BlockTime().Unix()
 	res := &types.QueryVestingGrantsResponse{Grants: []types.VestingGrantView{}}
 	add := func(grant types.VestingGrant) error {
+		change, err := q.k.beneficiaryChange(ctx, grant.Id)
+		if err != nil {
+			return err
+		}
+		if change.expiry <= uint64(now) {
+			grant.PendingBeneficiaryAddress = "" // expired, nobody can accept it
+		}
 		view, err := vestingGrantView(grant, now)
 		res.Grants = append(res.Grants, view)
 		return err
@@ -115,6 +126,27 @@ func vestingGrantView(grant types.VestingGrant, nowUnix int64) (types.VestingGra
 		Grant: grant, Claimable: shared.NewAmount(claimable), Locked: shared.NewAmount(terms.Total - released - claimable),
 		NextReleaseTime: uint64(terms.NextReleaseUnix(nowUnix)),
 	}, nil
+}
+
+// beneficiaryChange is one pending proposal, empty when there is none.
+type beneficiaryChange struct {
+	next              string
+	effective, expiry uint64
+}
+
+func (k Keeper) beneficiaryChange(ctx context.Context, grantID uint64) (beneficiaryChange, error) {
+	times, err := k.BeneficiaryChanges.Get(ctx, grantID)
+	if errors.Is(err, collections.ErrNotFound) {
+		return beneficiaryChange{}, nil
+	}
+	if err != nil {
+		return beneficiaryChange{}, err
+	}
+	grant, err := k.VestingGrants.Get(ctx, grantID)
+	if err != nil {
+		return beneficiaryChange{}, err
+	}
+	return beneficiaryChange{next: grant.PendingBeneficiaryAddress, effective: times.K1(), expiry: times.K2()}, nil
 }
 
 func (k Keeper) vestingMsgAddress(field, value string) (sdk.AccAddress, error) {

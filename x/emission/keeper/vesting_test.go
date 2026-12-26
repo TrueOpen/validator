@@ -195,77 +195,194 @@ func TestClaimVestedMonthEnds(t *testing.T) {
 	}
 }
 
-func TestBeneficiaryChange(t *testing.T) {
+const day = 24 * time.Hour
+
+func (f *vestingFixture) after(wait time.Duration) {
+	f.ctx = f.ctx.WithBlockTime(f.ctx.BlockTime().Add(wait)).WithEventManager(sdk.NewEventManager())
+}
+
+func (f *vestingFixture) propose(from, to sdk.AccAddress) (shared.MutationStatusV1, error) {
+	res, err := NewMsgServerImpl(f.Keeper).ProposeBeneficiary(f.ctx, &types.MsgProposeBeneficiary{BeneficiaryAddress: from.String(), GrantId: 1, NewBeneficiaryAddress: to.String()})
+	if err != nil {
+		return 0, err
+	}
+	return res.Status, nil
+}
+
+func (f *vestingFixture) accept(by sdk.AccAddress) error {
+	_, err := NewMsgServerImpl(f.Keeper).AcceptBeneficiary(f.ctx, &types.MsgAcceptBeneficiary{NewBeneficiaryAddress: by.String(), GrantId: 1})
+	return err
+}
+
+func (f *vestingFixture) mustPropose(t *testing.T, from, to sdk.AccAddress, applied bool) {
+	t.Helper()
+	status, err := f.propose(from, to)
+	require.NoError(t, err)
+	require.Equal(t, vestingStatus(applied), status)
+}
+
+func TestBeneficiaryChangeWaitsAndExpires(t *testing.T) {
+	f := newVestingFixture(t)
+	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
+	f.at(t, "2027-02-01T00:00:00Z")
+	f.mustPropose(t, holder(1), holder(2), true)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting)
+	f.after(7*day - time.Second)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting)
+
+	// Repeating a live proposal neither restarts nor extends it.
+	f.mustPropose(t, holder(1), holder(2), false)
+	require.Empty(t, f.ctx.EventManager().Events())
+	f.after(time.Second)
+	cached, _ := f.ctx.CacheContext()
+	require.NoError(t, f.AcceptBeneficiaryFor(cached, holder(2), 1), "exactly at the end of the waiting period")
+
+	f.after(23*day - time.Second)
+	cached, _ = f.ctx.CacheContext()
+	require.NoError(t, f.AcceptBeneficiaryFor(cached, holder(2), 1), "the last second")
+	views := func() []types.VestingGrantView {
+		res, err := NewQueryServerImpl(f.Keeper).VestingGrants(f.ctx, &types.QueryVestingGrantsRequest{})
+		require.NoError(t, err)
+		return res.Grants
+	}
+	require.Equal(t, holder(2).String(), views()[0].Grant.PendingBeneficiaryAddress)
+	f.after(time.Second)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeExpired)
+	require.Empty(t, views()[0].Grant.PendingBeneficiaryAddress)
+
+	// The same address can be proposed again, and waits again.
+	f.mustPropose(t, holder(1), holder(2), true)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting)
+	f.after(6 * day)
+
+	// Another address replaces it and starts a waiting period of its own.
+	f.mustPropose(t, holder(1), holder(3), true)
+	f.after(6 * day)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrNotPendingBeneficiary)
+	require.ErrorIs(t, f.accept(holder(3)), types.ErrBeneficiaryChangeWaiting)
+
+	// A withdrawn proposal is dead.
+	f.mustPropose(t, holder(1), holder(1), true)
+	f.mustPropose(t, holder(1), holder(1), false)
+	f.after(2 * day)
+	require.ErrorIs(t, f.accept(holder(3)), types.ErrNotPendingBeneficiary)
+	require.Equal(t, holder(1).String(), f.grant(t, 1).BeneficiaryAddress)
+}
+
+func TestBeneficiaryChangeSplitsTheGrant(t *testing.T) {
 	f := newVestingFixture(t)
 	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24), grantOf(t, 2, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
-	server := NewMsgServerImpl(f.Keeper)
-	propose := func(from, to sdk.AccAddress) (shared.MutationStatusV1, error) {
-		res, err := server.ProposeBeneficiary(f.ctx, &types.MsgProposeBeneficiary{BeneficiaryAddress: from.String(), GrantId: 1, NewBeneficiaryAddress: to.String()})
-		if err != nil {
-			return 0, err
-		}
-		return res.Status, nil
-	}
-	accept := func(by sdk.AccAddress) error {
-		_, err := server.AcceptBeneficiary(f.ctx, &types.MsgAcceptBeneficiary{NewBeneficiaryAddress: by.String(), GrantId: 1})
-		return err
-	}
-	f.at(t, "2027-02-15T00:00:00Z")
+	f.at(t, "2027-03-10T00:00:00Z") // 1 released
 
-	_, err := propose(holder(9), holder(9))
+	_, err := f.propose(holder(9), holder(9))
 	require.ErrorIs(t, err, types.ErrNotBeneficiary)
-	require.ErrorIs(t, accept(holder(2)), types.ErrNotPendingBeneficiary)
-	require.ErrorIs(t, accept(holder(1)), types.ErrNotPendingBeneficiary)
-
-	status, err := propose(holder(1), holder(2))
-	require.NoError(t, err)
-	require.Equal(t, vestingStatus(true), status)
-	status, err = propose(holder(1), holder(2))
-	require.NoError(t, err)
-	require.Equal(t, vestingStatus(false), status)
-	require.Len(t, f.ctx.EventManager().Events(), 1)
-
-	// While the change is pending only the current beneficiary is paid.
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrNotPendingBeneficiary)
+	require.ErrorIs(t, f.accept(holder(1)), types.ErrNotPendingBeneficiary)
+	f.mustPropose(t, holder(1), holder(2), true) // can be accepted from 03-17
+	_, err = f.propose(holder(2), holder(3))
+	require.ErrorIs(t, err, types.ErrNotBeneficiary)
 	_, err = f.ClaimVestedFor(f.ctx, holder(2), 1)
 	require.ErrorIs(t, err, types.ErrNotBeneficiary)
-	amount, err := f.ClaimVestedFor(f.ctx, holder(1), 1)
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), amount)
-	_, err = propose(holder(2), holder(3))
-	require.ErrorIs(t, err, types.ErrNotBeneficiary)
 
-	// A later proposal replaces the first one, and a withdrawn one is dead.
-	_, err = propose(holder(1), holder(3))
-	require.NoError(t, err)
-	require.ErrorIs(t, accept(holder(2)), types.ErrNotPendingBeneficiary)
-	status, err = propose(holder(1), holder(1))
-	require.NoError(t, err)
-	require.Equal(t, vestingStatus(true), status)
-	require.Empty(t, f.grant(t, 1).PendingBeneficiaryAddress)
-	require.ErrorIs(t, accept(holder(3)), types.ErrNotPendingBeneficiary)
+	// The release of 03-15 is before the end of the waiting period, the one of
+	// 04-15 is not.
+	f.at(t, "2027-04-08T00:00:00Z")
+	cached, _ := f.ctx.CacheContext()
+	require.NoError(t, f.AcceptBeneficiaryFor(cached, holder(2), 1))
+	require.Equal(t, uint64(2), f.host.paid[holder(1).String()])
+	f.host.paid, f.host.vesting = map[string]uint64{}, 48 // the fake bank has no cache
 
-	_, err = propose(holder(1), holder(3))
+	// A payment that fails moves nothing.
+	f.host.refuse = true
+	before := f.dump()
+	require.ErrorContains(t, f.AcceptBeneficiaryFor(f.ctx, holder(2), 1), "refused")
+	require.Equal(t, before, f.dump())
+	require.Empty(t, f.ctx.EventManager().Events())
+	f.host.refuse = false
+
+	f.mustPropose(t, holder(1), holder(3), true) // can be accepted from 04-15
+	f.at(t, "2027-05-07T00:00:00Z")
+	require.NoError(t, f.accept(holder(3)))
+	events := f.ctx.EventManager().ABCIEvents()
+	require.Len(t, events, 2)
+	event, err := sdk.ParseTypedEvent(events[0])
 	require.NoError(t, err)
-	f.at(t, "2027-04-15T00:00:00Z")
-	require.NoError(t, accept(holder(3)))
-	event, err := sdk.ParseTypedEvent(f.ctx.EventManager().ABCIEvents()[0])
+	require.Equal(t, holder(1).String(), event.(*types.EventVestingReleased).BeneficiaryAddress)
+	event, err = sdk.ParseTypedEvent(events[1])
 	require.NoError(t, err)
 	require.Equal(t, &types.EventBeneficiaryChanged{GrantId: 1, OldBeneficiaryAddress: holder(1).String(), NewBeneficiaryAddress: holder(3).String()}, event)
-	require.ErrorIs(t, accept(holder(3)), types.ErrNotPendingBeneficiary, "a proposal is accepted once")
+	require.Equal(t, uint64(3), f.host.paid[holder(1).String()], "releases of 02-15, 03-15 and 04-15")
+	require.ErrorIs(t, f.accept(holder(3)), types.ErrNotPendingBeneficiary, "a proposal is accepted once")
 
-	// The old beneficiary has lost every right, the new one also gets what was
-	// released before the change and never claimed.
 	_, err = f.ClaimVestedFor(f.ctx, holder(1), 1)
 	require.ErrorIs(t, err, types.ErrNotBeneficiary)
-	_, err = propose(holder(1), holder(1))
+	_, err = f.propose(holder(1), holder(1))
 	require.ErrorIs(t, err, types.ErrNotBeneficiary)
+	amount, err := f.ClaimVestedFor(f.ctx, holder(3), 1)
+	require.NoError(t, err)
+	require.Zero(t, amount)
+	f.at(t, "2027-05-15T00:00:00Z")
 	amount, err = f.ClaimVestedFor(f.ctx, holder(3), 1)
 	require.NoError(t, err)
-	require.Equal(t, uint64(2), amount)
+	require.Equal(t, uint64(1), amount)
 
 	// The other grant of the old beneficiary is untouched.
 	require.Equal(t, holder(1).String(), f.grant(t, 2).BeneficiaryAddress)
 	require.Equal(t, map[string][]uint64{holder(1).String(): {2}, holder(3).String(): {1}}, f.index(t))
+}
+
+// The old beneficiary keeps every right until the acceptance, so it may have
+// claimed releases that came after the waiting period; nothing is paid twice.
+func TestBeneficiaryChangeAfterALateClaim(t *testing.T) {
+	f := newVestingFixture(t)
+	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
+	f.at(t, "2027-02-01T00:00:00Z")
+	f.mustPropose(t, holder(1), holder(2), true)
+	f.at(t, "2027-02-16T00:00:00Z")
+	amount, err := f.ClaimVestedFor(f.ctx, holder(1), 1)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), amount)
+	require.NoError(t, f.accept(holder(2)))
+	require.Equal(t, uint64(1), f.host.paid[holder(1).String()])
+	amount, err = f.ClaimVestedFor(f.ctx, holder(2), 1)
+	require.NoError(t, err)
+	require.Zero(t, amount)
+}
+
+func TestSetBeneficiaryChangeWindow(t *testing.T) {
+	f := newVestingFixture(t)
+	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
+	f.at(t, "2027-02-01T00:00:00Z")
+	seconds := func(d time.Duration) uint64 { return uint64(d / time.Second) }
+	authority := sdk.AccAddress(address.Module("gov")[:20])
+	before := f.dump()
+	require.ErrorIs(t, f.SetBeneficiaryChangeWindow(f.ctx, holder(1), seconds(2*day), seconds(10*day)), types.ErrInvalidAuthority)
+	require.ErrorIs(t, f.SetBeneficiaryChangeWindow(f.ctx, authority, 0, seconds(10*day)), types.ErrInvalidParams)
+	f.host.enabled = false
+	require.ErrorIs(t, f.SetBeneficiaryChangeWindow(f.ctx, authority, seconds(2*day), seconds(10*day)), types.ErrDisabled)
+	f.host.enabled = true
+	require.Equal(t, before, f.dump())
+
+	f.mustPropose(t, holder(1), holder(2), true)
+	require.NoError(t, f.SetBeneficiaryChangeWindow(f.ctx, authority, seconds(2*day), seconds(10*day)))
+	f.after(3 * day)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting, "a pending proposal keeps its times")
+	f.mustPropose(t, holder(1), holder(3), true)
+	f.after(2 * day)
+	require.NoError(t, f.accept(holder(3)))
+}
+
+// Genesis cannot carry the times of a proposal, so an export drops it.
+func TestExportDropsAPendingChange(t *testing.T) {
+	f := newVestingFixture(t)
+	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
+	f.at(t, "2027-02-01T00:00:00Z")
+	f.mustPropose(t, holder(1), holder(2), true)
+	require.Equal(t, holder(2).String(), f.grant(t, 1).PendingBeneficiaryAddress)
+	f = f.reimport(t)
+	f.after(8 * day)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrNotPendingBeneficiary)
+	f.mustPropose(t, holder(1), holder(2), true)
 }
 
 func (f *vestingFixture) index(t *testing.T) map[string][]uint64 {
@@ -349,9 +466,6 @@ func TestVestingGenesisRefusals(t *testing.T) {
 		"other address prefix": {24, func(_ *vestingFixture, gs *types.GenesisState) {
 			gs.VestingGrants[0].BeneficiaryAddress = sdk.MustBech32ifyAddressBytes("other", holder(1))
 		}, "beneficiary_address"},
-		"other pending prefix": {24, func(_ *vestingFixture, gs *types.GenesisState) {
-			gs.VestingGrants[0].PendingBeneficiaryAddress = sdk.MustBech32ifyAddressBytes("other", holder(2))
-		}, "pending_beneficiary_address"},
 		"unpayable beneficiary": {24, func(f *vestingFixture, _ *types.GenesisState) { f.host.blocked = holder(1) }, "cannot receive coins"},
 		"no balance access":     {24, func(f *vestingFixture, _ *types.GenesisState) { f.bankKeeper = f.host.fakeHost }, "reports no balances"},
 	} {
@@ -404,6 +518,8 @@ func TestVestingGrantsQuery(t *testing.T) {
 // TestVestingRandomWalk mixes claims and changes of address over the life of
 // several grants, moving the state through an export and import on the way.
 func TestVestingRandomWalk(t *testing.T) {
+	accepted := 0
+	defer func() { require.Greater(t, accepted, 50, "the walk hardly accepts anything") }()
 	for seed := int64(1); seed <= 20; seed++ {
 		random := rand.New(rand.NewSource(seed))
 		f := newVestingFixture(t)
@@ -430,7 +546,13 @@ func TestVestingRandomWalk(t *testing.T) {
 			case 2:
 				require.Equal(t, owner, f.ProposeBeneficiaryFor(f.ctx, who, id, other) == nil)
 			case 3:
-				require.Equal(t, before.PendingBeneficiaryAddress == who.String(), f.AcceptBeneficiaryFor(f.ctx, who, id) == nil)
+				times, err := f.BeneficiaryChanges.Get(f.ctx, id)
+				now := uint64(f.ctx.BlockTime().Unix())
+				open := err == nil && now >= times.K1() && now < times.K2()
+				require.Equal(t, open && before.PendingBeneficiaryAddress == who.String(), f.AcceptBeneficiaryFor(f.ctx, who, id) == nil)
+				if open && before.PendingBeneficiaryAddress == who.String() {
+					accepted++
+				}
 			}
 			f.checkVesting(t, total)
 			if step%100 == 50 {
@@ -497,6 +619,8 @@ func (f *vestingFixture) reimport(t *testing.T) *vestingFixture {
 	second, err := f.cdc.MarshalJSON(again)
 	require.NoError(t, err)
 	require.Equal(t, string(first), string(second))
-	require.Equal(t, f.dump(), next.dump())
+	for _, grant := range exported.VestingGrants {
+		require.Empty(t, grant.PendingBeneficiaryAddress)
+	}
 	return next
 }
