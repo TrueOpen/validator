@@ -145,6 +145,7 @@ func TestEvidenceMustExpireBeforeAnExitMatures(t *testing.T) {
 	production := testChain.WithChainID("trueopen-1")
 	for _, change := range [][]sdk.Msg{shorter, longer} {
 		require.NoError(t, f.rt.checkProposedEvidenceAge(testChain, change))
+		require.NoError(t, f.rt.checkProposedEvidenceAge(testChain.WithChainID("trueopen-testnet-1"), change))
 		require.ErrorContains(t, f.rt.checkProposedEvidenceAge(production, change), "two thirds")
 	}
 	require.NoError(t, f.rt.checkProposedEvidenceAge(production, nil))

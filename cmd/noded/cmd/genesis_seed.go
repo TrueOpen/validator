@@ -98,7 +98,7 @@ func (s genesisSeedSlashingParams) apply(params *slashingtypes.Params, chainID s
 		}
 		*field.target = fraction
 	}
-	if app.IsMainnetChainID(chainID) && !params.SlashFractionDoubleSign.IsPositive() {
+	if shieldtypes.RequiresMainnetSafeguards(chainID) && !params.SlashFractionDoubleSign.IsPositive() {
 		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be positive for chain %q", chainID)
 	}
 	return nil

@@ -12,6 +12,8 @@ import (
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 )
 
 // EvidenceStakingKeeper is the x/staking view x/evidence gets.
@@ -83,7 +85,7 @@ func (r *governanceRuntime) checkProposedEvidenceAge(ctx context.Context, messag
 			unbonding = &change.Params.UnbondingTime
 		}
 	}
-	if evidence == nil && unbonding == nil || !IsMainnetChainID(sdkCtx.ChainID()) {
+	if evidence == nil && unbonding == nil || !shieldtypes.RequiresMainnetSafeguards(sdkCtx.ChainID()) {
 		return nil
 	}
 	// The binary being replaced makes neither this check nor its reads.
