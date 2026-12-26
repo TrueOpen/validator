@@ -20,6 +20,11 @@ func TestVestingPaysFromTheBank(t *testing.T) {
 	require.NoError(t, initChain(app, state))
 	commitFirstBlocks(t, app, valHash, 1)
 	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: SimAppChainID})
+	params, err := app.EmissionKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.BeneficiaryChangeDelaySeconds = emissiontypes.PresetBeneficiaryChangeDelay
+	params.BeneficiaryChangeExpirySeconds = emissiontypes.PresetBeneficiaryChangeExpiry
+	require.NoError(t, app.EmissionKeeper.Params.Set(ctx, params))
 	grant, err := app.EmissionKeeper.VestingGrants.Get(ctx, 1)
 	require.NoError(t, err)
 	terms, _, err := grant.Schedule()

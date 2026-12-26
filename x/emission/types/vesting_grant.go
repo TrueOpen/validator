@@ -11,8 +11,8 @@ import (
 const (
 	daySeconds = uint64(86_400)
 
-	// PresetBeneficiaryChangeDelay and PresetBeneficiaryChangeExpiry apply until
-	// governance sets other values. Both count seconds from the proposal.
+	// PresetBeneficiaryChangeDelay and PresetBeneficiaryChangeExpiry are the
+	// preset parameters, in seconds from the proposal.
 	PresetBeneficiaryChangeDelay  = 7 * daySeconds
 	PresetBeneficiaryChangeExpiry = 30 * daySeconds
 )
@@ -65,9 +65,20 @@ func (g VestingGrant) Validate() error {
 	if _, err := shared.CanonicalBech32Address("beneficiary_address", g.BeneficiaryAddress); err != nil {
 		return err
 	}
-	// Genesis has no field for the waiting period and the expiry of a proposal.
-	if g.PendingBeneficiaryAddress != "" {
-		return fmt.Errorf("pending_beneficiary_address cannot be imported, propose the change again")
+	if g.PendingBeneficiaryAddress == "" {
+		if g.PendingEffectiveTime != 0 || g.PendingExpiryTime != 0 {
+			return fmt.Errorf("pending times without a pending_beneficiary_address")
+		}
+	} else {
+		if _, err := shared.CanonicalBech32Address("pending_beneficiary_address", g.PendingBeneficiaryAddress); err != nil {
+			return err
+		}
+		if g.PendingBeneficiaryAddress == g.BeneficiaryAddress {
+			return fmt.Errorf("pending_beneficiary_address is the current beneficiary")
+		}
+		if g.PendingEffectiveTime == 0 || g.PendingEffectiveTime >= g.PendingExpiryTime || g.PendingExpiryTime > uint64(maxVestingUnix) {
+			return fmt.Errorf("pending_effective_time and pending_expiry_time are invalid")
+		}
 	}
 	// A start time left out would release the whole grant at once.
 	if g.StartTime == 0 {

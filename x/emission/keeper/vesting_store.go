@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
-	collcodec "cosmossdk.io/collections/codec"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -13,13 +12,7 @@ import (
 	"github.com/TrueOpen/node/x/shared/modulekit"
 )
 
-var (
-	vestingByBeneficiaryPrefix = collections.NewPrefix(41)
-	beneficiaryChangesPrefix   = collections.NewPrefix(42)
-	beneficiaryChangeWindowKey = collections.NewPrefix(43)
-)
-
-type uint64Pair = collections.Pair[uint64, uint64]
+var vestingByBeneficiaryPrefix = collections.NewPrefix(41)
 
 // VestingStore holds the locked genesis allocations by grant id.
 type VestingStore struct {
@@ -27,22 +20,13 @@ type VestingStore struct {
 	// VestingByBeneficiary indexes the grants by the address bytes of their
 	// current beneficiary. It is rebuilt at genesis and not exported.
 	VestingByBeneficiary collections.KeySet[collections.Pair[[]byte, uint64]]
-	// BeneficiaryChanges holds, for each grant with a proposed beneficiary, the
-	// UNIX seconds the proposal can be accepted from and expires at.
-	BeneficiaryChanges collections.Map[uint64, uint64Pair]
-	// BeneficiaryChangeWindow is the waiting period and the life of a proposal
-	// in seconds; unset means the presets.
-	BeneficiaryChangeWindow collections.Item[uint64Pair]
 }
 
 func newVestingStore(sb *collections.SchemaBuilder, cdc codec.Codec) VestingStore {
-	pairValue := collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key))
 	return VestingStore{
 		VestingGrants: collections.NewMap(sb, types.VestingGrantsPrefix, "vesting_grants", collections.Uint64Key, codec.CollValue[types.VestingGrant](cdc)),
 		VestingByBeneficiary: collections.NewKeySet(sb, vestingByBeneficiaryPrefix, "vesting_by_beneficiary",
 			collections.PairKeyCodec(collections.BytesKey, collections.Uint64Key)),
-		BeneficiaryChanges:      collections.NewMap(sb, beneficiaryChangesPrefix, "beneficiary_changes", collections.Uint64Key, pairValue),
-		BeneficiaryChangeWindow: collections.NewItem(sb, beneficiaryChangeWindowKey, "beneficiary_change_window", pairValue),
 	}
 }
 
@@ -83,6 +67,11 @@ func (k Keeper) importVesting(ctx context.Context, gs types.GenesisState) error 
 		if bank.BlockedAddr(beneficiary) {
 			return fmt.Errorf("vesting_grants[%d]: beneficiary_address cannot receive coins", i)
 		}
+		if grant.PendingBeneficiaryAddress != "" {
+			if _, err := k.addressCodec.StringToBytes(grant.PendingBeneficiaryAddress); err != nil {
+				return fmt.Errorf("vesting_grants[%d]: pending_beneficiary_address: %w", i, err)
+			}
+		}
 		if err := k.VestingByBeneficiary.Set(ctx, collections.Join(beneficiary, grant.Id)); err != nil {
 			return err
 		}
@@ -95,13 +84,7 @@ func (k Keeper) importVesting(ctx context.Context, gs types.GenesisState) error 
 	return nil
 }
 
-// exportVesting leaves out the proposed changes of beneficiary: genesis cannot
-// carry their times, and without those an import would revive an expired one.
-// The beneficiary proposes again on the new chain.
 func (s VestingStore) exportVesting(ctx context.Context, gs *types.GenesisState) (err error) {
 	gs.VestingGrants, err = modulekit.ExportRows(ctx, "vesting_grants", s.VestingGrants)
-	for i := range gs.VestingGrants {
-		gs.VestingGrants[i].PendingBeneficiaryAddress = ""
-	}
 	return err
 }

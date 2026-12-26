@@ -85,6 +85,8 @@ func (f *vestingFixture) start(t *testing.T, grants ...types.VestingGrant) {
 func vestingGenesis(grants ...types.VestingGrant) types.GenesisState {
 	gs := types.DefaultGenesis()
 	gs.VestingGrants = grants
+	gs.Params.BeneficiaryChangeDelaySeconds = types.PresetBeneficiaryChangeDelay
+	gs.Params.BeneficiaryChangeExpirySeconds = types.PresetBeneficiaryChangeExpiry
 	return *gs
 }
 
@@ -226,6 +228,13 @@ func TestBeneficiaryChangeWaitsAndExpires(t *testing.T) {
 	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
 	f.at(t, "2027-02-01T00:00:00Z")
 	f.mustPropose(t, holder(1), holder(2), true)
+	proposed := uint64(f.ctx.BlockTime().Unix())
+	event, err := sdk.ParseTypedEvent(f.ctx.EventManager().ABCIEvents()[0])
+	require.NoError(t, err)
+	require.Equal(t, &types.EventBeneficiaryProposed{
+		GrantId: 1, BeneficiaryAddress: holder(1).String(), NewBeneficiaryAddress: holder(2).String(),
+		EffectiveTime: proposed + 7*86_400, ExpiryTime: proposed + 30*86_400,
+	}, event)
 	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting)
 	f.after(7*day - time.Second)
 	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting)
@@ -240,15 +249,8 @@ func TestBeneficiaryChangeWaitsAndExpires(t *testing.T) {
 	f.after(23*day - time.Second)
 	cached, _ = f.ctx.CacheContext()
 	require.NoError(t, f.AcceptBeneficiaryFor(cached, holder(2), 1), "the last second")
-	views := func() []types.VestingGrantView {
-		res, err := NewQueryServerImpl(f.Keeper).VestingGrants(f.ctx, &types.QueryVestingGrantsRequest{})
-		require.NoError(t, err)
-		return res.Grants
-	}
-	require.Equal(t, holder(2).String(), views()[0].Grant.PendingBeneficiaryAddress)
 	f.after(time.Second)
 	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeExpired)
-	require.Empty(t, views()[0].Grant.PendingBeneficiaryAddress)
 
 	// The same address can be proposed again, and waits again.
 	f.mustPropose(t, holder(1), holder(2), true)
@@ -349,40 +351,48 @@ func TestBeneficiaryChangeAfterALateClaim(t *testing.T) {
 	require.Zero(t, amount)
 }
 
-func TestSetBeneficiaryChangeWindow(t *testing.T) {
+func TestBeneficiaryChangeFollowsTheParams(t *testing.T) {
 	f := newVestingFixture(t)
 	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
 	f.at(t, "2027-02-01T00:00:00Z")
-	seconds := func(d time.Duration) uint64 { return uint64(d / time.Second) }
-	authority := sdk.AccAddress(address.Module("gov")[:20])
-	before := f.dump()
-	require.ErrorIs(t, f.SetBeneficiaryChangeWindow(f.ctx, holder(1), seconds(2*day), seconds(10*day)), types.ErrInvalidAuthority)
-	require.ErrorIs(t, f.SetBeneficiaryChangeWindow(f.ctx, authority, 0, seconds(10*day)), types.ErrInvalidParams)
-	f.host.enabled = false
-	require.ErrorIs(t, f.SetBeneficiaryChangeWindow(f.ctx, authority, seconds(2*day), seconds(10*day)), types.ErrDisabled)
-	f.host.enabled = true
-	require.Equal(t, before, f.dump())
-
+	set := func(delay, expiry time.Duration) {
+		params, err := f.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.BeneficiaryChangeDelaySeconds, params.BeneficiaryChangeExpirySeconds = uint64(delay/time.Second), uint64(expiry/time.Second)
+		require.NoError(t, f.Params.Set(f.ctx, params))
+	}
 	f.mustPropose(t, holder(1), holder(2), true)
-	require.NoError(t, f.SetBeneficiaryChangeWindow(f.ctx, authority, seconds(2*day), seconds(10*day)))
+	set(2*day, 10*day)
 	f.after(3 * day)
 	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting, "a pending proposal keeps its times")
 	f.mustPropose(t, holder(1), holder(3), true)
 	f.after(2 * day)
 	require.NoError(t, f.accept(holder(3)))
+
+	// Without a waiting period nothing can be proposed.
+	set(0, 0)
+	_, err := f.propose(holder(3), holder(1))
+	require.ErrorIs(t, err, types.ErrInvalidParams)
 }
 
-// Genesis cannot carry the times of a proposal, so an export drops it.
-func TestExportDropsAPendingChange(t *testing.T) {
+// A pending change keeps its times through an export and import.
+func TestPendingChangeSurvivesAnExport(t *testing.T) {
 	f := newVestingFixture(t)
 	f.start(t, grantOf(t, 1, holder(1), 24, "2027-01-15T00:00:00Z", 0, 24))
 	f.at(t, "2027-02-01T00:00:00Z")
 	f.mustPropose(t, holder(1), holder(2), true)
-	require.Equal(t, holder(2).String(), f.grant(t, 1).PendingBeneficiaryAddress)
+	f.after(6 * day)
 	f = f.reimport(t)
-	f.after(8 * day)
-	require.ErrorIs(t, f.accept(holder(2)), types.ErrNotPendingBeneficiary)
-	f.mustPropose(t, holder(1), holder(2), true)
+	require.ErrorIs(t, f.accept(holder(2)), types.ErrBeneficiaryChangeWaiting)
+	f.after(day)
+	require.NoError(t, f.accept(holder(2)))
+
+	f.at(t, "2027-04-01T00:00:00Z")
+	_, err := NewMsgServerImpl(f.Keeper).ProposeBeneficiary(f.ctx, &types.MsgProposeBeneficiary{BeneficiaryAddress: holder(2).String(), GrantId: 1, NewBeneficiaryAddress: holder(3).String()})
+	require.NoError(t, err)
+	f.after(31 * day)
+	f = f.reimport(t)
+	require.ErrorIs(t, f.accept(holder(3)), types.ErrBeneficiaryChangeExpired, "an import revives nothing")
 }
 
 func (f *vestingFixture) index(t *testing.T) map[string][]uint64 {
@@ -466,6 +476,10 @@ func TestVestingGenesisRefusals(t *testing.T) {
 		"other address prefix": {24, func(_ *vestingFixture, gs *types.GenesisState) {
 			gs.VestingGrants[0].BeneficiaryAddress = sdk.MustBech32ifyAddressBytes("other", holder(1))
 		}, "beneficiary_address"},
+		"other pending prefix": {24, func(_ *vestingFixture, gs *types.GenesisState) {
+			gs.VestingGrants[0].PendingBeneficiaryAddress = sdk.MustBech32ifyAddressBytes("other", holder(2))
+			gs.VestingGrants[0].PendingEffectiveTime, gs.VestingGrants[0].PendingExpiryTime = 1, 2
+		}, "pending_beneficiary_address"},
 		"unpayable beneficiary": {24, func(f *vestingFixture, _ *types.GenesisState) { f.host.blocked = holder(1) }, "cannot receive coins"},
 		"no balance access":     {24, func(f *vestingFixture, _ *types.GenesisState) { f.bankKeeper = f.host.fakeHost }, "reports no balances"},
 	} {
@@ -546,9 +560,8 @@ func TestVestingRandomWalk(t *testing.T) {
 			case 2:
 				require.Equal(t, owner, f.ProposeBeneficiaryFor(f.ctx, who, id, other) == nil)
 			case 3:
-				times, err := f.BeneficiaryChanges.Get(f.ctx, id)
 				now := uint64(f.ctx.BlockTime().Unix())
-				open := err == nil && now >= times.K1() && now < times.K2()
+				open := now >= before.PendingEffectiveTime && now < before.PendingExpiryTime
 				require.Equal(t, open && before.PendingBeneficiaryAddress == who.String(), f.AcceptBeneficiaryFor(f.ctx, who, id) == nil)
 				if open && before.PendingBeneficiaryAddress == who.String() {
 					accepted++
@@ -619,8 +632,6 @@ func (f *vestingFixture) reimport(t *testing.T) *vestingFixture {
 	second, err := f.cdc.MarshalJSON(again)
 	require.NoError(t, err)
 	require.Equal(t, string(first), string(second))
-	for _, grant := range exported.VestingGrants {
-		require.Empty(t, grant.PendingBeneficiaryAddress)
-	}
+	require.Equal(t, f.dump(), next.dump())
 	return next
 }

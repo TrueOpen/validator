@@ -28,7 +28,9 @@ func TestVestingGrantValidate(t *testing.T) {
 		"id must be positive":            func(g *types.VestingGrant) { g.Id = 0 },
 		"cannot hold a grant":            func(g *types.VestingGrant) { g.Category = types.VestingCategory_VESTING_CATEGORY_UNSPECIFIED },
 		"beneficiary_address":            func(g *types.VestingGrant) { g.BeneficiaryAddress = "" },
-		"cannot be imported":             func(g *types.VestingGrant) { g.PendingBeneficiaryAddress = vestingAddress(2) },
+		"pending_beneficiary_address":    func(g *types.VestingGrant) { g.PendingBeneficiaryAddress = "x" },
+		"is the current beneficiary":     func(g *types.VestingGrant) { g.PendingBeneficiaryAddress = g.BeneficiaryAddress },
+		"pending times without":          func(g *types.VestingGrant) { g.PendingExpiryTime = 1 },
 		"start_time is required":         func(g *types.VestingGrant) { g.StartTime = 0 },
 		"outside the vesting calendar":   func(g *types.VestingGrant) { g.StartTime = math.MaxUint64 },
 		"total must be positive":         func(g *types.VestingGrant) { g.Total = shared.NewAmount(0) },
@@ -40,6 +42,15 @@ func TestVestingGrantValidate(t *testing.T) {
 		grant := validGrant(t)
 		mutate(&grant)
 		require.ErrorContains(t, grant.Validate(), want)
+	}
+	for _, tc := range []struct {
+		effective, expiry uint64
+		ok                bool
+	}{{1, 2, true}, {0, 0, false}, {0, 2, false}, {2, 2, false}, {3, 2, false}, {1, math.MaxUint64, false}} {
+		grant := validGrant(t)
+		grant.PendingBeneficiaryAddress = vestingAddress(2)
+		grant.PendingEffectiveTime, grant.PendingExpiryTime = tc.effective, tc.expiry
+		require.Equal(t, tc.ok, grant.Validate() == nil, "%d %d", tc.effective, tc.expiry)
 	}
 	// The last month of the calendar is still usable.
 	grant := validGrant(t)

@@ -80,36 +80,30 @@ func (k Keeper) ProposeBeneficiaryFor(ctx context.Context, beneficiary sdk.AccAd
 		if grant.PendingBeneficiaryAddress == "" {
 			return nil
 		}
-		grant.PendingBeneficiaryAddress = ""
-		if err := k.BeneficiaryChanges.Remove(ctx, grantID); err != nil {
-			return err
-		}
+		grant.PendingBeneficiaryAddress, grant.PendingEffectiveTime, grant.PendingExpiryTime = "", 0, 0
 	} else {
-		if grant.PendingBeneficiaryAddress == nextAddress {
-			times, err := k.BeneficiaryChanges.Get(ctx, grantID)
-			if err != nil {
-				return err
-			}
-			if now < times.K2() {
-				return nil
-			}
+		if grant.PendingBeneficiaryAddress == nextAddress && now < grant.PendingExpiryTime {
+			return nil
 		}
-		window, err := k.beneficiaryChangeWindow(ctx)
+		params, err := k.Params.Get(ctx)
 		if err != nil {
 			return err
 		}
-		grant.PendingBeneficiaryAddress = nextAddress
+		if err := types.ValidateBeneficiaryChangeWindow(params.BeneficiaryChangeDelaySeconds, params.BeneficiaryChangeExpirySeconds); err != nil {
+			return errorsmod.Wrap(types.ErrInvalidParams, err.Error())
+		}
 		// The times are fixed here: a later parameter change does not shorten
 		// the notice the beneficiary was given.
-		if err := k.BeneficiaryChanges.Set(ctx, grantID, collections.Join(now+window.K1(), now+window.K2())); err != nil {
-			return err
-		}
+		grant.PendingBeneficiaryAddress = nextAddress
+		grant.PendingEffectiveTime = now + params.BeneficiaryChangeDelaySeconds
+		grant.PendingExpiryTime = now + params.BeneficiaryChangeExpirySeconds
 	}
 	if err := k.VestingGrants.Set(ctx, grantID, grant); err != nil {
 		return err
 	}
 	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventBeneficiaryProposed{
 		GrantId: grantID, BeneficiaryAddress: grant.BeneficiaryAddress, NewBeneficiaryAddress: nextAddress,
+		EffectiveTime: grant.PendingEffectiveTime, ExpiryTime: grant.PendingExpiryTime,
 	})
 }
 
@@ -128,17 +122,13 @@ func (k Keeper) AcceptBeneficiaryFor(ctx context.Context, next sdk.AccAddress, g
 	if grant.PendingBeneficiaryAddress != nextAddress {
 		return errorsmod.Wrapf(types.ErrNotPendingBeneficiary, "grant %d", grantID)
 	}
-	times, err := k.BeneficiaryChanges.Get(ctx, grantID)
-	if err != nil {
-		return err
-	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	now := uint64(sdkCtx.BlockTime().Unix())
-	if now < times.K1() {
-		return errorsmod.Wrapf(types.ErrBeneficiaryChangeWaiting, "grant %d can be accepted from %d", grantID, times.K1())
+	if now < grant.PendingEffectiveTime {
+		return errorsmod.Wrapf(types.ErrBeneficiaryChangeWaiting, "grant %d can be accepted from %d", grantID, grant.PendingEffectiveTime)
 	}
-	if now >= times.K2() {
-		return errorsmod.Wrapf(types.ErrBeneficiaryChangeExpired, "grant %d expired at %d", grantID, times.K2())
+	if now >= grant.PendingExpiryTime {
+		return errorsmod.Wrapf(types.ErrBeneficiaryChangeExpired, "grant %d expired at %d", grantID, grant.PendingExpiryTime)
 	}
 	previousAddress := grant.BeneficiaryAddress
 	previous, err := k.addressCodec.StringToBytes(previousAddress)
@@ -149,7 +139,7 @@ func (k Keeper) AcceptBeneficiaryFor(ctx context.Context, next sdk.AccAddress, g
 	if err != nil {
 		return err
 	}
-	vested, err := terms.VestedAmount(int64(times.K1()))
+	vested, err := terms.VestedAmount(int64(grant.PendingEffectiveTime))
 	if err != nil {
 		return err
 	}
@@ -160,11 +150,9 @@ func (k Keeper) AcceptBeneficiaryFor(ctx context.Context, next sdk.AccAddress, g
 			return err
 		}
 	}
-	grant.BeneficiaryAddress, grant.PendingBeneficiaryAddress = nextAddress, ""
+	grant.BeneficiaryAddress = nextAddress
+	grant.PendingBeneficiaryAddress, grant.PendingEffectiveTime, grant.PendingExpiryTime = "", 0, 0
 	if err := k.VestingGrants.Set(cacheCtx, grantID, grant); err != nil {
-		return err
-	}
-	if err := k.BeneficiaryChanges.Remove(cacheCtx, grantID); err != nil {
 		return err
 	}
 	if err := k.VestingByBeneficiary.Remove(cacheCtx, collections.Join(previous, grantID)); err != nil {
@@ -180,30 +168,6 @@ func (k Keeper) AcceptBeneficiaryFor(ctx context.Context, next sdk.AccAddress, g
 	}
 	write()
 	return nil
-}
-
-// SetBeneficiaryChangeWindow sets how long a proposed change waits and when it
-// expires, both in seconds from the proposal. Pending proposals keep their
-// times. No message reaches it yet: Wire has no field for the two values.
-func (k Keeper) SetBeneficiaryChangeWindow(ctx context.Context, authority sdk.AccAddress, delay, expiry uint64) error {
-	if !k.Enabled(ctx) {
-		return types.ErrDisabled
-	}
-	if !bytes.Equal(authority, k.authority) {
-		return types.ErrInvalidAuthority
-	}
-	if err := types.ValidateBeneficiaryChangeWindow(delay, expiry); err != nil {
-		return errorsmod.Wrap(types.ErrInvalidParams, err.Error())
-	}
-	return k.BeneficiaryChangeWindow.Set(ctx, collections.Join(delay, expiry))
-}
-
-func (k Keeper) beneficiaryChangeWindow(ctx context.Context) (uint64Pair, error) {
-	window, err := k.BeneficiaryChangeWindow.Get(ctx)
-	if errors.Is(err, collections.ErrNotFound) {
-		return collections.Join(types.PresetBeneficiaryChangeDelay, types.PresetBeneficiaryChangeExpiry), nil
-	}
-	return window, err
 }
 
 func (k Keeper) vestingGrant(ctx context.Context, grantID uint64) (types.VestingGrant, error) {
