@@ -65,4 +65,5 @@ message TaskSettlementStoreState {
   bytes channel_address = 53;
   string emission_amount_atomic_units = 54;
   int32 emission_exclusion_reason = 55;
+  uint64 emission_day = 56;
 }

@@ -199,6 +199,7 @@ func TestSettledFlowIsRevokedOnce(t *testing.T) {
 	want := stub.flows[0]
 	want.CheckerFees = nil
 	require.Equal(t, want, stub.revoked[0])
+	require.Equal(t, want.Gateway, stub.atFault)
 
 	after, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
 	require.NoError(t, err)
@@ -302,4 +303,79 @@ func BenchmarkDrawCheck(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// Executing a penalty for cheating forfeits the operator's reward of that role for
+// the day the task was reported on. A penalty for anything else does not, and the
+// penalty goes through whatever the ledger answers.
+func TestCheatingForfeitsTheDayReward(t *testing.T) {
+	setup := func(t *testing.T) (*v1Fixture, *econStub, string) {
+		f, stub := newFeeRule5Fixture(t, 10_000_000_000, 0)
+		settlement, _ := f.settleUnselected(t)
+		f.ctx = onEconDay(f.ctx, econTestDay+2)
+		return f, stub, settlement.GetWorkerOperatorAddress()
+	}
+	height := func(f *v1Fixture) uint64 { return uint64(sdk.UnwrapSDKContext(f.ctx).BlockHeight()) }
+	cheat := func(f *v1Fixture, worker string, kind types.PendingCheatEffectKindV1) error {
+		effect := types.PendingCheatEffectState{
+			EffectId: 1, Worker: worker, ModelId: f.modelID, TriggerPeriod: 999, TriggerTaskId: f.taskID, ConfirmedHeight: height(f),
+			ExecuteAtHeight: height(f), EffectKind: kind, SlashBps: 500, UnpaidRoutingFee: shared.NewAmount(0), UnpaidGasReimbursements: shared.NewAmount(0),
+		}
+		if err := f.keeper.V1C2.PendingEffect.Set(f.ctx, 1, effect); err != nil {
+			return err
+		}
+		return f.keeper.v1ExecuteEffect(f.ctx, effect, height(f))
+	}
+	vote := func(f *v1Fixture, kind types.V1VerifierFaultKindV1) error {
+		id, err := f.keeper.v1QueuePenalty(f.ctx, f.verifiers[0], f.taskID, kind, 500, false, f.v1Params, height(f))
+		if err != nil {
+			return err
+		}
+		return f.keeper.v1ExecutePenalty(f.ctx, id, height(f))
+	}
+	t.Run("Worker", func(t *testing.T) {
+		f, stub, worker := setup(t)
+		require.NoError(t, cheat(f, worker, types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT))
+		require.Equal(t, []string{fmt.Sprint(econTestDay, " ", worker, " ", false)}, stub.forfeited)
+	})
+	t.Run("late material is not cheating", func(t *testing.T) {
+		f, stub, worker := setup(t)
+		require.NoError(t, cheat(f, worker, types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED))
+		require.NotContains(t, stub.calls, "ForfeitDayReward")
+	})
+	t.Run("Checker", func(t *testing.T) {
+		f, stub, _ := setup(t)
+		require.NoError(t, vote(f, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE))
+		require.Equal(t, []string{fmt.Sprint(econTestDay, " ", f.verifiers[0], " ", true)}, stub.forfeited)
+	})
+	t.Run("a missed vote is not cheating", func(t *testing.T) {
+		f, stub, _ := setup(t)
+		require.NoError(t, vote(f, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS))
+		require.NotContains(t, stub.calls, "ForfeitDayReward")
+	})
+	for _, how := range []string{"error", "panic"} {
+		t.Run("ledger "+how, func(t *testing.T) {
+			f, stub, worker := setup(t)
+			stub.fail["ForfeitDayReward"] = how
+			ctx := sdk.UnwrapSDKContext(f.ctx).WithEventManager(sdk.NewEventManager())
+			f.ctx = ctx
+			require.NoError(t, cheat(f, worker, types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT))
+			require.Equal(t, []string{"forfeit_day_reward"}, hookFailures(ctx.EventManager().Events()))
+			has, err := f.keeper.V1C2.PendingEffect.Has(f.ctx, 1)
+			require.NoError(t, err)
+			require.False(t, has, "the penalty is executed")
+		})
+	}
+	t.Run("before fee rule 5", func(t *testing.T) {
+		f := newV1FixtureUndispatched(t, false)
+		stub := newEconStub()
+		f.keeper.SetEconHooks(stub.hooks())
+		settlement, _ := f.settleUnselected(t)
+		ctx := sdk.UnwrapSDKContext(f.ctx).WithEventManager(sdk.NewEventManager())
+		f.ctx = ctx
+		require.NoError(t, cheat(f, settlement.GetWorkerOperatorAddress(), types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT))
+		f.keeper.forfeitDayReward(f.ctx, bytes32(0x55), f.verifiers[0], true)
+		require.Empty(t, stub.calls)
+		require.Empty(t, hookFailures(ctx.EventManager().Events()))
+	})
 }

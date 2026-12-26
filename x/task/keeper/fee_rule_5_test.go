@@ -32,6 +32,8 @@ type econStub struct {
 	calls       []string
 	flows       []types.OrderFlow
 	revoked     []types.OrderFlow
+	atFault     sdk.AccAddress
+	forfeited   []string
 	booked      uint64
 	used, freed uint64
 	payer       sdk.AccAddress
@@ -78,14 +80,21 @@ func (s *econStub) OnOrderFinal(_ context.Context, flow types.OrderFlow) error {
 	s.flows = append(s.flows, flow)
 	return nil
 }
-func (s *econStub) RevokeOrderFlow(_ context.Context, flow types.OrderFlow) error {
+func (s *econStub) RevokeOrderFlow(_ context.Context, flow types.OrderFlow, atFault sdk.AccAddress) error {
 	if s.fail["RevokeOrderFlow"] == "final" {
 		return fmt.Errorf("the day is gone: %w", types.ErrFlowNotRevocable)
 	}
 	if err := s.call("RevokeOrderFlow"); err != nil {
 		return err
 	}
-	s.revoked = append(s.revoked, flow)
+	s.revoked, s.atFault = append(s.revoked, flow), atFault
+	return nil
+}
+func (s *econStub) ForfeitDayReward(_ context.Context, day uint64, payee sdk.AccAddress, checker bool) error {
+	if err := s.call("ForfeitDayReward"); err != nil {
+		return err
+	}
+	s.forfeited = append(s.forfeited, fmt.Sprint(day, " ", payee, " ", checker))
 	return nil
 }
 func (s *econStub) CreditValidatorCash(_ context.Context, amount uint64) error {

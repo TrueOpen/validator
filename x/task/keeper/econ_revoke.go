@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 
 	"cosmossdk.io/collections"
@@ -181,7 +182,8 @@ func (k Keeper) revocationOwed(ctx context.Context, key types.TaskKey) (types.Ta
 }
 
 // revokeRecordedFlow has x/emission take back what a settled task was recorded
-// with. The Checkers keep theirs: they did audit it.
+// with. A dispatch challenge finds the gateway at fault, so the Worker owes nothing
+// for what is minted already. The Checkers keep theirs: they did audit it.
 func (k Keeper) revokeRecordedFlow(ctx context.Context, key types.TaskKey) error {
 	settlement, owed, err := k.revocationOwed(ctx, key)
 	if err != nil || !owed {
@@ -213,7 +215,7 @@ func (k Keeper) revokeRecordedFlow(ctx context.Context, key types.TaskKey) error
 		return err
 	}
 	outcome := types.AttributeValueRevoked
-	if err := ledger.RevokeOrderFlow(ctx, flow); errors.Is(err, types.ErrFlowNotRevocable) {
+	if err := ledger.RevokeOrderFlow(ctx, flow, flow.Gateway); errors.Is(err, types.ErrFlowNotRevocable) {
 		// Trying again would not help.
 		outcome = types.AttributeValueNotRevocable
 		sdkContextFrom(ctx).Logger().Error("the emission of an overturned order cannot be taken back",
@@ -232,6 +234,43 @@ func (k Keeper) revokeRecordedFlow(ctx context.Context, key types.TaskKey) error
 		sdk.NewAttribute(types.AttributeKeyRevokedAmount, strconv.FormatUint(amount, 10)),
 		sdk.NewAttribute(types.AttributeKeyRevokedOutcome, outcome)))
 	return nil
+}
+
+// forfeitDayReward takes the day's reward of a role from an operator in the step
+// that slashes it for cheating on a task. The day is the one the task was reported
+// on. A failure changes nothing about the penalty.
+func (k Keeper) forfeitDayReward(ctx context.Context, taskID []byte, operator string, checker bool) {
+	if len(taskID) != types.Hash32Len {
+		return
+	}
+	settlement, err := k.ReadTaskSettlement(ctx, types.NewTaskKey(taskID))
+	if err == nil && settlement.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+		return
+	}
+	if err != nil {
+		// Without the row the fee rule of the task is not known. Before fee rule 5
+		// there is nothing to forfeit.
+		if params, paramsErr := k.Params.Get(ctx); paramsErr != nil || params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+			return
+		}
+	}
+	_ = k.runEconHook(ctx, "forfeit_day_reward", taskID, func(ctx context.Context) error {
+		if err != nil {
+			return err
+		}
+		if settlement.EmissionDay == 0 {
+			return fmt.Errorf("the task was not reported to the day ledger")
+		}
+		ledger := k.econHooks().Ledger
+		if ledger == nil {
+			return types.ErrFeeRule5Unavailable
+		}
+		payee, _, err := k.canonicalAddress("operator", operator)
+		if err != nil {
+			return err
+		}
+		return ledger.ForfeitDayReward(ctx, settlement.EmissionDay, payee, checker)
+	})
 }
 
 // rebuildRevocations queues every COMMERCIAL task at genesis. The queue is not

@@ -405,6 +405,9 @@ func (k Keeper) v1ExecutePenalty(ctx context.Context, id, height uint64) error {
 	if err != nil {
 		return err
 	}
+	if penalty.Kind == types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE {
+		k.forfeitDayReward(ctx, penalty.TaskId, penalty.Verifier, true)
+	}
 	// The penalty row goes in this transaction, so the step cannot run again:
 	// its replay summary is removed at once (C2 cleanup contract).
 	if c2, ok := k.v1C2Hub(); ok {
