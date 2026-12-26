@@ -23,6 +23,15 @@ type ServiceBondHub interface {
 	OnBootstrapChanged(ctx context.Context, holder sdk.AccAddress) error
 }
 
+// ServiceBondCover is asked before HasOpenServiceDuties. Without it every open
+// duty holds a slot.
+type ServiceBondCover interface {
+	// RealBondCoversDuties reports whether the holder can go on without bootstrap
+	// funds: its real bond in force is at least the lowest bond on which it can
+	// still be given work, and at least its reserved liability.
+	RealBondCoversDuties(ctx context.Context, holder sdk.AccAddress) (bool, error)
+}
+
 // GatewayOrderView tells whether a gateway has an order that is not final and
 // that it accepted before the given UNIX time.
 type GatewayOrderView interface {

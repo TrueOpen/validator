@@ -89,6 +89,7 @@ func (f *bootstrapFakeBase) GetBalance(_ context.Context, addr sdk.AccAddress, d
 type bootstrapFakeHub struct {
 	*bootstrapFakeBase
 	busy      map[string]bool
+	covered   map[string]bool
 	unknown   map[string]bool
 	bonds     map[string]uint64
 	refuse    bool
@@ -117,6 +118,9 @@ func (f *bootstrapFakeHub) HasOpenServiceDuties(_ context.Context, holder sdk.Ac
 		return false, errors.New("cannot tell")
 	}
 	return f.busy[string(holder)], nil
+}
+func (f *bootstrapFakeHub) RealBondCoversDuties(_ context.Context, holder sdk.AccAddress) (bool, error) {
+	return f.covered[string(holder)], nil
 }
 func (f *bootstrapFakeHub) HasOpenGatewayOrders(_ context.Context, gateway sdk.AccAddress, _ uint64) (bool, error) {
 	return f.busy[string(gateway)], nil
@@ -150,7 +154,7 @@ func newBootstrapFixture(t *testing.T, change ...func(*types.GenesisState)) *boo
 	base := &bootstrapFakeBase{enabled: true, accounts: map[string]sdk.AccountI{}, modules: map[string]uint64{
 		types.BootstrapPoolModuleName: bootstrapPoolSize, "emission": 10 * bootstrapPoolSize,
 	}}
-	hub := &bootstrapFakeHub{bootstrapFakeBase: base, busy: map[string]bool{}, unknown: map[string]bool{}, bonds: map[string]uint64{}}
+	hub := &bootstrapFakeHub{bootstrapFakeBase: base, busy: map[string]bool{}, covered: map[string]bool{}, unknown: map[string]bool{}, bonds: map[string]uint64{}}
 	f := &bootstrapFixture{hub: hub, operator: bootstrapHolder(60_000)}
 	f.k, f.ctx, f.key = newBootstrapKeeper(t, base, hub)
 	gs := types.DefaultGenesis()
@@ -401,6 +405,29 @@ func TestReplacementThatFailsChangesNothing(t *testing.T) {
 	require.Equal(t, money, f.hub.modules["emission"])
 }
 
+func TestReplacementEventNamesTheRewardDay(t *testing.T) {
+	f := newBootstrapFixture(t)
+	holder := bootstrapHolder(1)
+	f.lend(t, holder, roleGPU, 100, bootstrapStart+30)
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	_, err := f.k.ReplaceBootstrap(f.ctx, bootstrapStart-7, "emission", holder, roleGPU, 30)
+	require.NoError(t, err)
+	_, err = f.k.ReplaceBootstrapByDeposit(f.ctx, holder, roleGPU, 20)
+	require.NoError(t, err)
+	var got []*types.EventBootstrapReplaced
+	for _, event := range f.ctx.EventManager().ABCIEvents() {
+		if parsed, err := sdk.ParseTypedEvent(event); err == nil {
+			if replaced, ok := parsed.(*types.EventBootstrapReplaced); ok {
+				got = append(got, replaced)
+			}
+		}
+	}
+	require.Equal(t, []*types.EventBootstrapReplaced{
+		{Address: f.address(t, holder), Role: types.StakeRole_STAKE_ROLE_GPU, Amount: shared.NewAmount(30), FromRewards: true, Day: bootstrapStart - 7},
+		{Address: f.address(t, holder), Role: types.StakeRole_STAKE_ROLE_GPU, Amount: shared.NewAmount(20)},
+	}, got)
+}
+
 func TestDepositReplaces(t *testing.T) {
 	f := newBootstrapFixture(t)
 	holder := bootstrapHolder(1)
@@ -462,6 +489,95 @@ func TestExpiryWaitsForOpenWork(t *testing.T) {
 		require.Equal(t, []uint64{bootstrapPoolSize - 200, 0, 200}, []uint64{available, allocated, frozen})
 		require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
 	}
+}
+
+// TestAlwaysBusyHolderGivesTheLoanBack takes every order it can get, in every
+// block. The loan is back within one order lifetime of its expiry, and until
+// then the stake covers what the open orders may cost.
+func TestAlwaysBusyHolderGivesTheLoanBack(t *testing.T) {
+	const (
+		lifetime = 10
+		perOrder = uint64(30)
+		floor    = uint64(100)
+		loan     = uint64(500)
+	)
+	for name, tc := range map[string]struct {
+		role      uint32
+		own       uint64
+		atOnce    bool
+		keepsWork bool
+	}{
+		"node without own stake":           {role: roleGPU, own: 0},
+		"node below the floor":             {role: roleGPU, own: floor - 1},
+		"node at the floor, overcommitted": {role: roleGPU, own: floor, keepsWork: true},
+		"node with enough of its own":      {role: roleGPU, own: 1_000, atOnce: true, keepsWork: true},
+		"gateway below the threshold":      {role: roleGateway, own: floor - 1},
+		"gateway at the threshold":         {role: roleGateway, own: floor, atOnce: true, keepsWork: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newBootstrapFixture(t, func(gs *types.GenesisState) {
+				gs.Params.SingleCardAverageBond, gs.Params.OperatorThresholdMultiple = shared.NewAmount(floor), 1
+			})
+			holder := bootstrapHolder(1)
+			f.lend(t, holder, tc.role, loan, bootstrapStart+1)
+			if tc.role == roleGateway && tc.own > 0 {
+				_, _, err := f.k.addOperatorStake(f.ctx, f.address(t, holder), types.StakeRole(tc.role), tc.own)
+				require.NoError(t, err)
+			}
+			var ends []int // the block in which each open order becomes final
+			block, returned := 0, -1
+			step := func() {
+				block++
+				for len(ends) > 0 && ends[0] <= block {
+					ends = ends[1:]
+				}
+				usable, err := f.k.UsableBootstrapOf(f.ctx, holder, tc.role)
+				require.NoError(t, err)
+				reserved := func() uint64 { return perOrder * uint64(len(ends)) }
+				if backing := tc.own + usable; backing >= floor && (tc.role == roleGateway || reserved()+perOrder <= backing) {
+					ends = append(ends, block+lifetime)
+				}
+				key := string(holder)
+				f.hub.busy[key] = len(ends) > 0
+				f.hub.covered[key] = tc.own >= floor && tc.own >= reserved()
+				require.NoError(t, f.k.EndBlocker(f.ctx))
+				held := f.held(t, holder, tc.role)
+				if tc.role == roleGPU {
+					require.LessOrEqual(t, reserved(), tc.own+held, "block %d", block)
+				}
+				if held == 0 && returned < 0 {
+					returned = block
+				}
+			}
+			for i := 0; i < 3*lifetime; i++ {
+				step()
+			}
+			require.Negative(t, returned, "nothing goes back before the expiry day")
+			require.NotEmpty(t, ends)
+
+			f.atDay(bootstrapStart + 1)
+			expired := block
+			for i := 0; i < 3*lifetime; i++ {
+				step()
+			}
+			require.Positive(t, returned, "the loan is still out")
+			require.LessOrEqual(t, returned-expired, lifetime)
+			require.Equal(t, tc.atOnce, returned == expired+1)
+			require.Equal(t, tc.keepsWork, len(ends) > 0)
+			require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
+		})
+	}
+}
+
+func TestRecallFromAHolderThatDoesNotNeedIt(t *testing.T) {
+	f := newBootstrapFixture(t)
+	holder := bootstrapHolder(1)
+	f.lend(t, holder, roleGPU, 100, bootstrapStart+30)
+	f.hub.busy[string(holder)] = true
+	require.ErrorIs(t, f.k.RecallBootstrapFor(f.ctx, f.operator, holder, roleGPU, 40), types.ErrBootstrapInUse)
+	f.hub.covered[string(holder)] = true
+	require.NoError(t, f.k.RecallBootstrapFor(f.ctx, f.operator, holder, roleGPU, 40))
+	require.Equal(t, uint64(60), f.held(t, holder, roleGPU))
 }
 
 func TestExpiredLoanCanBeExtended(t *testing.T) {

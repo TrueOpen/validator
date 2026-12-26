@@ -23,6 +23,7 @@ func TestMixDepositOntoBootstrap(t *testing.T) {
 	for _, role := range []uint32{roleChannel, roleGateway, roleValidator} {
 		f := newBootstrapFixture(t)
 		f.k.bankKeeper = mixBank{f.hub.bootstrapFakeBase}
+		f.k.SetVotingReaders(&fakeHost{}, &fakeHost{})
 		holder := bootstrapHolder(1)
 		f.lend(t, holder, role, 100, bootstrapStart+30)
 		for _, step := range []struct{ amount, real, left, replaced uint64 }{{40, 40, 60, 40}, {100, 140, 0, 60}, {5, 145, 0, 0}} {

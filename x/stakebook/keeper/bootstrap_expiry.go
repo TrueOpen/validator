@@ -13,7 +13,7 @@ import (
 )
 
 // expireBootstrap takes back a bounded number of loans that reached their last
-// day. A slot whose holder still has open work is left alone and looked at
+// day. A slot that open work still needs is left alone and looked at
 // again; the cursor makes sure that such slots do not keep the ones behind them
 // waiting. A slot that fails does not hold up the others.
 func (k Keeper) expireBootstrap(ctx context.Context) error {
@@ -91,7 +91,7 @@ func (k Keeper) expireSlot(ctx context.Context, key expiryKey) error {
 	if held == 0 || slot.ExpiryDay != key.K1() {
 		return types.ErrBootstrapBook.Wrapf("the expiry row of day %d has no slot", key.K1())
 	}
-	inUse, err := k.bootstrapInUse(ctx, holder, slot.Role)
+	inUse, err := k.bootstrapInUse(ctx, holder, slot.Address, slot.Role)
 	if err != nil {
 		return err
 	}
