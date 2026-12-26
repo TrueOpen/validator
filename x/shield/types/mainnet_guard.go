@@ -120,6 +120,9 @@ const publicTestnetChainIDPrefix = "trueopen-testnet-"
 // RequiresMainnetSafeguards reports whether chainID belongs to a chain with real
 // value: neither an allowlisted test chain nor the public testnet, which has a
 // faucet. Any unknown name counts as mainnet.
+//
+// Rules that protect funds use this function. IsMainnetChainID is only for
+// deciding about development keys and tools.
 func RequiresMainnetSafeguards(chainID string) bool {
 	suffix, testnet := strings.CutPrefix(chainID, publicTestnetChainIDPrefix)
 	return IsMainnetChainID(chainID) && !(testnet && isCanonicalTestChainIDSuffix(suffix))
