@@ -2941,6 +2941,11 @@
         "freeze": {
           "$ref": "#/definitions/hub.v1.FreezeParamsV1"
         },
+        "max_end_block_step_failure_seconds": {
+          "description": "How long one Hub end-block step may fail in every block before the chain\nstops, in seconds of block time. The rows a failing step skips stay unpaid or\nunpruned, so a step that never recovers has to stop the chain in the end; the\ntime lets operators replace the binary first. One block adds at most 60\nseconds, so time in which the chain made no blocks does not count.\n\nZero keeps the older rule: 100 failing blocks in a row. Otherwise the value is\n3600 to 2592000. Intended genesis value 432000 (5 days). It must be zero when\nschema_version is below 4, and is framed in params_hash from version 4 on.",
+          "format": "uint64",
+          "type": "string"
+        },
         "model": {
           "$ref": "#/definitions/hub.v1.ModelParamsV1"
         },
