@@ -88,6 +88,9 @@ func DevShieldJoinSplitV2VKBytes() []byte {
 // canonical lowercase suffixes are treated as non-mainnet; EVERY other ChainID
 // (including empty strings, whitespace, "cosmos-1", "trueopen_1", "mainnet",
 // "trueopen-testnet-1", "trueopen-golden-1", and custom names) returns true.
+//
+// It decides whether development keys and tools are allowed. Whether a chain
+// holds real value is RequiresMainnetSafeguards; the public testnet differs.
 func IsMainnetChainID(chainID string) bool {
 	if chainID == "" || strings.TrimSpace(chainID) != chainID {
 		return true
