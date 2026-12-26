@@ -26,11 +26,14 @@ func setV1Tasks(t *testing.T, app *App, state map[string]json.RawMessage) {
 	app.AppCodec().MustUnmarshalJSON(state[tasktypes.ModuleName], &task)
 	task.Params = task.Params.WithV1Recommended(1).WithFeeRuleV3()
 	state[tasktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&task)
-	// The V1 protocol needs a height from which proposers sign the beacon. No test
-	// here gets that far.
 	var hub hubtypes.GenesisState
 	app.AppCodec().MustUnmarshalJSON(state[hubtypes.ModuleName], &hub)
-	hub.Params.Beacon.VrfRequiredFromHeight = 1_000
+	hub.Params = hub.Params.WithV1C3Recommended()
+	hub.Params.Beacon.VrfRequiredFromHeight = 1
+	service, verification := &hub.Params.Service, task.Params.Verification
+	service.ServiceUnbondingPeriodBlocks = max(service.ServiceUnbondingPeriodBlocks, verification.BatchSettlementPeriodBlocks+verification.BatchPublicationWindowBlocks)
+	service.StopDispatchOnUnbondRequest, service.UnbondRequiresNoOpenTasks, service.MinValidatorSeparation = true, true, true
+	hub.Params.DispatchWeight.StakelessAdmission = false
 	state[hubtypes.ModuleName] = app.AppCodec().MustMarshalJSON(&hub)
 }
 
