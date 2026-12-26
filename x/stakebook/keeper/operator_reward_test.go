@@ -46,7 +46,7 @@ type rewardStakes struct {
 	refuse *bool
 }
 
-func (rewardStakes) ReplaceBootstrap(context.Context, string, sdk.AccAddress, uint32, uint64) (uint64, error) {
+func (rewardStakes) ReplaceBootstrap(context.Context, uint64, string, sdk.AccAddress, uint32, uint64) (uint64, error) {
 	return 0, nil
 }
 
