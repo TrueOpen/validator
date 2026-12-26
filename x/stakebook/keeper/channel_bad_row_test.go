@@ -13,8 +13,8 @@ import (
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
 
-// breakRow overwrites a stored value with bytes that no message decodes from.
-func breakRow[K, V any](f *fixture, rows collections.Map[K, V], key K) {
+// breakChannelRow overwrites a stored value with bytes that no message decodes from.
+func breakChannelRow[K, V any](f *fixture, rows collections.Map[K, V], key K) {
 	f.t.Helper()
 	raw, err := collections.EncodeKeyWithPrefix(rows.GetPrefix(), rows.KeyCodec(), key)
 	require.NoError(f.t, err)
@@ -52,11 +52,11 @@ func TestBadRowsLeaveThePruneQueue(t *testing.T) {
 	f.sortByBytes(payers)
 	last := payers[maxChannelPrunePerBlock]
 	for _, payer := range payers[:maxChannelPrunePerBlock] {
-		breakRow(f, f.k.PayerBindings, payer)
+		breakChannelRow(f, f.k.PayerBindings, payer)
 	}
 	// An unreadable usage row is dropped like any other.
 	require.NoError(t, f.k.storeUsage(f.ctx, dayUsage{channel: first, day: testDay - 2, highest: 1}))
-	breakRow(f, f.k.ChannelDayUsages, collections.Join(first, testDay-2))
+	breakChannelRow(f, f.k.ChannelDayUsages, collections.Join(first, testDay-2))
 	require.NoError(t, f.k.storeUsage(f.ctx, dayUsage{channel: second, day: testDay - 1, highest: 1}))
 	f.skippedRows()
 

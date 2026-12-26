@@ -26,6 +26,7 @@ var (
 	_ emissiontypes.RewardCompounder     = stakebookkeeper.Keeper{}
 	_ custodytypes.TimelockKeeper        = timelockkeeper.Keeper{}
 	_ custodytypes.BuilderPayeeKeeper    = emissionkeeper.Keeper{}
+	_ custodytypes.BootstrapReader       = stakebookkeeper.Keeper{}
 )
 
 // wireEconModules connects the economic modules to keepers depinject cannot
