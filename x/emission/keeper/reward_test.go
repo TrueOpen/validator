@@ -100,6 +100,7 @@ func TestRewardsReplaceBootstrapFunds(t *testing.T) {
 	require.Equal(t, uint64(700), units(t, second.ConvertedAmount))
 	require.Zero(t, f.bank.get(f.last, f.stakes.slot(who(10), 3)))
 	require.Equal(t, uint64(200), units(t, f.claim(who(10), 5).Amount))
+	require.Equal(t, []uint64{testGenesisDay, testGenesisDay + 1}, f.stakes.replacedDays)
 	f.checkBooks()
 }
 

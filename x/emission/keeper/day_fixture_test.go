@@ -105,19 +105,24 @@ type ledgerStakes struct {
 	validators  []*stakeInfo
 	compoundBps uint64
 	replaceErr  map[string]bool
-	snapshotErr bool
+	// replacedDays are the reward days bootstrap funds were replaced for.
+	replacedDays []uint64
+	snapshotErr  bool
 }
 
 func (s *ledgerStakes) slot(holder sdk.AccAddress, role uint32) string {
 	return fmt.Sprintf("bootstrap/%s/%d", holder, role)
 }
 
-func (s *ledgerStakes) ReplaceBootstrap(ctx context.Context, source string, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
+func (s *ledgerStakes) ReplaceBootstrap(ctx context.Context, day uint64, source string, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
 	if s.replaceErr[holder.String()] {
 		return 0, errors.New("no stake book")
 	}
 	left := s.bank.get(ctx, s.slot(holder, role))
 	used := min(left, amount)
+	if used != 0 {
+		s.replacedDays = append(s.replacedDays, day)
+	}
 	s.bank.set(ctx, s.slot(holder, role), left-used)
 	return used, s.bank.move(ctx, source, "stake", used)
 }
