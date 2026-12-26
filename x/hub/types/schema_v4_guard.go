@@ -32,6 +32,11 @@ func requireNoSchemaV4State(gs GenesisState) error {
 			return refuse("models.registration_deposit")
 		}
 	}
+	for _, model := range gs.Models {
+		if model.StatusSinceTime != 0 || model.StatusSource == ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER {
+			return refuse("models.status_since_time")
+		}
+	}
 	for _, summary := range gs.SlashSummaries {
 		if !unset(summary.BootstrapDebit) {
 			return refuse("slash_summaries.bootstrap_debit")

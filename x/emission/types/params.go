@@ -48,6 +48,7 @@ func DefaultParams() EmissionParamsV1 {
 		OutlierPayerDailySamples:  100,
 		ConcentrationMultipleBps:  30_000,
 		ConcentrationExemptAmount: to1(3_000),
+		ValidatorEqualShareBps:    5_000,
 	}
 }
 
@@ -95,6 +96,13 @@ func (p EmissionParamsV1) Validate() error {
 	if p.OutlierPercentileBps == 0 || p.OutlierPercentileBps > maxBasisPoints ||
 		p.OutlierBucketWidthBps == 0 || p.OutlierBucketWidthBps > maxBasisPoints || p.OutlierPayerDailySamples == 0 {
 		return fmt.Errorf("outlier parameters are invalid")
+	}
+	// The model cap is divided by the rate, so a rate of zero has no meaning.
+	if p.EmissionRatePpm == 0 {
+		return fmt.Errorf("emission_rate_ppm must be positive")
+	}
+	if p.ValidatorEqualShareBps > maxBasisPoints {
+		return fmt.Errorf("validator_equal_share_bps must be at most %d", maxBasisPoints)
 	}
 	if p.ConcentrationMultipleBps != 0 && p.ConcentrationMultipleBps < maxBasisPoints {
 		return fmt.Errorf("concentration_multiple_bps must be 0 or at least %d", maxBasisPoints)
