@@ -2,13 +2,13 @@ package types
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TrueOpen/node/internal/testutil/wirefixture"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
@@ -19,13 +19,12 @@ func init() {
 
 func readVectors(t *testing.T, name string, into any) {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/" + name)
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(raw, into))
+	// The custody vectors live in testdata/custody/v1, beside testdata/v1.
+	require.NoError(t, json.Unmarshal(wirefixture.Read(t, "../custody/v1", name), into))
 }
 
 // TestActionHashMatchesWire builds every action by hand from the values of the
-// Wire vectors, copied from testdata/custody/v1/action_hash_v1.json.
+// Wire vectors in testdata/custody/v1/action_hash_v1.json.
 func TestActionHashMatchesWire(t *testing.T) {
 	const (
 		first  = "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz"
