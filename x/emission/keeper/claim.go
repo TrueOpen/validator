@@ -1,0 +1,379 @@
+package keeper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	"github.com/TrueOpen/node/x/emission/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
+
+// ClaimRewards pays the signer's matured rewards of every role for up to
+// max_days days, oldest first, and all the order fee cash it can claim as a
+// validator.
+func (m *msgServer) ClaimRewards(ctx context.Context, req *types.MsgClaimRewards) (*types.MsgClaimRewardsResponse, error) {
+	k := m.k
+	if !k.Enabled(ctx) {
+		return nil, types.ErrDisabled
+	}
+	claimer, err := k.addressCodec.StringToBytes(req.ClaimerAddress)
+	if err != nil {
+		return nil, types.ErrInvalidRequest.Wrapf("claimer_address: %v", err)
+	}
+	address, err := k.addressCodec.BytesToString(claimer)
+	if err != nil {
+		return nil, err
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.MaxDays == 0 || req.MaxDays > params.MaxClaimDays {
+		return nil, types.ErrInvalidRequest.Wrapf("max_days must be in [1, %d]", params.MaxClaimDays)
+	}
+	paid, err := k.claimDays(ctx, claimer, address, req.MaxDays)
+	if err != nil {
+		return nil, err
+	}
+	own, err := k.takeValidatorCash(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	paid.cash += own
+	response := &types.MsgClaimRewardsResponse{
+		Amount: shared.NewAmount(paid.minted + paid.cash), CashAmount: shared.NewAmount(paid.cash),
+		DaysClaimed: paid.days, DaysRemaining: paid.remaining, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP,
+	}
+	if paid.days == 0 && own == 0 {
+		return response, nil
+	}
+	response.Status = shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED
+	for _, part := range []struct {
+		module string
+		amount uint64
+	}{{types.ModuleName, paid.minted}, {types.ValidatorCashModuleName, paid.cash}} {
+		if part.amount == 0 {
+			continue
+		}
+		if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, part.module, claimer, ledgerCoins(part.amount)); err != nil {
+			return nil, err
+		}
+	}
+	source, err := k.moduleAddress(types.ModuleName)
+	if err != nil {
+		return nil, err
+	}
+	return response, sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventRewardClaimed{
+		ClaimerAddress: address, Amount: response.Amount, CashAmount: response.CashAmount, DaysClaimed: paid.days, SourceAddress: source,
+	})
+}
+
+type claimed struct {
+	minted    uint64
+	cash      uint64
+	days      uint32
+	remaining uint32
+}
+
+// claimDays walks the unexpired closed days. The number of them is bounded by
+// the maturity delay and the claim period.
+func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address string, maxDays uint32) (claimed, error) {
+	var sum claimed
+	first, last, err := k.claimableDays(ctx)
+	if err != nil {
+		return sum, err
+	}
+	roles, err := k.payeeRolesByDay(ctx, address)
+	if err != nil {
+		return sum, err
+	}
+	delegations, err := k.delegationsOf(ctx, claimer, address)
+	if err != nil {
+		return sum, err
+	}
+	for day := first; day <= last; day++ {
+		record, err := k.DayRecords.Get(ctx, day)
+		if errors.Is(err, collections.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return sum, err
+		}
+		matured := record.Status == types.DayStatus_DAY_STATUS_MATURED
+		dueToday := uint64(0)
+		if matured {
+			for _, role := range roles[day] {
+				left, err := k.unclaimedReward(ctx, day, address, role)
+				if err != nil {
+					return sum, err
+				}
+				dueToday += left
+			}
+		}
+		parts := make([]delegatorDay, len(delegations))
+		for i, delegation := range delegations {
+			if parts[i], err = k.delegatorDayOf(ctx, record, delegation, claimer); err != nil {
+				return sum, err
+			}
+			dueToday += parts[i].minted + parts[i].cash
+		}
+		if sum.days == maxDays {
+			if dueToday != 0 {
+				sum.remaining++
+			}
+			continue
+		}
+		if dueToday != 0 {
+			sum.days++
+			if matured {
+				for _, role := range roles[day] {
+					amount, err := k.takeReward(ctx, record, address, role)
+					if err != nil {
+						return sum, err
+					}
+					sum.minted += amount
+				}
+			}
+			for i := range delegations {
+				if err := k.takeDelegatorDay(ctx, day, delegations[i].cursor.ValidatorAddress, parts[i]); err != nil {
+					return sum, err
+				}
+				sum.minted += parts[i].minted
+				sum.cash += parts[i].cash
+			}
+		}
+		for i := range delegations {
+			delegations[i].pass(day, matured)
+		}
+	}
+	if sum.days == 0 {
+		return sum, nil
+	}
+	for _, delegation := range delegations {
+		if err := k.RewardClaimCursors.Set(ctx, collections.Join(address, delegation.cursor.ValidatorAddress), delegation.cursor); err != nil {
+			return sum, err
+		}
+	}
+	return sum, nil
+}
+
+// claimableDays returns the first day that is not expired and the last closed
+// one. The range is empty when the first is larger.
+func (k Keeper) claimableDays(ctx context.Context) (first, last uint64, err error) {
+	bucket, err := k.Bucket.Get(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	expired, err := k.sweepState(ctx, expirySweep)
+	return max(expired.Day, 1), bucket.Day, err
+}
+
+func (k Keeper) payeeRolesByDay(ctx context.Context, address string) (map[uint64][]types.RewardRole, error) {
+	roles := map[uint64][]types.RewardRole{}
+	err := k.PayeeDays.Walk(ctx, collections.NewPrefixedTripleRange[string, uint64, uint32](address), func(key collections.Triple[string, uint64, uint32]) (bool, error) {
+		roles[key.K2()] = append(roles[key.K2()], types.RewardRole(key.K3()))
+		return false, nil
+	})
+	return roles, err
+}
+
+// unclaimedReward is the part of a matured row a claim would handle. Before the
+// first touch that includes what will replace bootstrap funds.
+func (k Keeper) unclaimedReward(ctx context.Context, day uint64, payee string, role types.RewardRole) (uint64, error) {
+	row, err := k.RewardBalances.Get(ctx, collections.Join3(day, payee, uint32(role)))
+	if errors.Is(err, collections.ErrNotFound) {
+		sum, err := k.earnedReward(ctx, day, payee, role)
+		return sum.amount, err
+	}
+	if err != nil {
+		return 0, err
+	}
+	return rewardLeft(row)
+}
+
+func (k Keeper) takeReward(ctx context.Context, record types.DayRecord, payee string, role types.RewardRole) (uint64, error) {
+	row, err := k.touchReward(ctx, record, payee, role, true)
+	if err != nil {
+		return 0, err
+	}
+	left, err := rewardLeft(row)
+	if err != nil || left == 0 {
+		return 0, err
+	}
+	if err := addToAmount(&row.ClaimedAmount, left); err != nil {
+		return 0, err
+	}
+	return left, k.RewardBalances.Set(ctx, collections.Join3(record.Day, payee, uint32(role)), row)
+}
+
+func (k Keeper) takeValidatorCash(ctx context.Context, address string) (uint64, error) {
+	row, err := k.ValidatorCashBalances.Get(ctx, address)
+	if errors.Is(err, collections.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	amount, err := shared.ParseAmount(row.Amount)
+	if err != nil {
+		return 0, err
+	}
+	return amount, k.ValidatorCashBalances.Remove(ctx, address)
+}
+
+// delegationClaim is the claim position of one delegator at one validator.
+type delegationClaim struct {
+	validator sdk.AccAddress
+	cursor    types.RewardClaimCursor
+}
+
+// pass moves the position behind a day that was handled.
+func (d *delegationClaim) pass(day uint64, matured bool) {
+	if day >= d.cursor.NextCashDay {
+		d.cursor.NextCashDay = day + 1
+	}
+	if matured && day >= d.cursor.NextMintedDay {
+		d.cursor.NextMintedDay = day + 1
+	}
+}
+
+// delegationsOf returns the positions of a delegator, by validator address. A
+// validator without a stored position starts at the first day of the delegation.
+func (k Keeper) delegationsOf(ctx context.Context, delegator sdk.AccAddress, address string) (claims []delegationClaim, err error) {
+	source, ok := k.validatorStakes()
+	if !ok {
+		return nil, nil
+	}
+	starts, err := source.DelegationStarts(ctx, delegator)
+	if err != nil {
+		return nil, err
+	}
+	for _, start := range starts {
+		validator, err := k.addressCodec.BytesToString(start.Validator)
+		if err != nil {
+			return nil, err
+		}
+		cursor, err := k.RewardClaimCursors.Get(ctx, collections.Join(address, validator))
+		if errors.Is(err, collections.ErrNotFound) {
+			cursor, err = types.RewardClaimCursor{
+				DelegatorAddress: address, ValidatorAddress: validator, NextMintedDay: start.FirstDay, NextCashDay: start.FirstDay,
+			}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		claims = append(claims, delegationClaim{validator: start.Validator, cursor: cursor})
+	}
+	return claims, nil
+}
+
+// delegatorDay is what one delegator gets of one validator on one day.
+type delegatorDay struct {
+	minted uint64
+	cash   uint64
+}
+
+// delegatorDayOf returns what is due now: fees once the day is closed, minted
+// rewards once it matured, and nothing that was claimed.
+func (k Keeper) delegatorDayOf(ctx context.Context, record types.DayRecord, delegation delegationClaim, delegator sdk.AccAddress) (delegatorDay, error) {
+	due, err := k.delegatorShareOf(ctx, record, delegation, delegator)
+	if err != nil {
+		return delegatorDay{}, err
+	}
+	if record.Day < delegation.cursor.NextMintedDay || record.Status != types.DayStatus_DAY_STATUS_MATURED {
+		due.minted = 0
+	}
+	if record.Day < delegation.cursor.NextCashDay {
+		due.cash = 0
+	}
+	return due, nil
+}
+
+// delegatorShareOf returns the delegator's part of a closed day, claimed or not.
+func (k Keeper) delegatorShareOf(ctx context.Context, record types.DayRecord, delegation delegationClaim, delegator sdk.AccAddress) (delegatorDay, error) {
+	var part delegatorDay
+	row, err := k.ValidatorDayRewards.Get(ctx, collections.Join(record.Day, delegation.cursor.ValidatorAddress))
+	if errors.Is(err, collections.ErrNotFound) {
+		return part, nil
+	}
+	if err != nil {
+		return part, err
+	}
+	total, err := types.ParseInteger(row.TotalShares)
+	if err != nil || total.Sign() == 0 {
+		return part, err
+	}
+	source, ok := k.validatorStakes()
+	if !ok {
+		return part, nil
+	}
+	text, err := source.SharesOn(ctx, delegator, delegation.validator, record.Day)
+	if err != nil {
+		return part, err
+	}
+	shares, err := types.ParseInteger(text)
+	if err != nil {
+		return part, err
+	}
+	minted, err := shared.ParseAmount(row.DelegatorMinted)
+	if err != nil {
+		return part, err
+	}
+	cash, err := shared.ParseAmount(row.DelegatorCash)
+	if err != nil {
+		return part, err
+	}
+	if !delegatorsForfeit(record, row) {
+		if part.minted, err = types.ShareOfBig(minted, shares, total); err != nil {
+			return part, err
+		}
+	}
+	part.cash, err = types.ShareOfBig(cash, shares, total)
+	return part, err
+}
+
+func (k Keeper) takeDelegatorDay(ctx context.Context, day uint64, validator string, part delegatorDay) error {
+	if part.minted == 0 && part.cash == 0 {
+		return nil
+	}
+	key := collections.Join(day, validator)
+	row, err := k.ValidatorDayRewards.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		total   shared.Amount
+		claimed *shared.Amount
+		amount  uint64
+	}{
+		{row.DelegatorMinted, &row.DelegatorMintedClaimed, part.minted},
+		{row.DelegatorCash, &row.DelegatorCashClaimed, part.cash},
+	} {
+		if err := addToAmount(field.claimed, field.amount); err != nil {
+			return err
+		}
+		total, err := shared.ParseAmount(field.total)
+		if err != nil {
+			return err
+		}
+		claimed, err := shared.ParseAmount(*field.claimed)
+		if err != nil {
+			return err
+		}
+		if claimed > total {
+			return fmt.Errorf("delegators of %s would claim %d of %d on day %d", validator, claimed, total, day)
+		}
+	}
+	return k.ValidatorDayRewards.Set(ctx, key, row)
+}
+
+// OldestClaimableDay is the oldest UTC day whose rewards have not expired. The
+// stakebook keeps the delegation shares of that day and later ones.
+func (k Keeper) OldestClaimableDay(ctx context.Context) (uint64, error) {
+	first, _, err := k.claimableDays(ctx)
+	return first, err
+}
