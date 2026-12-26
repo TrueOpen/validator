@@ -5,8 +5,16 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/stakebook/types"
+)
+
+// x/emission asks this keeper for these at run time and pays nobody, without an
+// error, when one does not fit. A change of either side must fail to compile.
+var (
+	_ emissiontypes.ValidatorStakeKeeper = Keeper{}
+	_ emissiontypes.RewardCompounder     = Keeper{}
 )
 
 // operatorLinks are the views the application sets after every keeper exists.

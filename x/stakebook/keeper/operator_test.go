@@ -131,19 +131,32 @@ type operatorFixture struct {
 func newOperatorKeeper(t *testing.T, host *operatorHost) (Keeper, sdk.Context, *storetypes.KVStoreKey) {
 	key := storetypes.NewKVStoreKey(types.StoreKey)
 	ctx := testutil.DefaultContextWithDB(t, key, storetypes.NewTransientStoreKey("t")).Ctx
+	k, ctx := operatorKeeperOn(t, host, ctx, key)
+	return k, ctx, key
+}
+
+func operatorKeeperOn(t *testing.T, host *operatorHost, ctx sdk.Context, key *storetypes.KVStoreKey) (Keeper, sdk.Context) {
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
 	k := NewKeeper(runtime.NewKVStoreService(key), cdc, addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()),
 		address.Module("gov")[:20], host, host, host)
 	k.SetOperatorLinks(host, host)
-	return k, ctx.WithLogger(strictLogger{log.NewNopLogger(), t}).WithBlockTime(time.Unix(int64(opStartDay*operatorDaySeconds+3_600), 0).UTC()), key
+	return k, ctx.WithLogger(strictLogger{log.NewNopLogger(), t}).WithBlockTime(time.Unix(int64(opStartDay*operatorDaySeconds+3_600), 0).UTC())
 }
 
-func newOperatorFixture(t *testing.T) *operatorFixture {
-	host := &operatorHost{
+func newOperatorHost() *operatorHost {
+	return &operatorHost{
 		enabled: true, money: map[string]uint64{}, openOrders: map[string]uint64{},
 		validators: map[string]stakingtypes.Validator{}, reports: map[string]stakeReport{},
 	}
+}
+
+func newOperatorFixture(t *testing.T) *operatorFixture {
+	host := newOperatorHost()
 	k, ctx, key := newOperatorKeeper(t, host)
+	return operatorFixtureOn(t, host, k, ctx, key)
+}
+
+func operatorFixtureOn(t *testing.T, host *operatorHost, k Keeper, ctx sdk.Context, key *storetypes.KVStoreKey) *operatorFixture {
 	require.NoError(t, k.InitGenesis(ctx, *types.DefaultGenesis()))
 	return &operatorFixture{T: t, k: k, ctx: ctx, key: key, host: host, msg: &msgServer{k: k}, q: &queryServer{k: k}}
 }
@@ -526,6 +539,7 @@ func TestDelegationCapBoundary(t *testing.T) {
 	f.ctx = cached
 
 	// Own stake may leave; the delegations stay, and count only up to the cap.
+	f.pass(opDay)
 	_, _, err := f.k.requestOperatorUnbond(f.ctx, opAddr(1), opValidator, 60)
 	require.NoError(t, err)
 	weighted, err := f.k.ValidatorWeightedStake(f.ctx, opAddr(1))
@@ -1076,6 +1090,7 @@ func TestDelegationPaysTheValidator(t *testing.T) {
 				f.validator(n, opThreshold)
 			}
 			require.NoError(t, f.delegate(99, 1, 10*opThreshold))
+			f.pass(opDay)
 			if tc.commission > 500 {
 				_, err := f.msg.EditCommission(f.ctx, &types.MsgEditCommission{ValidatorAddress: f.user(1), CommissionBps: tc.commission})
 				require.NoError(t, err)

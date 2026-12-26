@@ -288,8 +288,12 @@ func (k Keeper) SharesOn(ctx context.Context, delegator, validator sdk.AccAddres
 	if err != nil {
 		return "", err
 	}
+	return k.sharesOn(ctx, from, to, day)
+}
+
+func (s OperatorStore) sharesOn(ctx context.Context, from, to string, day uint64) (string, error) {
 	shares := "0"
-	err = k.DelegationCheckpoints.Walk(ctx, new(collections.Range[checkpointKey]).
+	err := s.DelegationCheckpoints.Walk(ctx, new(collections.Range[checkpointKey]).
 		StartInclusive(collections.Join3(from, to, uint64(0))).EndInclusive(collections.Join3(from, to, day)).Descending(),
 		func(_ checkpointKey, row types.DelegationCheckpoint) (bool, error) {
 			shares = row.Shares

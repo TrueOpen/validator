@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -19,14 +20,17 @@ const (
 	maxSlashRowsPerBlock  = 200
 	maxMaturedPerBlock    = 200
 	maxPrunedPerBlock     = 200
+
+	// maxTodayRows bounds the checkpoints undoToday reads.
+	maxTodayRows = 2_000
 )
 
 // The functions from here to RewardSigner are what x/emission reads.
 
-// ValidatorDaySnapshot returns the stake in force now. selfStake includes
-// bootstrap funds and totalShares is a canonical decimal integer. Taken before
-// the first transaction of a UTC day, it goes with the shares SharesOn returns
-// for that day.
+// ValidatorDaySnapshot returns the stake that earns today. selfStake includes
+// bootstrap funds and totalShares is a canonical decimal integer. delegated and
+// totalShares leave out what delegators changed today, so they go with the shares
+// SharesOn returns for the day even when the day is opened late.
 func (k Keeper) ValidatorDaySnapshot(ctx context.Context, validator sdk.AccAddress) (selfStake, delegated uint64, totalShares string, commissionBps uint32, err error) {
 	book, params, err := k.validatorNow(ctx, validator)
 	if err != nil {
@@ -36,15 +40,21 @@ func (k Keeper) ValidatorDaySnapshot(ctx context.Context, validator sdk.AccAddre
 	if err != nil {
 		return 0, 0, "", 0, err
 	}
+	if err := k.undoToday(ctx, book); err != nil {
+		return 0, 0, "", 0, err
+	}
 	selfStake, err = book.self()
 	return selfStake, book.delegated, book.shares.String(), commissionAt(book.row, params, now), err
 }
 
-// ValidatorWeightedStake is the own stake plus the delegated total, the latter
-// counted up to the delegation cap.
+// ValidatorWeightedStake is the own stake plus the delegated total that earns
+// today, the latter counted up to the delegation cap.
 func (k Keeper) ValidatorWeightedStake(ctx context.Context, validator sdk.AccAddress) (uint64, error) {
 	book, params, err := k.validatorNow(ctx, validator)
 	if err != nil {
+		return 0, err
+	}
+	if err := k.undoToday(ctx, book); err != nil {
 		return 0, err
 	}
 	self, err := book.self()
@@ -52,6 +62,65 @@ func (k Keeper) ValidatorWeightedStake(ctx context.Context, validator sdk.AccAdd
 		return 0, err
 	}
 	return sumUnits(self, min(book.delegated, delegationCap(params, self)))
+}
+
+// undoToday puts the delegated total and the shares of a book back to what counts
+// today, at the present value of a share. Every change of today has a checkpoint
+// of tomorrow. There are none when x/emission opens a day in its first block, and
+// one block's when that failed and is tried again. Past maxTodayRows the present
+// numbers stand; x/emission never pays out more than the day has.
+func (k Keeper) undoToday(ctx context.Context, book *validatorBook) error {
+	now, err := operatorNow(ctx)
+	if err != nil {
+		return err
+	}
+	today, validator := now/operatorDaySeconds, book.row.ValidatorAddress
+	var delegators []string
+	rows := 0
+	if err := k.CheckpointQueue.Walk(ctx, collections.NewPrefixedTripleRange[uint64, string, string](today+1),
+		func(key collections.Triple[uint64, string, string]) (bool, error) {
+			if key.K3() == validator {
+				delegators = append(delegators, key.K2())
+			}
+			rows++
+			return rows > maxTodayRows, nil
+		}); err != nil {
+		return err
+	}
+	if len(delegators) == 0 || rows > maxTodayRows {
+		return nil
+	}
+	shares := new(big.Int).Set(book.shares)
+	for _, delegator := range delegators {
+		current, err := k.delegationShares(ctx, delegator, validator)
+		if err != nil {
+			return err
+		}
+		text, err := k.sharesOn(ctx, delegator, validator, today)
+		if err != nil {
+			return err
+		}
+		earning, err := parseShares(text)
+		if err != nil {
+			return err
+		}
+		shares.Add(shares, earning).Sub(shares, current)
+	}
+	if shares.Sign() < 0 {
+		return types.ErrOperatorBook.Wrapf("%s had fewer shares today than its delegators", validator)
+	}
+	if book.shares.Sign() == 0 {
+		// Everybody left today, so the value of a share is not on record. It was one
+		// uto1 unless the validator was slashed, and then it no longer earns.
+		if !shares.IsUint64() {
+			return types.ErrOperatorBook.Wrapf("the shares of %s overflow", validator)
+		}
+		book.delegated = shares.Uint64()
+	} else {
+		book.delegated = sharesValue(shares, book.delegated, book.shares)
+	}
+	book.shares = shares
+	return nil
 }
 
 func (k Keeper) validatorNow(ctx context.Context, validator sdk.AccAddress) (*validatorBook, types.StakebookParamsV1, error) {
