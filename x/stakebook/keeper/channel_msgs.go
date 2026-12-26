@@ -3,6 +3,7 @@ package keeper
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -88,7 +89,9 @@ func (m *msgServer) RequestUnbond(ctx context.Context, req *types.MsgRequestUnbo
 	return &types.MsgRequestUnbondResponse{UnbondingId: id, MatureTime: matureTime, Status: applied}, nil
 }
 
-// WithdrawUnbonded pays every matured entry of the signer in one transfer.
+// WithdrawUnbonded pays every matured entry of the signer. The channel's and the
+// operator's entries are paid apart, so that a stored row that cannot be handled
+// holds back nothing but itself. The message fails only when nothing was paid.
 func (m *msgServer) WithdrawUnbonded(ctx context.Context, req *types.MsgWithdrawUnbonded) (*types.MsgWithdrawUnbondedResponse, error) {
 	if !m.k.Enabled(ctx) {
 		return nil, types.ErrDisabled
@@ -97,41 +100,66 @@ func (m *msgServer) WithdrawUnbonded(ctx context.Context, req *types.MsgWithdraw
 	if err != nil {
 		return nil, err
 	}
-	amount, entries, err := m.k.withdrawChannelUnbonded(ctx, req.OwnerAddress)
+	total, entries, err := m.k.payUnbonded(ctx, owner, []unbondedSource{
+		{"channel", func(ctx context.Context) (uint64, uint32, error) {
+			return m.k.withdrawChannelUnbonded(ctx, req.OwnerAddress)
+		}},
+		{"operator", func(ctx context.Context) (uint64, uint32, error) {
+			return m.k.withdrawOperatorUnbonded(ctx, owner)
+		}},
+	})
 	if err != nil {
 		return nil, err
 	}
-	// Until the operator rules exist there is nothing of theirs to pay, and that
-	// must not hold back a channel's money.
-	operatorCtx, writeOperator := sdk.UnwrapSDKContext(ctx).CacheContext()
-	operatorAmount, operatorEntries, err := m.k.withdrawOperatorUnbonded(operatorCtx, owner)
-	switch {
-	case err == nil:
-		writeOperator()
-	case errors.Is(err, types.ErrNotImplemented):
-		operatorAmount, operatorEntries = 0, 0
-	default:
-		return nil, err
-	}
-	total, overflow := shared.CheckedAddUint64(amount, operatorAmount)
-	if overflow {
-		return nil, errorsmod.Wrap(types.ErrInvalidStakeAmount, "matured entries exceed uint64")
-	}
-	entries += operatorEntries
 	if entries == 0 {
 		return &types.MsgWithdrawUnbondedResponse{Amount: shared.NewAmount(0), Status: noop}, nil
 	}
-	if err := m.k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ModuleName, owner, nativeCoins(total)); err != nil {
-		return nil, err
-	}
-	source, err := m.k.stakeAccount()
+	account, err := m.k.stakeAccount()
 	if err != nil {
 		return nil, err
 	}
 	if err := emit(ctx, &types.EventUnbondedWithdrawn{
-		OwnerAddress: req.OwnerAddress, Amount: shared.NewAmount(total), SourceAddress: source,
+		OwnerAddress: req.OwnerAddress, Amount: shared.NewAmount(total), SourceAddress: account,
 	}); err != nil {
 		return nil, err
 	}
 	return &types.MsgWithdrawUnbondedResponse{Amount: shared.NewAmount(total), Entries: entries, Status: applied}, nil
+}
+
+// unbondedSource takes the matured entries of one kind of stake out of the store
+// and returns their sum and number.
+type unbondedSource struct {
+	name     string
+	withdraw func(context.Context) (uint64, uint32, error)
+}
+
+// payUnbonded pays each source on its own. A source that fails keeps its rows
+// and is reported; it is an error only when no other source paid.
+func (k Keeper) payUnbonded(ctx context.Context, owner sdk.AccAddress, sources []unbondedSource) (total uint64, entries uint32, err error) {
+	var failed error
+	for _, source := range sources {
+		cacheCtx, write := sdk.UnwrapSDKContext(ctx).CacheContext()
+		amount, count, err := source.withdraw(cacheCtx)
+		if errors.Is(err, types.ErrNotImplemented) || (err == nil && count == 0) {
+			continue
+		}
+		sum, overflow := shared.CheckedAddUint64(total, amount)
+		if err == nil && overflow {
+			err = errorsmod.Wrap(types.ErrInvalidStakeAmount, "matured entries exceed uint64")
+		}
+		if err == nil {
+			err = k.bankKeeper.SendCoinsFromModuleToAccount(cacheCtx, types.ModuleName, owner, nativeCoins(amount))
+		}
+		if err != nil {
+			reportChannelRow(ctx, "withdraw unbonded", source.name+"/"+owner.String(), err)
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", source.name, err))
+			continue
+		}
+		write()
+		total, entries = sum, entries+count
+	}
+	if entries == 0 {
+		return 0, 0, failed
+	}
+	return total, entries, nil
 }
