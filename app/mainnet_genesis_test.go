@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 func TestCheckMainnetGenesis(t *testing.T) {
@@ -27,7 +28,11 @@ func TestCheckMainnetGenesis(t *testing.T) {
 		hub.Params.Beacon.VrfRequiredFromHeight = vrfFrom
 		raw, err := cdc.MarshalJSON(hub)
 		require.NoError(t, err)
-		out, err := json.Marshal(map[string]json.RawMessage{hubtypes.ModuleName: raw, "other": json.RawMessage(`{"a":["` + extra + `"]}`)})
+		timelock := timelocktypes.DefaultGenesis()
+		timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
+		delay, err := cdc.MarshalJSON(timelock)
+		require.NoError(t, err)
+		out, err := json.Marshal(map[string]json.RawMessage{hubtypes.ModuleName: raw, timelocktypes.ModuleName: delay, "other": json.RawMessage(`{"a":["` + extra + `"]}`)})
 		require.NoError(t, err)
 		return out
 	}

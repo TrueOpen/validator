@@ -336,6 +336,11 @@ func New(
 		if err := app.ensureNativeTokenState(ctx); err != nil {
 			return nil, fmt.Errorf("invalid native token genesis: %w", err)
 		}
+		if req.InitialHeight <= 1 {
+			if err := app.ensureFreshNativeSupply(ctx); err != nil {
+				return nil, fmt.Errorf("invalid native token genesis: %w", err)
+			}
+		}
 		if err := app.trueopenInvariants.runChecks(ctx, invariantDiagnosticChecks); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis invariants: %w", err)
 		}

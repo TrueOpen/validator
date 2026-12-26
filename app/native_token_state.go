@@ -74,3 +74,21 @@ func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 	}
 	return nil
 }
+
+// ensureFreshNativeSupply requires the supply of a new chain to be exactly what
+// the mint ledger says. On a running chain burns make the supply the smaller one,
+// so an export is not held to this.
+func (app *App) ensureFreshNativeSupply(ctx sdk.Context) error {
+	ledger, err := app.EmissionKeeper.MintLedger.Get(ctx)
+	if err != nil {
+		return err
+	}
+	totals, err := ledger.Totals()
+	if err != nil {
+		return err
+	}
+	if supply := app.BankKeeper.GetSupply(ctx, shared.NativeDenom).Amount; !supply.Equal(sdkmath.NewIntFromUint64(totals.Total())) {
+		return fmt.Errorf("%s supply %s is not the minted total %d", shared.NativeDenom, supply, totals.Total())
+	}
+	return nil
+}
