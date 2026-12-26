@@ -24,6 +24,7 @@ import (
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 type genesisSeedTestIdentity struct {
@@ -240,7 +241,15 @@ func TestGenesisSeedForMainnetRefusesDevelopmentSettings(t *testing.T) {
 	_, err = applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion})
 	require.ErrorContains(t, err, "vrf_required_from_height")
 	vrfRequired := json.RawMessage(`{"beacon":{"vrf_required_from_height":"1"}}`)
-	_, err = applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion, HubParams: vrfRequired})
+	seed := genesisSeed{Version: genesisSeedVersion, HubParams: vrfRequired}
+	_, err = applyGenesisSeed(cdc, raw, seed)
+	require.ErrorContains(t, err, "no timelock section")
+
+	timelock := timelocktypes.DefaultGenesis()
+	timelock.Params.CancellerAddress = identity.address
+	section := `"app_state":{"` + timelocktypes.ModuleName + `":` + string(cdc.MustMarshalJSON(timelock)) + `,`
+	raw = bytes.Replace(raw, []byte(`"app_state":{`), []byte(section), 1)
+	_, err = applyGenesisSeed(cdc, raw, seed)
 	require.NoError(t, err)
 }
 
