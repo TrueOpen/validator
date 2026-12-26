@@ -315,6 +315,55 @@ func (k Keeper) CreditServiceBond(ctx context.Context, holder sdk.AccAddress, am
 	return nil
 }
 
+// RealBondCoversDuties reports whether the holder can go on without its
+// bootstrap funds: the real bond in force is at least the lowest bond on which it
+// can still be given work, and at least its reserved liability. The stakebook
+// then takes an expired slot back at once, however much work is open.
+func (k Keeper) RealBondCoversDuties(ctx context.Context, holder sdk.AccAddress) (bool, error) {
+	operator, err := k.addressCodec.BytesToString(holder)
+	if err != nil {
+		return false, err
+	}
+	bond, exists, err := k.loadServiceBond(ctx, operator)
+	if err != nil || !exists || !types.IsCandidateEligibleBondStatus(bond.Status) {
+		return false, err
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return false, err
+	}
+	lowest, err := lowestWorkingBond(params, bond)
+	if err != nil {
+		return false, err
+	}
+	epoch := epochForHeight(sdkContextHeight(sdk.UnwrapSDKContext(ctx)), normalizedEpochLengthBlocks(params))
+	inForce := types.EffectiveActiveBond(bond, epoch)
+	return inForce >= lowest && inForce >= bond.ReservedLiability, nil
+}
+
+// lowestWorkingBond is the lowest bond on which the node can still be given work:
+// the lowest tier floor for a Worker, service_bond_min_initial for a Verifier and
+// where no tier has a floor, zero under stakeless admission.
+func lowestWorkingBond(params types.HubParamsV2, bond types.ServiceBondState) (uint64, error) {
+	if params.DispatchWeight.StakelessAdmission {
+		return 0, nil
+	}
+	lowest := uint64(0)
+	if bond.RoleLock != types.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
+		terms := types.WorkerQuotaTerms{BondFloorByTier: params.Service.WorkerBondFloorByTier}
+		joined := types.ServiceBondSnapshot{BondFloorSnapshots: bond.BondFloorSnapshots}
+		for _, tier := range params.Service.WorkerBondFloorByTier {
+			if floor := joined.BondFloorFor(terms, tier.ResourceTier); floor != 0 && (lowest == 0 || floor < lowest) {
+				lowest = floor
+			}
+		}
+	}
+	if lowest != 0 {
+		return lowest, nil
+	}
+	return types.AmountToUint64(params.Service.ServiceBondMinInitial, false)
+}
+
 // HasOpenServiceDuties reports whether an order, check, batch, audit or penalty
 // that is not final still counts on the holder's bond. It fails when it cannot
 // see the task module.
