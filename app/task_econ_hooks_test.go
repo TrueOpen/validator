@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"cosmossdk.io/collections"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
@@ -14,6 +15,7 @@ import (
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
@@ -146,11 +148,26 @@ func TestActivateEconomicsStartsFeeRule5(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint32(tasktypes.TaskFeeRuleVersionV5), uint32(task.Fee.FeeRuleVersion))
 
-	stakebookHub := ProvideStakebookHub(app.HubKeeper)
-	stakebookHub.connect(app.TaskKeeper)
-	open, err := stakebookHub.HasOpenGatewayOrders(ctx, make(sdk.AccAddress, 20), ^uint64(0))
-	require.NoError(t, err)
-	require.False(t, open)
+	// The stakebook asks x/task about the open orders of a gateway before it pays
+	// out. Without an answer the matured stake would stay locked.
+	gateway := make(sdk.AccAddress, 20)
+	gateway[0] = 77
+	require.NoError(t, app.StakebookKeeper.GatewayStakes.Set(ctx, gateway.String(), stakebooktypes.GatewayStake{
+		GatewayAddress: gateway.String(), Real: shared.NewAmount(0), Bootstrap: shared.NewAmount(0),
+		Unbonding: []stakebooktypes.UnbondingEntry{{Id: 1, Amount: shared.NewAmount(5), StartTime: 1, MatureTime: 100}},
+	}))
+	withdraw := func() string {
+		res, err := stakebookkeeper.NewMsgServerImpl(app.StakebookKeeper).WithdrawUnbonded(ctx, &stakebooktypes.MsgWithdrawUnbonded{OwnerAddress: gateway.String()})
+		if err != nil {
+			return "0"
+		}
+		return res.Amount.AtomicUnits
+	}
+	order := collections.Join3(tasktypes.AddrKey(gateway), uint64(50), tasktypes.TaskKey(make([]byte, 32)))
+	require.NoError(t, app.TaskKeeper.Econ.GatewayOpenOrders.Set(ctx, order))
+	require.Equal(t, "0", withdraw(), "an order accepted before the stake matured is open")
+	require.NoError(t, app.TaskKeeper.Econ.GatewayOpenOrders.Remove(ctx, order))
+	require.Equal(t, "5", withdraw())
 }
 
 func TestGenesisChecksFeeRule5AcrossModules(t *testing.T) {
