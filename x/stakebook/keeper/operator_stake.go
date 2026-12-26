@@ -260,7 +260,7 @@ func (k Keeper) withdrawOperatorUnbonded(ctx context.Context, owner sdk.AccAddre
 // one order lifetime at most. When nobody can tell, its matured entries wait.
 func (k Keeper) gatewayFinished(ctx context.Context, gateway sdk.AccAddress, acceptedBefore uint64) bool {
 	err := error(types.ErrNotImplemented)
-	if orders, ok := k.hubKeeper.(gatewayOrders); ok {
+	if orders, ok := k.hubKeeper.(types.GatewayOrderView); ok {
 		var open bool
 		if open, err = orders.HasOpenGatewayOrders(ctx, gateway, acceptedBefore); err == nil {
 			return !open

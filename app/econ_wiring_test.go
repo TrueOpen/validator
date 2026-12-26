@@ -6,6 +6,7 @@ import (
 	"cosmossdk.io/collections"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/stretchr/testify/require"
 )
@@ -55,16 +56,23 @@ func TestCustodyAccountsHaveNoVotingPower(t *testing.T) {
 	require.Equal(t, uint64(1_000), power)
 }
 
-// The genesis of the test names a proposal x/gov does not have. The block step
-// must release it, or no checkpoint would ever be pruned.
+// x/gov calls no hook when a proposal is cancelled. The block step must notice,
+// or no checkpoint would ever be pruned.
 func TestBlocksReleaseAProposalGovDoesNotHave(t *testing.T) {
 	app := newTestApp(t)
 	state, valHash := nativeTokenGenesis(t, app)
-	require.NoError(t, initChain(app, state))
-	commitFirstBlocks(t, app, valHash, 3)
-	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: 4, ChainID: SimAppChainID})
-
-	open, err := app.StakebookKeeper.OpenProposals.Has(ctx, collections.Join(uint64(0), uint64(1)))
-	require.NoError(t, err)
-	require.False(t, open)
+	var gov govv1.GenesisState
+	app.AppCodec().MustUnmarshalJSON(state[govtypes.ModuleName], &gov)
+	for _, inGov := range []bool{true, false} {
+		if !inGov {
+			app = newTestApp(t)
+			gov.Proposals = nil
+			state[govtypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gov)
+		}
+		require.NoError(t, initChain(app, state))
+		commitFirstBlocks(t, app, valHash, 3)
+		open, err := app.StakebookKeeper.OpenProposals.Has(app.NewContext(true), collections.Join(uint64(0), uint64(1)))
+		require.NoError(t, err)
+		require.Equal(t, inGov, open)
+	}
 }

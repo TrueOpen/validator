@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/big"
 	"math/rand"
 	"os"
@@ -56,7 +57,6 @@ type operatorHost struct {
 	openOrders map[string]uint64 // when the open order was accepted
 	validators map[string]stakingtypes.Validator
 	bonded     []string
-	reports    map[string]stakeReport
 	oldest     uint64
 }
 
@@ -141,7 +141,7 @@ func newOperatorKeeper(t *testing.T, host *operatorHost) (Keeper, sdk.Context, *
 func newOperatorFixture(t *testing.T) *operatorFixture {
 	host := &operatorHost{
 		enabled: true, money: map[string]uint64{}, openOrders: map[string]uint64{},
-		validators: map[string]stakingtypes.Validator{}, reports: map[string]stakeReport{},
+		validators: map[string]stakingtypes.Validator{},
 	}
 	k, ctx, key := newOperatorKeeper(t, host)
 	require.NoError(t, k.InitGenesis(ctx, *types.DefaultGenesis()))
@@ -177,11 +177,30 @@ func (f *operatorFixture) deposit(n int, role types.StakeRole, amount uint64) {
 	require.NoError(f, err)
 }
 
+// lend gives a validator bootstrap funds from a pool that is filled for it.
 func (f *operatorFixture) lend(n int, amount uint64) {
-	book, _, err := f.k.loadValidator(f.ctx, f.user(n))
+	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(f, err)
-	book.row.SelfBootstrap = shared.NewAmount(amount)
-	require.NoError(f, f.k.ValidatorStakes.Set(f.ctx, f.user(n), book.row))
+	params.BootstrapOperatorAddress = opAddr(250).String()
+	require.NoError(f, f.k.Params.Set(f.ctx, params))
+	pool, err := f.k.BootstrapPool.Get(f.ctx)
+	require.NoError(f, err)
+	available, err := shared.ParseAmount(pool.Available)
+	require.NoError(f, err)
+	pool.Available = shared.NewAmount(available + amount)
+	require.NoError(f, f.k.BootstrapPool.Set(f.ctx, pool))
+	f.host.money[f.host.GetModuleAddress(types.BootstrapPoolModuleName).String()] += amount
+	require.NoError(f, f.k.AllocateBootstrapFor(f.ctx, opAddr(250), opAddr(n), uint32(opValidator), amount, f.today()+30))
+}
+
+// recorded is the newest voting power row of one source.
+func (f *operatorFixture) recorded(n int, source types.VotingPowerSource) (uint64, string) {
+	row, found, err := f.k.checkpointAt(f.ctx, f.user(n), source, "", math.MaxUint64)
+	require.NoError(f, err)
+	require.True(f, found)
+	power, err := shared.ParseAmount(row.Power)
+	require.NoError(f, err)
+	return power, row.Shares
 }
 
 func (f *operatorFixture) delegate(from, to int, amount uint64) error {
@@ -308,10 +327,12 @@ func (f *operatorFixture) check() {
 		addEntries(row.Entries)
 	}
 	require.Equal(f, total.Uint64(), f.host.money[types.ModuleName], "every coin has an owner")
-	f.checkReports(gs)
+	require.NoError(f, f.k.CheckVotingPower(f.ctx), "the snapshots were told of every change")
+	require.NoError(f, f.k.EnsureBootstrapInvariant(f.ctx))
 	require.Equal(f, f.host.fund, f.host.money[hubtypes.SecurityFundModuleName])
 
 	copied, ctx, key := newOperatorKeeper(f.T, f.host)
+	ctx = ctx.WithBlockHeight(f.ctx.BlockHeight() + 1)
 	require.NoError(f, copied.InitGenesis(ctx, *gs))
 	again, err := copied.ExportGenesis(ctx)
 	require.NoError(f, err)
@@ -322,37 +343,6 @@ func (f *operatorFixture) check() {
 	require.Equal(f, first, second)
 	// 59-62: work queues and the lines operators met, which are not exported.
 	require.Equal(f, dumpStore(f.ctx, f.key, 59, 60, 61, 62), dumpStore(ctx, key, 59, 60, 61, 62), "the indexes follow from the rows")
-}
-
-// checkReports verifies that the voting snapshots were told of every change: the
-// last report of each source is what the rows say now.
-func (f *operatorFixture) checkReports(gs *types.GenesisState) {
-	f.Helper()
-	want := map[string]stakeReport{}
-	expect := func(holder string, source types.VotingPowerSource, validator string, power shared.Amount, shares string) {
-		value, err := shared.ParseAmount(power)
-		require.NoError(f, err)
-		if value > 0 || shares != "" && shares != "0" {
-			want[holder+"/"+source.String()+"/"+validator] = stakeReport{value, shares}
-		}
-	}
-	for _, row := range gs.GatewayStakes {
-		expect(row.GatewayAddress, types.VotingPowerSource_VOTING_POWER_SOURCE_GATEWAY, "", row.Real, "")
-	}
-	for _, row := range gs.ValidatorStakes {
-		expect(row.ValidatorAddress, types.VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF, "", row.SelfReal, "")
-		expect(row.ValidatorAddress, types.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR, "", row.DelegatedTotal, row.TotalShares)
-	}
-	for _, row := range gs.Delegations {
-		expect(row.DelegatorAddress, types.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATION, row.ValidatorAddress, shared.NewAmount(0), row.Shares)
-	}
-	got := map[string]stakeReport{}
-	for name, report := range f.host.reports {
-		if report.power > 0 || report.shares != "" && report.shares != "0" {
-			got[name] = report
-		}
-	}
-	require.Equal(f, want, got)
 }
 
 func TestGatewayStakeLifecycle(t *testing.T) {
@@ -487,7 +477,8 @@ func TestValidatorDepositReplacesBootstrap(t *testing.T) {
 	require.Equal(t, shared.NewAmount(100), response.Real)
 	require.Equal(t, shared.NewAmount(0), response.Bootstrap)
 	require.Equal(t, shared.NewAmount(70), response.BootstrapReplaced)
-	require.Equal(t, stakeReport{power: 100}, f.host.reports[f.user(1)+"/VOTING_POWER_SOURCE_VALIDATOR_SELF/"])
+	power, _ := f.recorded(1, types.VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF)
+	require.Equal(t, uint64(100), power)
 	_, err = f.k.depositOperatorStake(f.ctx, opAddr(1), types.StakeRole_STAKE_ROLE_CHANNEL, 1)
 	require.ErrorIs(t, err, types.ErrOperatorInput)
 }
@@ -625,7 +616,9 @@ func TestSlashTakesTheValidatorFirst(t *testing.T) {
 	require.Equal(t, uint64(7_592), f.value(2, 1)) // 9,000 * 0.8436 = 7,592.4
 	require.Equal(t, uint64(843), f.value(3, 1))
 	require.Equal(t, uint64(555+2_109-100), f.host.fund, "bootstrap funds never leave their pool")
-	require.Equal(t, stakeReport{8_436, "10000"}, f.host.reports[f.user(1)+"/VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR/"])
+	power, shares := f.recorded(1, types.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR)
+	require.Equal(t, uint64(8_436), power)
+	require.Equal(t, "10000", shares)
 	require.Len(t, f.host.bonded, 1, "the consensus set is not touched")
 	eligible, err := f.k.RewardValidators(f.ctx)
 	require.NoError(t, err)
@@ -1130,7 +1123,7 @@ func TestRandomOperations(t *testing.T) {
 						amount = max(f.value(who, to), 1)
 					}
 					// A failed message must leave no trace, coins included.
-					money, reports := maps.Clone(f.host.money), maps.Clone(f.host.reports)
+					money := maps.Clone(f.host.money)
 					outer := f.ctx
 					cacheCtx, write := outer.CacheContext()
 					f.ctx = cacheCtx
@@ -1155,7 +1148,7 @@ func TestRandomOperations(t *testing.T) {
 					}
 					f.ctx = outer
 					if err != nil {
-						f.host.money, f.host.reports = money, reports
+						f.host.money = money
 						continue
 					}
 					write()

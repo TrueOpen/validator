@@ -3,7 +3,6 @@ package keeper
 import (
 	"context"
 	"errors"
-	"math"
 
 	"cosmossdk.io/collections"
 
@@ -11,13 +10,8 @@ import (
 	"github.com/TrueOpen/node/x/stakebook/types"
 )
 
-// This file is where the bootstrap book meets the stakes of channels, gateways and
-// validators. Those are written at the same time in channel_stake.go and
-// operator_stake.go, which declare the same two methods, so the sides do not
-// compile together until this file is deleted: setChannelBootstrap there also
-// follows the quota, and addOperatorStake the voting power.
-
-// setChannelBootstrap writes the bootstrap part of a channel's stake.
+// setChannelBootstrap writes the bootstrap part of a channel's stake. The change
+// that brings the channel quota replaces it with one that also follows the quota.
 func (k Keeper) setChannelBootstrap(ctx context.Context, channel string, amount uint64) error {
 	row, err := k.ChannelStakes.Get(ctx, channel)
 	if errors.Is(err, collections.ErrNotFound) {
@@ -30,37 +24,24 @@ func (k Keeper) setChannelBootstrap(ctx context.Context, channel string, amount 
 	return k.ChannelStakes.Set(ctx, channel, row)
 }
 
-// addOperatorStake books coins that are already in the module account as the own
-// stake of a gateway or validator that has a stake row.
-func (k Keeper) addOperatorStake(ctx context.Context, address string, role types.StakeRole, amount uint64) (real, bootstrap uint64, err error) {
-	add := func(own *shared.Amount, lent shared.Amount) error {
-		if real, err = shared.ParseAmount(*own); err != nil {
+// noteSlotFloor brings the threshold line of a gateway or validator up to date
+// after its bootstrap funds changed. A replacement calls it only once the real
+// stake is booked too: in between, the operator looks poorer than it is and
+// would lose the line for good.
+func (k Keeper) noteSlotFloor(ctx context.Context, slot types.BootstrapSlot) error {
+	switch slot.Role {
+	case types.StakeRole_STAKE_ROLE_GATEWAY:
+		book, err := k.loadGateway(ctx, slot.Address)
+		if err != nil {
 			return err
 		}
-		if real > math.MaxUint64-amount {
-			return types.ErrBootstrapBook.Wrap("the stake overflows")
-		}
-		real += amount
-		*own = shared.NewAmount(real)
-		bootstrap, err = shared.ParseAmount(lent)
-		return err
-	}
-	if role == types.StakeRole_STAKE_ROLE_GATEWAY {
-		row, err := k.GatewayStakes.Get(ctx, address)
+		return k.noteOperatorFloor(ctx, slot.Address, slot.Role, book.real, book.bootstrap)
+	case types.StakeRole_STAKE_ROLE_VALIDATOR:
+		book, _, err := k.loadValidator(ctx, slot.Address)
 		if err != nil {
-			return 0, 0, err
+			return err
 		}
-		if err := add(&row.Real, row.Bootstrap); err != nil {
-			return 0, 0, err
-		}
-		return real, bootstrap, k.GatewayStakes.Set(ctx, address, row)
+		return k.noteOperatorFloor(ctx, slot.Address, slot.Role, book.real, book.bootstrap)
 	}
-	row, err := k.ValidatorStakes.Get(ctx, address)
-	if err != nil {
-		return 0, 0, err
-	}
-	if err := add(&row.SelfReal, row.SelfBootstrap); err != nil {
-		return 0, 0, err
-	}
-	return real, bootstrap, k.ValidatorStakes.Set(ctx, address, row)
+	return nil
 }

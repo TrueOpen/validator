@@ -117,7 +117,7 @@ func (f *bootstrapFakeHub) HasOpenServiceDuties(_ context.Context, holder sdk.Ac
 	}
 	return f.busy[string(holder)], nil
 }
-func (f *bootstrapFakeHub) HasOpenGatewayOrders(_ context.Context, gateway sdk.AccAddress) (bool, error) {
+func (f *bootstrapFakeHub) HasOpenGatewayOrders(_ context.Context, gateway sdk.AccAddress, _ uint64) (bool, error) {
 	return f.busy[string(gateway)], nil
 }
 
@@ -720,6 +720,7 @@ func TestBootstrapExportAndReimport(t *testing.T) {
 	base := *f.hub.bootstrapFakeBase
 	hub := &bootstrapFakeHub{bootstrapFakeBase: &base, busy: map[string]bool{}, bonds: map[string]uint64{}}
 	k, ctx, _ := newBootstrapKeeper(t, &base, hub)
+	ctx = ctx.WithBlockHeight(f.ctx.BlockHeight() + 1)
 	require.NoError(t, k.InitGenesis(ctx, *first))
 	second, err := k.ExportGenesis(ctx)
 	require.NoError(t, err)
@@ -871,6 +872,7 @@ func TestRandomBook(t *testing.T) {
 		exported, err := f.k.ExportGenesis(f.ctx)
 		require.NoError(t, err)
 		k, ctx, _ := newBootstrapKeeper(t, f.hub.bootstrapFakeBase, f.hub)
+		ctx = ctx.WithBlockHeight(f.ctx.BlockHeight() + 1)
 		require.NoError(t, k.InitGenesis(ctx, *exported))
 	}
 }

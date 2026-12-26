@@ -249,6 +249,11 @@ func (k Keeper) takeBootstrap(ctx context.Context, slot types.BootstrapSlot, uni
 	if err := k.writeStakeRow(ctx, next); err != nil {
 		return err
 	}
+	if action != types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_REPLACED {
+		if err := k.noteSlotFloor(ctx, next); err != nil {
+			return err
+		}
+	}
 	return k.recordBootstrap(ctx, next, action, units)
 }
 
@@ -334,6 +339,9 @@ func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccA
 			return err
 		}
 		if err := k.writeStakeRow(ctx, next); err != nil {
+			return err
+		}
+		if err := k.noteSlotFloor(ctx, next); err != nil {
 			return err
 		}
 		if err := k.recordBootstrap(ctx, next, types.BootstrapActionKind_BOOTSTRAP_ACTION_KIND_ALLOCATED, amount); err != nil {
@@ -504,7 +512,7 @@ func (k Keeper) bootstrapInUse(ctx context.Context, holder sdk.AccAddress, role 
 		if !ok {
 			return false, types.ErrNotImplemented.Wrap("open orders of a gateway")
 		}
-		return view.HasOpenGatewayOrders(ctx, holder)
+		return view.HasOpenGatewayOrders(ctx, holder, math.MaxUint64)
 	}
 	return false, nil
 }
@@ -548,7 +556,10 @@ func (k Keeper) ReplaceBootstrap(ctx context.Context, sourceModule string, holde
 		if _, _, err := k.addOperatorStake(ctx, slot.Address, slot.Role, used); err != nil {
 			return err
 		}
-		return k.replaceSlot(ctx, slot, used, true)
+		if err := k.replaceSlot(ctx, slot, used, true); err != nil {
+			return err
+		}
+		return k.noteSlotFloor(ctx, slot)
 	})
 	if err != nil {
 		return 0, err

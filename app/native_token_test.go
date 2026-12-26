@@ -28,6 +28,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	"github.com/stretchr/testify/require"
 
@@ -185,6 +187,19 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	stakebook.ProposalValidatorVotes = []stakebooktypes.ProposalValidatorVoteState{{ProposalId: 1, ValidatorAddress: addressOf(8), OverriddenPower: amount}}
 	zeroUnsetAmounts(reflect.ValueOf(stakebook))
 	state[stakebooktypes.ModuleName] = cdc.MustMarshalJSON(stakebook)
+
+	// The voting rows above belong to a proposal that is still open: the block
+	// step drops the rows of one x/gov does not have.
+	var gov govv1.GenesisState
+	cdc.MustUnmarshalJSON(state[govtypes.ModuleName], &gov)
+	start, end := time.Unix(1_700_000_000, 0).UTC(), time.Unix(4_000_000_000, 0).UTC()
+	gov.StartingProposalId = 2
+	gov.Proposals = append(gov.Proposals, &govv1.Proposal{
+		Id: 1, Status: govv1.StatusVotingPeriod, SubmitTime: &start, DepositEndTime: &end, VotingStartTime: &start, VotingEndTime: &end,
+		FinalTallyResult: &govv1.TallyResult{YesCount: "0", AbstainCount: "0", NoCount: "0", NoWithVetoCount: "0"},
+		Title:            "open", Summary: "open", Proposer: addressOf(1),
+	})
+	state[govtypes.ModuleName] = cdc.MustMarshalJSON(&gov)
 
 	members := []string{addressOf(1), addressOf(2)}
 	sort.Strings(members)

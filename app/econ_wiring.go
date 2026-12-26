@@ -26,6 +26,9 @@ var (
 // give them, because those keepers depend on the modules themselves.
 func (app *App) wireEconModules() error {
 	app.StakebookKeeper.SetVotingReaders(app.CustodyKeeper, openProposals{app.GovKeeper})
+	// Without the reward history no delegation checkpoint is pruned. The change
+	// that keeps the daily rewards brings it.
+	app.StakebookKeeper.SetOperatorLinks(app.StakingKeeper, nil)
 	return app.StakebookKeeper.CheckVotingWiring()
 }
 

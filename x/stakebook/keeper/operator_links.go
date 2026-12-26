@@ -50,13 +50,6 @@ type securityFund interface {
 	CreditSecurityFund(ctx context.Context, amount uint64) error
 }
 
-type gatewayOrders interface {
-	// HasOpenGatewayOrders reports an order of the gateway that is not final and
-	// was accepted before acceptedBefore, in UNIX seconds, exclusive. One call per
-	// matured entry is made, up to 100, so it must read a bounded number of rows.
-	HasOpenGatewayOrders(ctx context.Context, gateway sdk.AccAddress, acceptedBefore uint64) (bool, error)
-}
-
 type serviceBondCreditor interface {
 	CreditServiceBond(ctx context.Context, holder sdk.AccAddress, amount uint64, sourceModule string) error
 }

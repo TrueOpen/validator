@@ -128,7 +128,7 @@ func newBlankVotingFixture(t testing.TB, height int64) *votingFixture {
 	host := &votingHost{enabled: true, custody: map[string]bool{}, ended: map[uint64]bool{}}
 	writes := &votingWriteCounter{KVStoreService: runtime.NewKVStoreService(key)}
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
-	k := NewKeeper(writes, cdc, addresscodec.NewBech32Codec("trueopen"), address.Module("gov")[:20], nil, nil, host)
+	k := NewKeeper(writes, cdc, addresscodec.NewBech32Codec("trueopen"), address.Module("gov")[:20], &bootstrapFakeBase{}, &bootstrapFakeBase{}, host)
 	require.Error(t, k.CheckVotingWiring())
 	k.SetVotingReaders(host, host)
 	require.NoError(t, k.CheckVotingWiring())

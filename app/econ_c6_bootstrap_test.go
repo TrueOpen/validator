@@ -40,7 +40,7 @@ func bootstrapGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []byt
 	cdc.MustUnmarshalJSON(state[banktypes.ModuleName], &bank)
 	moved := sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewInt(1_000)))
 	for i := range bank.Balances {
-		if bank.Balances[i].Coins.AmountOf(shared.NativeDenom).IsPositive() {
+		if bank.Balances[i].Coins.IsAllGTE(moved) {
 			bank.Balances[i].Coins = bank.Balances[i].Coins.Sub(moved...)
 		}
 	}
