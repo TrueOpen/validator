@@ -342,6 +342,11 @@ func (k Keeper) SweepSessionHistoryPrune(ctx context.Context, currentHeight, lim
 		if key.K1() > currentHeight {
 			break
 		}
+		if _, held, err := sweepRow(ctx, k, k.SessionHistoryPruneIndex, key, currentHeight); err != nil {
+			return SessionHistoryPruneResult{}, err
+		} else if held {
+			continue
+		}
 		before := remaining
 		done, err := k.compactSessionHistory(ctx, key.K2(), currentHeight, &remaining)
 		if err != nil {
@@ -385,6 +390,11 @@ func (k Keeper) SweepSessionTerminalSummaryPrune(ctx context.Context, currentHei
 		}
 		if key.K1() > currentHeight {
 			break
+		}
+		if _, held, err := sweepRow(ctx, k, k.SessionTerminalSummaryPruneIndex, key, currentHeight); err != nil {
+			return SessionTerminalSummaryPruneResult{}, err
+		} else if held {
+			continue
 		}
 		result.VisitedCount++
 		if has, err := k.SessionTerminalSummary.Has(ctx, key.K2()); err != nil {

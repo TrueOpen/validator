@@ -251,6 +251,12 @@ func (k Keeper) SweepExpiredSessionLifecycle(ctx context.Context, currentHeight,
 		if key.K1() > currentHeight {
 			break
 		}
+		if _, held, err := sweepRow(ctx, k, k.SessionLifecycleIndex, key, currentHeight); err != nil {
+			_ = iter.Close()
+			return SessionLifecycleSweepResult{}, err
+		} else if held {
+			continue
+		}
 		due = append(due, dueRow{dueHeight: key.K1(), sessionKey: key.K2(), action: types.SessionLifecycleAction(key.K3())})
 		if uint64(len(due)) >= limit {
 			break

@@ -470,7 +470,8 @@ func (k Keeper) v1PostponeQuarantinedArrears(ctx context.Context, key collection
 // closed without a fault, the user is refunded in full and the Worker is paid
 // nothing for the task, which also ends its place in the Worker batch. Should
 // even that settlement fail, the task is still taken out of its batch so that
-// the rest of the batch is paid, and its reservation stays in escrow.
+// the rest of the batch is paid, and its reservation stays in escrow until
+// v1RetryRefunds settles the refund.
 //
 // A task closed that way can only ever be settled as a refund. An upgrade
 // that repairs it must not settle it as paid to the Worker: its batch member
@@ -524,6 +525,9 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 		_ = k.runEconHook(ctx, "close_gateway_order", taskKey, func(ctx context.Context) error {
 			return k.closeGatewayOrder(ctx, taskKey)
 		})
+		if err := k.holdUnrefundedTask(ctx, taskKey, height, err); err != nil {
+			return err
+		}
 	} else {
 		settleWrite()
 		meta, refunded = settled, true

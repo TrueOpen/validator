@@ -58,6 +58,11 @@ type Keeper struct {
 	PendingRefundCount           collections.Item[uint64]
 	MerkleNodes                  collections.Map[collections.Pair[uint32, uint64], []byte]
 	ReservedPartialWithdrawSlots collections.Item[uint64]
+	// RefundHolds is queue_id -> (attempts, retry height) of the queued refunds
+	// that failed. RefundFailures is (failures, height of the last one). Genesis
+	// carries neither, so an import tries every refund again.
+	RefundHolds    collections.Map[uint64, collections.Pair[uint64, uint64]]
+	RefundFailures collections.Item[collections.Pair[uint64, uint64]]
 }
 
 // NewKeeper creates a new x/shield Keeper.
@@ -103,6 +108,8 @@ func NewKeeper(
 		PendingRefundCount:           collections.NewItem(sb, types.PendingRefundCountKey, "pending_refund_count", collections.Uint64Value),
 		MerkleNodes:                  collections.NewMap(sb, types.MerkleNodesPrefix, "merkle_nodes", collections.PairKeyCodec(collections.Uint32Key, collections.Uint64Key), collections.BytesValue),
 		ReservedPartialWithdrawSlots: collections.NewItem(sb, types.ReservedPartialWithdrawSlotsKey, "reserved_partial_withdraw_slots", collections.Uint64Value),
+		RefundHolds:                  collections.NewMap(sb, types.RefundHoldsPrefix, "refund_holds", collections.Uint64Key, refundHoldCodec),
+		RefundFailures:               collections.NewItem(sb, types.RefundFailuresKey, "refund_failures", refundHoldCodec),
 	}
 
 	schema, err := sb.Build()

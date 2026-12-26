@@ -43,8 +43,15 @@ func TestSkipMaturityWithoutProofAuthorityDoesNotHaltOrPunish(t *testing.T) {
 			row, readErr := f.keeper.readDispatchChallenge(f.ctx, opened.Challenge.ChallengeId)
 			require.NoError(t, readErr)
 			if errors.Is(proofError, storageFailure) {
-				require.ErrorIs(t, err, storageFailure)
+				// The block goes on. The challenge stays open, nobody is
+				// punished, and its row is held for a later attempt.
+				require.NoError(t, err)
 				require.True(t, dispatchChallengePending(row.Status))
+				require.Empty(t, row.GetFaultId())
+				_, held, err := sweepRow(f.ctx, f.keeper, f.keeper.DispatchChallengeResponse,
+					types.NewDeadlineIndexKey(opened.Challenge.GetProofDeadlineHeight(), opened.Challenge.ChallengeId), height)
+				require.NoError(t, err)
+				require.True(t, held)
 				return
 			}
 			require.NoError(t, err)

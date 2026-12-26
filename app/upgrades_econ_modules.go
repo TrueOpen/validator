@@ -46,7 +46,8 @@ func (app *App) activateEconomics(ctx sdk.Context, economics hubtypes.EconomicsP
 	return app.TaskKeeper.MigrateFeeRuleV5(ctx)
 }
 
-// econModulesUpgrade adds the four module stores. Their default genesis leaves
+// econModulesUpgrade adds the four module stores. It also lists the tasks closed
+// without their refund, which this binary retries; listing them twice is harmless. Their default genesis leaves
 // the modules idle on a chain without the native token.
 func (app *App) econModulesUpgrade() upgrade {
 	return upgrade{
@@ -56,6 +57,9 @@ func (app *App) econModulesUpgrade() upgrade {
 		}},
 		afterMigrations: func(ctx sdk.Context) error {
 			if err := app.shortenTestnetTimelock(ctx); err != nil {
+				return err
+			}
+			if err := app.TaskKeeper.QueueUnrefundedTasks(ctx); err != nil {
 				return err
 			}
 			if err := app.activateEconomics(ctx, proposedEconomics()); err != nil {
