@@ -116,8 +116,8 @@ func (k Keeper) storeChannelStake(ctx context.Context, before, after types.Chann
 }
 
 // setChannelBootstrap writes the bootstrap part of a channel's stake. The
-// bootstrap book must call it for every change of a CHANNEL slot that does not
-// come from a deposit, so that the quota follows the slot.
+// bootstrap book must call it for every change of a CHANNEL slot, so that the
+// quota follows the slot.
 func (k Keeper) setChannelBootstrap(ctx context.Context, channel string, amount uint64) error {
 	before, err := k.channelStake(ctx, channel)
 	if err != nil {
@@ -126,6 +126,27 @@ func (k Keeper) setChannelBootstrap(ctx context.Context, channel string, amount 
 	after := before
 	after.Bootstrap = shared.NewAmount(amount)
 	return k.storeChannelStake(ctx, before, after)
+}
+
+// bootstrapReplacer is the bootstrap book's side of a deposit. It returns to the
+// pool the bootstrap funds a deposit replaces, at most deposited, lowers the
+// holder's stake row by the same amount and reports how much that was.
+type bootstrapReplacer interface {
+	ReplaceBootstrapByDeposit(ctx context.Context, holder sdk.AccAddress, role uint32, deposited uint64) (uint64, error)
+}
+
+// replaceChannelBootstrap looks the method up because the bootstrap change adds
+// it to Keeper; until then a deposit onto bootstrap funds is refused.
+func (k Keeper) replaceChannelBootstrap(ctx context.Context, channel string, deposited uint64) (uint64, error) {
+	replacer, ok := any(k).(bootstrapReplacer)
+	if !ok {
+		return 0, errorsmod.Wrap(types.ErrNotImplemented, "replace bootstrap funds by a deposit")
+	}
+	holder, err := k.address("channel_address", channel)
+	if err != nil {
+		return 0, err
+	}
+	return replacer.ReplaceBootstrapByDeposit(ctx, holder, uint32(types.StakeRole_STAKE_ROLE_CHANNEL), deposited)
 }
 
 // depositChannelStake moves the depositor's coins into the channel's slot.
@@ -151,33 +172,36 @@ func (k Keeper) depositChannelStake(ctx context.Context, depositor sdk.AccAddres
 	if err != nil {
 		return nil, err
 	}
-	real, bootstrap, err := stakeSlots(before)
+	_, bootstrap, err := stakeSlots(before)
 	if err != nil {
 		return nil, err
+	}
+	replaced := uint64(0)
+	if bootstrap > 0 {
+		if replaced, err = k.replaceChannelBootstrap(ctx, channel, amount); err != nil {
+			return nil, err
+		}
+		// The bootstrap book has lowered the row.
+		if before, err = k.channelStake(ctx, channel); err != nil {
+			return nil, err
+		}
+	}
+	real, left, err := stakeSlots(before)
+	if err != nil {
+		return nil, err
+	}
+	if replaced > amount || replaced > bootstrap || left != bootstrap-replaced {
+		return nil, errorsmod.Wrap(types.ErrInvalidStakeAmount, "the replaced bootstrap funds do not match the stake row")
 	}
 	real, overflow := shared.CheckedAddUint64(real, amount)
 	if overflow {
 		return nil, errorsmod.Wrap(types.ErrInvalidStakeAmount, "stake exceeds uint64")
 	}
-	replaced := uint64(0)
-	if bootstrap > 0 {
-		holder, err := k.address("beneficiary_address", channel)
-		if err != nil {
-			return nil, err
-		}
-		if replaced, err = k.ReplaceBootstrapByDeposit(ctx, holder, uint32(types.StakeRole_STAKE_ROLE_CHANNEL), amount); err != nil {
-			return nil, err
-		}
-		if replaced > amount || replaced > bootstrap {
-			return nil, errorsmod.Wrap(types.ErrInvalidStakeAmount, "more bootstrap funds replaced than held or deposited")
-		}
-		bootstrap -= replaced
-	}
 	if err := k.bankKeeper.SendCoinsFromAccountToModule(ctx, depositor, types.ModuleName, nativeCoins(amount)); err != nil {
 		return nil, err
 	}
 	after := before
-	after.Real, after.Bootstrap = shared.NewAmount(real), shared.NewAmount(bootstrap)
+	after.Real = shared.NewAmount(real)
 	if err := k.storeChannelStake(ctx, before, after); err != nil {
 		return nil, err
 	}
