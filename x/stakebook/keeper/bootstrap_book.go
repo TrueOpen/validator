@@ -780,3 +780,25 @@ func (k Keeper) keyFingerprint(ctx context.Context, holder sdk.AccAddress) []byt
 func knownFingerprint(fingerprint []byte) bool {
 	return !bytes.Equal(fingerprint, make([]byte, sha256.Size))
 }
+
+// noteSlotFloor brings the threshold line of a gateway or validator up to date
+// after its bootstrap funds changed. A replacement calls it only once the real
+// stake is booked too: in between, the operator looks poorer than it is and
+// would lose the line for good.
+func (k Keeper) noteSlotFloor(ctx context.Context, slot types.BootstrapSlot) error {
+	switch slot.Role {
+	case types.StakeRole_STAKE_ROLE_GATEWAY:
+		book, err := k.loadGateway(ctx, slot.Address)
+		if err != nil {
+			return err
+		}
+		return k.noteOperatorFloor(ctx, slot.Address, slot.Role, book.real, book.bootstrap)
+	case types.StakeRole_STAKE_ROLE_VALIDATOR:
+		book, _, err := k.loadValidator(ctx, slot.Address)
+		if err != nil {
+			return err
+		}
+		return k.noteOperatorFloor(ctx, slot.Address, slot.Role, book.real, book.bootstrap)
+	}
+	return nil
+}
