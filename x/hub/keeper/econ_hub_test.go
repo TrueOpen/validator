@@ -868,6 +868,7 @@ func TestVerifierViewCountsBootstrapFunds(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, exists)
 	require.Equal(t, uint64(1_400_000), view.EffectiveActiveBond)
+	require.Equal(t, uint64(1_000_000), view.ActiveBond, "a reference Verifier needs a real bond")
 	stored, err := f.keeper.GetServiceBondState(f.ctx, operator)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1_000_000), stored.EffectiveActiveBond)
@@ -895,4 +896,89 @@ func TestCandidatePoolSnapshotCountsBootstrapFunds(t *testing.T) {
 	member, err := f.keeper.ReadCandidatePoolMember(f.ctx, types.NewCandidatePoolMemberKey(0, reverse.Slot))
 	require.NoError(t, err)
 	require.Equal(t, shared.NewAmount(2*testServiceBondMinInitial+300_000), member.WeightInputs.ActiveBond)
+}
+
+// A node on bootstrap funds alone sends its protocol messages free of charge,
+// but its service address does not speak for a reference Verifier.
+func TestBootstrapOnlyNodeIsFeeExemptButNoReference(t *testing.T) {
+	f, hooks := econFixture(t)
+	identity := hubIdentity(t, 0x3f)
+	hooks.set(identity.Address, 2*testServiceBondMinInitial)
+	econNode(t, f, 0x3f, 0)
+	node, err := f.keeper.GetCurrentServiceKey(f.ctx, shared.ParticipantTypeCortexNode, identity.Address)
+	require.NoError(t, err)
+	_, _, ok := f.keeper.ResolveActiveCortexServiceOperator(f.ctx, node.ServiceAddress)
+	require.False(t, ok)
+	_, ok = f.keeper.V1FeeExemptCortexRole(f.ctx, node.ServiceAddress)
+	require.True(t, ok)
+	view, exists, err := f.keeper.V1VerifierBond(f.ctx, identity.Address)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Zero(t, view.ActiveBond)
+	require.Equal(t, 2*testServiceBondMinInitial, view.EffectiveActiveBond)
+	hooks.set(identity.Address, 0)
+	_, ok = f.keeper.V1FeeExemptCortexRole(f.ctx, node.ServiceAddress)
+	require.False(t, ok)
+}
+
+func TestRealBondCoversDuties(t *testing.T) {
+	f, hooks := econFixture(t)
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.Service.WorkerBondFloorByTier = []types.WorkerBondFloorV1{
+		{ResourceTier: 1, MinBond: shared.NewAmount(2_000_000)}, {ResourceTier: 2, MinBond: shared.NewAmount(5_000_000)},
+	}
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	operator := econNode(t, f, 0x40, 2_000_000)
+	covers := func(change func(*types.ServiceBondState)) bool {
+		cacheCtx, _ := sdk.UnwrapSDKContext(f.ctx).CacheContext()
+		bond, err := f.keeper.GetServiceBondState(cacheCtx, operator)
+		require.NoError(t, err)
+		change(&bond)
+		require.NoError(t, f.keeper.WriteServiceBondValue(cacheCtx, operator, bond))
+		covered, err := f.keeper.RealBondCoversDuties(cacheCtx, sdk.MustAccAddressFromBech32(operator))
+		require.NoError(t, err)
+		return covered
+	}
+	amount := func(value uint64) func(*types.ServiceBondState) {
+		return func(b *types.ServiceBondState) { b.ActiveBond, b.EffectiveActiveBond = value, value }
+	}
+	require.True(t, covers(amount(2_000_000)), "the lowest tier is enough")
+	hooks.set(operator, 9_000_000)
+	require.False(t, covers(amount(1_999_999)), "bootstrap funds do not count")
+	require.True(t, covers(func(b *types.ServiceBondState) { b.ReservedLiability = 2_000_000 }))
+	require.False(t, covers(func(b *types.ServiceBondState) { b.ReservedLiability = 2_000_001 }))
+	require.False(t, covers(func(b *types.ServiceBondState) {
+		b.EffectiveActiveBond, b.EffectiveBondEpoch = 1_000_000, 99
+	}), "a bond not yet in force does not count")
+	verifier := func(value uint64) func(*types.ServiceBondState) {
+		return func(b *types.ServiceBondState) {
+			amount(value)(b)
+			b.RoleLock = types.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+		}
+	}
+	require.True(t, covers(verifier(testServiceBondMinInitial)))
+	require.False(t, covers(verifier(testServiceBondMinInitial-1)))
+	covered, err := f.keeper.RealBondCoversDuties(f.ctx, sdk.MustAccAddressFromBech32(hubAddress(t, 1)))
+	require.NoError(t, err)
+	require.False(t, covered, "no bond at all")
+}
+
+// A queue entry without its row must not hold up the ones behind it.
+func TestBadUnbondingQueueEntryIsSkipped(t *testing.T) {
+	f, _ := econFixture(t)
+	operator := econNode(t, f, 0x41, 2_000_000)
+	_, row, err := f.keeper.BeginServiceUnstake(f.ctx, operator, 300_000, 5)
+	require.NoError(t, err)
+	bad := collections.Join3(row.MatureTime-1, operator, shared.Hash32Key(hubHashBytes("no row")))
+	require.NoError(t, f.keeper.EconUnbondingMaturityTime.Set(f.ctx, bad))
+	visited, err := f.keeper.ProcessUnbondingMaturityTimes(f.ctx, row.MatureTime, 10)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), visited)
+	row, err = f.keeper.ReadUnbondingValue(f.ctx, types.NewUnbondingKey(operator, row.UnbondingId))
+	require.NoError(t, err)
+	require.Equal(t, types.UnbondingStatusMature, row.Status)
+	left, err := tableEmpty(f, f.keeper.EconUnbondingMaturityTime.Iterate)
+	require.NoError(t, err)
+	require.True(t, left)
 }
