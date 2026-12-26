@@ -149,6 +149,24 @@ func TestUnbondingEntriesAreBounded(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestDepositsAddUp guards the overflow checks from both sides: ordinary sums
+// pass, up to the largest one that fits.
+func TestDepositsAddUp(t *testing.T) {
+	f := newFixture(t)
+	owner := f.account(1, math.MaxUint64)
+	for _, step := range []struct{ amount, want uint64 }{{1, 1}, {2, 3}, {math.MaxUint64 - 3, math.MaxUint64}} {
+		response, err := f.deposit(owner, "", step.amount)
+		require.NoError(t, err)
+		require.Equal(t, shared.NewAmount(step.want), response.Real)
+	}
+	for _, amount := range []uint64{1, 2} {
+		_, err := f.unbond(owner, amount)
+		require.NoError(t, err)
+	}
+	f.at(testDay+14, 100)
+	require.Equal(t, shared.NewAmount(3), f.withdraw(owner).Amount)
+}
+
 func TestStakeOverflowIsRefused(t *testing.T) {
 	f := newFixture(t)
 	owner := f.account(1, math.MaxUint64)

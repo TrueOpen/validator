@@ -128,14 +128,6 @@ func (k Keeper) setChannelBootstrap(ctx context.Context, channel string, amount 
 	return k.storeChannelStake(ctx, before, after)
 }
 
-// replaceBootstrapByDeposit returns to the pool the bootstrap funds a deposit
-// of amount replaces, at most amount, and reports how much that was. It changes
-// the bootstrap book only (slot, pool, history, event); the caller lowers its
-// own stake row. The bootstrap rules replace this body.
-func (k Keeper) replaceBootstrapByDeposit(_ context.Context, holder string, role types.StakeRole, _ uint64) (uint64, error) {
-	return 0, errorsmod.Wrapf(types.ErrNotImplemented, "replace the %s bootstrap funds of %s", role, holder)
-}
-
 // depositChannelStake moves the depositor's coins into the channel's slot.
 func (k Keeper) depositChannelStake(ctx context.Context, depositor sdk.AccAddress, depositorAddress, channel string, amount uint64) (*types.MsgDepositRealStakeResponse, error) {
 	if channel == "" {
@@ -169,7 +161,11 @@ func (k Keeper) depositChannelStake(ctx context.Context, depositor sdk.AccAddres
 	}
 	replaced := uint64(0)
 	if bootstrap > 0 {
-		if replaced, err = k.replaceBootstrapByDeposit(ctx, channel, types.StakeRole_STAKE_ROLE_CHANNEL, amount); err != nil {
+		holder, err := k.address("beneficiary_address", channel)
+		if err != nil {
+			return nil, err
+		}
+		if replaced, err = k.ReplaceBootstrapByDeposit(ctx, holder, uint32(types.StakeRole_STAKE_ROLE_CHANNEL), amount); err != nil {
 			return nil, err
 		}
 		if replaced > amount || replaced > bootstrap {
