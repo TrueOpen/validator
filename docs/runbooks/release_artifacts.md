@@ -48,6 +48,7 @@ sha256sum noded-v1.2.3-source.tar.gz
 docker build \
     --build-arg VERSION=v1.2.3 \
     --build-arg COMMIT=$(git rev-parse HEAD) \
+    --build-arg BUILD_TAGS=mainnet \
     -t ghcr.io/trueopen/noded:v1.2.3 \
     -t ghcr.io/trueopen/noded:latest \
     .
@@ -146,7 +147,7 @@ Hardening for mainnet:
 - [ ] Specification changes listed in the changelog
 - [ ] For a breaking change, the template checklist is answered in the tag notes
 - [ ] `docker build .` succeeds
-- [ ] `noded version` matches the tag
+- [ ] `noded version` matches the tag; for mainnet `noded version --long` shows `build_tags: mainnet`
 - [ ] A single-node localnet produces blocks
 - [ ] `SHA256SUMS.txt` generated and GPG-signed
 - [ ] Container image signed with cosign
@@ -177,11 +178,23 @@ the chain of trust validators rely on.
 | Announcement period | 1 day or more | 7 days or more |
 | Downgrade window | 100 blocks or more | 500 blocks or more |
 
-A mainnet image is built with `-tags mainnet`. That tag adds a local start-up
-assertion for the validator role: the node requires `config/vrf_key.json`
-unless `[beacon] vrf-key-required = false` is set explicitly, which RPC, seed
-and plain full nodes must do. The switch controls only that local assertion; it
-never changes whether a proposal is accepted or rejected.
+The release workflow picks the build tag from the version: `v0.*` and
+`*-testnet*` are built without it, everything else with `-tags mainnet`. By hand,
+use `make build BUILD_TAGS=mainnet` or `docker build --build-arg
+BUILD_TAGS=mainnet`. `noded version --long` prints the tag.
+
+`noded start` refuses to run without a usable `config/vrf_key.json` on any chain
+that is neither a test chain nor the public testnet. With the tag it refuses on
+those too. RPC, seed and plain full nodes set `[beacon] vrf-key-required = false`.
+The check is local: it never changes whether a proposal is accepted or rejected,
+and `export`, `rollback` and `prune` do not need the key.
+
+All mainnet safeguards are chosen by the chain name. So a binary with the tag
+refuses to start a genesis whose chain-id is a test name or a testnet name, and
+`genesis validate` reports it. A node of a running chain is not affected.
+
+Name a release candidate for the testnet `vX.Y.Z-testnet.N`. `vX.Y.Z-rc.N` gets
+the mainnet tag, and a testnet node without a key would refuse to start on it.
 
 ## Frozen
 

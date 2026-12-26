@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -221,6 +222,26 @@ func TestGenesisSeedFaucetAccountIsFundedIndependentlyOfAccountBalance(t *testin
 	require.NoError(t, err)
 	_, bank, _ := decodeGenesisSeedDocument(t, cdc, updated)
 	require.Equal(t, faucetBalance, genesisBalanceAmount(bank, identity.address))
+}
+
+func TestGenesisSeedForMainnetRefusesDevelopmentSettings(t *testing.T) {
+	interfaceRegistry := codectypes.NewInterfaceRegistry()
+	authtypes.RegisterInterfaces(interfaceRegistry)
+	cdc := codec.NewProtoCodec(interfaceRegistry)
+	raw := makeGenesisSeedDocument(
+		t, cdc, hubtypes.DefaultGenesis(), banktypes.DefaultGenesisState(), authtypes.DefaultGenesisState(),
+	)
+	raw = bytes.ReplaceAll(raw, []byte("trueopen-test-genesis-seed"), []byte("trueopen-1"))
+	identity := newGenesisSeedTestIdentity()
+	faucet := []genesisSeedFaucetAccount{{Address: identity.address, Balance: 1}}
+
+	_, err := applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion, FaucetAccounts: faucet})
+	require.ErrorContains(t, err, "faucet_accounts are for test chains")
+	_, err = applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion})
+	require.ErrorContains(t, err, "vrf_required_from_height")
+	vrfRequired := json.RawMessage(`{"beacon":{"vrf_required_from_height":"1"}}`)
+	_, err = applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion, HubParams: vrfRequired})
+	require.NoError(t, err)
 }
 
 func TestGenesisSeedRejectsFaucetAccountWithZeroBalance(t *testing.T) {
@@ -573,7 +594,7 @@ func makeGenesisSeedDocument(
 	require.NoError(t, err)
 	raw, err := json.Marshal(map[string]json.RawMessage{
 		"app_state":      appStateJSON,
-		"chain_id":       json.RawMessage(`"trueopen-genesis-seed-test"`),
+		"chain_id":       json.RawMessage(`"trueopen-test-genesis-seed"`),
 		"initial_height": json.RawMessage(`"77"`),
 	})
 	require.NoError(t, err)
