@@ -3,11 +3,13 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"sort"
+	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	"github.com/TrueOpen/node/x/shared/modulekit"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
@@ -25,23 +28,104 @@ const (
 	// maxModelGatePrune bounds the samples of closed days removed per block.
 	maxModelGatePrune = 1_024
 
+	// modelGateReadSeconds is the least time between two reads of the pool on a
+	// day, which bounds a day to 96 readings per model. A snapshot that comes
+	// sooner waits, and the reading before it stays in force.
+	modelGateReadSeconds = uint64(900)
+	// modelGateSeenSeconds is how exactly the last second of a day is known.
+	modelGateSeenSeconds = uint64(60)
+	// modelGateRetryBlocks is the wait after a read that failed.
+	modelGateRetryBlocks = int64(100)
+
 	modelGateBasisPoints = 10_000
 )
 
-// sampleModelGates records the lowest pool stake and entity count of the day.
+// sampleModelGates keeps the readings of the pool that decide which models earn
+// emission on a day.
 //
-// Every pool snapshot is sampled once on each UTC day it is in force, and a
-// day's value is the lowest over its snapshots. Stake or nodes added around the
-// close of a day therefore change nothing: the day keeps its lowest value.
+// A reading is in force until the next one, and a day closes with the 10th
+// percentile of its readings weighted by that time. Stake or nodes added around
+// the close of a day therefore change nothing, and neither does a pool that was
+// short for less than a tenth of the day.
+//
+// The steps fail one by one: a pool that cannot be read holds back neither the
+// whitelist nor the rows of the day. It is never taken for a lack of stake: the
+// reading before it stays in force, and a day without any reading closes with the
+// last sample of each model.
 func (k Keeper) sampleModelGates(ctx context.Context) error {
 	day, ok := whitelistDay(ctx)
 	if !ok {
 		return nil
 	}
-	if err := k.applyPendingWhitelist(ctx, day); err != nil {
+	const readPool = "read the pool"
+	modulekit.RunSteps(ctx, []modulekit.Step{
+		{Name: "apply the whitelist", Run: func(ctx context.Context) error { return k.applyPendingWhitelist(ctx, day) }},
+		{Name: "finish the ended days", Run: func(ctx context.Context) error { return k.finishModelGateDays(ctx, day) }},
+		{Name: "open the day", Run: func(ctx context.Context) error { return k.openModelGateDay(ctx, day) }},
+		{Name: readPool, Run: func(ctx context.Context) error { return k.readModelGatePool(ctx, day) }},
+		{Name: "remove closed days", Run: func(ctx context.Context) error { return k.pruneModelGate(ctx, day) }},
+	}, func(ctx context.Context, step string, err error) {
+		sdkCtx := sdk.UnwrapSDKContext(ctx)
+		sdkCtx.Logger().Error("the model gate failed", "module", types.ModuleName, "step", step, "day", day, "err", err)
+		sdkCtx.EventManager().EmitEvent(sdk.NewEvent(types.EventTypeModelGateFailed,
+			sdk.NewAttribute(types.AttributeKeyStep, step),
+			sdk.NewAttribute(types.AttributeKeyDay, strconv.FormatUint(day, 10))))
+		if step != readPool {
+			return
+		}
+		if err := k.ModelGateRetry.Set(ctx, sdkCtx.BlockHeight()+modelGateRetryBlocks); err != nil {
+			sdkCtx.Logger().Error("the model gate cannot delay its next read", "module", types.ModuleName, "err", err)
+		}
+	})
+	return nil
+}
+
+func secondOfDay(ctx context.Context) uint64 {
+	return uint64(sdk.UnwrapSDKContext(ctx).BlockTime().Unix() % whitelistSecondsPerDay)
+}
+
+// openModelGateDay gives every active model a row with the limits in force on the
+// day, which a later whitelist change does not touch, and follows the time.
+func (k Keeper) openModelGateDay(ctx context.Context, day uint64) error {
+	opened, err := optional(ctx, k.ModelGateOpened)
+	if err != nil {
 		return err
 	}
-	if err := k.pruneModelGate(ctx, day); err != nil {
+	second := secondOfDay(ctx)
+	if opened != nil && *opened == day {
+		seen, err := k.ModelGateSeen.Get(ctx, day)
+		if err != nil || second < seen+modelGateSeenSeconds {
+			return err
+		}
+		return k.ModelGateSeen.Set(ctx, day, second)
+	}
+	entries, err := k.activeWhitelist(ctx, day)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		key := collections.Join(day, whitelistKey(entry))
+		// Genesis may have brought the row.
+		if exists, err := k.ModelGateSamples.Has(ctx, key); err != nil {
+			return err
+		} else if exists {
+			continue
+		}
+		if err := k.ModelGateSamples.Set(ctx, key, newModelGateSample(day, entry)); err != nil {
+			return err
+		}
+	}
+	if err := k.ModelGateSeen.Set(ctx, day, second); err != nil {
+		return err
+	}
+	return k.ModelGateOpened.Set(ctx, day)
+}
+
+// readModelGatePool reads each pool snapshot once per day it is in force.
+func (k Keeper) readModelGatePool(ctx context.Context, day uint64) error {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	retry, err := optional(ctx, k.ModelGateRetry)
+	if err != nil || (retry != nil && sdkCtx.BlockHeight() < *retry) {
 		return err
 	}
 	pool, ok := k.hubKeeper.(types.HubPoolKeeper)
@@ -50,45 +134,45 @@ func (k Keeper) sampleModelGates(ctx context.Context) error {
 	}
 	// A snapshot without members dispatches nothing, so it says nothing about a
 	// model. The first snapshot of a chain is one.
-	snapshot, ok := pool.GetCurrentCandidatePool(sdk.UnwrapSDKContext(ctx))
+	snapshot, ok := pool.GetCurrentCandidatePool(sdkCtx)
 	if !ok || snapshot.ActiveCount == 0 {
 		return nil
 	}
-	current := collections.Join(day, snapshot.SnapshotId)
-	last, err := k.ModelGateScan.Get(ctx)
-	if err == nil && last.K1() == day && bytes.Equal(last.K2(), snapshot.SnapshotId) {
-		return nil
-	}
-	if err != nil && !errors.Is(err, collections.ErrNotFound) {
+	second := secondOfDay(ctx)
+	last, err := optional(ctx, k.ModelGateScan)
+	if err != nil {
 		return err
 	}
-	// Under a header dispatch refuses every node would weigh zero, and each model
-	// would keep that false low for the day.
+	if last != nil && last.K1() == day && (bytes.Equal(last.K3(), snapshot.SnapshotId) || second < last.K2()+modelGateReadSeconds) {
+		return nil
+	}
+	// Under a header dispatch refuses every node would weigh zero.
 	if err := snapshot.ValidateWorkerWeightPolicy(); err != nil {
 		return errorsmod.Wrap(types.ErrModelGate, err.Error())
 	}
-	if err := k.samplePool(ctx, pool, snapshot, day); err != nil {
+	if err := k.samplePool(ctx, pool, snapshot, day, second); err != nil {
 		return err
 	}
-	return k.ModelGateScan.Set(ctx, current)
+	if err := k.ModelGateRetry.Remove(ctx); err != nil {
+		return err
+	}
+	return k.ModelGateScan.Set(ctx, collections.Join3(day, second, shared.Hash32Key(snapshot.SnapshotId)))
 }
 
 // modelGateModel gathers one whitelisted model while a snapshot is read.
 type modelGateModel struct {
-	entry types.WhitelistEntry
+	key   ModelKey
 	stake uint64
 	// members holds the addresses each counted node is known by.
 	members [][]string
 }
 
-func (k Keeper) samplePool(ctx context.Context, pool types.HubPoolKeeper, snapshot hubtypes.CandidatePoolSnapshotState, day uint64) error {
+func (k Keeper) samplePool(ctx context.Context, pool types.HubPoolKeeper, snapshot hubtypes.CandidatePoolSnapshotState, day, second uint64) error {
 	var models []modelGateModel
 	index := map[string]int{}
-	if err := k.Whitelist.Walk(ctx, nil, func(_ ModelKey, entry types.WhitelistEntry) (bool, error) {
-		if entry.Status == types.WhitelistStatus_WHITELIST_STATUS_ACTIVE {
-			index[modelGateIndexKey(entry.ModelId, entry.ProfileVersion)] = len(models)
-			models = append(models, modelGateModel{entry: entry})
-		}
+	if err := k.ModelGateSamples.Walk(ctx, collections.NewPrefixedPairRange[uint64, ModelKey](day), func(key modelGateKey, _ types.DayModelFlow) (bool, error) {
+		index[modelGateIndexKey(key.K2().K1(), key.K2().K2())] = len(models)
+		models = append(models, modelGateModel{key: key.K2()})
 		return false, nil
 	}); err != nil {
 		return err
@@ -102,11 +186,12 @@ func (k Keeper) samplePool(ctx context.Context, pool types.HubPoolKeeper, snapsh
 		return err
 	}
 	for _, model := range models {
-		if err := k.lowerModelGateSample(ctx, day, model.entry, model.stake, countEntities(model.members)); err != nil {
+		reading := collections.Join(model.stake, countEntities(model.members))
+		if err := k.ModelGateReadings.Set(ctx, collections.Join3(day, model.key, second), reading); err != nil {
 			return err
 		}
 	}
-	return k.sumModelGateDay(ctx, day)
+	return nil
 }
 
 func modelGateIndexKey(modelID []byte, profileVersion uint32) string {
@@ -114,13 +199,14 @@ func modelGateIndexKey(modelID []byte, profileVersion uint32) string {
 }
 
 // walkPoolMembers visits the members of a snapshot in slot order. A member the
-// hub cannot read is left out, as dispatch would leave it out.
+// hub cannot read is left out, as dispatch would leave it out. A snapshot none of
+// whose members can be read is an error, not an empty pool.
 func walkPoolMembers(ctx context.Context, pool types.HubPoolKeeper, snapshot hubtypes.CandidatePoolSnapshotState, visit func(hubtypes.CandidatePoolMemberState)) error {
 	_, _, segments, ok := pool.GetCandidatePoolLayout(ctx, snapshot.SnapshotId)
 	if !ok {
 		return errorsmod.Wrap(types.ErrModelGate, "the candidate pool has no layout")
 	}
-	visited := 0
+	visited, read := 0, 0
 	for segment := uint32(0); segment < segments; segment++ {
 		bitmap, err := pool.CandidatePoolSegmentBitmap(ctx, snapshot.SnapshotId, segment)
 		if err != nil {
@@ -144,8 +230,12 @@ func walkPoolMembers(ctx context.Context, pool types.HubPoolKeeper, snapshot hub
 				sdk.UnwrapSDKContext(ctx).Logger().Error("the model gate cannot read a pool member", "slot", slot, "err", err)
 				continue
 			}
+			read++
 			visit(member)
 		}
+	}
+	if read == 0 {
+		return errorsmod.Wrap(types.ErrModelGate, "no member of the candidate pool can be read")
 	}
 	return nil
 }
@@ -250,26 +340,6 @@ func countEntities(members [][]string) uint32 {
 	return entities
 }
 
-// lowerModelGateSample keeps the lowest values of the day. The row takes the
-// limits in force on the day, which a later whitelist change does not touch.
-func (k Keeper) lowerModelGateSample(ctx context.Context, day uint64, entry types.WhitelistEntry, stake uint64, entities uint32) error {
-	key := collections.Join(day, whitelistKey(entry))
-	sample, err := k.ModelGateSamples.Get(ctx, key)
-	if errors.Is(err, collections.ErrNotFound) {
-		sample = newModelGateSample(day, entry)
-	} else if err != nil {
-		return err
-	} else {
-		lowest, err := shared.ParseAmount(sample.LowestPoolStake)
-		if err != nil {
-			return err
-		}
-		stake, entities = min(stake, lowest), min(entities, sample.LowestEntityCount)
-	}
-	sample.LowestPoolStake, sample.LowestEntityCount = shared.NewAmount(stake), entities
-	return k.ModelGateSamples.Set(ctx, key, sample)
-}
-
 func newModelGateSample(day uint64, entry types.WhitelistEntry) types.DayModelFlow {
 	zero := shared.NewAmount(0)
 	return types.DayModelFlow{
@@ -280,16 +350,141 @@ func newModelGateSample(day uint64, entry types.WhitelistEntry) types.DayModelFl
 	}
 }
 
-func (s WhitelistStore) sumModelGateDay(ctx context.Context, day uint64) error {
+// timedValue is a value and the seconds it was in force.
+type timedValue struct{ value, seconds uint64 }
+
+// lowPercentile returns the lowest value such that it and the values below it
+// were in force for at least bps of the time. values must not be empty.
+func lowPercentile(values []timedValue, bps uint64) uint64 {
+	sort.Slice(values, func(i, j int) bool { return values[i].value < values[j].value })
 	total := uint64(0)
-	if err := s.ModelGateSamples.Walk(ctx, collections.NewPrefixedPairRange[uint64, ModelKey](day), func(_ modelGateKey, sample types.DayModelFlow) (bool, error) {
-		stake, err := shared.ParseAmount(sample.LowestPoolStake)
-		total = shared.SaturatingAddUint64(total, stake)
-		return false, err
+	for _, v := range values {
+		total += v.seconds
+	}
+	passed := uint64(0)
+	for _, v := range values {
+		passed += v.seconds
+		if passed*modelGateBasisPoints >= total*bps {
+			return v.value
+		}
+	}
+	return values[len(values)-1].value
+}
+
+// modelGateDayValue fills in the stake and the entities a day closes with. from
+// is the day they were read on: the day itself, or without a reading the newest
+// day before it that had one. It reports false for a model never read.
+func (s WhitelistStore) modelGateDayValue(ctx context.Context, row types.DayModelFlow, seen uint64) (filled types.DayModelFlow, from uint64, found bool, err error) {
+	key := modelKey(row.ModelId, row.ProfileVersion)
+	var starts []uint64
+	var stakes, entities []timedValue
+	if err := s.ModelGateReadings.Walk(ctx, collections.NewSuperPrefixedTripleRange[uint64, ModelKey, uint64](row.Day, key),
+		func(at modelGateReadingKey, reading modelGateReading) (bool, error) {
+			starts = append(starts, at.K3())
+			stakes = append(stakes, timedValue{value: reading.K1()})
+			entities = append(entities, timedValue{value: uint64(reading.K2())})
+			return false, nil
+		}); err != nil {
+		return row, 0, false, err
+	}
+	if len(starts) == 0 {
+		last, err := s.ModelGateLast.Get(ctx, key)
+		if errors.Is(err, collections.ErrNotFound) {
+			return row, 0, false, nil
+		}
+		row.LowestPoolStake, row.LowestEntityCount = last.LowestPoolStake, last.LowestEntityCount
+		return row, last.Day, err == nil, err
+	}
+	for i, start := range starts {
+		end := seen
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		// A reading counts for a second at least, or a day with a single block
+		// would have no time at all.
+		seconds := uint64(1)
+		if end > start {
+			seconds = end - start
+		}
+		stakes[i].seconds, entities[i].seconds = seconds, seconds
+	}
+	row.LowestPoolStake = shared.NewAmount(lowPercentile(stakes, types.ModelGatePercentileBps))
+	row.LowestEntityCount = uint32(lowPercentile(entities, types.ModelGatePercentileBps))
+	return row, row.Day, true, nil
+}
+
+// finishModelGateDays fixes the values of the days that have ended. A day keeps
+// its readings until this succeeds, and gateModel refuses it until then.
+func (k Keeper) finishModelGateDays(ctx context.Context, today uint64) error {
+	type openDay struct{ day, seen uint64 }
+	var ended []openDay
+	if err := k.ModelGateSeen.Walk(ctx, new(collections.Range[uint64]).EndExclusive(today), func(day, seen uint64) (bool, error) {
+		ended = append(ended, openDay{day, seen})
+		return false, nil
 	}); err != nil {
 		return err
 	}
-	return s.ModelGateTotals.Set(ctx, day, total)
+	for _, open := range ended {
+		if err := k.finishModelGateDay(ctx, open.day, open.seen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (k Keeper) finishModelGateDay(ctx context.Context, day, seen uint64) error {
+	var rows []types.DayModelFlow
+	if err := k.ModelGateSamples.Walk(ctx, collections.NewPrefixedPairRange[uint64, ModelKey](day), func(_ modelGateKey, row types.DayModelFlow) (bool, error) {
+		rows = append(rows, row)
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	total := uint64(0)
+	for _, row := range rows {
+		model := modelKey(row.ModelId, row.ProfileVersion)
+		row, from, found, err := k.modelGateDayValue(ctx, row, seen)
+		if err != nil {
+			return err
+		}
+		if !found {
+			if err := k.ModelGateSamples.Remove(ctx, collections.Join(day, model)); err != nil {
+				return err
+			}
+			emitModelGateEvent(ctx, types.EventTypeModelGateUnsampled, row)
+			continue
+		}
+		stake, err := shared.ParseAmount(row.LowestPoolStake)
+		if err != nil {
+			return err
+		}
+		total = shared.SaturatingAddUint64(total, stake)
+		if err := k.ModelGateSamples.Set(ctx, collections.Join(day, model), row); err != nil {
+			return err
+		}
+		if from != day {
+			emitModelGateEvent(ctx, types.EventTypeModelGateSampleReused, row, sdk.NewAttribute(types.AttributeKeySampleDay, strconv.FormatUint(from, 10)))
+			continue
+		}
+		if err := k.ModelGateLast.Set(ctx, model, row); err != nil {
+			return err
+		}
+	}
+	if err := k.ModelGateReadings.Clear(ctx, collections.NewPrefixedTripleRange[uint64, ModelKey, uint64](day)); err != nil {
+		return err
+	}
+	if err := k.ModelGateSeen.Remove(ctx, day); err != nil {
+		return err
+	}
+	return k.ModelGateTotals.Set(ctx, day, total)
+}
+
+func emitModelGateEvent(ctx context.Context, kind string, row types.DayModelFlow, extra ...sdk.Attribute) {
+	sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(kind, append([]sdk.Attribute{
+		sdk.NewAttribute(types.AttributeKeyDay, strconv.FormatUint(row.Day, 10)),
+		sdk.NewAttribute(types.AttributeKeyModelID, hex.EncodeToString(row.ModelId)),
+		sdk.NewAttribute(types.AttributeKeyProfileVersion, strconv.FormatUint(uint64(row.ProfileVersion), 10)),
+	}, extra...)...))
 }
 
 // pruneModelGate removes samples of closed days. The closed DayModelFlow keeps
@@ -336,8 +531,8 @@ func (k Keeper) pruneModelGate(ctx context.Context, today uint64) error {
 	return nil
 }
 
-// modelGateSample returns the lowest values and the limits of the day, for the
-// closed DayModelFlow. It reports false for a model that was never sampled.
+// modelGateSample returns the values and the limits of a finished day, for the
+// closed DayModelFlow. It reports false for a model without any sample.
 func (k Keeper) modelGateSample(ctx context.Context, day uint64, key ModelKey) (types.DayModelFlow, bool, error) {
 	sample, err := k.ModelGateSamples.Get(ctx, collections.Join(day, key))
 	if errors.Is(err, collections.ErrNotFound) {
@@ -353,8 +548,10 @@ func (k Keeper) modelGateSample(ctx context.Context, day uint64, key ModelKey) (
 //	model_cap = floor(max_out * stake / total stake * cap_multiplier)
 //	counted   = min(flow, floor(model_cap * 1000000 / emission_rate_ppm))
 //
-// stake is the lowest pool stake of the day and total stake its sum over the
-// whitelisted models. Nothing counts below either minimum, or without a sample.
+// stake is the pool stake the day closes with (sampleModelGates) and total stake
+// its sum over the whitelisted models. Nothing counts below either minimum. A
+// model that was never sampled has no stake to compute a cap from: nothing counts
+// either, but its outcome stays UNSPECIFIED, which is not a lack of stake.
 func (k Keeper) gateModel(ctx context.Context, day uint64, key ModelKey, flow uint64) (counted, modelCap uint64, outcome types.ModelDayOutcome, err error) {
 	fail := func(err error) (uint64, uint64, types.ModelDayOutcome, error) {
 		return 0, 0, types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED, errorsmod.Wrapf(types.ErrModelGate, "day %d: %v", day, err)
@@ -363,12 +560,17 @@ func (k Keeper) gateModel(ctx context.Context, day uint64, key ModelKey, flow ui
 	if err != nil {
 		return fail(err)
 	}
+	if unfinished, err := k.ModelGateSeen.Has(ctx, day); err != nil {
+		return fail(err)
+	} else if unfinished {
+		return fail(errors.New("the samples of the day are not finished"))
+	}
 	sample, found, err := k.modelGateSample(ctx, day, key)
 	if err != nil {
 		return fail(err)
 	}
 	if !found {
-		return 0, 0, types.ModelDayOutcome_MODEL_DAY_OUTCOME_LOW_STAKE, nil
+		return 0, 0, types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED, nil
 	}
 	stake, err := shared.ParseAmount(sample.LowestPoolStake)
 	if err != nil {
@@ -486,34 +688,47 @@ func saturatingUint64(value *big.Int) uint64 {
 	return value.Uint64()
 }
 
-// importModelGate restores the samples of the open days from day_model_flows. An
-// open row carries the limits of the day only when the model was sampled.
+// importModelGate restores the open days from day_model_flows. An open row
+// carries the limits of the day only when the model has a sample, which becomes a
+// reading from the start of the day. The newest row of a model, closed or not, is
+// its last sample.
 func (s WhitelistStore) importModelGate(ctx context.Context, gs types.GenesisState) error {
 	for i, flow := range gs.DayModelFlows {
-		if flow.CapMultiplierBps == 0 || !openModelFlow(flow, gs.Bucket) {
+		open := openModelFlow(flow, gs.Bucket)
+		if flow.CapMultiplierBps == 0 || (!open && flow.Outcome == types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED) {
 			continue
 		}
+		stake, err := shared.ParseAmount(flow.LowestPoolStake)
+		if err != nil {
+			return fmt.Errorf("day_model_flows[%d]: %w", i, err)
+		}
+		key := modelKey(flow.ModelId, flow.ProfileVersion)
 		sample := newModelGateSample(flow.Day, types.WhitelistEntry{
 			ModelId: flow.ModelId, ProfileVersion: flow.ProfileVersion,
 			MinPoolStake: flow.MinPoolStake, MinEntities: flow.MinEntities, CapMultiplierBps: flow.CapMultiplierBps,
 		})
-		sample.LowestPoolStake, sample.LowestEntityCount = flow.LowestPoolStake, flow.LowestEntityCount
-		if err := s.ModelGateSamples.Set(ctx, collections.Join(flow.Day, modelKey(flow.ModelId, flow.ProfileVersion)), sample); err != nil {
+		last := sample
+		last.LowestPoolStake, last.LowestEntityCount = flow.LowestPoolStake, flow.LowestEntityCount
+		known, err := s.ModelGateLast.Get(ctx, key)
+		if err != nil && !errors.Is(err, collections.ErrNotFound) {
 			return fmt.Errorf("day_model_flows[%d]: %w", i, err)
 		}
-	}
-	var ordered []uint64
-	if err := s.ModelGateSamples.Walk(ctx, nil, func(key modelGateKey, _ types.DayModelFlow) (bool, error) {
-		if len(ordered) == 0 || ordered[len(ordered)-1] != key.K1() {
-			ordered = append(ordered, key.K1())
+		if err != nil || known.Day < flow.Day {
+			if err := s.ModelGateLast.Set(ctx, key, last); err != nil {
+				return fmt.Errorf("day_model_flows[%d]: %w", i, err)
+			}
 		}
-		return false, nil
-	}); err != nil {
-		return err
-	}
-	for _, day := range ordered {
-		if err := s.sumModelGateDay(ctx, day); err != nil {
-			return err
+		if !open {
+			continue
+		}
+		if err := s.ModelGateSamples.Set(ctx, collections.Join(flow.Day, key), sample); err != nil {
+			return fmt.Errorf("day_model_flows[%d]: %w", i, err)
+		}
+		if err := s.ModelGateReadings.Set(ctx, collections.Join3(flow.Day, key, uint64(0)), collections.Join(stake, flow.LowestEntityCount)); err != nil {
+			return fmt.Errorf("day_model_flows[%d]: %w", i, err)
+		}
+		if err := s.ModelGateSeen.Set(ctx, flow.Day, 0); err != nil {
+			return fmt.Errorf("day_model_flows[%d]: %w", i, err)
 		}
 	}
 	return nil
@@ -532,6 +747,15 @@ func (s WhitelistStore) exportModelGate(ctx context.Context, gs *types.GenesisSt
 	if err := s.ModelGateSamples.Walk(ctx, nil, func(_ modelGateKey, sample types.DayModelFlow) (bool, error) {
 		if !openModelFlow(sample, gs.Bucket) {
 			return false, nil
+		}
+		seen, err := s.ModelGateSeen.Get(ctx, sample.Day)
+		if err == nil {
+			var found bool
+			if sample, _, found, err = s.modelGateDayValue(ctx, sample, seen); err != nil || !found {
+				return false, err
+			}
+		} else if !errors.Is(err, collections.ErrNotFound) {
+			return false, err
 		}
 		i, exists := rows[rowKey(sample)]
 		if !exists {

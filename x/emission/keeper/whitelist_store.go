@@ -21,18 +21,37 @@ type WhitelistStore struct {
 	PendingWhitelist collections.Map[ModelKey, types.WhitelistEntry]
 	SubsidyPayers    collections.Map[string, types.SubsidyPayer]
 
-	// ModelGateSamples holds, per open day and model, the lowest pool stake and
-	// entity count and the limits in force. Other fields of the row stay zero.
-	// Genesis carries it inside the open rows of day_model_flows.
+	// ModelGateSamples holds, per open day and model, the limits in force on the
+	// day and, once the day is finished, the pool stake and entity count it closes
+	// with. Other fields of the row stay zero. Genesis carries it inside the open
+	// rows of day_model_flows.
 	ModelGateSamples collections.Map[modelGateKey, types.DayModelFlow]
-	// ModelGateTotals is the sum of lowest_pool_stake over the day's samples.
+	// ModelGateTotals is the sum of the stakes of a finished day.
 	ModelGateTotals collections.Map[uint64, uint64]
-	// ModelGateScan names the day and the pool snapshot sampled last. It is not
-	// exported: sampling a snapshot twice changes nothing.
-	ModelGateScan collections.Item[collections.Pair[uint64, shared.Hash32Key]]
+	// ModelGateReadings holds what each read of the pool gave, by the second of
+	// the day it was taken. It is removed when the day is finished.
+	ModelGateReadings collections.Map[modelGateReadingKey, modelGateReading]
+	// ModelGateSeen is the last second seen of each day that is not finished.
+	ModelGateSeen collections.Map[uint64, uint64]
+	// ModelGateLast is the newest finished day of a model that had a reading.
+	ModelGateLast collections.Map[ModelKey, types.DayModelFlow]
+
+	// The items below are not exported: without them the pool is read once more.
+	//
+	// ModelGateScan is the day, the second and the pool snapshot of the last read.
+	ModelGateScan collections.Item[collections.Triple[uint64, uint64, shared.Hash32Key]]
+	// ModelGateOpened is the last day whose rows were opened.
+	ModelGateOpened collections.Item[uint64]
+	// ModelGateRetry is the height from which a failed read is tried again.
+	ModelGateRetry collections.Item[int64]
 }
 
-type modelGateKey = collections.Pair[uint64, ModelKey]
+type (
+	modelGateKey        = collections.Pair[uint64, ModelKey]
+	modelGateReadingKey = collections.Triple[uint64, ModelKey, uint64]
+	// modelGateReading is the pool stake and the entity count of a model.
+	modelGateReading = collections.Pair[uint64, uint32]
+)
 
 func newWhitelistStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec address.Codec) WhitelistStore {
 	return WhitelistStore{
@@ -44,8 +63,15 @@ func newWhitelistStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCo
 		ModelGateSamples: collections.NewMap(sb, types.ModelGateSamplesPrefix, "model_gate_samples",
 			collections.PairKeyCodec(collections.Uint64Key, modelKeyCodec), codec.CollValue[types.DayModelFlow](cdc)),
 		ModelGateTotals: collections.NewMap(sb, types.ModelGateTotalsPrefix, "model_gate_totals", collections.Uint64Key, collections.Uint64Value),
+		ModelGateReadings: collections.NewMap(sb, types.ModelGateReadingsPrefix, "model_gate_readings",
+			collections.TripleKeyCodec(collections.Uint64Key, modelKeyCodec, collections.Uint64Key),
+			collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint32Key))),
+		ModelGateSeen: collections.NewMap(sb, types.ModelGateSeenPrefix, "model_gate_seen", collections.Uint64Key, collections.Uint64Value),
+		ModelGateLast: collections.NewMap(sb, types.ModelGateLastPrefix, "model_gate_last", modelKeyCodec, codec.CollValue[types.DayModelFlow](cdc)),
 		ModelGateScan: collections.NewItem(sb, types.ModelGateScanKey, "model_gate_scan",
-			collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, shared.Hash32KeyCodec))),
+			collcodec.KeyToValueCodec(collections.TripleKeyCodec(collections.Uint64Key, collections.Uint64Key, shared.Hash32KeyCodec))),
+		ModelGateOpened: collections.NewItem(sb, types.ModelGateOpenedKey, "model_gate_opened", collections.Uint64Value),
+		ModelGateRetry:  collections.NewItem(sb, types.ModelGateRetryKey, "model_gate_retry", collections.Int64Value),
 	}
 }
 
