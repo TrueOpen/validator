@@ -24,9 +24,33 @@ var (
 
 // Store prefixes 51-63 belong to the model gate.
 var (
-	ModelGateSamplesPrefix = collections.NewPrefix(51)
-	ModelGateTotalsPrefix  = collections.NewPrefix(52)
-	ModelGateScanKey       = collections.NewPrefix(53)
+	ModelGateSamplesPrefix  = collections.NewPrefix(51)
+	ModelGateTotalsPrefix   = collections.NewPrefix(52)
+	ModelGateScanKey        = collections.NewPrefix(53)
+	ModelGateReadingsPrefix = collections.NewPrefix(54)
+	ModelGateSeenPrefix     = collections.NewPrefix(55)
+	ModelGateLastPrefix     = collections.NewPrefix(56)
+	ModelGateOpenedKey      = collections.NewPrefix(57)
+	ModelGateRetryKey       = collections.NewPrefix(58)
+)
+
+// Events of the model gate. The wire package has no typed ones for them.
+const (
+	// EventTypeModelGateFailed reports a step of the gate that failed. The gate
+	// keeps the readings it has.
+	EventTypeModelGateFailed = "model_gate_failed"
+	// EventTypeModelGateSampleReused reports a model that closes a day with the
+	// sample of an earlier day, because the pool could not be read on the day.
+	EventTypeModelGateSampleReused = "model_gate_sample_reused"
+	// EventTypeModelGateUnsampled reports a model without any sample, on the day
+	// or before it. None of its flow counts.
+	EventTypeModelGateUnsampled = "model_gate_unsampled"
+
+	AttributeKeyStep           = "step"
+	AttributeKeyDay            = "day"
+	AttributeKeySampleDay      = "sample_day"
+	AttributeKeyModelID        = "model_id"
+	AttributeKeyProfileVersion = "profile_version"
 )
 
 const (
@@ -37,6 +61,11 @@ const (
 	MaxSubsidyPayers = 1_000
 	// MaxModelGateMembers bounds the pool members read for one snapshot.
 	MaxModelGateMembers = 4_096
+	// ModelGatePercentileBps is the preset of the part of a day, in basis points,
+	// that a low pool may last without deciding the day: the gate uses the 10th
+	// percentile of the day, weighted by time. It belongs into EmissionParamsV1,
+	// which has no field for it yet.
+	ModelGatePercentileBps = uint64(1_000)
 
 	maxCapMultiplierBps = uint32(1_000_000)
 )

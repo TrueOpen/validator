@@ -54,13 +54,55 @@ func (k Keeper) WhitelistEntryInForce(ctx context.Context, modelID []byte, profi
 // IsWhitelisted reports whether orders of the model profile may earn emission
 // today.
 func (k Keeper) IsWhitelisted(ctx context.Context, modelID []byte, profileVersion uint32) (bool, error) {
+	_, listed, err := k.WhitelistedSpec(ctx, modelID, profileVersion)
+	return listed, err
+}
+
+// WhitelistedSpec reports whether orders of the model profile may earn emission
+// today, and the standard_spec_hash an order must have been admitted with.
+func (k Keeper) WhitelistedSpec(ctx context.Context, modelID []byte, profileVersion uint32) (standardSpecHash []byte, listed bool, err error) {
 	entry, found, err := k.WhitelistEntryInForce(ctx, modelID, profileVersion)
-	return found && entry.Status == types.WhitelistStatus_WHITELIST_STATUS_ACTIVE, err
+	if err != nil || !found || entry.Status != types.WhitelistStatus_WHITELIST_STATUS_ACTIVE {
+		return nil, false, err
+	}
+	return entry.StandardSpecHash, true, nil
 }
 
 // IsSubsidyPayer reports whether the payer's orders earn no emission.
 func (k Keeper) IsSubsidyPayer(ctx context.Context, payer string) (bool, error) {
 	return k.SubsidyPayers.Has(ctx, payer)
+}
+
+// activeWhitelist returns the ACTIVE entries in force on a day, in a fixed order. It
+// reads waiting entries that are due as well, as WhitelistEntryInForce does.
+func (k Keeper) activeWhitelist(ctx context.Context, day uint64) ([]types.WhitelistEntry, error) {
+	keys, inForce := []ModelKey{}, map[string]types.WhitelistEntry{}
+	for _, table := range []struct {
+		rows    collections.Map[ModelKey, types.WhitelistEntry]
+		pending bool
+	}{{k.Whitelist, false}, {k.PendingWhitelist, true}} {
+		if err := table.rows.Walk(ctx, nil, func(key ModelKey, entry types.WhitelistEntry) (bool, error) {
+			if table.pending && entry.EffectiveDay > day {
+				return false, nil
+			}
+			index := modelGateIndexKey(entry.ModelId, entry.ProfileVersion)
+			if _, known := inForce[index]; !known {
+				keys = append(keys, key)
+			}
+			inForce[index] = entry
+			return false, nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	var active []types.WhitelistEntry
+	for _, key := range keys {
+		entry := inForce[modelGateIndexKey(key.K1(), key.K2())]
+		if entry.Status == types.WhitelistStatus_WHITELIST_STATUS_ACTIVE {
+			active = append(active, entry)
+		}
+	}
+	return active, nil
 }
 
 // applyPendingWhitelist moves the entries whose day has come. The number of

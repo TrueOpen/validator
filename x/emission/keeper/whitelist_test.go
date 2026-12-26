@@ -36,6 +36,39 @@ func requireListed(t *testing.T, k Keeper, ctx sdk.Context, model byte, want boo
 	listed, err := k.IsWhitelisted(ctx, gateModelID(model), 1)
 	require.NoError(t, err)
 	require.Equal(t, want, listed)
+	spec, listed, err := k.WhitelistedSpec(ctx, gateModelID(model), 1)
+	require.NoError(t, err)
+	require.Equal(t, want, listed)
+	if want {
+		require.Equal(t, gateModelID(0xee), spec)
+	} else {
+		require.Nil(t, spec)
+	}
+}
+
+func TestWhitelistedSpecFollowsTheEntryInForce(t *testing.T) {
+	k, ctx, _ := newGateFixture(t, gateGenesis(gateEntry(1, 100, 1, 10_000)))
+	changed := gateEntry(1, 100, 1, 10_000)
+	changed.StandardSpecHash = gateModelID(0xdd)
+	setEntry(t, k, ctx, changed)
+	for _, tc := range []struct {
+		day  uint64
+		spec []byte
+	}{{gateDay, gateModelID(0xee)}, {gateDay + 1, gateModelID(0xdd)}} {
+		spec, listed, err := k.WhitelistedSpec(atDay(ctx, tc.day, 0), gateModelID(1), 1)
+		require.NoError(t, err)
+		require.True(t, listed)
+		require.Equal(t, tc.spec, spec)
+	}
+	for _, unknown := range []struct {
+		model   []byte
+		version uint32
+	}{{gateModelID(1), 2}, {gateModelID(9), 1}, {[]byte{1}, 1}, {nil, 1}} {
+		spec, listed, err := k.WhitelistedSpec(ctx, unknown.model, unknown.version)
+		require.NoError(t, err)
+		require.False(t, listed)
+		require.Nil(t, spec)
+	}
 }
 
 func TestWhitelistEntryAppliesFromTheNextDay(t *testing.T) {
@@ -64,7 +97,7 @@ func TestWhitelistEntryAppliesFromTheNextDay(t *testing.T) {
 
 	// The ended day still closes with its own entry.
 	requireGate(t, k, morning, gateDay, 1, 5, 5, 1_000, gateOutcomeOK)
-	requireGate(t, k, morning, gateDay, 2, 5, 0, 0, gateLowStake)
+	requireGate(t, k, morning, gateDay, 2, 5, 0, 0, types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED)
 	list, err := NewQueryServerImpl(k).Whitelist(morning, &types.QueryWhitelistRequest{})
 	require.NoError(t, err)
 	require.Len(t, list.Entries, 2)

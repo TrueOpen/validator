@@ -3,10 +3,12 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
 	"math/rand"
+	"strconv"
 	"testing"
 	"time"
 
@@ -178,6 +180,35 @@ func (h *gateHost) snapshot(id byte, nodes map[uint32]gateNode) {
 	h.snapshotID, h.nodes = gateModelID(id), nodes
 }
 
+// finishGateDay ends the day the readings of the test belong to.
+func finishGateDay(t *testing.T, k Keeper, ctx sdk.Context) {
+	t.Helper()
+	require.NoError(t, k.finishModelGateDays(ctx, gateDay+1))
+}
+
+// gateFailures lists the steps that failed since the context was made.
+func gateFailures(ctx sdk.Context) (steps []string) {
+	for _, event := range ctx.EventManager().Events() {
+		if event.Type == types.EventTypeModelGateFailed {
+			steps = append(steps, event.Attributes[0].Value)
+		}
+	}
+	return steps
+}
+
+func gateEvents(ctx sdk.Context, kind string) (found []map[string]string) {
+	for _, event := range ctx.EventManager().Events() {
+		if event.Type == kind {
+			attributes := map[string]string{}
+			for _, attribute := range event.Attributes {
+				attributes[attribute.Key] = attribute.Value
+			}
+			found = append(found, attributes)
+		}
+	}
+	return found
+}
+
 func requireGate(t *testing.T, k Keeper, ctx sdk.Context, day uint64, model byte, flow, wantCounted, wantCap uint64, want types.ModelDayOutcome) {
 	t.Helper()
 	counted, limit, outcome, err := k.gateModel(ctx, day, modelKey(gateModelID(model), 1), flow)
@@ -217,21 +248,168 @@ func TestStakeAddedBeforeTheCloseDoesNotPassTheGate(t *testing.T) {
 			require.NoError(t, err)
 			bucket.Day = gateDay
 			require.NoError(t, k.Bucket.Set(next, bucket))
-			requireGate(t, k, next, gateDay+1, 1, 50, 50, 1_000, gateOutcomeOK)
+			_, _, _, err = k.gateModel(next, gateDay+1, modelKey(gateModelID(1), 1), 50)
+			require.ErrorContains(t, err, "not finished")
+			after := atDay(ctx, gateDay+2, 0)
+			require.NoError(t, k.sampleModelGates(after))
+			requireGate(t, k, after, gateDay+1, 1, 50, 50, 1_000, gateOutcomeOK)
 		})
 	}
 }
 
-func TestADropDuringTheDayCounts(t *testing.T) {
+// A pool that is short for less than a tenth of the day does not decide it, a
+// longer one does, and a day counts once the pool held for more than nine tenths.
+func TestTheDayClosesWithItsLowPercentile(t *testing.T) {
+	short := map[uint32]gateNode{0: {bond: 300, models: []byte{1}}}
+	type change struct {
+		second int64
+		nodes  map[uint32]gateNode
+	}
+	full := threeNodes(300, 1)
+	for name, tc := range map[string]struct {
+		changes []change
+		want    types.ModelDayOutcome
+	}{
+		"steady":                       {[]change{{0, full}}, gateOutcomeOK},
+		"a short pool after a restart": {[]change{{0, short}, {900, full}}, gateOutcomeOK},
+		"a dip at noon":                {[]change{{0, full}, {43_200, short}, {51_800, full}}, gateOutcomeOK},
+		"a tenth of the day":           {[]change{{0, full}, {43_200, short}, {51_840, full}}, gateLowStake},
+		"several dips add up":          {[]change{{0, full}, {10_000, short}, {15_000, full}, {30_000, short}, {35_000, full}}, gateLowStake},
+		"full for the last hours only": {[]change{{0, short}, {8_700, full}}, gateLowStake},
+		"full at the close only":       {[]change{{0, short}, {86_000, full}}, gateLowStake},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
+			for i, change := range tc.changes {
+				host.snapshot(byte(i+1), change.nodes)
+				require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay, change.second)))
+			}
+			require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay, 86_399)))
+			next := atDay(ctx, gateDay+1, 0)
+			require.NoError(t, k.sampleModelGates(next))
+			counted := uint64(0)
+			if tc.want == gateOutcomeOK {
+				counted = 50
+			}
+			requireGate(t, k, next, gateDay, 1, 50, counted, 1_000, tc.want)
+			require.Empty(t, gateFailures(ctx))
+			require.Empty(t, gateEvents(ctx, types.EventTypeModelGateSampleReused))
+		})
+	}
+}
+
+func TestLowPercentile(t *testing.T) {
+	values := func(pairs ...uint64) (list []timedValue) {
+		for i := 0; i < len(pairs); i += 2 {
+			list = append(list, timedValue{pairs[i], pairs[i+1]})
+		}
+		return list
+	}
+	require.Equal(t, uint64(7), lowPercentile(values(7, 1), 1_000))
+	require.Equal(t, uint64(9), lowPercentile(values(9, 91, 1, 9), 1_000))
+	require.Equal(t, uint64(1), lowPercentile(values(9, 90, 1, 10), 1_000))
+	require.Equal(t, uint64(5), lowPercentile(values(9, 90, 1, 5, 5, 5), 1_000))
+	require.Equal(t, uint64(1), lowPercentile(values(9, 99, 1, 1), 0))
+	require.Equal(t, uint64(9), lowPercentile(values(9, 1, 1, 99), 10_000))
+}
+
+// A pool read that fails for a whole day is not a lack of stake: the day closes
+// with the last sample, under its own limits, and says so.
+func TestADayWithoutAReadingReusesTheLastSample(t *testing.T) {
 	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
 	host.snapshot(1, threeNodes(300, 1))
 	require.NoError(t, k.sampleModelGates(ctx))
+	// The changes wait for the next day, on which the pool cannot be read.
+	setEntry(t, k, ctx, gateEntry(1, 700, 3, 20_000))
+	setEntry(t, k, ctx, gateEntry(2, 1, 1, 10_000))
+
+	host.scoreFloor = 0
+	host.snapshot(2, threeNodes(300, 1))
+	failed := atDay(ctx, gateDay+1, 0).WithEventManager(sdk.NewEventManager())
+	require.NoError(t, k.sampleModelGates(failed))
+	require.Equal(t, []string{"read the pool"}, gateFailures(failed))
+	// The failure holds back neither the whitelist nor the end of the day before.
+	requireListed(t, k, failed, 2, true)
+	waiting, err := k.PendingWhitelist.Has(failed, modelKey(gateModelID(2), 1))
+	require.NoError(t, err)
+	require.False(t, waiting)
+	requireGate(t, k, failed, gateDay, 1, 50, 50, 1_000, gateOutcomeOK)
+	// The next try waits.
+	require.NoError(t, k.sampleModelGates(failed.WithBlockHeight(109)))
+	require.Len(t, gateFailures(failed), 1)
+	require.NoError(t, k.sampleModelGates(failed.WithBlockHeight(110)))
+	require.Len(t, gateFailures(failed), 2)
+
+	bucket, err := k.Bucket.Get(ctx)
+	require.NoError(t, err)
+	bucket.Day = gateDay
+	require.NoError(t, k.Bucket.Set(ctx, bucket))
+	host.scoreFloor = 100_000
+	later := atDay(ctx, gateDay+2, 0).WithBlockHeight(1_000).WithEventManager(sdk.NewEventManager())
+	require.NoError(t, k.sampleModelGates(later))
+	require.Empty(t, gateFailures(later))
+	// The stake is the 900 of the day before, the limits are those of the day.
+	requireGate(t, k, later, gateDay+1, 1, 50, 50, 2_000, gateOutcomeOK)
+	sample, _, err := k.modelGateSample(later, gateDay+1, modelKey(gateModelID(1), 1))
+	require.NoError(t, err)
+	require.Equal(t, "900", sample.LowestPoolStake.AtomicUnits)
+	require.Equal(t, "700", sample.MinPoolStake.AtomicUnits)
+	reused := gateEvents(later, types.EventTypeModelGateSampleReused)
+	require.Len(t, reused, 1)
+	require.Equal(t, strconv.FormatUint(gateDay+1, 10), reused[0][types.AttributeKeyDay])
+	require.Equal(t, strconv.FormatUint(gateDay, 10), reused[0][types.AttributeKeySampleDay])
+	// The new model has no sample to reuse, which is not called a lack of stake.
+	requireGate(t, k, later, gateDay+1, 2, 50, 0, 0, types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED)
+	require.Len(t, gateEvents(later, types.EventTypeModelGateUnsampled), 1)
+}
+
+// A reused sample can still be too low: a real shortfall stays one.
+func TestAReusedShortfallStaysAShortfall(t *testing.T) {
+	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 1_000, 3, 10_000)))
+	host.snapshot(1, threeNodes(300, 1))
+	require.NoError(t, k.sampleModelGates(ctx))
+	host.scoreFloor = 0
+	require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay+1, 0)))
+	bucket, err := k.Bucket.Get(ctx)
+	require.NoError(t, err)
+	bucket.Day = gateDay
+	require.NoError(t, k.Bucket.Set(ctx, bucket))
+	require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay+2, 0)))
+	requireGate(t, k, ctx, gateDay+1, 1, 50, 0, 1_000, gateLowStake)
+}
+
+// A read that fails during the day leaves the reading before it in force.
+func TestAFailedReadKeepsTheReadingBeforeIt(t *testing.T) {
+	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
+	host.snapshot(1, threeNodes(300, 1))
+	require.NoError(t, k.sampleModelGates(ctx))
+	host.snapshot(2, threeNodes(300, 1))
+	for slot := range host.nodes {
+		host.broken[slot] = true
+	}
+	require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay, 1_000)))
+	require.Equal(t, []string{"read the pool"}, gateFailures(ctx))
+	require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay+1, 0)))
 	requireGate(t, k, ctx, gateDay, 1, 50, 50, 1_000, gateOutcomeOK)
-	host.snapshot(2, map[uint32]gateNode{0: {bond: 300, models: []byte{1}}})
-	require.NoError(t, k.sampleModelGates(ctx))
-	host.snapshot(3, threeNodes(300, 1))
-	require.NoError(t, k.sampleModelGates(ctx))
-	requireGate(t, k, ctx, gateDay, 1, 50, 0, 1_000, gateLowStake)
+	require.Empty(t, gateEvents(ctx, types.EventTypeModelGateSampleReused))
+}
+
+// Short epochs do not multiply the readings of a day.
+func TestReadingsOfADayAreBounded(t *testing.T) {
+	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
+	for second := int64(0); second < 86_400; second += 60 {
+		host.snapshotID = gateModelID(0)
+		binary.BigEndian.PutUint64(host.snapshotID, uint64(second)+1)
+		host.nodes = threeNodes(300, 1)
+		require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay, second)))
+	}
+	require.Equal(t, 96*3, host.reads)
+	finishGateDay(t, k, ctx)
+	requireGate(t, k, ctx, gateDay, 1, 50, 50, 1_000, gateOutcomeOK)
+	left, err := k.ModelGateReadings.Iterate(ctx, nil)
+	require.NoError(t, err)
+	defer left.Close()
+	require.False(t, left.Valid())
 }
 
 func TestASnapshotIsReadOncePerDay(t *testing.T) {
@@ -250,6 +428,7 @@ func TestOneDepositIsDividedOverItsModels(t *testing.T) {
 	// Model 9 is not whitelisted and takes no part.
 	host.snapshot(1, map[uint32]gateNode{0: {bond: 400, models: []byte{1, 2, 9}}, 1: {bond: 200, models: []byte{1}}})
 	require.NoError(t, k.sampleModelGates(ctx))
+	finishGateDay(t, k, ctx)
 	for model, want := range map[byte]string{1: "400", 2: "200"} {
 		sample, found, err := k.modelGateSample(ctx, gateDay, modelKey(gateModelID(model), 1))
 		require.NoError(t, err)
@@ -269,6 +448,7 @@ func TestStakeCountsUpToTheDispatchCap(t *testing.T) {
 	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 301, 1, 10_000)))
 	host.snapshot(1, map[uint32]gateNode{0: {bond: 1_000_000, models: []byte{1}}})
 	require.NoError(t, k.sampleModelGates(ctx))
+	finishGateDay(t, k, ctx)
 	requireGate(t, k, ctx, gateDay, 1, 5, 0, 1_000, gateLowStake)
 }
 
@@ -291,6 +471,7 @@ func TestNodesDispatchWouldNotChooseDoNotCount(t *testing.T) {
 	})
 	host.broken[8] = true
 	require.NoError(t, k.sampleModelGates(ctx))
+	finishGateDay(t, k, ctx)
 	sample, _, err := k.modelGateSample(ctx, gateDay, modelKey(gateModelID(1), 1))
 	require.NoError(t, err)
 	require.Equal(t, "300", sample.LowestPoolStake.AtomicUnits)
@@ -302,6 +483,7 @@ func TestNodesWithoutABondAreNotEntities(t *testing.T) {
 	host.stakeless = true
 	host.snapshot(1, map[uint32]gateNode{0: {bond: 300, models: []byte{1}}, 1: {models: []byte{1}}, 2: {models: []byte{1}}})
 	require.NoError(t, k.sampleModelGates(ctx))
+	finishGateDay(t, k, ctx)
 	requireGate(t, k, ctx, gateDay, 1, 5, 0, 1_000, gateFew)
 }
 
@@ -333,6 +515,7 @@ func TestEntities(t *testing.T) {
 			k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 1, 1, 10_000)))
 			host.snapshot(1, tc.nodes)
 			require.NoError(t, k.sampleModelGates(ctx))
+			finishGateDay(t, k, ctx)
 			sample, _, err := k.modelGateSample(ctx, gateDay, modelKey(gateModelID(1), 1))
 			require.NoError(t, err)
 			require.Equal(t, tc.want, sample.LowestEntityCount)
@@ -340,27 +523,30 @@ func TestEntities(t *testing.T) {
 	}
 }
 
-func TestEmptyPoolAndMissingSamples(t *testing.T) {
-	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 1, 1, 10_000)))
+func TestAnEmptyPoolGivesNoReading(t *testing.T) {
+	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 1, 1, 10_000), gateEntry(2, 1, 1, 10_000)))
 	require.NoError(t, k.sampleModelGates(ctx))
-	requireGate(t, k, ctx, gateDay, 1, 5, 0, 0, gateLowStake)
-	// The empty first snapshot does not spoil the day.
+	require.Empty(t, gateFailures(ctx))
+	// The empty first snapshot does not spoil the day. Model 2 has no node: that is
+	// a reading, of zero.
 	host.snapshot(1, threeNodes(300, 1))
-	require.NoError(t, k.sampleModelGates(ctx))
+	require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay, 60)))
+	finishGateDay(t, k, ctx)
 	requireGate(t, k, ctx, gateDay, 1, 5, 5, 1_000, gateOutcomeOK)
-	// Other nodes keep the pool non-empty: a model left alone does drop to zero.
-	host.snapshot(2, threeNodes(300, 9))
-	require.NoError(t, k.sampleModelGates(ctx))
-	requireGate(t, k, ctx, gateDay, 1, 5, 0, 0, gateLowStake)
+	requireGate(t, k, ctx, gateDay, 2, 5, 0, 0, gateLowStake)
+	require.Empty(t, gateEvents(ctx, types.EventTypeModelGateUnsampled))
 }
 
-func TestAnInvalidSnapshotHeaderLeavesNoSample(t *testing.T) {
+func TestAnInvalidSnapshotHeaderLeavesNoReading(t *testing.T) {
 	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 1, 1, 10_000)))
 	host.snapshot(1, threeNodes(300, 1))
 	host.scoreFloor = 0
-	require.ErrorIs(t, k.sampleModelGates(ctx), types.ErrModelGate)
-	host.scoreFloor = 100_000
 	require.NoError(t, k.sampleModelGates(ctx))
+	require.Len(t, gateFailures(ctx), 1)
+	host.scoreFloor = 100_000
+	require.NoError(t, k.sampleModelGates(ctx.WithBlockHeight(1_000)))
+	require.Len(t, gateFailures(ctx), 1)
+	finishGateDay(t, k, ctx)
 	requireGate(t, k, ctx, gateDay, 1, 5, 5, 1_000, gateOutcomeOK)
 }
 
@@ -382,6 +568,7 @@ func TestGateUsesTheDaysQuotaAndParameters(t *testing.T) {
 	k, ctx, host := newGateFixture(t, gs)
 	host.snapshot(1, threeNodes(300, 1))
 	require.NoError(t, k.sampleModelGates(ctx))
+	finishGateDay(t, k, ctx)
 	// Quota 970 after the decay, ten times relief, twice the share.
 	requireGate(t, k, ctx, gateDay, 1, math.MaxUint64, 58_787, 19_400, gateCapped)
 	// The update counts from its effective day.
@@ -424,6 +611,7 @@ func TestGateLimitsHoldForRandomPools(t *testing.T) {
 		}
 		host.snapshot(1, nodes)
 		require.NoError(t, k.sampleModelGates(ctx))
+		finishGateDay(t, k, ctx)
 		total, err := k.ModelGateTotals.Get(ctx, gateDay)
 		require.NoError(t, err)
 		require.LessOrEqual(t, total, deposits)
@@ -462,10 +650,11 @@ func TestSamplesOfClosedDaysAreRemoved(t *testing.T) {
 		_, found, err := k.modelGateSample(ctx, day, modelKey(gateModelID(1), 1))
 		require.NoError(t, err)
 		require.Equal(t, want, found)
-		has, err := k.ModelGateTotals.Has(ctx, day)
-		require.NoError(t, err)
-		require.Equal(t, want, has)
 	}
+	totals, err := k.ModelGateTotals.Iterate(ctx, nil)
+	require.NoError(t, err)
+	defer totals.Close()
+	require.False(t, totals.Valid())
 }
 
 func TestPoolReadIsBounded(t *testing.T) {
@@ -507,10 +696,44 @@ func TestModelGateSurvivesGenesis(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, a, b)
 
-	// The low value of the morning still decides on the imported chain.
+	// What was exported stands for the day until the pool is read again.
 	host2.snapshot(2, threeNodes(300, 1))
-	require.NoError(t, again.sampleModelGates(ctx2))
+	require.NoError(t, again.sampleModelGates(atDay(ctx2, gateDay, 40_000)))
+	require.NoError(t, again.sampleModelGates(atDay(ctx2, gateDay+1, 0)))
 	requireGate(t, again, ctx2, gateDay, 1, 5, 0, 1_000, gateLowStake)
+}
+
+// The last sample survives an export taken while the pool cannot be read.
+func TestTheLastSampleSurvivesGenesis(t *testing.T) {
+	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
+	host.snapshot(1, threeNodes(300, 1))
+	require.NoError(t, k.sampleModelGates(ctx))
+	setEntry(t, k, ctx, gateEntry(2, 1, 1, 10_000))
+	host.scoreFloor = 0
+	require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay+1, 0)))
+	bucket, err := k.Bucket.Get(ctx)
+	require.NoError(t, err)
+	bucket.Day = gateDay
+	require.NoError(t, k.Bucket.Set(ctx, bucket))
+
+	first, err := k.ExportGenesis(ctx)
+	require.NoError(t, err)
+	// Model 2 was never read and gets no row that would pass for zero stake.
+	require.Len(t, first.DayModelFlows, 1)
+	again, ctx2, host2 := newGateFixture(t, first)
+	second, err := again.ExportGenesis(ctx2)
+	require.NoError(t, err)
+	require.Equal(t, first, second)
+
+	// Two more days pass without a reading.
+	host2.scoreFloor = 0
+	host2.snapshot(2, threeNodes(300, 1))
+	for day := gateDay + 1; day <= gateDay+3; day++ {
+		require.NoError(t, again.sampleModelGates(atDay(ctx2, day, 0).WithBlockHeight(int64(day))))
+	}
+	requireGate(t, again, ctx2, gateDay+1, 1, 5, 5, 1_000, gateOutcomeOK)
+	requireGate(t, again, ctx2, gateDay+1, 2, 5, 0, 0, types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED)
+	require.Len(t, gateEvents(ctx2, types.EventTypeModelGateSampleReused), 1)
 }
 
 func modelGateRow(flow types.DayModelFlow) modelGateKey {
