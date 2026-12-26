@@ -118,7 +118,7 @@ func TestStakeMessageRefusals(t *testing.T) {
 		require.ErrorIs(t, unbond(role, "1"), types.ErrInvalidStakeRole)
 	}
 	for _, role := range []types.StakeRole{types.StakeRole_STAKE_ROLE_VALIDATOR, types.StakeRole_STAKE_ROLE_GATEWAY} {
-		require.ErrorIs(t, unbond(role, "1"), types.ErrInsufficientStake)
+		require.ErrorIs(t, unbond(role, "1"), types.ErrOperatorStake)
 		require.ErrorIs(t, deposit(role, "1", owner), types.ErrInvalidStakeRole)
 	}
 	require.ErrorIs(t, deposit(types.StakeRole_STAKE_ROLE_GPU, "1", ""), types.ErrNotImplemented)

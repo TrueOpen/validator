@@ -7,6 +7,7 @@ import (
 	"cosmossdk.io/depinject"
 	sdkmath "cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	bankkeeper "github.com/cosmos/cosmos-sdk/x/bank/keeper"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
@@ -95,6 +96,27 @@ func (i NativeTokenIssuer) GetBalance(ctx context.Context, addr sdk.AccAddress, 
 }
 
 func (i NativeTokenIssuer) BlockedAddr(addr sdk.AccAddress) bool { return i.bank.BlockedAddr(addr) }
+
+// liquidityCustodyID is the custody account that holds the liquidity allocation.
+// Its address follows from the id, and the genesis has to use this one.
+const liquidityCustodyID = uint64(1)
+
+// NativeModuleBalance and LiquidityCustodyBalance serve the supply query.
+func (i NativeTokenIssuer) NativeModuleBalance(ctx context.Context, moduleName string) (uint64, error) {
+	return i.nativeBalance(ctx, authtypes.NewModuleAddress(moduleName))
+}
+
+func (i NativeTokenIssuer) LiquidityCustodyBalance(ctx context.Context) (uint64, error) {
+	return i.nativeBalance(ctx, custodytypes.CustodyAddress(liquidityCustodyID))
+}
+
+func (i NativeTokenIssuer) nativeBalance(ctx context.Context, addr sdk.AccAddress) (uint64, error) {
+	balance := i.bank.GetBalance(ctx, addr, shared.NativeDenom).Amount
+	if !balance.IsUint64() {
+		return 0, fmt.Errorf("the %s balance of %s is outside uint64", shared.NativeDenom, addr)
+	}
+	return balance.Uint64(), nil
+}
 
 // EconBankKeeperBindings names the bank access of everything that asks for one
 // by interface.

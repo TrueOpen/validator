@@ -136,6 +136,8 @@ func AppConfig() depinject.Config {
 		// raw one; see app/bridge.GuardedBankKeeper.
 		depinject.Provide(ProvideGuardedBankKeeper),
 		depinject.Provide(ProvideMintGuardedBankKeeper, ProvideNativeTokenIssuer),
+		depinject.Provide(ProvideStakebookHub),
+		depinject.Configs(StakebookHubBindings...),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
 		depinject.Provide(ProvideBridgeUpstream),
@@ -203,6 +205,7 @@ func New(
 	app.shieldV2UpgradeVK = shieldUpgradeVK
 
 	var appModules map[string]appmodule.AppModule
+	var stakebookHub StakebookHub
 	if err := depinject.Inject(appConfig,
 		&appBuilder,
 		&appModules,
@@ -222,6 +225,7 @@ func New(
 		&app.ShieldKeeper,
 		&app.EmissionKeeper,
 		&app.StakebookKeeper,
+		&stakebookHub,
 		&app.TimelockKeeper,
 		&app.CustodyKeeper,
 		&bridgeCore,
@@ -230,7 +234,7 @@ func New(
 		panic(err)
 	}
 	app.TaskKeeper.SetShieldRefundHook(app.ShieldKeeper)
-	if err := app.wireEconModules(); err != nil {
+	if err := app.wireEconModules(stakebookHub); err != nil {
 		panic(err)
 	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)

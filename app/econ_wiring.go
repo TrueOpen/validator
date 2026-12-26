@@ -9,8 +9,10 @@ import (
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
+	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
 )
 
@@ -18,17 +20,24 @@ import (
 // optional input. A changed signature would drop the connection without an
 // error, so it must not compile.
 var (
-	_ emissiontypes.HubPoolKeeper = hubkeeper.Keeper{}
-	_ custodytypes.TimelockKeeper = timelockkeeper.Keeper{}
+	_ emissiontypes.HubPoolKeeper        = hubkeeper.Keeper{}
+	_ emissiontypes.SupplyReader         = NativeTokenIssuer{}
+	_ emissiontypes.ValidatorStakeKeeper = stakebookkeeper.Keeper{}
+	_ emissiontypes.RewardCompounder     = stakebookkeeper.Keeper{}
+	_ custodytypes.TimelockKeeper        = timelockkeeper.Keeper{}
+	_ custodytypes.BuilderPayeeKeeper    = emissionkeeper.Keeper{}
 )
 
 // wireEconModules connects the economic modules to keepers depinject cannot
 // give them, because those keepers depend on the modules themselves.
-func (app *App) wireEconModules() error {
+func (app *App) wireEconModules(stakebookHub StakebookHub) error {
+	stakebookHub.connect(app.TaskKeeper)
+	app.HubKeeper.SetEconomicsHooks(app.StakebookKeeper, app.StakebookKeeper, app.EmissionKeeper)
+	if err := app.HubKeeper.CheckEconomicsWiring(); err != nil {
+		return err
+	}
 	app.StakebookKeeper.SetVotingReaders(app.CustodyKeeper, openProposals{app.GovKeeper})
-	// Without the reward history no delegation checkpoint is pruned. The change
-	// that keeps the daily rewards brings it.
-	app.StakebookKeeper.SetOperatorLinks(app.StakingKeeper, nil)
+	app.StakebookKeeper.SetOperatorLinks(app.StakingKeeper, app.EmissionKeeper)
 	return app.StakebookKeeper.CheckVotingWiring()
 }
 
