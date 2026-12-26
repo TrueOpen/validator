@@ -238,10 +238,10 @@ func TestGenesisSeedForMainnetRefusesDevelopmentSettings(t *testing.T) {
 
 	_, err := applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion, FaucetAccounts: faucet})
 	require.ErrorContains(t, err, "faucet_accounts are for test chains")
-	_, err = applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion})
+	seed := genesisSeed{Version: genesisSeedVersion, SlashingParams: genesisSeedSlashingParams{SlashFractionDoubleSign: "0.05"}}
+	_, err = applyGenesisSeed(cdc, raw, seed)
 	require.ErrorContains(t, err, "vrf_required_from_height")
-	vrfRequired := json.RawMessage(`{"beacon":{"vrf_required_from_height":"1"}}`)
-	seed := genesisSeed{Version: genesisSeedVersion, HubParams: vrfRequired}
+	seed.HubParams = json.RawMessage(`{"beacon":{"vrf_required_from_height":"1"}}`)
 	_, err = applyGenesisSeed(cdc, raw, seed)
 	require.ErrorContains(t, err, "no timelock section")
 
@@ -657,12 +657,13 @@ func requireGenesisSeedListsAllParams(t *testing.T, cdc codec.Codec, params prot
 			delete(schemaFields, name)
 		}
 	}
-	// Nor is this one, which hub parameters have from schema version 4 on.
-	if hub, ok := params.(*hubtypes.HubParamsV2); ok && hub.SchemaVersion < 4 {
-		delete(schemaFields, "max_end_block_step_failure_seconds")
-	}
 	var configuredFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(configured, &configuredFields))
+	// A seed may leave this one out: hub parameters have it from schema version 4 on.
+	const stepFailure = "max_end_block_step_failure_seconds"
+	if hub, ok := params.(*hubtypes.HubParamsV2); ok && hub.SchemaVersion < 4 && configuredFields[stepFailure] == nil {
+		delete(schemaFields, stepFailure)
+	}
 	require.ElementsMatch(t, mapKeys(schemaFields), mapKeys(configuredFields))
 }
 

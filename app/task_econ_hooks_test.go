@@ -8,6 +8,7 @@ import (
 
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
 
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
@@ -34,6 +35,16 @@ func setV1Tasks(t *testing.T, app *App, state map[string]json.RawMessage) {
 	service.ServiceUnbondingPeriodBlocks = max(service.ServiceUnbondingPeriodBlocks, verification.BatchSettlementPeriodBlocks+verification.BatchPublicationWindowBlocks)
 	service.StopDispatchOnUnbondRequest, service.UnbondRequiresNoOpenTasks, service.MinValidatorSeparation = true, true, true
 	hub.Params.DispatchWeight.StakelessAdmission = false
+	var staking stakingtypes.GenesisState
+	app.AppCodec().MustUnmarshalJSON(state[stakingtypes.ModuleName], &staking)
+	for _, validator := range staking.Validators {
+		operator, err := sdk.ValAddressFromBech32(validator.OperatorAddress)
+		require.NoError(t, err)
+		hub.VrfKeys = append(hub.VrfKeys, hubtypes.VrfKeyState{
+			ParticipantType: shared.ParticipantType_PARTICIPANT_TYPE_VALIDATOR, OperatorAddress: sdk.AccAddress(operator).String(),
+			ActiveVrfPubkey: bytes.Repeat([]byte{0x41}, hubtypes.VrfPubkeyLen), VrfAuthorizationNonce: 1,
+		})
+	}
 	state[hubtypes.ModuleName] = app.AppCodec().MustMarshalJSON(&hub)
 }
 
