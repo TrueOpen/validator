@@ -28,6 +28,9 @@ step sets it back to zero. So does a start from an exported genesis.
 2. Ship it as an ordinary upgrade with a height, before the limit is reached.
 3. If the fix needs more time, governance can raise the limit, up to 30 days.
 
+Do not lower the limit while a step is failing, and do not set it to `0`: the 100
+blocks may have passed already, and the next failing block then halts the chain.
+
 ## After the halt
 
 Every node stops at the same height with `hub endblock step ... has been failing
