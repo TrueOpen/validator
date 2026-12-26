@@ -2,6 +2,8 @@ package keeper
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/core/address"
@@ -11,49 +13,66 @@ import (
 
 	"github.com/TrueOpen/node/x/custody/types"
 	"github.com/TrueOpen/node/x/shared/modulekit"
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
+
+type (
+	// custodyKey is a custody id and a proposal id or a UTC day.
+	custodyKey = collections.Pair[uint64, uint64]
+	// queueKey is a time in UNIX seconds and a proposal id.
+	queueKey = collections.Pair[uint64, uint64]
+	// activeKey is a custody id, a proposer and a proposal id.
+	activeKey = collections.Triple[uint64, string, uint64]
+)
+
+// Dependencies are the other keepers custody calls. BuilderPayee and Timelock
+// may be nil: the actions that need them are then refused.
+type Dependencies struct {
+	Bank         types.BankKeeper
+	Hub          types.HubKeeper
+	Emission     types.EmissionKeeper
+	Stakebook    types.StakebookKeeper
+	BuilderPayee types.BuilderPayeeKeeper
+	Timelock     types.TimelockKeeper
+}
 
 // Keeper owns the shared accounts that need several members to agree.
 type Keeper struct {
-	cdc             codec.Codec
-	addressCodec    address.Codec
-	bankKeeper      types.BankKeeper
-	hubKeeper       types.HubKeeper
-	emissionKeeper  types.EmissionKeeper
-	stakebookKeeper types.StakebookKeeper
+	deps Dependencies
 
 	Schema         collections.Schema
 	Custodies      collections.Map[uint64, types.Custody]
 	Proposals      collections.Map[uint64, types.CustodyProposal]
-	DayUsages      collections.Map[collections.Pair[uint64, uint64], types.CustodyDayUsage]
+	DayUsages      collections.Map[custodyKey, types.CustodyDayUsage]
 	Totals         collections.Map[uint64, types.CustodyTotals]
 	NextProposalID collections.Item[uint64]
+
+	// Derived from the rows above and rebuilt by InitGenesis.
+	CustodyByAddress   collections.Map[[]byte, uint64]
+	ProposalsByCustody collections.KeySet[custodyKey]
+	ExecutionQueue     collections.KeySet[queueKey]
+	ExpiryQueue        collections.KeySet[queueKey]
+	ActiveProposals    collections.KeySet[activeKey]
 }
 
-func NewKeeper(
-	storeService store.KVStoreService,
-	cdc codec.Codec,
-	addressCodec address.Codec,
-	bankKeeper types.BankKeeper,
-	hubKeeper types.HubKeeper,
-	emissionKeeper types.EmissionKeeper,
-	stakebookKeeper types.StakebookKeeper,
-) Keeper {
+func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec address.Codec, deps Dependencies) Keeper {
 	sb := collections.NewSchemaBuilder(storeService)
+	pairKey := collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)
 	k := Keeper{
-		cdc:             cdc,
-		addressCodec:    addressCodec,
-		bankKeeper:      bankKeeper,
-		hubKeeper:       hubKeeper,
-		emissionKeeper:  emissionKeeper,
-		stakebookKeeper: stakebookKeeper,
+		deps: deps,
 
-		Custodies: collections.NewMap(sb, types.CustodiesPrefix, "custodies", collections.Uint64Key, codec.CollValue[types.Custody](cdc)),
-		Proposals: collections.NewMap(sb, types.ProposalsPrefix, "proposals", collections.Uint64Key, codec.CollValue[types.CustodyProposal](cdc)),
-		DayUsages: collections.NewMap(sb, types.DayUsagesPrefix, "day_usages",
-			collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key), codec.CollValue[types.CustodyDayUsage](cdc)),
+		Custodies:      collections.NewMap(sb, types.CustodiesPrefix, "custodies", collections.Uint64Key, codec.CollValue[types.Custody](cdc)),
+		Proposals:      collections.NewMap(sb, types.ProposalsPrefix, "proposals", collections.Uint64Key, codec.CollValue[types.CustodyProposal](cdc)),
+		DayUsages:      collections.NewMap(sb, types.DayUsagesPrefix, "day_usages", pairKey, codec.CollValue[types.CustodyDayUsage](cdc)),
 		Totals:         collections.NewMap(sb, types.TotalsPrefix, "totals", collections.Uint64Key, codec.CollValue[types.CustodyTotals](cdc)),
 		NextProposalID: collections.NewItem(sb, types.NextProposalIDKey, "next_proposal_id", collections.Uint64Value),
+
+		CustodyByAddress:   collections.NewMap(sb, types.CustodyByAddressPrefix, "custody_by_address", collections.BytesKey, collections.Uint64Value),
+		ProposalsByCustody: collections.NewKeySet(sb, types.ProposalsByCustodyPrefix, "proposals_by_custody", pairKey),
+		ExecutionQueue:     collections.NewKeySet(sb, types.ExecutionQueuePrefix, "execution_queue", pairKey),
+		ExpiryQueue:        collections.NewKeySet(sb, types.ExpiryQueuePrefix, "expiry_queue", pairKey),
+		ActiveProposals: collections.NewKeySet(sb, types.ActiveProposalsPrefix, "active_proposals",
+			collections.TripleKeyCodec(collections.Uint64Key, shared.AddressStringKeyCodec{AddressCodec: addressCodec}, collections.Uint64Key)),
 	}
 	schema, err := sb.Build()
 	if err != nil {
@@ -65,7 +84,7 @@ func NewKeeper(
 
 // Enabled reports whether this chain has the native token.
 func (k Keeper) Enabled(ctx context.Context) bool {
-	return k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).NativeTokenEnabled
+	return k.deps.Hub.GetHubParams(sdk.UnwrapSDKContext(ctx)).NativeTokenEnabled
 }
 
 func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
@@ -76,14 +95,22 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 		func(v types.Custody) uint64 { return v.Id }); err != nil {
 		return err
 	}
+	for _, custody := range gs.Custodies {
+		if err := k.CustodyByAddress.Set(ctx, types.CustodyAddress(custody.Id), custody.Id); err != nil {
+			return err
+		}
+	}
 	if err := modulekit.ImportRows(ctx, "proposals", k.Proposals, gs.Proposals,
 		func(v types.CustodyProposal) uint64 { return v.Id }); err != nil {
 		return err
 	}
+	for i, proposal := range gs.Proposals {
+		if err := k.indexProposal(ctx, proposal); err != nil {
+			return fmt.Errorf("proposals[%d]: %w", i, err)
+		}
+	}
 	if err := modulekit.ImportRows(ctx, "day_usages", k.DayUsages, gs.DayUsages,
-		func(v types.CustodyDayUsage) collections.Pair[uint64, uint64] {
-			return collections.Join(v.CustodyId, v.Day)
-		}); err != nil {
+		func(v types.CustodyDayUsage) custodyKey { return collections.Join(v.CustodyId, v.Day) }); err != nil {
 		return err
 	}
 	if err := modulekit.ImportRows(ctx, "totals", k.Totals, gs.Totals,
@@ -114,5 +141,76 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	return gs, nil
 }
 
-// EndBlocker executes the proposals that are due. Nothing can be proposed yet.
-func (k Keeper) EndBlocker(context.Context) error { return nil }
+func (k Keeper) custody(ctx context.Context, id uint64) (types.Custody, error) {
+	custody, err := k.Custodies.Get(ctx, id)
+	if errors.Is(err, collections.ErrNotFound) {
+		return custody, types.ErrNotFound.Wrapf("custody %d", id)
+	}
+	return custody, err
+}
+
+func (k Keeper) proposal(ctx context.Context, id uint64) (types.CustodyProposal, error) {
+	proposal, err := k.Proposals.Get(ctx, id)
+	if errors.Is(err, collections.ErrNotFound) {
+		return proposal, types.ErrNotFound.Wrapf("proposal %d", id)
+	}
+	return proposal, err
+}
+
+// indexProposal writes every index row of a stored proposal.
+func (k Keeper) indexProposal(ctx context.Context, p types.CustodyProposal) error {
+	if err := k.ProposalsByCustody.Set(ctx, collections.Join(p.CustodyId, p.Id)); err != nil {
+		return err
+	}
+	if !p.Active() {
+		return nil
+	}
+	if err := k.ActiveProposals.Set(ctx, collections.Join3(p.CustodyId, p.ProposerAddress, p.Id)); err != nil {
+		return err
+	}
+	if err := k.ExpiryQueue.Set(ctx, collections.Join(p.ExpiresTime, p.Id)); err != nil {
+		return err
+	}
+	if p.Status == types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_WAITING {
+		return k.ExecutionQueue.Set(ctx, collections.Join(p.ExecutableTime, p.Id))
+	}
+	return nil
+}
+
+// closeProposal stores the final status and takes the proposal out of the
+// queues. ProposalsByCustody keeps it for the queries.
+func (k Keeper) closeProposal(ctx context.Context, p types.CustodyProposal, status types.CustodyProposalStatus, reason string) error {
+	if err := k.ActiveProposals.Remove(ctx, collections.Join3(p.CustodyId, p.ProposerAddress, p.Id)); err != nil {
+		return err
+	}
+	if err := k.ExpiryQueue.Remove(ctx, collections.Join(p.ExpiresTime, p.Id)); err != nil {
+		return err
+	}
+	if err := k.ExecutionQueue.Remove(ctx, collections.Join(p.ExecutableTime, p.Id)); err != nil {
+		return err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	p.Status = status
+	p.FinishedHeight = uint64(sdkCtx.BlockHeight())
+	if status == types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_FAILED {
+		p.FailureReason = reason
+	}
+	if err := k.Proposals.Set(ctx, p.Id, p); err != nil {
+		return err
+	}
+	if status == types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED {
+		return nil // execute reports it
+	}
+	return sdkCtx.EventManager().EmitTypedEvent(&types.EventCustodyProposalClosed{
+		CustodyId: p.CustodyId, ProposalId: p.Id, Status: status, Reason: reason,
+	})
+}
+
+// unixTime is the block time in UNIX seconds.
+func unixTime(ctx context.Context) (uint64, error) {
+	seconds := sdk.UnwrapSDKContext(ctx).BlockTime().Unix()
+	if seconds < 0 {
+		return 0, types.ErrInvalidBlockTime
+	}
+	return uint64(seconds), nil
+}

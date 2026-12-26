@@ -1,0 +1,307 @@
+package keeper
+
+import (
+	"context"
+	"slices"
+
+	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
+	"github.com/TrueOpen/node/x/custody/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
+
+// propose stores one action and counts the proposer's approval.
+func (k Keeper) propose(ctx context.Context, member string, custodyID uint64, action types.CustodyAction) (types.CustodyProposal, error) {
+	var none types.CustodyProposal
+	custody, err := k.memberCustody(ctx, member, custodyID)
+	if err != nil {
+		return none, err
+	}
+	kind := action.Kind()
+	if types.ListableActionKind(kind) && !slices.Contains(custody.AllowedActions, kind) {
+		return none, types.ErrActionNotAllowed.Wrap(kind.String())
+	}
+	if err := action.Validate(custody); err != nil {
+		return none, types.ErrInvalidAction.Wrap(err.Error())
+	}
+	if err := k.checkAction(ctx, custody, action); err != nil {
+		return none, err
+	}
+	if err := k.checkOpenProposals(ctx, custodyID, member); err != nil {
+		return none, err
+	}
+	now, err := unixTime(ctx)
+	if err != nil {
+		return none, err
+	}
+	id, err := k.NextProposalID.Get(ctx)
+	if err != nil {
+		return none, err
+	}
+	if err := k.NextProposalID.Set(ctx, id+1); err != nil {
+		return none, err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	hash, err := types.ActionHash(sdkCtx.ChainID(), custodyID, id, custody.MemberVersion, action)
+	if err != nil {
+		return none, types.ErrInvalidAction.Wrap(err.Error())
+	}
+	proposal := types.CustodyProposal{
+		Id: id, CustodyId: custodyID, Kind: kind, Action: action,
+		Status:          types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN,
+		ProposerAddress: member,
+		MemberVersion:   custody.MemberVersion,
+		CreatedTime:     now,
+		ExpiresTime:     now + custody.Limits.ProposalLifetimeSeconds,
+		ActionHash:      hash,
+	}
+	if err := sdkCtx.EventManager().EmitTypedEvent(&types.EventCustodyProposed{
+		CustodyId: custodyID, ProposalId: id, Kind: kind, ProposerAddress: member, ActionHash: hash,
+	}); err != nil {
+		return none, err
+	}
+	return k.addApproval(ctx, custody, proposal, member)
+}
+
+// checkAction holds the checks of an action that need other state. They run
+// again, or are repeated by the module called, when the action executes.
+func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action types.CustodyAction) error {
+	payable := func(value string) error {
+		address, err := types.ParseAddress("address", value)
+		if err != nil {
+			return types.ErrInvalidAction.Wrap(err.Error())
+		}
+		if k.deps.Bank.BlockedAddr(address) {
+			return types.ErrRecipientForbidden.Wrap(value)
+		}
+		return nil
+	}
+	// A custody account has no key, so as a member or hot operator it would only
+	// look like a signer.
+	signer := func(value string) error {
+		if err := payable(value); err != nil {
+			return err
+		}
+		address, err := types.ParseAddress("address", value)
+		if err != nil {
+			return err
+		}
+		isCustody, err := k.CustodyByAddress.Has(ctx, address)
+		if err != nil {
+			return err
+		}
+		if isCustody {
+			return types.ErrInvalidAction.Wrapf("%s is a custody account, which cannot sign", value)
+		}
+		return nil
+	}
+
+	switch action.Kind() {
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER:
+		return payable(action.GetTransfer().RecipientAddress)
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
+		if next := action.GetBeneficiary().NewBeneficiaryAddress; next != "" {
+			return payable(next)
+		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
+		if k.deps.BuilderPayee == nil {
+			return types.ErrNotImplemented.Wrap("builder payees")
+		}
+		if next := action.GetBuilderPayee().NewPayeeAddress; next != "" {
+			return payable(next)
+		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+		if k.deps.Timelock == nil {
+			return types.ErrNotImplemented.Wrap("timelock cancellation")
+		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
+		content := action.GetSetMembers()
+		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
+			return types.ErrInvalidAction.Wrap("the members and the threshold are already these")
+		}
+		for _, member := range content.MemberAddresses {
+			if err := signer(member); err != nil {
+				return err
+			}
+		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
+		limits := action.GetSetLimits()
+		if limits.HotOperatorAddress != "" {
+			if err := signer(limits.HotOperatorAddress); err != nil {
+				return err
+			}
+		}
+		for _, destination := range limits.HotDestinationAddresses {
+			if err := payable(destination); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (k Keeper) checkOpenProposals(ctx context.Context, custodyID uint64, member string) error {
+	open := 0
+	if err := k.ActiveProposals.Walk(ctx, collections.NewSuperPrefixedTripleRange[uint64, string, uint64](custodyID, member),
+		func(activeKey) (bool, error) {
+			open++
+			return open >= types.MaxOpenProposalsPerMember, nil
+		}); err != nil {
+		return err
+	}
+	if open >= types.MaxOpenProposalsPerMember {
+		return types.ErrTooManyProposals.Wrapf("at most %d", types.MaxOpenProposalsPerMember)
+	}
+	return nil
+}
+
+// addApproval counts one approval. The one that reaches the threshold executes
+// the action or starts its delay.
+func (k Keeper) addApproval(ctx context.Context, custody types.Custody, p types.CustodyProposal, member string) (types.CustodyProposal, error) {
+	p.ApprovalAddresses = append(p.ApprovalAddresses, member)
+	reached := uint64(len(p.ApprovalAddresses)) >= uint64(custody.Threshold)
+	event := &types.EventCustodyApproved{
+		CustodyId: p.CustodyId, ProposalId: p.Id, MemberAddress: member,
+		ApprovalCount: uint32(len(p.ApprovalAddresses)), Threshold: custody.Threshold,
+	}
+	if reached {
+		now, err := unixTime(ctx)
+		if err != nil {
+			return p, err
+		}
+		delay, err := k.delay(ctx, custody, p.Action)
+		if err != nil {
+			return p, err
+		}
+		p.ExecutableTime = now + delay
+		if delay != 0 {
+			// Refused rather than left to expire, so that the members notice.
+			if p.ExecutableTime >= p.ExpiresTime {
+				return p, types.ErrApprovalTooLate.Wrapf("executable at %d, expires at %d", p.ExecutableTime, p.ExpiresTime)
+			}
+			p.Status = types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_WAITING
+			event.ExecutableTime = p.ExecutableTime
+		}
+	}
+	if err := k.Proposals.Set(ctx, p.Id, p); err != nil {
+		return p, err
+	}
+	if err := k.indexProposal(ctx, p); err != nil {
+		return p, err
+	}
+	if err := sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(event); err != nil {
+		return p, err
+	}
+	if !reached || p.Status == types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_WAITING {
+		return p, nil
+	}
+	return k.execute(ctx, custody, p)
+}
+
+// delay is how long an approved action waits. An action not named here waits.
+func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.CustodyAction) (uint64, error) {
+	step := types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_UNSPECIFIED
+	switch action.Kind() {
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+		return 0, nil
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
+		step = action.GetBeneficiary().Step
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
+		step = action.GetBuilderPayee().Step
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER:
+		if custody.Limits.UnlimitedDaily {
+			return 0, nil
+		}
+		amount, err := shared.ParseAmount(action.GetTransfer().Amount)
+		if err != nil {
+			return 0, err
+		}
+		usage, err := k.today(ctx, custody.Id)
+		if err != nil {
+			return 0, err
+		}
+		if _, ok, err := fits(custody.Limits.DailyLimit, usage.NormalUsed, amount); err != nil || ok {
+			return 0, err
+		}
+	}
+	if step == types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT {
+		return 0, nil
+	}
+	return custody.Limits.DelaySeconds, nil
+}
+
+// approve is a repeat of propose's approval by another member. A second
+// approval of the same member changes nothing.
+func (k Keeper) approve(ctx context.Context, msg *types.MsgCustodyApprove) (types.CustodyProposal, error) {
+	p, custody, err := k.votable(ctx, msg.MemberAddress, msg.ProposalId)
+	if err != nil {
+		return p, err
+	}
+	if p.CustodyId != msg.CustodyId || p.ActionHash != msg.ActionHash {
+		return p, types.ErrActionMismatch
+	}
+	if slices.Contains(p.ApprovalAddresses, msg.MemberAddress) {
+		return p, nil
+	}
+	if p.Status != types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN {
+		return p, types.ErrProposalClosed.Wrap("already approved")
+	}
+	return k.addApproval(ctx, custody, p, msg.MemberAddress)
+}
+
+func (k Keeper) cancel(ctx context.Context, msg *types.MsgCustodyCancel) (types.CustodyProposalStatus, error) {
+	p, custody, err := k.votable(ctx, msg.MemberAddress, msg.ProposalId)
+	if err != nil {
+		return p.Status, err
+	}
+	if slices.Contains(p.CancelAddresses, msg.MemberAddress) {
+		return p.Status, nil
+	}
+	p.CancelAddresses = append(p.CancelAddresses, msg.MemberAddress)
+	if types.CancelNeedsThreshold(p.Kind) && uint64(len(p.CancelAddresses)) < uint64(custody.Threshold) {
+		return p.Status, k.Proposals.Set(ctx, p.Id, p)
+	}
+	cancelled := types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_CANCELLED
+	return cancelled, k.closeProposal(ctx, p, cancelled, "cancelled by members")
+}
+
+// votable loads a proposal the member may still approve or cancel.
+func (k Keeper) votable(ctx context.Context, member string, proposalID uint64) (types.CustodyProposal, types.Custody, error) {
+	p, err := k.proposal(ctx, proposalID)
+	if err != nil {
+		return p, types.Custody{}, err
+	}
+	custody, err := k.memberCustody(ctx, member, p.CustodyId)
+	if err != nil {
+		return p, custody, err
+	}
+	if !p.Active() || p.MemberVersion != custody.MemberVersion {
+		return p, custody, types.ErrProposalClosed.Wrap(p.Status.String())
+	}
+	now, err := unixTime(ctx)
+	if err != nil {
+		return p, custody, err
+	}
+	if now >= p.ExpiresTime {
+		return p, custody, types.ErrProposalExpired
+	}
+	return p, custody, nil
+}
+
+func (k Keeper) memberCustody(ctx context.Context, member string, custodyID uint64) (types.Custody, error) {
+	if !k.Enabled(ctx) {
+		return types.Custody{}, types.ErrDisabled
+	}
+	custody, err := k.custody(ctx, custodyID)
+	if err != nil {
+		return custody, err
+	}
+	if !slices.Contains(custody.MemberAddresses, member) {
+		return custody, types.ErrNotMember
+	}
+	return custody, nil
+}
