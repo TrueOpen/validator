@@ -9,6 +9,7 @@
   "account_balance": 100000000000000,
   "support_until_epoch": 10000,
   "hub_params": {
+    "max_end_block_step_failure_seconds": "0",
     "bucket": {
       "max_parameter_bucket_entries": 1024,
       "max_parameter_bucket_update_bytes": "1048576",

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -118,7 +117,8 @@ func (k Keeper) BeginBlocker(ctx context.Context) error {
 // MaxConsecutiveHubEndBlockStepFailures bounds how many consecutive blocks a
 // Hub EndBlock step may fail before EndBlocker stops isolating the error and
 // halts consensus loudly instead of leaving a subsystem silently frozen forever
-// (R3-node-02).
+// (R3-node-02). It applies while max_end_block_step_failure_seconds is zero;
+// see endblock_halt.go.
 const MaxConsecutiveHubEndBlockStepFailures uint64 = 100
 
 // EventTypeHubEndBlockStepError is emitted whenever an EndBlock sweep step
@@ -134,39 +134,6 @@ func (k Keeper) GetEndBlockStepConsecutiveFailures(ctx context.Context, step str
 		return 0, nil
 	}
 	return count, err
-}
-
-func (k Keeper) clearEndBlockStepFailure(ctx context.Context, step string) error {
-	has, err := k.EndBlockStepFailures.Has(ctx, step)
-	if err != nil || !has {
-		return err
-	}
-	return k.EndBlockStepFailures.Remove(ctx, step)
-}
-
-func (k Keeper) recordEndBlockStepFailure(ctx context.Context, step string, height uint64, stepErr error) error {
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	prev, err := k.GetEndBlockStepConsecutiveFailures(ctx, step)
-	if err != nil {
-		return err
-	}
-	failures := prev + 1
-	if err := k.EndBlockStepFailures.Set(ctx, step, failures); err != nil {
-		return err
-	}
-	sdkCtx.Logger().Error("hub endblock sweep failed; recording step failure",
-		"step", step, "consecutive_failures", failures, "height", height, "err", stepErr)
-	sdkCtx.EventManager().EmitEvent(sdk.NewEvent(
-		EventTypeHubEndBlockStepError,
-		sdk.NewAttribute("step", step),
-		sdk.NewAttribute("consecutive_failures", strconv.FormatUint(failures, 10)),
-		sdk.NewAttribute("height", strconv.FormatUint(height, 10)),
-		sdk.NewAttribute("error", stepErr.Error()),
-	))
-	if failures >= MaxConsecutiveHubEndBlockStepFailures {
-		return fmt.Errorf("hub endblock step %s failed for %d consecutive blocks at height %d: %w", step, failures, height, stepErr)
-	}
-	return nil
 }
 
 // EndBlocker advances bounded indexes under one shared visited-item budget and
@@ -220,7 +187,7 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 			} else {
 				remainingBytes -= chargedBytes
 			}
-			return k.recordEndBlockStepFailure(ctx, step, height, err)
+			return k.recordEndBlockStepFailure(ctx, params, step, height, err)
 		}
 		write()
 		remaining -= visited

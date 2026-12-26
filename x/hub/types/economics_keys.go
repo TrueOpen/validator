@@ -16,6 +16,7 @@ var (
 	EconTreasurySpendRecordKey   = MustVersionedStorePrefix("econ_treasury_spend_record", CurrentStoreSchemaVersion)
 	EconTreasurySpendYearKey     = MustVersionedStorePrefix("econ_treasury_spend_year", CurrentStoreSchemaVersion)
 	EconTreasurySpendSequenceKey = MustVersionedStorePrefix("econ_treasury_spend_sequence", CurrentStoreSchemaVersion)
+	EndBlockStepFailingTimeKey   = MustVersionedStorePrefix("endblock_step_failing_time", CurrentStoreSchemaVersion)
 )
 
 // UnbondingMaturityTimeKeyTriple is (mature_time, operator, unbonding_id).
