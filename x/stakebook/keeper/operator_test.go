@@ -337,8 +337,8 @@ func (f *operatorFixture) check() {
 	second, err := again.Marshal()
 	require.NoError(f, err)
 	require.Equal(f, first, second)
-	// 59-62: work queues and the lines operators met, which are not exported.
-	require.Equal(f, dumpStore(f.ctx, f.key, 59, 60, 61, 62), dumpStore(ctx, key, 59, 60, 61, 62), "the indexes follow from the rows")
+	// 59-61: work queues that are not part of the exported state.
+	require.Equal(f, dumpStore(f.ctx, f.key, 59, 60, 61), dumpStore(ctx, key, 59, 60, 61), "the indexes follow from the rows")
 }
 
 // checkDepartures compares the sums a slash uses with the rows themselves.
@@ -470,6 +470,11 @@ func TestRaisedThresholdDoesNotReachBack(t *testing.T) {
 			require.True(t, meets(1), "it met the threshold of its time")
 			require.False(t, meets(2), "it never did")
 			require.False(t, meets(3), "a newcomer needs the new one")
+
+			gs, err := f.k.ExportGenesis(f.ctx)
+			require.NoError(t, err)
+			require.Equal(t, []types.OperatorFloor{{Address: f.user(1), Role: role, Amount: shared.NewAmount(100)}}, gs.OperatorFloors)
+			f.check()
 
 			require.ErrorIs(t, unbond(1, 1), types.ErrOperatorStake)
 			f.deposit(1, role, 5)
@@ -1396,7 +1401,14 @@ func TestGenesisRefusesABrokenBook(t *testing.T) {
 		"too few shares":   func(gs *types.GenesisState) { gs.ValidatorStakes[0].DelegatedTotal = shared.NewAmount(9_999) },
 		"shared id":        func(gs *types.GenesisState) { gs.Redelegations[0].Id = gs.DelegationUnbondings[0].Entries[0].Id },
 		"future id":        func(gs *types.GenesisState) { gs.DelegationUnbondings[0].Entries[0].Id = gs.NextUnbondingId },
-		"bad shares text":  func(gs *types.GenesisState) { gs.DelegationCheckpoints[0].Shares = "007" },
+		"floor of a channel": func(gs *types.GenesisState) {
+			gs.OperatorFloors = append(gs.OperatorFloors, types.OperatorFloor{Address: f.user(1), Role: types.StakeRole_STAKE_ROLE_CHANNEL, Amount: shared.NewAmount(1)})
+		},
+		"floor twice": func(gs *types.GenesisState) {
+			floor := types.OperatorFloor{Address: f.user(1), Role: opValidator, Amount: shared.NewAmount(1)}
+			gs.OperatorFloors = append(gs.OperatorFloors, floor, floor)
+		},
+		"bad shares text": func(gs *types.GenesisState) { gs.DelegationCheckpoints[0].Shares = "007" },
 	} {
 		gs, err := f.k.ExportGenesis(f.ctx)
 		require.NoError(t, err)

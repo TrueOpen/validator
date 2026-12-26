@@ -70,7 +70,7 @@ type OperatorStore struct {
 	// not exported: a new chain begins at the first row.
 	ExitCursor collections.Item[string]
 	// OperatorFloors is the threshold a gateway or validator met, by address and
-	// role (operator_floor.go). It is not exported.
+	// role (operator_floor.go).
 	OperatorFloors collections.Map[roleKey, uint64]
 
 	links *operatorLinks
@@ -151,7 +151,7 @@ func (s OperatorStore) importOperators(ctx context.Context, gs types.GenesisStat
 			return err
 		}
 	}
-	if err := s.importFloors(ctx, gs); err != nil {
+	if err := s.importFloors(ctx, gs.OperatorFloors); err != nil {
 		return err
 	}
 	for i, entry := range gs.Redelegations {
@@ -188,6 +188,9 @@ func (s OperatorStore) exportOperators(ctx context.Context, gs *types.GenesisSta
 		return err
 	}
 	if gs.Redelegations, err = modulekit.ExportRows(ctx, "redelegations", s.Redelegations); err != nil {
+		return err
+	}
+	if gs.OperatorFloors, err = s.exportFloors(ctx); err != nil {
 		return err
 	}
 	gs.AutoCompoundSettings, err = modulekit.ExportRows(ctx, "auto_compound_settings", s.AutoCompoundSettings)
