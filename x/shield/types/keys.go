@@ -62,6 +62,8 @@ var (
 	PendingRefundCountKey           = collections.NewPrefix(13)
 	MerkleNodesPrefix               = collections.NewPrefix(14)
 	ReservedPartialWithdrawSlotsKey = collections.NewPrefix(15)
+	RefundHoldsPrefix               = collections.NewPrefix(16)
+	RefundFailuresKey               = collections.NewPrefix(17)
 )
 
 // Hash32Key and Hash32KeyCodec reuse the shared fixed-width 32-byte key codec.

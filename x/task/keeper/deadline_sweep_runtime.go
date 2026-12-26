@@ -9,6 +9,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/x/shared/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -192,8 +193,14 @@ func (k Keeper) sweepExpiredTaskDeadlinesWithBudget(
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()
 		cache := sdk.WrapSDKContext(cacheCtx)
-		outcome, rowBytes, err := handle(cache, row.taskID, row.deadline)
-		if err != nil {
+		var (
+			outcome  deadlineSweepOutcome
+			rowBytes uint64
+		)
+		if err := blockstep.Call(cache, func(ctx context.Context) (err error) {
+			outcome, rowBytes, err = handle(ctx, row.taskID, row.deadline)
+			return err
+		}); err != nil {
 			// The handler wrote only into the cache context, which is dropped here.
 			// A task whose deadline cannot be processed must not abort the block:
 			// EndBlock runs on every validator, so one bad row would halt the chain
@@ -249,14 +256,7 @@ func (k Keeper) deferFailedDeadlineRow(
 	if err := addDeadlineIndex(ctx, set, taskID, retryHeight); err != nil {
 		return err
 	}
-	sdk.UnwrapSDKContext(ctx).Logger().Error("task deadline handler failed; deferring the row so the block can proceed",
-		"module", types.ModuleName,
-		"task_id", hex.EncodeToString(taskID),
-		"deadline_height", deadline,
-		"retry_height", retryHeight,
-		"error", cause.Error(),
-	)
-	return nil
+	return k.reportSweepRow(ctx, deadlineIndexName(set), hex.EncodeToString(taskID), 0, currentHeight, retryHeight, cause)
 }
 
 // sweepExpiredTaskDeadlines preserves the visited-only helper used by message

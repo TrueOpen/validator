@@ -35,6 +35,7 @@ type dispatchDeadlineQueue struct {
 	set    collections.KeySet[types.DeadlineIndexKey]
 	last   *types.DeadlineIndexKey
 	row    types.DeadlineIndexKey
+	ref    sweepRowRef
 }
 
 func (k Keeper) newDispatchDeadlineQueue(action dispatchDeadlineAction) *dispatchDeadlineQueue {
@@ -60,29 +61,14 @@ func (k Keeper) newDispatchDeadlineQueue(action dispatchDeadlineAction) *dispatc
 	return q
 }
 
-func nextDueHeightIndex(ctx context.Context, set collections.KeySet[types.DeadlineIndexKey], after *types.DeadlineIndexKey, height uint64) (types.DeadlineIndexKey, bool, error) {
-	rangeKey := new(collections.Range[types.DeadlineIndexKey])
-	if after != nil {
-		rangeKey = rangeKey.StartExclusive(*after)
-	}
-	iter, err := set.Iterate(ctx, rangeKey)
-	if err != nil {
-		return types.DeadlineIndexKey{}, false, err
-	}
-	defer iter.Close()
-	if !iter.Valid() {
-		return types.DeadlineIndexKey{}, false, nil
-	}
-	key, err := iter.Key()
-	return key, err == nil && key.K1() <= height, err
-}
+func (q *dispatchDeadlineQueue) heldRow() sweepRowRef { return q.ref }
 
 func (q *dispatchDeadlineQueue) head(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
-	key, found, err := nextDueHeightIndex(ctx, q.set, q.last, height)
+	key, ref, found, err := nextSweepRow(ctx, q.k, q.set, q.last, pairHeight[[]byte], height)
 	if err != nil || !found {
 		return deadlineQueueHead{}, false, err
 	}
-	q.last, q.row = &key, key
+	q.last, q.row, q.ref = &key, key, ref
 	return deadlineQueueHead{deadline: key.K1(), primaryID: bytes.Clone(key.K2())}, true, nil
 }
 

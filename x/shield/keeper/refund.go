@@ -6,8 +6,8 @@ import (
 	"errors"
 
 	"cosmossdk.io/collections"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/x/shared/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -190,60 +190,34 @@ func (k Keeper) ProcessPendingShieldRefunds(ctx context.Context) error {
 		return nil
 	}
 
-	var batch []types.ShieldPendingRefundV1
-	iter, err := k.PendingRefunds.Iterate(ctx, nil)
+	height, err := currentBlockHeight(ctx)
 	if err != nil {
 		return err
 	}
-	for ; iter.Valid() && uint64(len(batch)) < limit; iter.Next() {
-		kv, err := iter.KeyValue()
-		if err != nil {
-			_ = iter.Close()
-			return err
-		}
-		batch = append(batch, kv.Value)
-	}
-	if err := iter.Close(); err != nil {
+	batch, insertItems, err := k.nextRefundBatch(ctx, height, limit)
+	if err != nil || len(batch) == 0 {
 		return err
-	}
-	if len(batch) == 0 {
-		return nil
-	}
-
-	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
-	insertItems := make([]leafInsertItem, len(batch))
-	for i, item := range batch {
-		amt, err := shared.ParseAmount(item.Amount)
-		if err != nil || amt == 0 {
-			return types.ErrInvariantBroken.Wrapf("invalid pending refund amount for queue_id %d", item.QueueId)
-		}
-		_, saltFr, err := types.ShieldRefundSaltV1(chainID, item.SessionId, item.PayoutSeq)
-		if err != nil {
-			return err
-		}
-		commitment, err := types.DeriveNoteCommitment(amt, item.RefundOwnerBinding, saltFr)
-		if err != nil {
-			return err
-		}
-		insertItems[i] = leafInsertItem{
-			commitment:    commitment,
-			encryptedMemo: item.EncryptedMemo,
-			provenance: &types.ShieldRefundProvenanceV1{
-				SessionId: bytes.Clone(item.SessionId),
-				PayoutSeq: item.PayoutSeq,
-			},
-		}
 	}
 
 	// EndBlock refund insertions are system-bounded by max_shield_refund_inserts_per_block
 	// and execute with zero per-tx gas meter charge by using a zero-cost params copy.
 	insertParams := params
 	insertParams.TreeInsertGasCost = 0
-	leafIndices, newRoot, err := k.insertLeavesBatch(ctx, insertParams, insertItems)
-	if err != nil {
+	var (
+		leafIndices []uint64
+		newRoot     []byte
+	)
+	if err := blockstep.Run(ctx, func(ctx context.Context) (err error) {
+		leafIndices, newRoot, err = k.insertLeavesBatch(ctx, insertParams, insertItems)
 		return err
+	}); err != nil {
+		// Every item is a valid leaf by now, so this is about the tree and no
+		// single refund. All of them stay queued.
+		return k.reportRefundFailure(ctx, height, "tree", 0, 0, err)
 	}
 
+	// From here on an error stops the chain: the refunds are in the tree, and a
+	// count that disagrees with the queue means the pool's books are wrong.
 	pendingCount, err := k.getPendingRefundCount(ctx)
 	if err != nil {
 		return err
@@ -253,6 +227,9 @@ func (k Keeper) ProcessPendingShieldRefunds(ctx context.Context) error {
 	}
 	for _, item := range batch {
 		if err := k.PendingRefunds.Remove(ctx, item.QueueId); err != nil {
+			return err
+		}
+		if err := k.RefundHolds.Remove(ctx, item.QueueId); err != nil {
 			return err
 		}
 	}

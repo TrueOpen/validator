@@ -8,17 +8,14 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-// v1Step runs one V1 block step in a cache of its own. A step that fails
-// writes nothing and is logged; it never fails the block. Every step is
+// v1Step runs one V1 block step on its own. A step that fails writes nothing
+// and is counted and reported; it never fails the block. Every step is
 // deterministic, so a failure is the same on every node.
 func (k Keeper) v1Step(ctx context.Context, name string, step func(context.Context) error) {
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	cacheCtx, write := sdkCtx.CacheContext()
-	if err := step(sdk.WrapSDKContext(cacheCtx)); err != nil {
-		sdkCtx.Logger().Error("V1 block step failed", "step", name, "error", err.Error())
-		return
+	height := uint64(sdk.UnwrapSDKContext(ctx).BlockHeight())
+	if err := k.runSweepStep(ctx, "v1_"+name, height, step); err != nil {
+		sdk.UnwrapSDKContext(ctx).Logger().Error("V1 block step failure could not be counted", "step", name, "error", err.Error())
 	}
-	write()
 }
 
 // v1EndBlock is the V1 part of EndBlock. It does nothing, and writes nothing,
@@ -34,8 +31,13 @@ func (k Keeper) v1Step(ctx context.Context, name string, step func(context.Conte
 //	arrears payouts         max_arrears_payouts_per_block
 //	pruned tree nodes       max_fenwick_prune_nodes_per_block
 func (k Keeper) v1EndBlock(ctx context.Context) error {
-	if _, found, err := k.v1Clock(ctx); err != nil || !found {
+	found := false
+	k.v1Step(ctx, "clock", func(c context.Context) (err error) {
+		_, found, err = k.v1Clock(c)
 		return err
+	})
+	if !found {
+		return nil
 	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	"github.com/TrueOpen/node/x/shared/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -610,7 +611,9 @@ func (k Keeper) processAnchorSamplingDue(ctx context.Context, currentHeight, lim
 		visited++
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()
-		err = k.advanceAnchorSampling(sdk.WrapSDKContext(cacheCtx), taskKey, currentHeight)
+		err = blockstep.Call(sdk.WrapSDKContext(cacheCtx), func(ctx context.Context) error {
+			return k.advanceAnchorSampling(ctx, taskKey, currentHeight)
+		})
 		if err == nil {
 			// A step must take the row out of the due range or move it; a row
 			// left in place would be revisited for free in every later block.

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	"github.com/TrueOpen/node/x/shared/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -437,16 +438,9 @@ func (k Keeper) payWorkerBatch(ctx context.Context, key collections.Pair[types.A
 func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, limit uint64) (uint64, error) {
 	var visited uint64
 	for visited < limit {
-		iter, err := k.WorkerBatchCloseIndex.Iterate(ctx, collections.NewPrefixUntilTripleRange[uint64, types.AddrKey, uint64](currentHeight))
-		if err != nil {
+		head, _, found, err := nextSweepRow(ctx, k, k.WorkerBatchCloseIndex, nil, tripleHeight[[]byte, uint64], currentHeight)
+		if err != nil || !found {
 			return visited, err
-		}
-		if !iter.Valid() {
-			return visited, iter.Close()
-		}
-		head, err := iter.Key()
-		if closeErr := iter.Close(); err != nil || closeErr != nil {
-			return visited, fmt.Errorf("worker batch close index is unreadable")
 		}
 		visited++
 		if err := k.WorkerBatchCloseIndex.Remove(ctx, head); err != nil {
@@ -454,6 +448,9 @@ func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, lim
 		}
 		key := collections.Join(head.K2(), head.K3())
 		batch, err := k.WorkerBatch.Get(ctx, key)
+		if err != nil && !errIsNotFound(err) {
+			return visited, err
+		}
 		if err != nil || batch.Status != batchOpen {
 			continue
 		}
@@ -526,7 +523,9 @@ func (k Keeper) processWorkerBatchQueue(ctx context.Context, currentHeight, limi
 		if err := k.WorkerBatchQueue.Remove(cache, head); err != nil {
 			return visited, err
 		}
-		if err := k.settleQueuedWorkerBatch(cache, key, batch, currentHeight); err != nil {
+		if err := blockstep.Call(cache, func(ctx context.Context) error {
+			return k.settleQueuedWorkerBatch(ctx, key, batch, currentHeight)
+		}); err != nil {
 			retryHeight, overflow := checkedHeightAdd(currentHeight, deadlineSweepFailureRetryBlocksV1)
 			if overflow {
 				return visited, fmt.Errorf("worker batch retry height overflows")

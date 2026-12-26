@@ -125,31 +125,43 @@ func (k Keeper) v1EnsureClock(ctx context.Context, height uint64) error {
 }
 
 // v1BeginBlock expires the declarations that reached their expiry and records
-// whether this block is paused.
+// whether this block is paused. The two are separate steps: a declaration that
+// cannot be read does not stop the clock.
 func (k Keeper) v1BeginBlock(ctx context.Context) error {
-	clock, found, err := k.v1Clock(ctx)
-	if err != nil || !found {
-		return err
-	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
 		return err
 	}
-	if err := k.v1ExpireDeclarations(ctx, &clock, height); err != nil {
-		return err
-	}
-	// A manual outage without declaration rows (state written before the rows
-	// existed) expires as one declaration. With rows the aggregate expiry is
-	// above height here, so this never fires.
-	if clock.ManualOutageActive && height >= clock.ManualOutageExpiresHeight {
-		clock.ManualOutageActive = false
-		clock.ManualOutageExpiresHeight = 0
-		if err := emitTypedEvent(ctx, &types.EventManualInfraOutageExpired{Height: height}); err != nil {
-			return err
+	onClock := func(change func(context.Context, *types.OutagePauseClockState) error) func(context.Context) error {
+		return func(ctx context.Context) error {
+			clock, found, err := k.v1Clock(ctx)
+			if err != nil || !found {
+				return err
+			}
+			if err := change(ctx, &clock); err != nil {
+				return err
+			}
+			return k.V1.OutageClock.Set(ctx, clock)
 		}
 	}
-	v1ClockTick(&clock, height)
-	return k.V1.OutageClock.Set(ctx, clock)
+	k.v1Step(ctx, "expire_declarations", onClock(func(ctx context.Context, clock *types.OutagePauseClockState) error {
+		return k.v1ExpireDeclarations(ctx, clock, height)
+	}))
+	k.v1Step(ctx, "clock_tick", onClock(func(ctx context.Context, clock *types.OutagePauseClockState) error {
+		// A manual outage without declaration rows (state written before the rows
+		// existed) expires as one declaration. With rows the aggregate expiry is
+		// above height here, so this never fires.
+		if clock.ManualOutageActive && height >= clock.ManualOutageExpiresHeight {
+			clock.ManualOutageActive = false
+			clock.ManualOutageExpiresHeight = 0
+			if err := emitTypedEvent(ctx, &types.EventManualInfraOutageExpired{Height: height}); err != nil {
+				return err
+			}
+		}
+		v1ClockTick(clock, height)
+		return nil
+	}))
+	return nil
 }
 
 // v1AutoOutageCheck is the EndBlock half: it pauses the clock when no active

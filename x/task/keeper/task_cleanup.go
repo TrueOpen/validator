@@ -1122,6 +1122,11 @@ func (k Keeper) SweepTaskTerminalSummaryPrune(ctx context.Context, currentHeight
 		if key.K1() > currentHeight {
 			break
 		}
+		if _, held, err := sweepRow(ctx, k, k.TaskTerminalSummaryPruneIndex, key, currentHeight); err != nil {
+			return visited, err
+		} else if held {
+			continue
+		}
 		visited++
 		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		cacheCtx, write := sdkCtx.CacheContext()

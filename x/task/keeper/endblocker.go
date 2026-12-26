@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/x/shared/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -133,22 +135,6 @@ func firstDueTaskDeadline(ctx context.Context, set collections.KeySet[types.Dead
 
 func firstDueVerifyRoundIndex(ctx context.Context, set collections.KeySet[types.VerifyRoundIndexKey], currentHeight uint64) (deadlineQueueHead, bool, error) {
 	iter, err := set.Iterate(ctx, nil)
-	if err != nil {
-		return deadlineQueueHead{}, false, err
-	}
-	defer iter.Close()
-	if !iter.Valid() {
-		return deadlineQueueHead{}, false, nil
-	}
-	key, err := iter.Key()
-	if err != nil || key.K1() > currentHeight {
-		return deadlineQueueHead{}, false, err
-	}
-	return deadlineQueueHead{deadline: key.K1(), primaryID: key.K2()}, true, nil
-}
-
-func (k Keeper) firstDueSessionLifecycle(ctx context.Context, currentHeight uint64) (deadlineQueueHead, bool, error) {
-	iter, err := k.SessionLifecycleIndex.Iterate(ctx, nil)
 	if err != nil {
 		return deadlineQueueHead{}, false, err
 	}
@@ -649,6 +635,9 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	if blockHeight <= 0 {
 		return nil
 	}
+	// The three reads below still stop the chain. Without the store schema, the
+	// parameters or the block budget this node cannot tell what any row means or
+	// how much work the block may do; going on would settle tasks by a guess.
 	if err := k.EnsureCurrentStoreSchema(ctx); err != nil {
 		return err
 	}
@@ -715,19 +704,14 @@ func (k Keeper) deferFailedVerifyRoundRow(
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "verify round sweep retry height overflow")
 	}
-	sdk.UnwrapSDKContext(ctx).Logger().Error(
-		"verify round index sweep deferred a failing row",
-		"task_id", fmt.Sprintf("%x", []byte(key.K2())),
-		"verify_round", key.K3(),
-		"deadline_height", key.K1(),
-		"current_height", currentHeight,
-		"retry_height", retryHeight,
-		"error", cause,
-	)
 	if err := set.Remove(ctx, key); err != nil {
 		return err
 	}
-	return set.Set(ctx, types.NewVerifyRoundIndexKey(retryHeight, key.K2(), key.K3()))
+	if err := set.Set(ctx, types.NewVerifyRoundIndexKey(retryHeight, key.K2(), key.K3())); err != nil {
+		return err
+	}
+	return k.reportSweepRow(ctx, collections.Map[types.VerifyRoundIndexKey, collections.NoValue](set).GetName(),
+		fmt.Sprintf("%x/%d", []byte(key.K2()), key.K3()), 0, currentHeight, retryHeight, cause)
 }
 
 func (k Keeper) runDedicatedAnchorPanelSweep(ctx context.Context, currentHeight, maxPerBlock uint64) (uint64, error) {
@@ -763,8 +747,14 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	var result EndBlockSweepResult
 	// P-02: Run the anchor panel queue under its own dedicated per-block step
 	// and byte budget independent of the shared task expiry/prune budget.
-	panelVisited, err := k.runDedicatedAnchorPanelSweep(ctx, currentHeight, maxPerBlock)
-	if err != nil {
+	var panelVisited uint64
+	if err := k.runSweepStep(ctx, "anchor_panel", currentHeight, func(ctx context.Context) error {
+		visited, err := k.runDedicatedAnchorPanelSweep(ctx, currentHeight, maxPerBlock)
+		if err == nil {
+			panelVisited = visited
+		}
+		return err
+	}); err != nil {
 		return result, 0, err
 	}
 	result.AnchorPanel = panelVisited
@@ -781,8 +771,14 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	// the shared schedule a step fitted only when nothing else had been visited
 	// earlier in the block and the summary could be starved forever. The visits
 	// still count against the shared item budget: result.Total starts with them.
-	epochVisited, err := k.runDedicatedEpochTaskSummarySweep(ctx, currentHeight, maxPerBlock)
-	if err != nil {
+	var epochVisited uint64
+	if err := k.runSweepStep(ctx, "epoch_task_summary", currentHeight, func(ctx context.Context) error {
+		visited, err := k.runDedicatedEpochTaskSummarySweep(ctx, currentHeight, maxPerBlock)
+		if err == nil {
+			epochVisited = visited
+		}
+		return err
+	}); err != nil {
 		return result, 0, err
 	}
 	result.EpochTaskSummary = epochVisited
@@ -849,23 +845,6 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 			return firstDueVerifyRoundIndex(ctx, set, height)
 		}
 	}
-	sessionHead := func(set collections.KeySet[types.SessionHeightIndexKey]) func(context.Context, uint64) (deadlineQueueHead, bool, error) {
-		return func(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
-			iter, err := set.Iterate(ctx, nil)
-			if err != nil {
-				return deadlineQueueHead{}, false, err
-			}
-			defer iter.Close()
-			if !iter.Valid() {
-				return deadlineQueueHead{}, false, nil
-			}
-			key, err := iter.Key()
-			if err != nil || key.K1() > height {
-				return deadlineQueueHead{}, false, err
-			}
-			return deadlineQueueHead{deadline: key.K1(), primaryID: key.K2()}, true, nil
-		}
-	}
 	batchHead := func(set collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]) func(context.Context, uint64) (deadlineQueueHead, bool, error) {
 		return func(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
 			iter, err := set.Iterate(ctx, nil)
@@ -906,7 +885,11 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 			}
 			sdkCtx := sdk.UnwrapSDKContext(ctx)
 			cacheCtx, write := sdkCtx.CacheContext()
-			usage, runErr := processor(sdk.WrapSDKContext(cacheCtx), height, limit, bytesLimit)
+			var usage deadlineSweepUsage
+			runErr := blockstep.Call(sdk.WrapSDKContext(cacheCtx), func(ctx context.Context) (err error) {
+				usage, err = processor(ctx, height, limit, bytesLimit)
+				return err
+			})
 			if runErr != nil {
 				if defErr := k.deferFailedVerifyRoundRow(ctx, set, headKey, height, runErr); defErr != nil {
 					return deadlineSweepUsage{}, defErr
@@ -925,6 +908,27 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	cancel := k.newSessionPendingQueue(sessionPendingCancel)
 	takeover := k.newSessionPendingQueue(sessionPendingTakeover)
 	paramsPrune := &paramsHistoryPruneQueue{k: k}
+	batchClose := tripleSweepHead(k, k.WorkerBatchCloseIndex)
+	failurePrune := tripleSweepHead(k, k.TaskFailureClassWindowPruneIndex)
+	summaryPrune := pairSweepHead(k, k.TaskTerminalSummaryPruneIndex)
+	lifecycle := tripleSweepHead(k, k.SessionLifecycleIndex)
+	historyPrune := pairSweepHead(k, k.SessionHistoryPruneIndex)
+	sessionSummaryPrune := pairSweepHead(k, k.SessionTerminalSummaryPruneIndex)
+	// The queues whose failing row is held. The others put a failing row off
+	// themselves, so an error of theirs belongs to no row.
+	rows := map[endBlockQueuePriority]func() sweepRowRef{
+		endBlockPrioritySessionWithdraw:     withdraw.heldRow,
+		endBlockPrioritySessionKeyChange:    keyChange.heldRow,
+		endBlockPriorityOrderCancel:         cancel.heldRow,
+		endBlockPriorityTakeoverActivation:  takeover.heldRow,
+		endBlockPriorityParamsHistoryPrune:  paramsPrune.heldRow,
+		endBlockPriorityWorkerBatchClose:    batchClose.row,
+		endBlockPriorityTaskFailurePrune:    failurePrune.row,
+		endBlockPriorityTaskSummaryPrune:    summaryPrune.row,
+		endBlockPrioritySessionHistoryPrune: historyPrune.row,
+		endBlockPrioritySessionSummaryPrune: sessionSummaryPrune.row,
+		endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_SESSION_LIFECYCLE): lifecycle.row,
+	}
 	queues := []sweepQueue{
 		{endBlockPrioritySessionWithdraw, withdraw.head, withdraw.run, func(n uint64) { result.SessionWithdraw += n }},
 		{endBlockPrioritySessionKeyChange, keyChange.head, keyChange.run, func(n uint64) { result.SessionKeyChange += n }},
@@ -941,17 +945,17 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_VERIFY_FINAL), taskHead(k.VerifyDeadlineIndex), recordedRun(k.processExpiredVerifyDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.VerifyDeadline += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_CHALLENGE_WINDOW_CLOSE), taskHead(k.ChallengeWindowCloseIndex), recordedRun(k.processExpiredChallengeWindowCloses, taskDeadlineConservativeBytesV1), func(n uint64) { result.ChallengeWindowClose += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_VERIFIER_VALUE_EVIDENCE_WINDOW_CLOSE), taskHead(k.ValueEvidenceWindowCloseIndex), recordedRun(k.processValueEvidenceWindowCloses, taskDeadlineConservativeBytesV1), func(n uint64) { result.ValueEvidenceClose += n }},
-		{endBlockPriorityWorkerBatchClose, batchHead(k.WorkerBatchCloseIndex), conservativeRun(k.processWorkerBatchCloses, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
+		{endBlockPriorityWorkerBatchClose, batchClose.head, conservativeRun(k.processWorkerBatchCloses, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
 		{endBlockPriorityWorkerBatchQueue, batchHead(k.WorkerBatchQueue), conservativeRun(k.processWorkerBatchQueue, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
 		{endBlockQueuePriority(21), verifyRoundHead(k.RoundEconomicEffectApplyIndex), isolatedVerifyRoundRun(k.RoundEconomicEffectApplyIndex, k.processRoundEconomicEffectApplyIndexWithBudget), func(n uint64) { result.RoundEconomicEffect += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_TASK_SETTLEMENT), taskHead(k.SettlementDeadlineIndex), recordedRun(k.processExpiredSettlementDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.Settlement += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_EVIDENCE_CLEANUP), cleanupHead, conservativeRun(cleanupRun, evidenceCleanupConservativeBytesV1), func(n uint64) { result.EvidenceCleanup += n }},
 		{endBlockPriorityParamsHistoryPrune, paramsPrune.head, paramsPrune.run, func(n uint64) { result.ParamsHistoryPrune += n }},
-		{endBlockPriorityTaskFailurePrune, k.firstDueTaskFailurePrune, conservativeRun(k.SweepTaskFailureClassPrune, evidenceCleanupConservativeBytesV1), func(n uint64) { result.TaskFailurePrune += n }},
-		{endBlockPriorityTaskSummaryPrune, taskHead(k.TaskTerminalSummaryPruneIndex), conservativeRun(k.SweepTaskTerminalSummaryPrune, evidenceCleanupConservativeBytesV1), func(n uint64) { result.TaskSummaryPrune += n }},
-		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_SESSION_LIFECYCLE), k.firstDueSessionLifecycle, conservativeRun(k.processExpiredSessionLifecycle, sessionLifecycleConservativeBytesV1), func(n uint64) { result.SessionLifecycle += n }},
-		{endBlockPrioritySessionHistoryPrune, sessionHead(k.SessionHistoryPruneIndex), conservativeRun(k.processSessionHistoryPruneEndBlock, sessionLifecycleConservativeBytesV1), func(n uint64) { result.SessionHistoryPrune += n }},
-		{endBlockPrioritySessionSummaryPrune, sessionHead(k.SessionTerminalSummaryPruneIndex), conservativeRun(k.processSessionSummaryPruneEndBlock, sessionLifecycleConservativeBytesV1), func(n uint64) { result.SessionSummaryPrune += n }},
+		{endBlockPriorityTaskFailurePrune, failurePrune.head, conservativeRun(k.SweepTaskFailureClassPrune, evidenceCleanupConservativeBytesV1), func(n uint64) { result.TaskFailurePrune += n }},
+		{endBlockPriorityTaskSummaryPrune, summaryPrune.head, conservativeRun(k.SweepTaskTerminalSummaryPrune, evidenceCleanupConservativeBytesV1), func(n uint64) { result.TaskSummaryPrune += n }},
+		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_SESSION_LIFECYCLE), lifecycle.head, conservativeRun(k.processExpiredSessionLifecycle, sessionLifecycleConservativeBytesV1), func(n uint64) { result.SessionLifecycle += n }},
+		{endBlockPrioritySessionHistoryPrune, historyPrune.head, conservativeRun(k.processSessionHistoryPruneEndBlock, sessionLifecycleConservativeBytesV1), func(n uint64) { result.SessionHistoryPrune += n }},
+		{endBlockPrioritySessionSummaryPrune, sessionSummaryPrune.head, conservativeRun(k.processSessionSummaryPruneEndBlock, sessionLifecycleConservativeBytesV1), func(n uint64) { result.SessionSummaryPrune += n }},
 	}
 	for _, item := range []struct {
 		action   dispatchDeadlineAction
@@ -969,6 +973,7 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	} {
 		queue := k.newDispatchDeadlineQueue(item.action)
 		queues = append(queues, sweepQueue{item.priority, queue.head, queue.run, item.count})
+		rows[item.priority] = queue.heldRow
 	}
 	// No ACTIVE entry may create Challenge or EvidenceRequest
 	// objects, so CHALLENGE_RESOLVE / CHALLENGE_CLOSE / EVIDENCE_REQUEST queues
@@ -979,14 +984,26 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	blocked := make([]bool, len(queues))
 	queueVisited := make([]uint64, len(queues))
 	queueLimits := make([]uint64, len(queues))
-	for i, queue := range queues {
-		head, found, err := queue.head(ctx, currentHeight)
+	// skip leaves a queue out for the rest of the block, with its failure counted.
+	skip := func(i int, cause error) error {
+		blocked[i] = true
+		return k.reportSweepStep(ctx, endBlockQueueName(queues[i].priority), currentHeight, cause)
+	}
+	readHead := func(i int) error {
+		head, found, err := queues[i].head(ctx, currentHeight)
 		if err != nil {
-			return result, 0, err
+			ready[i] = false
+			return skip(i, err)
 		}
 		heads[i], ready[i] = head, found
+		return nil
+	}
+	for i, queue := range queues {
+		if err := readHead(i); err != nil {
+			return result, 0, err
+		}
 		queueLimits[i] = maxPerBlock
-		if found && queue.priority == endBlockPriorityWorkerBatchQueue {
+		if ready[i] && queue.priority == endBlockPriorityWorkerBatchQueue {
 			params, err := k.Params.Get(ctx)
 			if err != nil {
 				return result, 0, err
@@ -1031,12 +1048,37 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		selected := items[0].queueIndex
 		queue := queues[selected]
 		previousHead := heads[selected]
-		usage, err := queue.run(ctx, currentHeight, 1, maxSerializedBytes-serializedBytes)
-		if err != nil {
-			return result, serializedBytes, err
-		}
-		if usage.visited > 1 {
-			return result, serializedBytes, errorsmod.Wrap(types.ErrInvariantBroken, "deadline queue exceeded its fair-share visited budget")
+		var usage deadlineSweepUsage
+		runErr := blockstep.Run(ctx, func(ctx context.Context) (err error) {
+			usage, err = queue.run(ctx, currentHeight, 1, maxSerializedBytes-serializedBytes)
+			switch {
+			case err != nil:
+				return err
+			case usage.visited > 1:
+				return errorsmod.Wrap(types.ErrInvariantBroken, "deadline queue exceeded its fair-share visited budget")
+			case usage.visited != 0 && usage.serializedBytes == 0:
+				return errorsmod.Wrap(types.ErrInvariantBroken, "visited deadline row reported zero serialized bytes")
+			case usage.serializedBytes > math.MaxUint64-serializedBytes:
+				return errorsmod.Wrap(types.ErrInvariantBroken, "endblock deadline byte accounting overflow")
+			}
+			return nil
+		})
+		row, holds := rows[queue.priority]
+		switch {
+		case runErr != nil && !holds:
+			if err := skip(selected, runErr); err != nil {
+				return result, serializedBytes, err
+			}
+			continue
+		case runErr != nil:
+			if err := k.holdSweepRow(ctx, row(), currentHeight, runErr); err != nil {
+				return result, serializedBytes, err
+			}
+			usage = deadlineSweepUsage{visited: 1, serializedBytes: evidenceCleanupConservativeBytesV1}
+		case holds && usage.visited != 0 && row().attempts != 0:
+			if err := k.Sweep.RowHolds.Remove(ctx, row().holdKey()); err != nil {
+				return result, serializedBytes, err
+			}
 		}
 		if usage.visited == 0 {
 			// The queue could not take its due head under what is left of the
@@ -1047,23 +1089,14 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 			blocked[selected] = true
 			continue
 		}
-		if usage.serializedBytes == 0 {
-			return result, serializedBytes, errorsmod.Wrap(types.ErrInvariantBroken, "visited deadline row reported zero serialized bytes")
-		}
-		nextBytes, overflow := checkedAddUint64(serializedBytes, usage.serializedBytes)
-		if overflow {
-			return result, serializedBytes, errorsmod.Wrap(types.ErrInvariantBroken, "endblock deadline byte accounting overflow")
-		}
-		serializedBytes = nextBytes
+		serializedBytes += usage.serializedBytes
 		queueVisited[selected] += usage.visited
 		queue.add(usage.visited)
 		result.Total += usage.visited
-		head, found, err := queue.head(ctx, currentHeight)
-		if err != nil {
+		if err := readHead(selected); err != nil {
 			return result, serializedBytes, err
 		}
-		heads[selected], ready[selected] = head, found
-		if found && sameDeadlineQueueHead(head, previousHead) {
+		if ready[selected] && sameDeadlineQueueHead(heads[selected], previousHead) {
 			// A legitimate pending row stays indexed. Charge it once this block,
 			// then let other frozen-order queues make progress.
 			blocked[selected] = true
