@@ -64,6 +64,8 @@ var (
 	ReservedPartialWithdrawSlotsKey = collections.NewPrefix(15)
 	RefundHoldsPrefix               = collections.NewPrefix(16)
 	RefundFailuresKey               = collections.NewPrefix(17)
+	RefundScanCursorKey             = collections.NewPrefix(18)
+	RefundScanStopsKey              = collections.NewPrefix(19)
 )
 
 // Hash32Key and Hash32KeyCodec reuse the shared fixed-width 32-byte key codec.

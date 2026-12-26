@@ -6,6 +6,7 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -29,8 +30,9 @@ import (
 //	ended V1 batches pruned     max_worker_batch_prune_per_block
 //	Hub penalty summaries      max_worker_batch_prune_per_block
 //
-// Every item runs in a cache of its own: a failing item is deferred with the
-// C1 quarantine backoff and never blocks the items behind it or the block.
+// Every item runs in a cache of its own (sweepDueRows): a failing item is
+// deferred with the C1 quarantine backoff and never blocks the items behind it
+// or the block.
 func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.TaskParamsV1) {
 	if !params.Verification.V1ProtocolEnabled {
 		// Switched off: the open items run to their end (v1C2Params).
@@ -98,37 +100,23 @@ func (k Keeper) v1RunTaskDue(ctx context.Context, kind uint32, set collections.K
 	fn func(context.Context, types.DeadlineIndexKey, uint64) error,
 	reschedule func(context.Context, types.DeadlineIndexKey, uint64, uint32) error,
 ) error {
-	keys, err := v1DueTasks(ctx, set, height, uint32(limit))
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		err := fn(cache, key, height)
-		if err == nil {
-			err = k.v1ClearDeadlineRetry(cache, kind, key.K2())
-		}
-		if err != nil {
-			sdkCtx.Logger().Error("V1 C2 deadline item failed", "kind", kind, "task_id", key.K2(), "due", key.K1(), "error", err.Error())
-			retryCtx, writeRetry := sdkCtx.CacheContext()
-			retry := sdk.WrapSDKContext(retryCtx)
-			at, failures, rerr := k.v1DeferDeadline(retry, kind, key.K2(), height)
-			if rerr == nil {
-				rerr = set.Remove(retry, key)
+	return sweepDueRows(ctx, k, set, dueBy(pairHeight[[]byte], height), height, limit,
+		func(ctx context.Context, key types.DeadlineIndexKey) error {
+			if err := fn(ctx, key, height); err != nil {
+				return err
 			}
-			if rerr == nil {
-				rerr = reschedule(retry, key, at, failures)
+			return k.v1ClearDeadlineRetry(ctx, kind, key.K2())
+		},
+		func(ctx context.Context, key types.DeadlineIndexKey, _ error) error {
+			at, failures, err := k.v1DeferDeadline(ctx, kind, key.K2(), height)
+			if err != nil {
+				return err
 			}
-			if rerr == nil {
-				writeRetry()
+			if err := set.Remove(ctx, key); err != nil {
+				return err
 			}
-			continue
-		}
-		write()
-	}
-	return nil
+			return reschedule(ctx, key, at, failures)
+		})
 }
 
 // v1RescheduleMaterialWindow moves a failing material window to its retry
@@ -162,10 +150,9 @@ func (k Keeper) v1RescheduleLifeCap(ctx context.Context, key types.DeadlineIndex
 		if err != nil {
 			return err
 		}
-		sdkCtx := sdk.UnwrapSDKContext(ctx)
-		closeCtx, writeClose := sdkCtx.CacheContext()
-		if err := k.v1ForceCloseStuckAudit(sdk.WrapSDKContext(closeCtx), taskKey, height); err == nil {
-			writeClose()
+		if err := blockstep.Run(ctx, func(ctx context.Context) error {
+			return k.v1ForceCloseStuckAudit(ctx, taskKey, height)
+		}); err == nil {
 			return k.v1ClearDeadlineRetry(ctx, v1DeadlineLifeCap, taskKey)
 		}
 	}
@@ -173,94 +160,62 @@ func (k Keeper) v1RescheduleLifeCap(ctx context.Context, key types.DeadlineIndex
 }
 
 func (k Keeper) v1RunEscalationDue(ctx context.Context, height uint64, limit int) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, types.AddrKey]], error) {
-		return k.V1C2.EscalationDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, types.AddrKey]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, types.AddrKey]) collections.Pair[uint64, types.AddrKey] {
-			return collections.Join(key.K1(), types.AddrKey(v1CloneBytes(key.K2())))
-		}, height, limit)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		err := k.V1C2.EscalationDue.Remove(cache, key)
-		if err == nil {
-			err = k.v1EscalationDeadline(cache, key.K2(), key.K1(), height)
-		}
-		if err == nil {
-			err = k.v1ClearDeadlineRetry(cache, v1DeadlineEscalation, key.K2())
-		}
-		if err != nil {
-			sdkCtx.Logger().Error("V1 escalation deadline failed", "due", key.K1(), "error", err.Error())
-			retryCtx, writeRetry := sdkCtx.CacheContext()
-			r := sdk.WrapSDKContext(retryCtx)
-			at, _, rerr := k.v1DeferDeadline(r, v1DeadlineEscalation, key.K2(), height)
-			if rerr == nil {
-				rerr = k.V1C2.EscalationDue.Remove(r, key)
+	return sweepDueRows(ctx, k, k.V1C2.EscalationDue, dueBy(pairHeight[types.AddrKey], height), height, limit,
+		func(ctx context.Context, key collections.Pair[uint64, types.AddrKey]) error {
+			if err := k.V1C2.EscalationDue.Remove(ctx, key); err != nil {
+				return err
 			}
-			if rerr == nil {
-				if escalation, gerr := k.V1C2.Escalation.Get(r, key.K2()); gerr == nil && escalation.PhaseDeadlineHeight == key.K1() {
-					escalation.PhaseDeadlineHeight = at
-					rerr = k.v1SetEscalation(r, key.K2(), escalation)
-				}
+			if err := k.v1EscalationDeadline(ctx, key.K2(), key.K1(), height); err != nil {
+				return err
 			}
-			if rerr == nil {
-				writeRetry()
+			return k.v1ClearDeadlineRetry(ctx, v1DeadlineEscalation, key.K2())
+		},
+		func(ctx context.Context, key collections.Pair[uint64, types.AddrKey], _ error) error {
+			at, _, err := k.v1DeferDeadline(ctx, v1DeadlineEscalation, key.K2(), height)
+			if err != nil {
+				return err
 			}
-			continue
-		}
-		write()
-	}
-	return nil
+			if err := k.V1C2.EscalationDue.Remove(ctx, key); err != nil {
+				return err
+			}
+			escalation, err := k.V1C2.Escalation.Get(ctx, key.K2())
+			if errIsNotFound(err) || err == nil && escalation.PhaseDeadlineHeight != key.K1() {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			escalation.PhaseDeadlineHeight = at
+			return k.v1SetEscalation(ctx, key.K2(), escalation)
+		})
 }
 
 func (k Keeper) v1RunModelDue(ctx context.Context, kind uint32, set collections.KeySet[collections.Triple[uint64, types.AddrKey, types.Hash32Key]], height uint64, limit int,
 	fn func(context.Context, types.AddrKey, []byte, uint64) error,
 ) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Triple[uint64, types.AddrKey, types.Hash32Key]], error) {
-		return set.Iterate(c, nil)
-	}, func(key collections.Triple[uint64, types.AddrKey, types.Hash32Key]) uint64 { return key.K1() },
-		func(key collections.Triple[uint64, types.AddrKey, types.Hash32Key]) collections.Triple[uint64, types.AddrKey, types.Hash32Key] {
-			return collections.Join3(key.K1(), types.AddrKey(v1CloneBytes(key.K2())), types.Hash32Key(v1CloneBytes(key.K3())))
-		}, height, limit)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		itemKey := append(v1CloneBytes(key.K2()), key.K3()...)
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		err := fn(cache, key.K2(), key.K3(), key.K1())
-		if err == nil {
+	type modelKey = collections.Triple[uint64, types.AddrKey, types.Hash32Key]
+	itemKey := func(key modelKey) []byte { return append(v1CloneBytes(key.K2()), key.K3()...) }
+	return sweepDueRows(ctx, k, set, dueBy(tripleHeight[types.AddrKey, types.Hash32Key], height), height, limit,
+		func(ctx context.Context, key modelKey) error {
+			if err := fn(ctx, key.K2(), key.K3(), key.K1()); err != nil {
+				return err
+			}
 			// A deadline the handler did not consume (a stale entry) is removed.
-			err = set.Remove(cache, key)
-		}
-		if err == nil {
-			err = k.v1ClearDeadlineRetry(cache, kind, itemKey)
-		}
-		if err != nil {
-			sdkCtx.Logger().Error("V1 gray deadline failed", "kind", kind, "due", key.K1(), "error", err.Error())
-			retryCtx, writeRetry := sdkCtx.CacheContext()
-			r := sdk.WrapSDKContext(retryCtx)
-			at, _, rerr := k.v1DeferDeadline(r, kind, itemKey, height)
-			if rerr == nil {
-				rerr = set.Remove(r, key)
+			if err := set.Remove(ctx, key); err != nil {
+				return err
 			}
-			if rerr == nil {
-				rerr = k.v1RescheduleGrayDeadline(r, kind, key.K2(), key.K3(), key.K1(), at)
+			return k.v1ClearDeadlineRetry(ctx, kind, itemKey(key))
+		},
+		func(ctx context.Context, key modelKey, _ error) error {
+			at, _, err := k.v1DeferDeadline(ctx, kind, itemKey(key), height)
+			if err != nil {
+				return err
 			}
-			if rerr == nil {
-				writeRetry()
+			if err := set.Remove(ctx, key); err != nil {
+				return err
 			}
-			continue
-		}
-		write()
-	}
-	return nil
+			return k.v1RescheduleGrayDeadline(ctx, kind, key.K2(), key.K3(), key.K1(), at)
+		})
 }
 
 // v1RescheduleGrayDeadline moves a failing review or watch deadline, the
@@ -385,18 +340,9 @@ func (k Keeper) v1ScheduleFaultLedgerPrune(ctx context.Context, worker types.Add
 // history and late ledger that left their windows, and the rows left empty.
 // The rows outlive the Worker's bond exit until then (N-24).
 func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit int, params types.TaskParamsV1) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, types.AddrKey]], error) {
-		return k.V1C2.FaultLedgerPruneDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, types.AddrKey]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, types.AddrKey]) collections.Pair[uint64, types.AddrKey] {
-			return collections.Join(key.K1(), types.AddrKey(v1CloneBytes(key.K2())))
-		}, height, limit)
-	if err != nil {
-		return err
-	}
 	v := params.Verification
 	inWindow := func(at, window uint64) bool { return window == 0 || height-min(height, at) < window }
-	for _, key := range keys {
+	return sweepDueRows(ctx, k, k.V1C2.FaultLedgerPruneDue, dueBy(pairHeight[types.AddrKey], height), height, limit, func(ctx context.Context, key collections.Pair[uint64, types.AddrKey]) error {
 		if err := k.V1C2.FaultLedgerPruneDue.Remove(ctx, key); err != nil {
 			return err
 		}
@@ -462,6 +408,6 @@ func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit in
 				return err
 			}
 		}
-	}
-	return nil
+		return nil
+	}, nil)
 }

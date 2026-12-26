@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 
@@ -742,6 +743,9 @@ func (k Keeper) processAnchorPanelDue(ctx context.Context, currentHeight, limit 
 		}); err != nil {
 			sdkCtx.Logger().Error("panel audit step failed; the task is left to its verdict deadline",
 				"task", fmt.Sprintf("%x", []byte(taskKey)), "err", err)
+			if err := k.reportSweepRow(ctx, keySetName(k.AnchorPanelDueIndex), hex.EncodeToString(taskKey), 0, currentHeight, 0, err); err != nil {
+				return visited, err
+			}
 			if err := removeDeadlineIndex(ctx, k.AnchorPanelDueIndex, taskKey, head.deadline); err != nil {
 				return visited, err
 			}

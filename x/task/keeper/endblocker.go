@@ -848,23 +848,6 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 			return firstDueVerifyRoundIndex(ctx, set, height)
 		}
 	}
-	batchHead := func(set collections.KeySet[collections.Triple[uint64, types.AddrKey, uint64]]) func(context.Context, uint64) (deadlineQueueHead, bool, error) {
-		return func(ctx context.Context, height uint64) (deadlineQueueHead, bool, error) {
-			iter, err := set.Iterate(ctx, nil)
-			if err != nil {
-				return deadlineQueueHead{}, false, err
-			}
-			defer iter.Close()
-			if !iter.Valid() {
-				return deadlineQueueHead{}, false, nil
-			}
-			key, err := iter.Key()
-			if err != nil || key.K1() > height {
-				return deadlineQueueHead{}, false, err
-			}
-			return deadlineQueueHead{deadline: key.K1(), primaryID: key.K2()}, true, nil
-		}
-	}
 	isolatedVerifyRoundRun := func(
 		set collections.KeySet[types.VerifyRoundIndexKey],
 		processor func(context.Context, uint64, uint64, uint64) (deadlineSweepUsage, error),
@@ -912,13 +895,14 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 	takeover := k.newSessionPendingQueue(sessionPendingTakeover)
 	paramsPrune := &paramsHistoryPruneQueue{k: k}
 	batchClose := tripleSweepHead(k, k.WorkerBatchCloseIndex)
+	batchQueue := tripleSweepHead(k, k.WorkerBatchQueue)
 	failurePrune := tripleSweepHead(k, k.TaskFailureClassWindowPruneIndex)
 	summaryPrune := pairSweepHead(k, k.TaskTerminalSummaryPruneIndex)
 	lifecycle := tripleSweepHead(k, k.SessionLifecycleIndex)
 	historyPrune := pairSweepHead(k, k.SessionHistoryPruneIndex)
 	sessionSummaryPrune := pairSweepHead(k, k.SessionTerminalSummaryPruneIndex)
-	// The queues whose failing row is held. The others put a failing row off
-	// themselves, so an error of theirs belongs to no row.
+	// The queues whose failing row is held. The others move a failing row to a
+	// later height, so an error of theirs belongs to no row.
 	rows := map[endBlockQueuePriority]func() sweepRowRef{
 		endBlockPrioritySessionWithdraw:     withdraw.heldRow,
 		endBlockPrioritySessionKeyChange:    keyChange.heldRow,
@@ -926,6 +910,7 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		endBlockPriorityTakeoverActivation:  takeover.heldRow,
 		endBlockPriorityParamsHistoryPrune:  paramsPrune.heldRow,
 		endBlockPriorityWorkerBatchClose:    batchClose.row,
+		endBlockPriorityWorkerBatchQueue:    batchQueue.row,
 		endBlockPriorityTaskFailurePrune:    failurePrune.row,
 		endBlockPriorityTaskSummaryPrune:    summaryPrune.row,
 		endBlockPrioritySessionHistoryPrune: historyPrune.row,
@@ -949,7 +934,7 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_CHALLENGE_WINDOW_CLOSE), taskHead(k.ChallengeWindowCloseIndex), recordedRun(k.processExpiredChallengeWindowCloses, taskDeadlineConservativeBytesV1), func(n uint64) { result.ChallengeWindowClose += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_VERIFIER_VALUE_EVIDENCE_WINDOW_CLOSE), taskHead(k.ValueEvidenceWindowCloseIndex), recordedRun(k.processValueEvidenceWindowCloses, taskDeadlineConservativeBytesV1), func(n uint64) { result.ValueEvidenceClose += n }},
 		{endBlockPriorityWorkerBatchClose, batchClose.head, conservativeRun(k.processWorkerBatchCloses, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
-		{endBlockPriorityWorkerBatchQueue, batchHead(k.WorkerBatchQueue), conservativeRun(k.processWorkerBatchQueue, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
+		{endBlockPriorityWorkerBatchQueue, batchQueue.head, conservativeRun(k.processWorkerBatchQueue, workerBatchSweepConservativeBytesV1), func(n uint64) { result.WorkerBatch += n }},
 		{endBlockQueuePriority(21), verifyRoundHead(k.RoundEconomicEffectApplyIndex), isolatedVerifyRoundRun(k.RoundEconomicEffectApplyIndex, k.processRoundEconomicEffectApplyIndexWithBudget), func(n uint64) { result.RoundEconomicEffect += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_TASK_SETTLEMENT), taskHead(k.SettlementDeadlineIndex), recordedRun(k.processExpiredSettlementDeadlines, taskDeadlineConservativeBytesV1), func(n uint64) { result.Settlement += n }},
 		{endBlockDeadlinePriority(types.DeadlineKindV1_DEADLINE_KIND_V1_EVIDENCE_CLEANUP), cleanupHead, conservativeRun(cleanupRun, evidenceCleanupConservativeBytesV1), func(n uint64) { result.EvidenceCleanup += n }},
@@ -1066,6 +1051,10 @@ func (k Keeper) runEndBlockDeadlineSweepsWithBudget(
 			}
 			return nil
 		})
+		if runErr != nil && cleanupBound != nil {
+			// What the cleanup queue read in the dropped cache is no bound.
+			cleanupBound.known = false
+		}
 		row, holds := rows[queue.priority]
 		switch {
 		case runErr != nil && !holds:
@@ -1167,9 +1156,21 @@ func (k Keeper) processEvidenceCleanupEndBlockWithHead(
 		if core, err := k.TaskCore.Get(ctx, taskID); err == nil {
 			sessionID = core.SessionId
 		}
-		progress, err := k.runTaskCleanup(ctx, sessionID, taskID, head.deadline, limit-processed)
-		if err != nil {
-			return processed, err
+		// One task per cache: a task that cannot be cleaned up is put off with
+		// its rows untouched, and the block goes on with the others.
+		var progress evidenceCleanupProgress
+		if err := blockstep.Run(ctx, func(ctx context.Context) (err error) {
+			progress, err = k.runTaskCleanup(ctx, sessionID, taskID, head.deadline, limit-processed)
+			return err
+		}); err != nil {
+			if err := k.deferFailedDeadlineRow(ctx, k.EvidenceCleanupIndex, taskID, head.deadline, currentHeight, err); err != nil {
+				return processed, err
+			}
+			processed, err = checkedCleanupProgress(processed, max(progress.processed, 1))
+			if err != nil {
+				return 0, err
+			}
+			continue
 		}
 		if progress.processed == 0 {
 			break

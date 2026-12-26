@@ -8,7 +8,6 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -431,32 +430,17 @@ func (k Keeper) v1EffectFrozen(ctx context.Context, effect types.PendingCheatEff
 // fell due. A frozen effect leaves the due index and waits, in its store, for
 // the decision that unfreezes or withdraws it.
 func (k Keeper) v1ProcessPendingEffects(ctx context.Context, height uint64, limit int) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, uint64]], error) {
-		return k.V1C2.PendingEffectDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, uint64]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, uint64]) collections.Pair[uint64, uint64] { return key }, height, limit)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		cacheCtx, write := sdkCtx.CacheContext()
-		cache := sdk.WrapSDKContext(cacheCtx)
-		if err := k.v1DueEffect(cache, key, height); err != nil {
-			sdkCtx.Logger().Error("V1 pending effect failed", "effect_id", key.K2(), "error", err.Error())
+	return sweepDueRows(ctx, k, k.V1C2.PendingEffectDue, dueBy(pairHeight[uint64], height), height, limit,
+		func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
+			return k.v1DueEffect(ctx, key, height)
+		},
+		func(ctx context.Context, key collections.Pair[uint64, uint64], _ error) error {
 			// The effect stays in its store, marked failed and frozen; its due
 			// entry is dropped so the queue never stands still on it, and an
 			// event tells governance to APPLY or CANCEL it (code audit round 1,
 			// 问题 6).
-			fallback, writeFallback := sdkCtx.CacheContext()
-			if k.v1MarkEffectFailed(sdk.WrapSDKContext(fallback), key, height) == nil {
-				writeFallback()
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+			return k.v1MarkEffectFailed(ctx, key, height)
+		})
 }
 
 // v1MarkEffectFailed drops the due entry of an effect whose execution failed,
@@ -731,38 +715,29 @@ func (k Keeper) v1ExtendJail(ctx context.Context, workerKey types.AddrKey, until
 
 // v1ProcessJailEnds lifts the stops that ran out.
 func (k Keeper) v1ProcessJailEnds(ctx context.Context, height uint64, limit int) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, types.AddrKey]], error) {
-		return k.V1C2.JailDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, types.AddrKey]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, types.AddrKey]) collections.Pair[uint64, types.AddrKey] {
-			return collections.Join(key.K1(), types.AddrKey(v1CloneBytes(key.K2())))
-		}, height, limit)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
+	return sweepDueRows(ctx, k, k.V1C2.JailDue, dueBy(pairHeight[types.AddrKey], height), height, limit, func(ctx context.Context, key collections.Pair[uint64, types.AddrKey]) error {
 		if err := k.V1C2.JailDue.Remove(ctx, key); err != nil {
 			return err
 		}
 		until, err := k.V1C2.Jail.Get(ctx, key.K2())
-		if err != nil || until != key.K1() {
-			continue
+		if errIsNotFound(err) || err == nil && until != key.K1() {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 		if err := k.V1C2.Jail.Remove(ctx, key.K2()); err != nil {
 			return err
 		}
 		worker, err := k.sessionAddressFromStore("worker", key.K2())
 		if err != nil {
-			continue
+			return err
 		}
 		if err := k.v1RefreshPendingCheatPause(ctx, worker, key.K2(), height); err != nil {
 			return err
 		}
-		if err := emitTypedEvent(ctx, &types.EventV1WorkerJailEnded{Worker: worker, Height: height}); err != nil {
-			return err
-		}
-	}
-	return nil
+		return emitTypedEvent(ctx, &types.EventV1WorkerJailEnded{Worker: worker, Height: height})
+	}, nil)
 }
 
 // v1CancelEffect withdraws an effect: no slash, no forfeiture; the ladder
