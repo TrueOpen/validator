@@ -108,6 +108,9 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.RebuildGatewayOrders(cache); err != nil {
 		return err
 	}
+	if err := k.QueueUnrefundedTasks(cache); err != nil {
+		return err
+	}
 	write()
 	return nil
 }

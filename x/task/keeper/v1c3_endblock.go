@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"cosmossdk.io/collections"
-	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -35,24 +34,13 @@ func (k Keeper) v1C3EndBlock(ctx context.Context, height uint64) {
 }
 
 func (k Keeper) v1RunAssignQueue(ctx context.Context, height uint64) error {
-	keys, err := v1DueTasks(ctx, k.V1C3.AssignQueue, height, types.V1PanelAssignPerBlock)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.v1PanelAssign(sdk.WrapSDKContext(cacheCtx), key.K2(), height); err != nil {
-			sdkCtx.Logger().Error("V1 panel draw failed", "task_id", key.K2(), "error", err.Error())
-			retry, writeRetry := sdkCtx.CacheContext()
-			if k.v1RetryAssign(sdk.WrapSDKContext(retry), key, height+v1C3RetryBlocks) == nil {
-				writeRetry()
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+	return sweepDueRows(ctx, k, k.V1C3.AssignQueue, dueBy(pairHeight[[]byte], height), height, int(types.V1PanelAssignPerBlock),
+		func(ctx context.Context, key types.DeadlineIndexKey) error {
+			return k.v1PanelAssign(ctx, key.K2(), height)
+		},
+		func(ctx context.Context, key types.DeadlineIndexKey, _ error) error {
+			return k.v1RetryAssign(ctx, key, height+v1C3RetryBlocks)
+		})
 }
 
 func (k Keeper) v1RetryAssign(ctx context.Context, key types.DeadlineIndexKey, at uint64) error {
@@ -71,24 +59,13 @@ func (k Keeper) v1RetryAssign(ctx context.Context, key types.DeadlineIndexKey, a
 }
 
 func (k Keeper) v1RunPanelDue(ctx context.Context, height uint64) error {
-	keys, err := v1DueTasks(ctx, k.V1C3.PanelDue, height, types.V1PanelDueItemsPerBlock)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.v1PanelDue(sdk.WrapSDKContext(cacheCtx), key.K2(), key.K1(), height); err != nil {
-			sdkCtx.Logger().Error("V1 panel deadline failed", "task_id", key.K2(), "due", key.K1(), "error", err.Error())
-			retry, writeRetry := sdkCtx.CacheContext()
-			if k.v1RetryPanelDue(sdk.WrapSDKContext(retry), key, height+v1C3RetryBlocks) == nil {
-				writeRetry()
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+	return sweepDueRows(ctx, k, k.V1C3.PanelDue, dueBy(pairHeight[[]byte], height), height, int(types.V1PanelDueItemsPerBlock),
+		func(ctx context.Context, key types.DeadlineIndexKey) error {
+			return k.v1PanelDue(ctx, key.K2(), key.K1(), height)
+		},
+		func(ctx context.Context, key types.DeadlineIndexKey, _ error) error {
+			return k.v1RetryPanelDue(ctx, key, height+v1C3RetryBlocks)
+		})
 }
 
 func (k Keeper) v1RetryPanelDue(ctx context.Context, key types.DeadlineIndexKey, at uint64) error {
@@ -104,27 +81,13 @@ func (k Keeper) v1RetryPanelDue(ctx context.Context, key types.DeadlineIndexKey,
 }
 
 func (k Keeper) v1RunPenalties(ctx context.Context, height uint64) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, uint64]], error) {
-		return k.V1C3.PenaltyDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, uint64]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, uint64]) collections.Pair[uint64, uint64] { return key }, height, types.V1VerifierPenaltiesPerBlock)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	for _, key := range keys {
-		cacheCtx, write := sdkCtx.CacheContext()
-		if err := k.v1ExecutePenalty(sdk.WrapSDKContext(cacheCtx), key.K2(), height); err != nil {
-			sdkCtx.Logger().Error("V1 Verifier penalty failed", "penalty_id", key.K2(), "error", err.Error())
-			retry, writeRetry := sdkCtx.CacheContext()
-			if k.v1RetryPenalty(sdk.WrapSDKContext(retry), key, height) == nil {
-				writeRetry()
-			}
-			continue
-		}
-		write()
-	}
-	return nil
+	return sweepDueRows(ctx, k, k.V1C3.PenaltyDue, dueBy(pairHeight[uint64], height), height, int(types.V1VerifierPenaltiesPerBlock),
+		func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
+			return k.v1ExecutePenalty(ctx, key.K2(), height)
+		},
+		func(ctx context.Context, key collections.Pair[uint64, uint64], _ error) error {
+			return k.v1RetryPenalty(ctx, key, height)
+		})
 }
 
 // v1RetryPenalty pushes a failed penalty back by v1C3RetryBlocks; after

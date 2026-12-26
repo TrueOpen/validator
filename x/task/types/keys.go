@@ -612,3 +612,12 @@ var (
 	ParamsHistoryByHeightIndexKey = MustVersionedStorePrefix("params_history_by_height", CurrentStoreSchemaVersion)
 	ParamsHistoryPruneIndexKey    = MustVersionedStorePrefix("params_history_prune", CurrentStoreSchemaVersion)
 )
+
+// Block-sweep failures: held rows and failure counts.
+var (
+	SweepRowHoldsKey      = MustVersionedStorePrefix("sweep_row_holds", CurrentStoreSchemaVersion)
+	SweepFailureCountsKey = MustVersionedStorePrefix("sweep_failure_counts", CurrentStoreSchemaVersion)
+	SweepScanCursorsKey   = MustVersionedStorePrefix("sweep_scan_cursors", CurrentStoreSchemaVersion)
+	SweepFailedRetriesKey = MustVersionedStorePrefix("sweep_failed_retries", CurrentStoreSchemaVersion)
+	UnrefundedTasksKey    = MustVersionedStorePrefix("unrefunded_tasks", CurrentStoreSchemaVersion)
+)

@@ -242,6 +242,8 @@ type Keeper struct {
 	// V1 holds the stores of the V1 protocol audit draw (C1); v1HookSlot is the
 	// shared slot the later V1 tasks bind their hooks into.
 	V1         v1Stores
+	// Sweep holds the due rows that failed and the failure counts.
+	Sweep sweepIsolationStores
 	v1HookSlot *v1HookSlot
 	// V1C2 holds the stores of the consequences of a V1 conclusion (C2).
 	V1C2 v1C2Stores
@@ -476,6 +478,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		FivePartySegmentAudit:    collections.NewMap(sb, types.FivePartySegmentAuditKey, "adr0047_five_party_audit", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[internaltypes.FivePartySegmentAuditRecord](cdc)),
 	}
 
+	k.Sweep = newSweepIsolationStores(sb)
 	k.V1 = newV1Stores(sb, cdc)
 	k.v1HookSlot = &v1HookSlot{}
 	k.V1C2 = newV1C2Stores(sb, cdc)

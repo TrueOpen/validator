@@ -81,6 +81,16 @@ func (k Keeper) insertLeaf(
 	return indices[0], newRoot, nil
 }
 
+func validateLeafCommitment(commitment []byte) error {
+	if _, err := types.ValidateCanonicalFrBytes(commitment); err != nil {
+		return types.ErrInvalidCommitment.Wrap(err.Error())
+	}
+	if types.IsZero32(commitment) {
+		return types.ErrInvalidCommitment.Wrap("zero commitment cannot be inserted as a tree leaf")
+	}
+	return nil
+}
+
 // insertLeavesBatch appends one or more nonzero canonical BN254 Fr commitments
 // to the depth-32 incremental Poseidon Merkle tree in a single level-merged pass:
 //   - loads and stores ShieldTreeState once per batch;
@@ -101,11 +111,8 @@ func (k Keeper) insertLeavesBatch(
 	}
 
 	for _, item := range items {
-		if _, err := types.ValidateCanonicalFrBytes(item.commitment); err != nil {
-			return nil, nil, types.ErrInvalidCommitment.Wrap(err.Error())
-		}
-		if types.IsZero32(item.commitment) {
-			return nil, nil, types.ErrInvalidCommitment.Wrap("zero commitment cannot be inserted as a tree leaf")
+		if err := validateLeafCommitment(item.commitment); err != nil {
+			return nil, nil, err
 		}
 	}
 

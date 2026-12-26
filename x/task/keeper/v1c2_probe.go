@@ -458,15 +458,8 @@ func (k Keeper) v1CompleteWatchBatch(ctx context.Context, params types.TaskParam
 // past valid_until_height + max_audit_lifecycle_blocks. At most limit keys
 // (roots and salts together) per block.
 func (k Keeper) v1PruneProbeRoots(ctx context.Context, height uint64, limit int) error {
-	keys, err := v1DueHead(ctx, func(c context.Context) (collections.KeySetIterator[collections.Pair[uint64, uint64]], error) {
-		return k.V1C2.ProbeRootPruneDue.Iterate(c, nil)
-	}, func(key collections.Pair[uint64, uint64]) uint64 { return key.K1() },
-		func(key collections.Pair[uint64, uint64]) collections.Pair[uint64, uint64] { return key }, height, limit)
-	if err != nil {
-		return err
-	}
 	budget := limit
-	for _, key := range keys {
+	return sweepDueRows(ctx, k, k.V1C2.ProbeRootPruneDue, dueBy(pairHeight[uint64], height), height, limit, func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
 		if budget <= 0 {
 			return nil
 		}
@@ -476,7 +469,7 @@ func (k Keeper) v1PruneProbeRoots(ctx context.Context, height uint64, limit int)
 			return err
 		} else if deferred {
 			budget--
-			continue
+			return nil
 		}
 		iter, err := k.V1C2.ProbeUsedSalt.Iterate(ctx, collections.NewPrefixedPairRange[uint64, types.Hash32Key](key.K2()))
 		if err != nil {
@@ -500,17 +493,15 @@ func (k Keeper) v1PruneProbeRoots(ctx context.Context, height uint64, limit int)
 		}
 		budget -= len(salts)
 		if more || budget <= 0 {
+			budget = 0
 			return nil
 		}
 		if err := k.V1C2.ProbeRootPruneDue.Remove(ctx, key); err != nil {
 			return err
 		}
-		if err := k.V1C2.ProbeRoot.Remove(ctx, key.K2()); err != nil {
-			return err
-		}
 		budget--
-	}
-	return nil
+		return k.V1C2.ProbeRoot.Remove(ctx, key.K2())
+	}, nil)
 }
 
 // v1OrderIssueHeight is the earliest_submit_height of the task's signed order,

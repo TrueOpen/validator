@@ -50,8 +50,8 @@ func readApplicationDBConfig(appOpts servertypes.AppOptions) (applicationDBConfi
 	return cfg, nil
 }
 
-// addStartFlags adds the start flags and reads the application.db section
-// before the start command opens the database: the opener receives only the
+// addStartFlags adds the start flags, checks that a validator has its VRF key,
+// and reads the application.db section before the start command opens the database: the opener receives only the
 // home directory and the backend.
 func (f *startAppFactory) addStartFlags(startCmd *cobra.Command) {
 	addModuleInitFlags(startCmd)
@@ -61,7 +61,7 @@ func (f *startAppFactory) addStartFlags(startCmd *cobra.Command) {
 			return err
 		}
 		f.applicationDB = cfg
-		return nil
+		return checkStartVrfKey(server.GetServerContextFromCmd(cmd))
 	}
 }
 

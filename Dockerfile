@@ -35,6 +35,8 @@ COPY . .
 
 ARG VERSION=dev
 ARG COMMIT=unknown
+# A mainnet image needs --build-arg BUILD_TAGS=mainnet.
+ARG BUILD_TAGS=""
 
 # Match the ldflags Makefile uses so the container binary and the
 # host make-build binary produce the same `noded version` output.
@@ -44,11 +46,13 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build \
       -mod=readonly \
       -trimpath \
+      -tags "${BUILD_TAGS}" \
       -ldflags "-s -w \
         -X github.com/cosmos/cosmos-sdk/version.Name=node \
         -X github.com/cosmos/cosmos-sdk/version.AppName=noded \
         -X github.com/cosmos/cosmos-sdk/version.Version=${VERSION} \
-        -X github.com/cosmos/cosmos-sdk/version.Commit=${COMMIT}" \
+        -X github.com/cosmos/cosmos-sdk/version.Commit=${COMMIT} \
+        -X github.com/cosmos/cosmos-sdk/version.BuildTags=${BUILD_TAGS}" \
       -o /out/noded \
       ./cmd/noded
 
