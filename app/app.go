@@ -230,6 +230,9 @@ func New(
 		panic(err)
 	}
 	app.TaskKeeper.SetShieldRefundHook(app.ShieldKeeper)
+	if err := app.wireEconModules(); err != nil {
+		panic(err)
+	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
 	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)

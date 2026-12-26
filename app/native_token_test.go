@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
@@ -297,6 +298,12 @@ func TestNativeTokenGenesisIsRefusedWhenItDoesNotAddUp(t *testing.T) {
 		"supply above the ledger": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			addBankSupply(t, app, state, coin, holder)
 		}, "exceeds the minted total"},
+		"vesting account over the grants": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
+			var gs emissiontypes.GenesisState
+			app.AppCodec().MustUnmarshalJSON(state[emissiontypes.ModuleName], &gs)
+			gs.VestingGrants[0].Total = shared.NewAmount(6)
+			state[emissiontypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+		}, "the grants have 6 left to pay"},
 		"no builder payees": {true, func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			var gs emissiontypes.GenesisState
 			app.AppCodec().MustUnmarshalJSON(state[emissiontypes.ModuleName], &gs)
@@ -436,4 +443,34 @@ func TestEconModulesUpgradeAddsTheStores(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, stakebooktypes.DefaultParams(), params)
 	require.NotNil(t, app.AuthKeeper.GetModuleAddress(emissiontypes.ModuleName))
+}
+
+// TestVestingPaysFromTheBank runs the whole release of a grant on the bank of
+// the application, with one change of beneficiary.
+func TestVestingPaysFromTheBank(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	at := func(unix int64) sdk.Context {
+		return app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: SimAppChainID, Time: time.Unix(unix, 0).UTC()})
+	}
+	holder := func(b byte) sdk.AccAddress { raw := make([]byte, 20); raw[0] = b; return raw }
+	vesting := app.AuthKeeper.GetModuleAddress(emissiontypes.VestingModuleName)
+	const late = int64(1_800_000_000) + 60*31*86_400
+
+	ctx := at(1_800_000_000)
+	amount, err := app.EmissionKeeper.ClaimVestedFor(ctx, holder(1), 1)
+	require.NoError(t, err)
+	require.Zero(t, amount)
+	require.NoError(t, app.EmissionKeeper.ProposeBeneficiaryFor(ctx, holder(1), 1, holder(200)))
+	require.NoError(t, app.EmissionKeeper.AcceptBeneficiaryFor(ctx, holder(200), 1))
+	ctx = ctx.WithBlockTime(at(late).BlockTime())
+	_, err = app.EmissionKeeper.ClaimVestedFor(ctx, holder(1), 1)
+	require.ErrorIs(t, err, emissiontypes.ErrNotBeneficiary)
+	amount, err = app.EmissionKeeper.ClaimVestedFor(ctx, holder(200), 1)
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), amount)
+	require.Equal(t, int64(7), app.BankKeeper.GetBalance(ctx, holder(200), shared.NativeDenom).Amount.Int64())
+	require.True(t, app.BankKeeper.GetBalance(ctx, vesting, shared.NativeDenom).IsZero())
 }
