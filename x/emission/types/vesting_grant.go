@@ -8,6 +8,30 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+const (
+	daySeconds = uint64(86_400)
+
+	// PresetBeneficiaryChangeDelay and PresetBeneficiaryChangeExpiry are the
+	// preset parameters, in seconds from the proposal.
+	PresetBeneficiaryChangeDelay  = 7 * daySeconds
+	PresetBeneficiaryChangeExpiry = 30 * daySeconds
+)
+
+// ValidateBeneficiaryChangeWindow keeps a real notice and leaves the new
+// beneficiary at least a week to accept.
+func ValidateBeneficiaryChangeWindow(delay, expiry uint64) error {
+	if delay < daySeconds {
+		return fmt.Errorf("the waiting period must be at least one day")
+	}
+	if expiry > 365*daySeconds {
+		return fmt.Errorf("a proposal may live at most 365 days")
+	}
+	if delay > expiry || expiry-delay < 7*daySeconds {
+		return fmt.Errorf("a proposal must stay open for at least 7 days after the waiting period")
+	}
+	return nil
+}
+
 // Schedule reads the release terms and the amount released so far.
 func (g VestingGrant) Schedule() (terms VestingTerms, released uint64, err error) {
 	total, err := shared.ParseAmount(g.Total)
@@ -41,12 +65,19 @@ func (g VestingGrant) Validate() error {
 	if _, err := shared.CanonicalBech32Address("beneficiary_address", g.BeneficiaryAddress); err != nil {
 		return err
 	}
-	if g.PendingBeneficiaryAddress != "" {
+	if g.PendingBeneficiaryAddress == "" {
+		if g.PendingEffectiveTime != 0 || g.PendingExpiryTime != 0 {
+			return fmt.Errorf("pending times without a pending_beneficiary_address")
+		}
+	} else {
 		if _, err := shared.CanonicalBech32Address("pending_beneficiary_address", g.PendingBeneficiaryAddress); err != nil {
 			return err
 		}
 		if g.PendingBeneficiaryAddress == g.BeneficiaryAddress {
 			return fmt.Errorf("pending_beneficiary_address is the current beneficiary")
+		}
+		if g.PendingEffectiveTime == 0 || g.PendingEffectiveTime >= g.PendingExpiryTime || g.PendingExpiryTime > uint64(maxVestingUnix) {
+			return fmt.Errorf("pending_effective_time and pending_expiry_time are invalid")
 		}
 	}
 	// A start time left out would release the whole grant at once.

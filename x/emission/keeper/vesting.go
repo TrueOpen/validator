@@ -31,34 +31,41 @@ func (k Keeper) ClaimVestedFor(ctx context.Context, beneficiary sdk.AccAddress, 
 	if err != nil || amount == 0 {
 		return 0, err
 	}
-	source, err := k.addressCodec.BytesToString(k.authKeeper.GetModuleAddress(types.VestingModuleName))
-	if err != nil {
-		return 0, err
-	}
 	// Cached, so that a caller that survives the error keeps the grant and the
 	// account balance in step.
 	cacheCtx, write := sdkCtx.CacheContext()
-	grant.Released = shared.NewAmount(released + amount)
-	if err := k.VestingGrants.Set(cacheCtx, grantID, grant); err != nil {
-		return 0, err
-	}
-	coins := sdk.NewCoins(sdk.NewCoin(types.NativeDenom, sdkmath.NewIntFromUint64(amount)))
-	if err := k.bankKeeper.SendCoinsFromModuleToAccount(cacheCtx, types.VestingModuleName, beneficiary, coins); err != nil {
-		return 0, err
-	}
-	if err := cacheCtx.EventManager().EmitTypedEvent(&types.EventVestingReleased{
-		GrantId: grantID, BeneficiaryAddress: grant.BeneficiaryAddress,
-		Amount: shared.NewAmount(amount), Released: grant.Released, SourceAddress: source,
-	}); err != nil {
+	if _, err := k.payVested(cacheCtx, grant, beneficiary, released, amount); err != nil {
 		return 0, err
 	}
 	write()
 	return amount, nil
 }
 
-// ProposeBeneficiaryFor is the first step of moving a grant to next. It
-// replaces an earlier proposal; naming the current beneficiary withdraws it.
-// Until next accepts, beneficiary keeps every right.
+// payVested pays amount of the grant to its beneficiary and stores the result.
+func (k Keeper) payVested(ctx sdk.Context, grant types.VestingGrant, beneficiary sdk.AccAddress, released, amount uint64) (types.VestingGrant, error) {
+	source, err := k.addressCodec.BytesToString(k.authKeeper.GetModuleAddress(types.VestingModuleName))
+	if err != nil {
+		return grant, err
+	}
+	grant.Released = shared.NewAmount(released + amount)
+	if err := k.VestingGrants.Set(ctx, grant.Id, grant); err != nil {
+		return grant, err
+	}
+	coins := sdk.NewCoins(sdk.NewCoin(types.NativeDenom, sdkmath.NewIntFromUint64(amount)))
+	if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.VestingModuleName, beneficiary, coins); err != nil {
+		return grant, err
+	}
+	return grant, ctx.EventManager().EmitTypedEvent(&types.EventVestingReleased{
+		GrantId: grant.Id, BeneficiaryAddress: grant.BeneficiaryAddress,
+		Amount: shared.NewAmount(amount), Released: grant.Released, SourceAddress: source,
+	})
+}
+
+// ProposeBeneficiaryFor is the first step of moving a grant to next. next may
+// accept once the waiting period has passed and until the proposal expires;
+// before that, beneficiary keeps every right. A proposal replaces an earlier
+// one and starts a new waiting period, except that repeating a live proposal
+// changes nothing. Naming the current beneficiary withdraws the proposal.
 func (k Keeper) ProposeBeneficiaryFor(ctx context.Context, beneficiary sdk.AccAddress, grantID uint64, next sdk.AccAddress) error {
 	grant, err := k.vestingGrantOf(ctx, beneficiary, grantID)
 	if err != nil {
@@ -68,24 +75,41 @@ func (k Keeper) ProposeBeneficiaryFor(ctx context.Context, beneficiary sdk.AccAd
 	if err != nil {
 		return err
 	}
-	pending := nextAddress
+	now := uint64(sdk.UnwrapSDKContext(ctx).BlockTime().Unix())
 	if nextAddress == grant.BeneficiaryAddress {
-		pending = ""
+		if grant.PendingBeneficiaryAddress == "" {
+			return nil
+		}
+		grant.PendingBeneficiaryAddress, grant.PendingEffectiveTime, grant.PendingExpiryTime = "", 0, 0
+	} else {
+		if grant.PendingBeneficiaryAddress == nextAddress && now < grant.PendingExpiryTime {
+			return nil
+		}
+		params, err := k.Params.Get(ctx)
+		if err != nil {
+			return err
+		}
+		if err := types.ValidateBeneficiaryChangeWindow(params.BeneficiaryChangeDelaySeconds, params.BeneficiaryChangeExpirySeconds); err != nil {
+			return errorsmod.Wrap(types.ErrInvalidParams, err.Error())
+		}
+		// The times are fixed here: a later parameter change does not shorten
+		// the notice the beneficiary was given.
+		grant.PendingBeneficiaryAddress = nextAddress
+		grant.PendingEffectiveTime = now + params.BeneficiaryChangeDelaySeconds
+		grant.PendingExpiryTime = now + params.BeneficiaryChangeExpirySeconds
 	}
-	if pending == grant.PendingBeneficiaryAddress {
-		return nil
-	}
-	grant.PendingBeneficiaryAddress = pending
 	if err := k.VestingGrants.Set(ctx, grantID, grant); err != nil {
 		return err
 	}
 	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventBeneficiaryProposed{
 		GrantId: grantID, BeneficiaryAddress: grant.BeneficiaryAddress, NewBeneficiaryAddress: nextAddress,
+		EffectiveTime: grant.PendingEffectiveTime, ExpiryTime: grant.PendingExpiryTime,
 	})
 }
 
-// AcceptBeneficiaryFor is the second step, taken by next. The grant moves as it
-// is: what was released but not claimed goes to next as well.
+// AcceptBeneficiaryFor is the second step, taken by next. What vested up to the
+// end of the waiting period is paid to the old beneficiary first; next receives
+// everything after that.
 func (k Keeper) AcceptBeneficiaryFor(ctx context.Context, next sdk.AccAddress, grantID uint64) error {
 	grant, err := k.vestingGrant(ctx, grantID)
 	if err != nil {
@@ -98,24 +122,52 @@ func (k Keeper) AcceptBeneficiaryFor(ctx context.Context, next sdk.AccAddress, g
 	if grant.PendingBeneficiaryAddress != nextAddress {
 		return errorsmod.Wrapf(types.ErrNotPendingBeneficiary, "grant %d", grantID)
 	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	now := uint64(sdkCtx.BlockTime().Unix())
+	if now < grant.PendingEffectiveTime {
+		return errorsmod.Wrapf(types.ErrBeneficiaryChangeWaiting, "grant %d can be accepted from %d", grantID, grant.PendingEffectiveTime)
+	}
+	if now >= grant.PendingExpiryTime {
+		return errorsmod.Wrapf(types.ErrBeneficiaryChangeExpired, "grant %d expired at %d", grantID, grant.PendingExpiryTime)
+	}
 	previousAddress := grant.BeneficiaryAddress
 	previous, err := k.addressCodec.StringToBytes(previousAddress)
 	if err != nil {
 		return err
 	}
-	grant.BeneficiaryAddress, grant.PendingBeneficiaryAddress = nextAddress, ""
-	if err := k.VestingGrants.Set(ctx, grantID, grant); err != nil {
+	terms, released, err := grant.Schedule()
+	if err != nil {
 		return err
 	}
-	if err := k.VestingByBeneficiary.Remove(ctx, collections.Join(previous, grantID)); err != nil {
+	vested, err := terms.VestedAmount(int64(grant.PendingEffectiveTime))
+	if err != nil {
 		return err
 	}
-	if err := k.VestingByBeneficiary.Set(ctx, collections.Join([]byte(next), grantID)); err != nil {
+	cacheCtx, write := sdkCtx.CacheContext()
+	// The old beneficiary may already have claimed past that point.
+	if vested > released {
+		if grant, err = k.payVested(cacheCtx, grant, previous, released, vested-released); err != nil {
+			return err
+		}
+	}
+	grant.BeneficiaryAddress = nextAddress
+	grant.PendingBeneficiaryAddress, grant.PendingEffectiveTime, grant.PendingExpiryTime = "", 0, 0
+	if err := k.VestingGrants.Set(cacheCtx, grantID, grant); err != nil {
 		return err
 	}
-	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventBeneficiaryChanged{
+	if err := k.VestingByBeneficiary.Remove(cacheCtx, collections.Join(previous, grantID)); err != nil {
+		return err
+	}
+	if err := k.VestingByBeneficiary.Set(cacheCtx, collections.Join([]byte(next), grantID)); err != nil {
+		return err
+	}
+	if err := cacheCtx.EventManager().EmitTypedEvent(&types.EventBeneficiaryChanged{
 		GrantId: grantID, OldBeneficiaryAddress: previousAddress, NewBeneficiaryAddress: nextAddress,
-	})
+	}); err != nil {
+		return err
+	}
+	write()
+	return nil
 }
 
 func (k Keeper) vestingGrant(ctx context.Context, grantID uint64) (types.VestingGrant, error) {

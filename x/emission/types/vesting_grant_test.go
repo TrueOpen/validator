@@ -30,6 +30,7 @@ func TestVestingGrantValidate(t *testing.T) {
 		"beneficiary_address":            func(g *types.VestingGrant) { g.BeneficiaryAddress = "" },
 		"pending_beneficiary_address":    func(g *types.VestingGrant) { g.PendingBeneficiaryAddress = "x" },
 		"is the current beneficiary":     func(g *types.VestingGrant) { g.PendingBeneficiaryAddress = g.BeneficiaryAddress },
+		"pending times without":          func(g *types.VestingGrant) { g.PendingExpiryTime = 1 },
 		"start_time is required":         func(g *types.VestingGrant) { g.StartTime = 0 },
 		"outside the vesting calendar":   func(g *types.VestingGrant) { g.StartTime = math.MaxUint64 },
 		"total must be positive":         func(g *types.VestingGrant) { g.Total = shared.NewAmount(0) },
@@ -41,6 +42,15 @@ func TestVestingGrantValidate(t *testing.T) {
 		grant := validGrant(t)
 		mutate(&grant)
 		require.ErrorContains(t, grant.Validate(), want)
+	}
+	for _, tc := range []struct {
+		effective, expiry uint64
+		ok                bool
+	}{{1, 2, true}, {0, 0, false}, {0, 2, false}, {2, 2, false}, {3, 2, false}, {1, math.MaxUint64, false}} {
+		grant := validGrant(t)
+		grant.PendingBeneficiaryAddress = vestingAddress(2)
+		grant.PendingEffectiveTime, grant.PendingExpiryTime = tc.effective, tc.expiry
+		require.Equal(t, tc.ok, grant.Validate() == nil, "%d %d", tc.effective, tc.expiry)
 	}
 	// The last month of the calendar is still usable.
 	grant := validGrant(t)
@@ -101,5 +111,24 @@ func TestNextReleaseMatchesVestedAmount(t *testing.T) {
 		vested, err := terms.VestedAmount(now)
 		require.NoError(t, err)
 		require.Equal(t, terms.Total, vested)
+	}
+}
+
+func TestBeneficiaryChangeWindowBounds(t *testing.T) {
+	const day = uint64(86_400)
+	for _, tc := range []struct {
+		delay, expiry uint64
+		ok            bool
+	}{
+		{types.PresetBeneficiaryChangeDelay, types.PresetBeneficiaryChangeExpiry, true},
+		{day, 8 * day, true},
+		{day - 1, 30 * day, false},
+		{0, 0, false},
+		{7 * day, 14*day - 1, false},
+		{358 * day, 365 * day, true},
+		{7 * day, 365*day + 1, false},
+		{math.MaxUint64, 30 * day, false},
+	} {
+		require.Equal(t, tc.ok, types.ValidateBeneficiaryChangeWindow(tc.delay, tc.expiry) == nil, "%d %d", tc.delay, tc.expiry)
 	}
 }

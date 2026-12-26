@@ -50,7 +50,7 @@ func (m *msgServer) ProposeBeneficiary(ctx context.Context, req *types.MsgPropos
 		return nil, err
 	}
 	return &types.MsgProposeBeneficiaryResponse{
-		Status: vestingStatus(before.PendingBeneficiaryAddress != after.PendingBeneficiaryAddress),
+		Status: vestingStatus(before.PendingBeneficiaryAddress != after.PendingBeneficiaryAddress || before.PendingExpiryTime != after.PendingExpiryTime),
 	}, nil
 }
 
