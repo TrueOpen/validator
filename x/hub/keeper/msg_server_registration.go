@@ -61,18 +61,23 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 		return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
 	}
 	if replay {
+		response := registrationResponse(profile, digest, true)
 		// The deposit the first version paid; the row keeps it after a refund.
-		var deposit uint64
-		if profile.ProfileVersion == 1 {
-			model, err := m.k.GetModel(cache, profile.ModelId)
-			if err != nil {
-				return nil, err
-			}
-			if deposit, err = types.OptionalAmount(model.RegistrationDeposit); err != nil {
-				return nil, err
+		if _, enabled, err := m.k.economicsParams(cache); err != nil {
+			return nil, err
+		} else if enabled {
+			response.RegistrationDepositPaid = shared.NewAmount(0)
+			if profile.ProfileVersion == 1 {
+				model, err := m.k.GetModel(cache, profile.ModelId)
+				if err != nil {
+					return nil, err
+				}
+				if model.RegistrationDeposit.AtomicUnits != "" {
+					response.RegistrationDepositPaid = model.RegistrationDeposit
+				}
 			}
 		}
-		return registrationResponse(profile, digest, deposit, true), nil
+		return response, nil
 	}
 	// Checked after the replay answer, like the stake clamp: an accepted
 	// registration stays reachable whatever the parameters are today.
@@ -96,11 +101,19 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 			return nil, err
 		}
 	}
-	var deposit uint64
-	if profile.ProfileVersion == 1 {
-		if deposit, err = m.k.takeModelRegistrationDeposit(cache, profile.ModelId, proposerBytes); err != nil {
-			return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+	// Below schema version 4 the response leaves the deposit out: its bytes are
+	// part of the block results.
+	response := registrationResponse(profile, digest, false)
+	if _, enabled, err := m.k.economicsParams(cache); err != nil {
+		return nil, err
+	} else if enabled {
+		var deposit uint64
+		if profile.ProfileVersion == 1 {
+			if deposit, err = m.k.takeModelRegistrationDeposit(cache, profile.ModelId, proposerBytes); err != nil {
+				return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+			}
 		}
+		response.RegistrationDepositPaid = shared.NewAmount(deposit)
 	}
 	mustEmitHubEvent(cache, &types.EventModelProfileRegistered{
 		ModelId: profile.ModelId, ProfileVersion: profile.ProfileVersion,
@@ -108,7 +121,7 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 		RegistrationFeeAmount: shared.NewAmount(fee),
 	})
 	commit()
-	return registrationResponse(profile, digest, deposit, false), nil
+	return response, nil
 }
 
 func modelRegistrationCoinAmount(name string, coin sdk.Coin, businessDenom string) (uint64, error) {
@@ -118,11 +131,11 @@ func modelRegistrationCoinAmount(name string, coin sdk.Coin, businessDenom strin
 	return coin.Amount.Uint64(), nil
 }
 
-func registrationResponse(profile types.ProfileState, digest []byte, deposit uint64, replay bool) *types.MsgRegisterModelProfileResponse {
+func registrationResponse(profile types.ProfileState, digest []byte, replay bool) *types.MsgRegisterModelProfileResponse {
 	return &types.MsgRegisterModelProfileResponse{
 		ModelId: profile.ModelId, ProfileVersion: profile.ProfileVersion,
 		RegistrationDigest: append([]byte(nil), digest...),
 		IdempotentReplay:   replay, RegisteredHeight: profile.CreatedHeight,
-		RegistrationFeePaid: shared.NewAmount(profile.RegistrationFeePaid), RegistrationDepositPaid: shared.NewAmount(deposit),
+		RegistrationFeePaid: shared.NewAmount(profile.RegistrationFeePaid),
 	}
 }

@@ -192,10 +192,6 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 		return types.TaskLiabilityReservationState{}, err
 	}
 	currentEpoch := epochForHeight(req.Height, epochLength)
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return types.TaskLiabilityReservationState{}, err
-	}
 	// The order was admitted on usable bootstrap funds; a slot that expired since
 	// still counts for it until it is taken back.
 	bootstrap, err := k.bootstrapBehind(ctx, operator)
@@ -207,18 +203,22 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, err
 	}
-	bondMatches := effectiveBond == req.ActiveBondSnapshot
-	if !bondMatches && k.economics.bootstrap != nil && params.EconomicsEnabled() {
-		// Bootstrap funds come and go without a new bond_version. bond_version
-		// pins the real bond, so the difference can only be theirs.
-		bondMatches = realBond <= req.ActiveBondSnapshot
-	}
 	// JAILED reserves like a live bond: a jailed candidate the Task side admitted
 	// at a reduced jail factor still has to take the duty, and the RELEASED branch
 	// below is the only caller that advances the jail-clear counter. Tombstone is
 	// already rejected above.
 	if !types.IsCandidateEligibleBondStatus(bond.Status) || !bondReservable(bond, effectiveBond, stakeless) {
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("service bond is not reservable")
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return types.TaskLiabilityReservationState{}, err
+	}
+	bondMatches := effectiveBond == req.ActiveBondSnapshot
+	if !bondMatches && k.economics.bootstrap != nil && params.EconomicsEnabled() {
+		// Bootstrap funds come and go without a new bond_version. bond_version
+		// pins the real bond, so the difference can only be theirs.
+		bondMatches = realBond <= req.ActiveBondSnapshot
 	}
 	if stakeless && effectiveBond == 0 && node.ActiveTaskLiabilityCount >= params.DispatchWeight.UnstakedInflightCap {
 		return types.TaskLiabilityReservationState{}, fmt.Errorf("node without a bond is at the in-flight duty cap")

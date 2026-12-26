@@ -41,6 +41,7 @@ type Keeper struct {
 	EconModelOpenOrders       collections.Map[shared.Hash32Key, uint64]
 	EconUnattributedOrder     collections.KeySet[shared.Hash32Key]
 	EconDelistedModel         collections.KeySet[shared.Hash32Key]
+	EconDelistedModelCursor   collections.Item[[]byte]
 	EconTreasurySpendRecord   collections.Map[uint64, types.TreasurySpendRecordState]
 	EconTreasurySpendYear     collections.Item[types.TreasurySpendYearState]
 	EconTreasurySpendSequence collections.Item[uint64]
@@ -590,6 +591,7 @@ func NewKeeper(
 	k.EconModelOpenOrders = collections.NewMap(sb, types.EconModelOpenOrdersKey, "econ_model_open_orders", shared.Hash32KeyCodec, collections.Uint64Value)
 	k.EconUnattributedOrder = collections.NewKeySet(sb, types.EconUnattributedOrderKey, "econ_unattributed_order", shared.Hash32KeyCodec)
 	k.EconDelistedModel = collections.NewKeySet(sb, types.EconDelistedModelKey, "econ_delisted_model", shared.Hash32KeyCodec)
+	k.EconDelistedModelCursor = collections.NewItem(sb, types.EconDelistedModelCursorKey, "econ_delisted_model_cursor", collections.BytesValue)
 	k.EconTreasurySpendRecord = collections.NewMap(sb, types.EconTreasurySpendRecordKey, "econ_treasury_spend_record", collections.Uint64Key, codec.CollValue[types.TreasurySpendRecordState](cdc))
 	k.EconTreasurySpendYear = collections.NewItem(sb, types.EconTreasurySpendYearKey, "econ_treasury_spend_year", codec.CollValue[types.TreasurySpendYearState](cdc))
 	k.EconTreasurySpendSequence = collections.NewItem(sb, types.EconTreasurySpendSequenceKey, "econ_treasury_spend_sequence", collections.Uint64Value)

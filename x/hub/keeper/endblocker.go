@@ -676,6 +676,9 @@ func (k Keeper) ProcessUnbondingMaturities(ctx context.Context, currentHeight, v
 // the height queue it isolates each row; a row that cannot be read leaves the
 // queue. That blocks nobody: a withdrawal checks the time, not this mark.
 func (k Keeper) ProcessUnbondingMaturityTimes(ctx context.Context, now, limit uint64) (uint64, error) {
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, err
+	}
 	keys, err := dueTripleKeys(ctx, k.EconUnbondingMaturityTime, now, limit)
 	if err != nil {
 		return 0, err

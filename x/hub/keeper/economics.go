@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/hub/types"
@@ -36,10 +37,24 @@ func (k Keeper) CheckEconomicsWiring() error {
 	return nil
 }
 
+// economicsHubParams returns the parameters, false below schema version 4. There
+// the read costs no gas: gas_used is part of the block results every validator
+// signs, and it stays what it was before this check existed.
+func (k Keeper) economicsHubParams(ctx context.Context) (types.HubParamsV2, bool, error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	meter := storetypes.NewInfiniteGasMeter()
+	params, err := k.Params.Get(sdk.WrapSDKContext(sdkCtx.WithGasMeter(meter)))
+	if err != nil || !params.EconomicsEnabled() {
+		return types.HubParamsV2{}, false, err
+	}
+	sdkCtx.GasMeter().ConsumeGas(meter.GasConsumed(), "hub economics parameters")
+	return params, true, nil
+}
+
 // economicsParams returns the economics group, false below schema version 4.
 func (k Keeper) economicsParams(ctx context.Context) (types.EconomicsParamsV1, bool, error) {
-	params, err := k.Params.Get(ctx)
-	if err != nil || !params.EconomicsEnabled() {
+	params, enabled, err := k.economicsHubParams(ctx)
+	if err != nil || !enabled {
 		return types.EconomicsParamsV1{}, false, err
 	}
 	return *params.Economics, true, nil
@@ -139,10 +154,15 @@ func (k Keeper) zeroBondAllowed(ctx context.Context, operator string) (bool, err
 // zeroBondMayLive reports whether this bond keeps its status at a zero amount.
 // A jailed node keeps it only on bootstrap funds.
 func (k Keeper) zeroBondMayLive(ctx context.Context, bond types.ServiceBondState) (bool, error) {
-	if types.IsLiveServiceBondStatus(bond.Status) {
-		return k.zeroBondAllowed(ctx, bond.OperatorAddress)
+	stakeless, err := k.stakelessAdmission(ctx)
+	if err != nil {
+		return false, err
 	}
-	if bond.Status != types.ServiceBondStatusJailed {
+	live := types.IsLiveServiceBondStatus(bond.Status)
+	if live && stakeless {
+		return true, nil
+	}
+	if !live && bond.Status != types.ServiceBondStatusJailed {
 		return false, nil
 	}
 	bootstrap, err := k.bootstrapBehind(ctx, bond.OperatorAddress)
@@ -153,8 +173,8 @@ func (k Keeper) zeroBondMayLive(ctx context.Context, bond types.ServiceBondState
 // first time. A later raise of the floor then does not take work away from it.
 // The floors and the bond funders end when the operator has left.
 func (k Keeper) recordBondFloors(ctx context.Context, bond *types.ServiceBondState) error {
-	params, err := k.Params.Get(ctx)
-	if err != nil || !params.EconomicsEnabled() {
+	params, enabled, err := k.economicsHubParams(ctx)
+	if err != nil || !enabled {
 		return err
 	}
 	if bond.Status == types.ServiceBondStatusExited {
@@ -180,10 +200,14 @@ func (k Keeper) recordBondFloors(ctx context.Context, bond *types.ServiceBondSta
 	return err
 }
 
-// notifyServiceBondChanged passes a changed active real bond on to voting power.
+// notifyServiceBondChanged passes a changed active real bond on to voting power,
+// from schema version 4 on. MigrateHubEconomics reports the bonds of before.
 func (k Keeper) notifyServiceBondChanged(ctx context.Context, operator string, before, after uint64) error {
 	if before == after || k.economics.bonds == nil {
 		return nil
+	}
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return err
 	}
 	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
 	if err != nil {
@@ -343,11 +367,8 @@ func (k Keeper) RealBondCoversDuties(ctx context.Context, holder sdk.AccAddress)
 
 // lowestWorkingBond is the lowest bond on which the node can still be given work:
 // the lowest tier floor for a Worker, service_bond_min_initial for a Verifier and
-// where no tier has a floor, zero under stakeless admission.
+// where no tier has a floor. Stakeless admission excludes bootstrap funds.
 func lowestWorkingBond(params types.HubParamsV2, bond types.ServiceBondState) (uint64, error) {
-	if params.DispatchWeight.StakelessAdmission {
-		return 0, nil
-	}
 	lowest := uint64(0)
 	if bond.RoleLock != types.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
 		terms := types.WorkerQuotaTerms{BondFloorByTier: params.Service.WorkerBondFloorByTier}
