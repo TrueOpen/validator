@@ -135,6 +135,9 @@ func SettlementPlanHash(chainID string, plan SettlementPlanV1) ([32]byte, error)
 	if err != nil {
 		return [32]byte{}, err
 	}
+	if err := requireNoFeeRule5Plan(plan); err != nil {
+		return [32]byte{}, err
+	}
 	domain := shared.DomainSettlementPlanV1
 	switch plan.FeeRuleVersion {
 	case TaskFeeRuleVersionV2:

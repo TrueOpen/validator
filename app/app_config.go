@@ -16,12 +16,20 @@ import (
 	"cosmossdk.io/depinject/appconfig"
 	_ "cosmossdk.io/x/upgrade" // import for side-effects
 	upgradetypes "cosmossdk.io/x/upgrade/types"
+	_ "github.com/TrueOpen/node/x/custody/module"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	_ "github.com/TrueOpen/node/x/emission/module"
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	_ "github.com/TrueOpen/node/x/hub/module"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	_ "github.com/TrueOpen/node/x/shield/module"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
+	_ "github.com/TrueOpen/node/x/stakebook/module"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	_ "github.com/TrueOpen/node/x/task/module"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
+	_ "github.com/TrueOpen/node/x/timelock/module"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 	_ "github.com/cosmos/cosmos-sdk/x/bank" // import for side-effects
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	_ "github.com/cosmos/cosmos-sdk/x/consensus" // import for side-effects
@@ -56,7 +64,10 @@ import (
 // BeginBlockOrder is the ordered list of BeginBlocker module names.
 // Frozen:
 //
-//	distribution -> staking -> trueopen
+//	distribution -> slashing -> staking -> emission -> hub -> task
+//
+// emission closes the ended UTC day before hub and task record anything of the
+// new one.
 //
 // Changes are consensus-breaking and must be coordinated across the Node and
 // the keeper modules.
@@ -64,6 +75,7 @@ var BeginBlockOrder = []string{
 	distrtypes.ModuleName,
 	slashingtypes.ModuleName,
 	stakingtypes.ModuleName,
+	emissiontypes.ModuleName,
 	hubtypes.ModuleName,
 	tasktypes.ModuleName,
 }
@@ -71,16 +83,20 @@ var BeginBlockOrder = []string{
 // EndBlockOrder is the ordered list of EndBlocker module names.
 // Frozen:
 //
-//	gov -> staking -> hub -> task -> shield
+//	gov -> timelock -> staking -> hub -> task -> stakebook -> custody -> shield
 //
 // gov runs first (SDK convention): a passed proposal that mutates hub or task
 // params is applied before those modules' EndBlockers read them in the same
-// block.
+// block. timelock follows it for the same reason. stakebook and custody run
+// after task, so they see the fees and faults the block settled.
 var EndBlockOrder = []string{
 	govtypes.ModuleName,
+	timelocktypes.ModuleName,
 	stakingtypes.ModuleName,
 	hubtypes.ModuleName,
 	tasktypes.ModuleName,
+	stakebooktypes.ModuleName,
+	custodytypes.ModuleName,
 	shieldtypes.ModuleName,
 }
 
@@ -116,6 +132,14 @@ var (
 		// shield-owned accounts
 		{Account: shieldtypes.ModuleName},
 		{Account: shieldtypes.PoolModuleName},
+		// Economic model accounts. emission is the only issuer of uto1; the
+		// permission is narrowed to that denom by NativeTokenIssuer.
+		{Account: emissiontypes.ModuleName, Permissions: []string{authtypes.Minter}},
+		{Account: emissiontypes.VestingModuleName},
+		{Account: emissiontypes.OverflowVaultModuleName},
+		{Account: emissiontypes.ValidatorCashModuleName},
+		{Account: stakebooktypes.ModuleName},
+		{Account: stakebooktypes.BootstrapPoolModuleName},
 	}
 
 	// blocked account addresses
@@ -144,6 +168,12 @@ var (
 		// it would add business_denom the conservation identity cannot account
 		// for.
 		hlwarptypes.ModuleName,
+		emissiontypes.ModuleName,
+		emissiontypes.VestingModuleName,
+		emissiontypes.OverflowVaultModuleName,
+		emissiontypes.ValidatorCashModuleName,
+		stakebooktypes.ModuleName,
+		stakebooktypes.BootstrapPoolModuleName,
 		// We allow the following module accounts to receive funds:
 		// govtypes.ModuleName — it must be able to receive proposal deposits
 		// from ordinary accounts, so it must not be blocked.
@@ -202,7 +232,11 @@ var (
 						// chain modules
 						hubtypes.ModuleName,
 						tasktypes.ModuleName,
-						shieldtypes.ModuleName},
+						shieldtypes.ModuleName,
+						timelocktypes.ModuleName,
+						stakebooktypes.ModuleName,
+						emissiontypes.ModuleName,
+						custodytypes.ModuleName},
 				}),
 			},
 			{
@@ -272,6 +306,22 @@ var (
 			{
 				Name:   shieldtypes.ModuleName,
 				Config: appconfig.WrapAny(&shieldtypes.Module{}),
+			},
+			{
+				Name:   timelocktypes.ModuleName,
+				Config: appconfig.WrapAny(&timelocktypes.Module{}),
+			},
+			{
+				Name:   stakebooktypes.ModuleName,
+				Config: appconfig.WrapAny(&stakebooktypes.Module{}),
+			},
+			{
+				Name:   emissiontypes.ModuleName,
+				Config: appconfig.WrapAny(&emissiontypes.Module{}),
+			},
+			{
+				Name:   custodytypes.ModuleName,
+				Config: appconfig.WrapAny(&custodytypes.Module{}),
 			},
 			// The pinned upstream Hyperlane modules are mounted as-is: Node does
 			// not fork their proto, state or handlers. Their public Msg

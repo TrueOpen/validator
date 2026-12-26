@@ -43,21 +43,33 @@ const (
 )
 
 type wirePin struct {
-	Schema           string            `json:"schema"`
-	Notes            []string          `json:"notes"`
-	SourceRepository string            `json:"source_repository"`
-	ReleaseTag       string            `json:"release_tag"`
-	ReleaseCommit    string            `json:"release_commit"`
-	Descriptor       wirePinArtifact   `json:"descriptor"`
-	DomainRegistry   wirePinArtifact   `json:"domain_registry"`
-	ReleasedPackages []string          `json:"released_packages"`
-	WithheldPackages []wirePinWithheld `json:"withheld_packages"`
+	Schema           string   `json:"schema"`
+	Notes            []string `json:"notes"`
+	SourceRepository string   `json:"source_repository"`
+	ReleaseTag       string   `json:"release_tag"`
+	ReleaseCommit    string   `json:"release_commit"`
+	// Unreleased is set while the vendored artifacts come from open Wire pull
+	// requests instead of the release named above.
+	Unreleased       *wirePinUnreleased `json:"unreleased,omitempty"`
+	Descriptor       wirePinArtifact    `json:"descriptor"`
+	DomainRegistry   wirePinArtifact    `json:"domain_registry"`
+	ReleasedPackages []string           `json:"released_packages"`
+	WithheldPackages []wirePinWithheld  `json:"withheld_packages"`
 }
 
 type wirePinArtifact struct {
 	Path   string `json:"path"`
 	Bytes  int64  `json:"bytes"`
 	SHA256 string `json:"sha256"`
+}
+
+type wirePinUnreleased struct {
+	Reason     string `json:"reason"`
+	BaseCommit string `json:"base_commit"`
+	Sources    []struct {
+		PullRequest uint32 `json:"pull_request"`
+		Commit      string `json:"commit"`
+	} `json:"sources"`
 }
 
 type wirePinWithheld struct {
@@ -285,6 +297,15 @@ func loadWirePin(t *testing.T) wirePin {
 	require.True(t, strings.HasPrefix(pin.SourceRepository, "https://"))
 	require.Regexp(t, wireTagPattern, pin.ReleaseTag)
 	require.Regexp(t, wireCommitPattern, pin.ReleaseCommit)
+	if unreleased := pin.Unreleased; unreleased != nil {
+		require.NotEmpty(t, unreleased.Reason)
+		require.Regexp(t, wireCommitPattern, unreleased.BaseCommit)
+		require.NotEmpty(t, unreleased.Sources)
+		for _, source := range unreleased.Sources {
+			require.Positive(t, source.PullRequest)
+			require.Regexp(t, wireCommitPattern, source.Commit)
+		}
+	}
 	require.Regexp(t, wireDigestPattern, pin.Descriptor.SHA256)
 	require.Positive(t, pin.Descriptor.Bytes)
 	require.Regexp(t, wireDigestPattern, pin.DomainRegistry.SHA256)

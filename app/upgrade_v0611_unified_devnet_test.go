@@ -614,7 +614,7 @@ func TestCumulativeAndIdempotentShieldUpgradePaths(t *testing.T) {
 		taskID := bytes.Repeat([]byte{0x63}, tasktypes.Hash32Len)
 		ownerAddr := sdk.AccAddress(bytes.Repeat([]byte{0x62}, 20)).String()
 		rewardCoins := sdk.NewCoins(sdk.NewCoin(denom, sdkmath.NewIntFromUint64(5_000)))
-		require.NoError(t, seedApp.BankKeeper.MintCoins(preCtx, "mint", rewardCoins))
+		fundMintAccount(t, seedApp, preCtx, rewardCoins)
 		require.NoError(t, seedApp.BankKeeper.SendCoinsFromModuleToModule(preCtx, "mint", hubtypes.RewardsModuleName, rewardCoins))
 		require.NoError(t, seedApp.HubKeeper.CreditTaskSettlementEarnings(
 			preCtx,
@@ -694,7 +694,7 @@ func TestCumulativeAndIdempotentShieldUpgradePaths(t *testing.T) {
 			"read-only rewards custody invariant must detect deleted counter key instead of lazily rebuilding")
 
 		escrowCoin := sdk.NewCoins(sdk.NewCoin(denom, sdkmath.NewIntFromUint64(1)))
-		require.NoError(t, reopened.BankKeeper.MintCoins(afterCtx, "mint", escrowCoin))
+		fundMintAccount(t, reopened, afterCtx, escrowCoin)
 		require.NoError(t, reopened.BankKeeper.SendCoinsFromModuleToModule(afterCtx, "mint", shared.TaskEscrowModuleName, escrowCoin))
 		require.NoError(t, reopened.TaskKeeper.EscrowBalanceTotal.Remove(afterCtx))
 		require.ErrorIs(t, reopened.TaskKeeper.EnsureEscrowReservedCustodyInvariant(afterCtx), tasktypes.ErrInvariantBroken,

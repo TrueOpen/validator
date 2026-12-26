@@ -685,6 +685,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	shared.DomainOrderOpeningV2:           "no released H_FIELDS_V1 order-opening vector",
 	shared.DomainProofVerdictResultV1:     "the Wire release carries no vector for it; the fixed vector is TestProofVerdictResultDigest in x/task/types",
 	shared.DomainReplaceBuilderSetV1:      "no released BuilderSet replacement action vector",
+	shared.DomainSettlementPlanV3:         "fee rule 5 has no producer in this binary; it is added together with its vector",
 	shared.DomainRotateBridgeSignerV1:     "Wire bridge action vectors missing",
 	shared.DomainSetBridgeFreezeV1:        "Wire bridge action vectors missing",
 	shared.DomainSetBridgeLimitV1:         "Wire bridge action vectors missing",
@@ -840,7 +841,7 @@ func TestDomainVectorCoverageWithoutFieldOrderIsFrozen(t *testing.T) {
 // H_V1, MERKLE_ROOT_V1 or MMR_ROOT_V1 framing and are therefore out of this file's scope.
 // TestDomainRegistryV1FramingCountsAreFrozen pins it against the registry so the
 // arithmetic above cannot drift.
-const domainRegistryNonHFieldsV1Count = 12
+const domainRegistryNonHFieldsV1Count = 13
 
 func TestDomainRegistryV1FramingCountsAreFrozen(t *testing.T) {
 	counts := make(map[shared.Framing]int, 4)

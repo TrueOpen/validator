@@ -134,9 +134,12 @@ func TestTaskParamsHashCoversEveryField(t *testing.T) {
 	seen := map[string]string{hex.EncodeToString(unmutated): "<unmutated>"}
 	mutations := taskParamsFieldMutations(t, makeBase)
 	require.NotEmpty(t, mutations)
+	skipped := 0
 	for path, mutated := range mutations {
 		// Fee rule 3 fields are omitted from the fee_rule_version 2 frame by contract.
-		if path == "params.Fee.RoutingFeeBps" || path == "params.Fee.ModelRevenueBps" {
+		// Fee rule 5 fields are framed by neither rule, and Validate refuses them.
+		if path == "params.Fee.RoutingFeeBps" || path == "params.Fee.ModelRevenueBps" || feeRule5ParamsPaths[path] {
+			skipped++
 			continue
 		}
 		digest := taskParamsHashUncheckedForTest(t, taskParamsGoldenChainID, 1, mutated)
@@ -146,7 +149,14 @@ func TestTaskParamsHashCoversEveryField(t *testing.T) {
 		}
 		seen[hash] = path
 	}
-	require.Len(t, seen, len(mutations)-2+1)
+	require.Equal(t, 2+len(feeRule5ParamsPaths), skipped)
+	require.Len(t, seen, len(mutations)-skipped+1)
+}
+
+var feeRule5ParamsPaths = map[string]bool{
+	"params.Fee.GatewayFeeBps": true, "params.Fee.ValidatorFeeBps": true, "params.Fee.RenewalWindowSeconds": true,
+	"params.Fee.RenewalMaxAmount.AtomicUnits": true, "params.Fee.ImmediateSettlementEnabled": true,
+	"params.Fee.ImmediateExposureBps": true,
 }
 
 func taskParamsHashUncheckedForTest(t *testing.T, chainID string, version uint64, params TaskParamsV1) []byte {

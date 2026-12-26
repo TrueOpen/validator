@@ -95,7 +95,7 @@ func TestGovDepositForfeitureReachesTreasury(t *testing.T) {
 
 	// x/mint is the only module account with Minter, and the unit-test genesis
 	// funds the bond denom only, so business_denom has to be created here.
-	require.NoError(t, app.BankKeeper.MintCoins(ctx, minttypes.ModuleName, coins))
+	fundMintAccount(t, app, ctx, coins)
 	require.NoError(t, app.BankKeeper.SendCoinsFromModuleToModule(ctx, minttypes.ModuleName, govtypes.ModuleName, coins))
 
 	depositor := sdk.AccAddress(make([]byte, 20))

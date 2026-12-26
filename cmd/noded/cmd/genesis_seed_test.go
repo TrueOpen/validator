@@ -621,6 +621,12 @@ func requireGenesisSeedListsAllParams(t *testing.T, cdc codec.Codec, params prot
 	require.NoError(t, err)
 	var schemaFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(encoded, &schemaFields))
+	// An unset optional group (hub economics) is not a parameter of this chain.
+	for name, value := range schemaFields {
+		if string(value) == "null" {
+			delete(schemaFields, name)
+		}
+	}
 	var configuredFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(configured, &configuredFields))
 	require.ElementsMatch(t, mapKeys(schemaFields), mapKeys(configuredFields))

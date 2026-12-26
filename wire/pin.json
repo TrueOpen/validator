@@ -14,25 +14,55 @@
   "source_repository": "https://github.com/TrueOpen/wire",
   "release_tag": "v0.7.0",
   "release_commit": "0bb9ccb1731a13e2d9e160e1cd5273a5e6583d7d",
+  "unreleased": {
+    "reason": "The descriptor and the domain registry are NOT release_tag: they were built from release_tag's successor main commit plus the five open economic-model pull requests below, merged locally. release_tag still pins the Go module (dispatch helpers), which none of them changes. No release may be cut from this pin; replace it with a tagged Wire release once the pull requests are merged.",
+    "base_commit": "43129d5f589c9679b00cc436d1de07f973c0aeea",
+    "sources": [
+      {
+        "pull_request": 82,
+        "commit": "7bd7cd517eded291ef98de98fc7791eb849c8fe4"
+      },
+      {
+        "pull_request": 83,
+        "commit": "aeb2d5b13b485413b940812671ca800ee2737890"
+      },
+      {
+        "pull_request": 84,
+        "commit": "14737af88e2511b9588c59c65220aa4b2e3f10d4"
+      },
+      {
+        "pull_request": 85,
+        "commit": "1153f9e37112ab786f75523e4598ae4797dd8035"
+      },
+      {
+        "pull_request": 86,
+        "commit": "cbfe1d3739fa1d45c7051dcd53e31b0cd8af8f66"
+      }
+    ]
+  },
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 1806524,
-    "sha256": "a85c44ceb4ef612a6264cb92baf043ac482578d9b8bfbf5fc5b36754e811734c"
+    "bytes": 2030886,
+    "sha256": "20e4efb23da7fac59cb050a6d6aedd672fba7229393957af661118f30be8e14c"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 217248,
-    "sha256": "d9921adc07b66084315940964b9ecb6dfc9d0b668af0b9380c072cf0c38dd017"
+    "bytes": 220425,
+    "sha256": "235b16972cf11bfa10a85e62a659be4c78d17701b2604753829ba12aa47fd950"
   },
   "released_packages": [
+    "custody.v1",
+    "emission.v1",
     "hub.module.v1",
     "hub.v1",
     "nexus.v1",
     "shared.v1",
     "shield.module.v1",
     "shield.v1",
+    "stakebook.v1",
     "task.module.v1",
-    "task.v1"
+    "task.v1",
+    "timelock.v1"
   ],
   "withheld_packages": [
     {

@@ -200,6 +200,11 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}, {ProtoField: "verify_round"}, {ProtoField: "target_operator_address"}},
 				},
 				{
+					// Fee rule 5 only; no task uses it yet.
+					RpcMethod: "TaskFeeBreakdown",
+					Skip:      true,
+				},
+				{
 					RpcMethod:      "SettlementFacts",
 					Use:            "settlement-facts [task-id]",
 					Short:          "Shows one task's retained settlement facts",

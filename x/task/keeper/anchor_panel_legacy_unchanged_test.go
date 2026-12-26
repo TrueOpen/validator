@@ -485,10 +485,14 @@ func (f *legacyHandraiseFixture) requireAcceptedProposal(t *testing.T, wantDataR
 // rule 1 to fee rule 2. Isolated session base added the non-nullable
 // TaskParamsV1.isolated_session submessage (appending the empty 2-byte field-14
 // tag 0x72 0x00 to the stored p_task row without altering any hand-raise row
-// or emitted event).
+// or emitted event). Fee rule 5 added three more non-nullable amounts, stored
+// as empty tags: TaskFeeParamsV1.renewal_max_amount in the p_task row (2 bytes)
+// and protocol_fee_max and quota_reserved (fields 29 and 32, 6 bytes) in the
+// task budget row. With those bytes removed the rows give the digests recorded
+// before.
 const (
-	legacyRoundOneHandraiseDigest       = "40d25fc7ca990388c6b608a84e17d531a7bd3bfaf598c6d4af4c6a8dc6d4d245"
-	legacyChallengeRoundHandraiseDigest = "5185177c35d55ab39d4eeefab68c6705c749a67c4be5d9bd4b129ef2fa9270a2"
+	legacyRoundOneHandraiseDigest       = "d69b2ba4346d36c914cc3b299bd4eb16162ea597ecbe4782d33df5d3a08c212f"
+	legacyChallengeRoundHandraiseDigest = "97d637abe6a5a01c1ec8dfbd0a9b155296345a22f296029e5b865b207d74b308"
 )
 
 // A round-1 Verifier task takes hand-raises through the real handler and

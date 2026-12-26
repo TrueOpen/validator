@@ -24,6 +24,11 @@ func main() {
 	hubPath := flag.String("hub", "", "path to the hub OpenAPI document")
 	taskPath := flag.String("task", "", "path to the task OpenAPI document")
 	shieldPath := flag.String("shield", "", "optional path to the shield OpenAPI document")
+	var modulePaths []string
+	flag.Func("module", "path to a further module's OpenAPI document (repeatable)", func(path string) error {
+		modulePaths = append(modulePaths, path)
+		return nil
+	})
 	outPath := flag.String("out", "", "path for the merged OpenAPI document")
 	descriptorPath := flag.String("descriptor", "wire/wire.binpb", "pinned wire FileDescriptorSet")
 	flag.Parse()
@@ -40,17 +45,20 @@ func main() {
 		fatalf("read task document: %v", err)
 	}
 	if *shieldPath != "" {
-		shield, err := readDocument(*shieldPath)
+		modulePaths = append([]string{*shieldPath}, modulePaths...)
+	}
+	for _, path := range modulePaths {
+		extra, err := readDocument(path)
 		if err != nil {
-			fatalf("read shield document: %v", err)
+			fatalf("read module document: %v", err)
 		}
-		if err := mergeObjectField(task, shield, "paths"); err != nil {
-			fatalf("merge shield paths: %v", err)
+		if err := mergeObjectField(task, extra, "paths"); err != nil {
+			fatalf("merge %s paths: %v", path, err)
 		}
-		if err := mergeObjectField(task, shield, "definitions"); err != nil {
-			fatalf("merge shield definitions: %v", err)
+		if err := mergeObjectField(task, extra, "definitions"); err != nil {
+			fatalf("merge %s definitions: %v", path, err)
 		}
-		mergeUniqueArrayField(task, shield, "tags")
+		mergeUniqueArrayField(task, extra, "tags")
 	}
 	descriptors, err := loadOpenAPIDescriptors(*descriptorPath)
 	if err != nil {
@@ -454,6 +462,11 @@ func mergeObjectField(target, source map[string]any, field string) error {
 	}
 	for key, value := range sourceObject {
 		if existing, found := targetObject[key]; found {
+			// The generator copies the comments of google/protobuf/any.proto into
+			// some documents and not into others, so the first copy is kept.
+			if key == "google.protobuf.Any" {
+				continue
+			}
 			if !reflect.DeepEqual(existing, value) {
 				return fmt.Errorf("conflicting %s entry %q", field, key)
 			}

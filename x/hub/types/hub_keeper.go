@@ -45,6 +45,8 @@ type HubParamsSnapshot struct {
 	MaxQueryResponseBytes                 uint64
 	MaxEndblockVisitedItemsTotal          uint32
 	BusinessDenom                         string
+	// NativeTokenEnabled is true on a chain whose business denom is uto1.
+	NativeTokenEnabled bool
 	// MinValidatorSeparation keeps block-producer identities off Verifier panels.
 	MinValidatorSeparation bool
 	// WorkerQuota carries the Worker bond rules a dispatch record applies.

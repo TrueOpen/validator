@@ -3,6 +3,1131 @@
     "application/json"
   ],
   "definitions": {
+    "custody.v1.Custody": {
+      "description": "Custody is an account without a private key that its members control together.\nIts address is derived from the module name and the id. It cannot stake and\nhas no voting power. Accounts are created at genesis.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "allowed_actions": {
+          "description": "Actions the account may propose, ascending. SET_MEMBERS and SET_LIMITS are\nalways allowed and are not listed.",
+          "items": {
+            "$ref": "#/definitions/custody.v1.CustodyActionKind"
+          },
+          "type": "array"
+        },
+        "id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/definitions/custody.v1.CustodyLimits"
+        },
+        "member_addresses": {
+          "description": "Ascending, without duplicates.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "member_version": {
+          "description": "Raised by every member or threshold change. A proposal made under an older\nversion is void.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "name": {
+          "description": "Public name of the account.",
+          "type": "string"
+        },
+        "threshold": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyAction": {
+      "description": "CustodyAction is the stored content of one proposal. No signed message\ncontains it.",
+      "properties": {
+        "allocate_bootstrap": {
+          "$ref": "#/definitions/custody.v1.CustodyAllocateBootstrap"
+        },
+        "beneficiary": {
+          "$ref": "#/definitions/custody.v1.CustodyBeneficiary"
+        },
+        "claim_vested": {
+          "$ref": "#/definitions/custody.v1.CustodyClaimVested"
+        },
+        "recall_bootstrap": {
+          "$ref": "#/definitions/custody.v1.CustodyRecallBootstrap"
+        },
+        "set_limits": {
+          "$ref": "#/definitions/custody.v1.CustodyLimits"
+        },
+        "set_members": {
+          "$ref": "#/definitions/custody.v1.CustodySetMembers"
+        },
+        "transfer": {
+          "$ref": "#/definitions/custody.v1.CustodyTransfer"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyActionKind": {
+      "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.",
+      "enum": [
+        "CUSTODY_ACTION_KIND_UNSPECIFIED",
+        "CUSTODY_ACTION_KIND_TRANSFER",
+        "CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP",
+        "CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP",
+        "CUSTODY_ACTION_KIND_CLAIM_VESTED",
+        "CUSTODY_ACTION_KIND_BENEFICIARY",
+        "CUSTODY_ACTION_KIND_SET_MEMBERS",
+        "CUSTODY_ACTION_KIND_SET_LIMITS"
+      ],
+      "type": "string"
+    },
+    "custody.v1.CustodyAllocateBootstrap": {
+      "description": "CustodyAllocateBootstrap is the content of an ALLOCATE_BOOTSTRAP proposal.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "expiry_day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/custody.v1.CustodyStakeRole"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyBeneficiary": {
+      "description": "CustodyBeneficiary is the content of a BENEFICIARY proposal.",
+      "properties": {
+        "grant_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "new_beneficiary_address": {
+          "description": "Set for PROPOSE only.",
+          "type": "string"
+        },
+        "step": {
+          "$ref": "#/definitions/custody.v1.CustodyBeneficiaryStep"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyBeneficiaryStep": {
+      "default": "CUSTODY_BENEFICIARY_STEP_UNSPECIFIED",
+      "description": "CustodyBeneficiaryStep names a step of a two-step beneficiary change.\n\n - CUSTODY_BENEFICIARY_STEP_UNSPECIFIED: Rejected.\n - CUSTODY_BENEFICIARY_STEP_PROPOSE: Propose a new beneficiary of a grant this account holds.\n - CUSTODY_BENEFICIARY_STEP_ACCEPT: Accept a grant proposed to this account.",
+      "enum": [
+        "CUSTODY_BENEFICIARY_STEP_UNSPECIFIED",
+        "CUSTODY_BENEFICIARY_STEP_PROPOSE",
+        "CUSTODY_BENEFICIARY_STEP_ACCEPT"
+      ],
+      "type": "string"
+    },
+    "custody.v1.CustodyClaimVested": {
+      "description": "CustodyClaimVested is the content of a CLAIM_VESTED proposal.",
+      "properties": {
+        "grant_id": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyDayUsage": {
+      "description": "CustodyDayUsage counts what left one account on one UTC day.",
+      "properties": {
+        "custody_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "hot_used": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "normal_used": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyLimits": {
+      "description": "CustodyLimits are the spending rules of one account.",
+      "properties": {
+        "daily_limit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Transfers within this amount per UTC day need no delay. Zero means every\ntransfer waits."
+        },
+        "delay_seconds": {
+          "description": "Delay of a transfer above the limit and of every settings change.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "hot_daily_limit": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "hot_destination_addresses": {
+          "description": "The only addresses a hot withdrawal can pay, ascending.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hot_operator_address": {
+          "description": "Key that may withdraw without approvals. Empty turns hot withdrawals off.",
+          "type": "string"
+        },
+        "proposal_lifetime_seconds": {
+          "description": "Time a proposal stays open.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "unlimited_daily": {
+          "description": "When true no transfer waits, and daily_limit must be zero.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyProposal": {
+      "description": "CustodyProposal is one action waiting for approvals.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/custody.v1.CustodyAction"
+        },
+        "approval_addresses": {
+          "description": "Members that approved, the proposer included, in approval order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cancel_addresses": {
+          "description": "Members that voted to cancel. One is enough to cancel, except for a\nSET_MEMBERS proposal, which needs the threshold.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "created_time": {
+          "description": "UNIX seconds.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "custody_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "executable_time": {
+          "description": "Zero until the threshold is reached.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "expires_time": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "failure_reason": {
+          "description": "Set when status is FAILED.",
+          "type": "string"
+        },
+        "finished_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/custody.v1.CustodyActionKind"
+        },
+        "member_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposer_address": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/custody.v1.CustodyProposalStatus"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyProposalStatus": {
+      "default": "CUSTODY_PROPOSAL_STATUS_UNSPECIFIED",
+      "description": "CustodyProposalStatus is the lifecycle of one proposal.\n\n - CUSTODY_PROPOSAL_STATUS_UNSPECIFIED: Never stored.\n - CUSTODY_PROPOSAL_STATUS_OPEN: Collecting approvals.\n - CUSTODY_PROPOSAL_STATUS_WAITING: Approved and waiting for executable_time.\n - CUSTODY_PROPOSAL_STATUS_EXECUTED: Executed.\n - CUSTODY_PROPOSAL_STATUS_CANCELLED: Cancelled by the members.\n - CUSTODY_PROPOSAL_STATUS_EXPIRED: Not executed before expires_at.\n - CUSTODY_PROPOSAL_STATUS_VOIDED: The members changed after the proposal was created.\n - CUSTODY_PROPOSAL_STATUS_FAILED: The action was rejected at execution and nothing was applied.",
+      "enum": [
+        "CUSTODY_PROPOSAL_STATUS_UNSPECIFIED",
+        "CUSTODY_PROPOSAL_STATUS_OPEN",
+        "CUSTODY_PROPOSAL_STATUS_WAITING",
+        "CUSTODY_PROPOSAL_STATUS_EXECUTED",
+        "CUSTODY_PROPOSAL_STATUS_CANCELLED",
+        "CUSTODY_PROPOSAL_STATUS_EXPIRED",
+        "CUSTODY_PROPOSAL_STATUS_VOIDED",
+        "CUSTODY_PROPOSAL_STATUS_FAILED"
+      ],
+      "type": "string"
+    },
+    "custody.v1.CustodyRecallBootstrap": {
+      "description": "CustodyRecallBootstrap is the content of a RECALL_BOOTSTRAP proposal.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "role": {
+          "$ref": "#/definitions/custody.v1.CustodyStakeRole"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodySetMembers": {
+      "description": "CustodySetMembers is the content of a SET_MEMBERS proposal.",
+      "properties": {
+        "member_addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "threshold": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyStakeRole": {
+      "default": "CUSTODY_STAKE_ROLE_UNSPECIFIED",
+      "description": "CustodyStakeRole names the role of a bootstrap slot. The numeric values are\nthose of stakebook.v1.StakeRole; this package does not import that one.\n\n - CUSTODY_STAKE_ROLE_UNSPECIFIED: Rejected.\n - CUSTODY_STAKE_ROLE_GPU: GPU node.\n - CUSTODY_STAKE_ROLE_VALIDATOR: Validator.\n - CUSTODY_STAKE_ROLE_GATEWAY: Gateway.\n - CUSTODY_STAKE_ROLE_CHANNEL: Channel.",
+      "enum": [
+        "CUSTODY_STAKE_ROLE_UNSPECIFIED",
+        "CUSTODY_STAKE_ROLE_GPU",
+        "CUSTODY_STAKE_ROLE_VALIDATOR",
+        "CUSTODY_STAKE_ROLE_GATEWAY",
+        "CUSTODY_STAKE_ROLE_CHANNEL"
+      ],
+      "type": "string"
+    },
+    "custody.v1.CustodyTotals": {
+      "description": "CustodyTotals supports the check that the balance equals recorded deposits\nminus executed transfers.",
+      "properties": {
+        "custody_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "paid": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "received": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyTransfer": {
+      "description": "CustodyTransfer is the content of a TRANSFER proposal.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "recipient_address": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyView": {
+      "description": "CustodyView is one account with its balance and today's usage.",
+      "properties": {
+        "balance": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "custody": {
+          "$ref": "#/definitions/custody.v1.Custody"
+        },
+        "day_usage": {
+          "$ref": "#/definitions/custody.v1.CustodyDayUsage"
+        },
+        "totals": {
+          "$ref": "#/definitions/custody.v1.CustodyTotals"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.QueryCustodiesResponse": {
+      "description": "QueryCustodiesResponse lists the accounts by id.",
+      "properties": {
+        "custodies": {
+          "items": {
+            "$ref": "#/definitions/custody.v1.CustodyView",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.QueryCustodyProposalResponse": {
+      "description": "QueryCustodyProposalResponse returns the proposal.",
+      "properties": {
+        "proposal": {
+          "$ref": "#/definitions/custody.v1.CustodyProposal"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.QueryCustodyProposalsResponse": {
+      "description": "QueryCustodyProposalsResponse lists the proposals.",
+      "properties": {
+        "next": {
+          "description": "next is the start_before of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/definitions/custody.v1.CustodyProposal",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.QueryCustodyResponse": {
+      "description": "QueryCustodyResponse returns the account.",
+      "properties": {
+        "custody": {
+          "$ref": "#/definitions/custody.v1.CustodyView"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.BucketState": {
+      "description": "BucketState is the water level carried between days.",
+      "properties": {
+        "builder_side_standard": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "day": {
+          "description": "UTC day the state was last advanced for.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "genesis_day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "supply_side_standard": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Standard daily amounts of the current period after decay. The builder side\namount is for display and takes no part in the settlement."
+        },
+        "validator_floor": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Network-wide daily floor of the validator pool in the current period. It\ndecays with the standard amounts, also after governance replaced it."
+        },
+        "water": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.DayModelFlow": {
+      "description": "DayModelFlow is the qualified net flow of one whitelisted model on one day\n(key (day, model_id, profile_version)).",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Flow that passed the per-order rules."
+        },
+        "counted_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Flow used for the day's pay; zero until the day is closed."
+        },
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "lowest_entity_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "lowest_pool_stake": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Lowest values over the day's pool snapshots."
+        },
+        "model_cap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/definitions/emission.v1.ModelDayOutcome"
+        },
+        "profile_version": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.DayRecord": {
+      "description": "DayRecord is the ledger row of one UTC day (floor(unix seconds / 86400)).\nAmount fields are zero while the day is OPEN. The identity\nwater_before + supply_side_standard = pay + validator_top_up + overflow +\nwater_after holds for every closed day.",
+      "properties": {
+        "builder_side_standard": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "closed_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "failed_attempts": {
+          "description": "Failed settlement attempts of the day, and the reason of the last one.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "foundation_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gateway_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gateway_total_weight": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "gpu_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gpu_total_weight": {
+          "description": "Sum of DayPayeeWeight.weight per pool. INFERENCE and CHECKER share one.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "investor_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "last_failure_reason": {
+          "type": "string"
+        },
+        "matured_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "overflow": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "overflow_builder_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "params": {
+          "$ref": "#/definitions/emission.v1.EmissionParamsV1",
+          "description": "The parameters the day was computed with."
+        },
+        "params_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "pay": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "qualified_flow": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Qualified net flow of all models after caps."
+        },
+        "remainder_carried": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Rounding remainder carried into the next day's GPU node pool."
+        },
+        "status": {
+          "$ref": "#/definitions/emission.v1.DayStatus"
+        },
+        "supply_side_standard": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "team_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Validator pool without the floor top-up."
+        },
+        "validator_cash_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Order fees collected for validators on the day. They are paid with the\nvalidator pool but are not minted and not part of the identity."
+        },
+        "validator_floor": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_top_up": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_total_weight": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "water_after": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "water_before": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.DayStatus": {
+      "default": "DAY_STATUS_UNSPECIFIED",
+      "description": "DayStatus is the lifecycle of one UTC day.\n\n - DAY_STATUS_UNSPECIFIED: Never stored.\n - DAY_STATUS_OPEN: The day is still collecting flow, or its settlement failed and is retried\non the next block. Later days wait until it succeeds.\n - DAY_STATUS_PUBLISHED: The day is closed and its result is public; nothing is minted yet.\n - DAY_STATUS_MATURED: The day's rewards are minted and claimable.",
+      "enum": [
+        "DAY_STATUS_UNSPECIFIED",
+        "DAY_STATUS_OPEN",
+        "DAY_STATUS_PUBLISHED",
+        "DAY_STATUS_MATURED"
+      ],
+      "type": "string"
+    },
+    "emission.v1.EmissionParamsMetaState": {
+      "description": "EmissionParamsMetaState is written atomically with EmissionParamsV1.",
+      "properties": {
+        "effective_day": {
+          "description": "First UTC day the current version applies to.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "params_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.EmissionParamsV1": {
+      "description": "EmissionParamsV1 is the governed parameter root of the daily TO1 emission.\n\nThe total supply cap, the 30 day decay and the builder ratios are not\nparameters: they fix the total supply, so no message can change them. An\nupdate applies from the next UTC day; every closed day keeps the values it\nwas computed with in DayRecord.params. The daily floor of the validator pool\ndecays, so its current value is BucketState.validator_floor and\nMsgUpdateEmissionParams replaces it separately.",
+      "properties": {
+        "bucket_cap_days": {
+          "description": "Bucket capacity in days of the current standard daily amount.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "claim_expiry_days": {
+          "description": "Days a matured reward stays claimable before it moves to the vault.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "concentration_exempt_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Daily flow of one (gateway, model, worker) exempt from the limit."
+        },
+        "concentration_multiple_bps": {
+          "description": "Largest share of a gateway's flow on one model a worker may earn emission\nfor, as a multiple of the worker's weight share, in basis points (10000 is\none time). Zero disables the limit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "emission_rate_ppm": {
+          "description": "Minted per unit of qualified net flow, in parts per million.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_split_parts": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "gpu_split_parts": {
+          "description": "Relative parts of the supply side pay. The GPU node pool receives the\nrounding remainder.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_claim_days": {
+          "description": "Largest number of reward days one MsgClaimRewards may cover.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_reward_rows_per_block": {
+          "description": "Reward rows converted into stake or expired per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_bucket_width_bps": {
+          "description": "Relative width of one histogram bucket, in basis points.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_payer_daily_samples": {
+          "description": "Samples of one payer counted per model and day.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_percentile_bps": {
+          "description": "Percentile above which an order's unit price or quantity is truncated for\nemission, in basis points.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_window_days": {
+          "description": "Preceding days of final orders the percentile is computed over.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "overflow_annual_spend_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most the sealed overflow vault may spend per spend year."
+        },
+        "relief_multiple": {
+          "description": "Largest daily pay as a multiple of the current standard daily amount.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "reward_delay_days": {
+          "description": "Days between the reward day and the day its rewards are minted.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "schema_version": {
+          "description": "Parameter body schema version; 1 for this contract.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "validator_split_parts": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.ModelDayOutcome": {
+      "default": "MODEL_DAY_OUTCOME_UNSPECIFIED",
+      "description": "ModelDayOutcome tells how a whitelisted model counted on a closed day.\n\n - MODEL_DAY_OUTCOME_UNSPECIFIED: The day is not closed.\n - MODEL_DAY_OUTCOME_COUNTED: All flow counted.\n - MODEL_DAY_OUTCOME_CAPPED: Flow above the model cap did not count.\n - MODEL_DAY_OUTCOME_LOW_STAKE: The pool stake was below min_pool_stake; no flow counted.\n - MODEL_DAY_OUTCOME_FEW_ENTITIES: Too few independent entities; no flow counted.",
+      "enum": [
+        "MODEL_DAY_OUTCOME_UNSPECIFIED",
+        "MODEL_DAY_OUTCOME_COUNTED",
+        "MODEL_DAY_OUTCOME_CAPPED",
+        "MODEL_DAY_OUTCOME_LOW_STAKE",
+        "MODEL_DAY_OUTCOME_FEW_ENTITIES"
+      ],
+      "type": "string"
+    },
+    "emission.v1.OverflowVaultState": {
+      "description": "OverflowVaultState is the sealed vault that receives overflow, forfeited and\nexpired rewards.",
+      "properties": {
+        "balance": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "spend_year": {
+          "description": "Year the spent amount belongs to, counted from the genesis day; the chain\nfixes the length of a year.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "spent_in_year": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "spent_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryBucketResponse": {
+      "description": "QueryBucketResponse returns the bucket and the vault.",
+      "properties": {
+        "bucket": {
+          "$ref": "#/definitions/emission.v1.BucketState"
+        },
+        "capacity": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "overflow_vault": {
+          "$ref": "#/definitions/emission.v1.OverflowVaultState"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryDayRecordResponse": {
+      "description": "QueryDayRecordResponse returns the day and its model rows.",
+      "properties": {
+        "model_flows": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.DayModelFlow",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "record": {
+          "$ref": "#/definitions/emission.v1.DayRecord"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryDayRecordsResponse": {
+      "description": "QueryDayRecordsResponse lists the days.",
+      "properties": {
+        "next": {
+          "description": "next is the start_before of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.DayRecord",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryParamsResponse": {
+      "description": "QueryParamsResponse returns the parameters. next_params is unset when no\nupdate is pending.",
+      "properties": {
+        "meta": {
+          "$ref": "#/definitions/emission.v1.EmissionParamsMetaState"
+        },
+        "next_meta": {
+          "$ref": "#/definitions/emission.v1.EmissionParamsMetaState"
+        },
+        "next_params": {
+          "$ref": "#/definitions/emission.v1.EmissionParamsV1"
+        },
+        "params": {
+          "$ref": "#/definitions/emission.v1.EmissionParamsV1"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryRewardsResponse": {
+      "description": "QueryRewardsResponse lists the rows. The totals cover every day, not only the\npage.",
+      "properties": {
+        "next": {
+          "description": "next is the start_before of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "rewards": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.RewardRow",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "total_claimable": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "total_pending": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QuerySubsidyPayersResponse": {
+      "description": "QuerySubsidyPayersResponse lists the payers by address.",
+      "properties": {
+        "payers": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.SubsidyPayer",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QuerySupplyResponse": {
+      "description": "QuerySupplyResponse splits the supply. Quota that the bucket has not paid is\nnot minted and is not counted. circulating is minted_total minus burned and\nevery locked amount below; stake of users and nodes counts as circulating.",
+      "properties": {
+        "bootstrap_locked": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Bootstrap pool including every allocated slot."
+        },
+        "builder_side_minted": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "burned": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "circulating": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "genesis_minted": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "liquidity_custody_locked": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Custody balance reserved for liquidity."
+        },
+        "max_supply": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "minted_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "supply_side_minted": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "treasury_locked": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Treasury including the sealed vault."
+        },
+        "unclaimed_rewards": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "vesting_locked": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryVestingGrantsResponse": {
+      "description": "QueryVestingGrantsResponse lists the grants by id.",
+      "properties": {
+        "grants": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.VestingGrantView",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.QueryWhitelistResponse": {
+      "description": "QueryWhitelistResponse lists the entries by model and profile version.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/emission.v1.WhitelistEntry",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.RewardRole": {
+      "default": "REWARD_ROLE_UNSPECIFIED",
+      "description": "RewardRole names the pool a daily reward is paid from.\n\n - REWARD_ROLE_UNSPECIFIED: Never stored.\n - REWARD_ROLE_INFERENCE: GPU node pool, for inference of qualified orders.\n - REWARD_ROLE_CHECKER: GPU node pool, for paid checks of qualified models.\n - REWARD_ROLE_VALIDATOR: Validator pool, by blocks signed.\n - REWARD_ROLE_GATEWAY: Gateway pool, by qualified flow dispatched.\n - REWARD_ROLE_DELEGATOR: A delegator's part of a validator reward.",
+      "enum": [
+        "REWARD_ROLE_UNSPECIFIED",
+        "REWARD_ROLE_INFERENCE",
+        "REWARD_ROLE_CHECKER",
+        "REWARD_ROLE_VALIDATOR",
+        "REWARD_ROLE_GATEWAY",
+        "REWARD_ROLE_DELEGATOR"
+      ],
+      "type": "string"
+    },
+    "emission.v1.RewardRow": {
+      "description": "RewardRow is one address's reward of one day and role.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "cash_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Part of amount paid from order fees instead of a mint."
+        },
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "expiry_time": {
+          "description": "UNIX seconds an unclaimed reward expires at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "mature_time": {
+          "description": "UNIX seconds the reward matures, or matured, at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/emission.v1.RewardRole"
+        },
+        "state": {
+          "$ref": "#/definitions/emission.v1.RewardState"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.RewardState": {
+      "default": "REWARD_STATE_UNSPECIFIED",
+      "description": "RewardState is the state of one reward row.\n\n - REWARD_STATE_UNSPECIFIED: Never returned.\n - REWARD_STATE_PENDING: The day is published and not matured.\n - REWARD_STATE_CLAIMABLE: The reward can be claimed.\n - REWARD_STATE_FORFEITED: The reward was forfeited.\n - REWARD_STATE_CONVERTED: The reward was converted into stake and replaced bootstrap funds.",
+      "enum": [
+        "REWARD_STATE_UNSPECIFIED",
+        "REWARD_STATE_PENDING",
+        "REWARD_STATE_CLAIMABLE",
+        "REWARD_STATE_FORFEITED",
+        "REWARD_STATE_CONVERTED"
+      ],
+      "type": "string"
+    },
+    "emission.v1.SubsidyPayer": {
+      "description": "SubsidyPayer is a payer whose orders earn no emission, such as an account\nthat pays for granted credit.",
+      "properties": {
+        "payer_address": {
+          "type": "string"
+        },
+        "registered_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.VestingCategory": {
+      "default": "VESTING_CATEGORY_UNSPECIFIED",
+      "description": "VestingCategory names the holder group of a vesting grant.\n\n - VESTING_CATEGORY_UNSPECIFIED: Never stored.\n - VESTING_CATEGORY_TEAM: Team.\n - VESTING_CATEGORY_INVESTOR: Investors.",
+      "enum": [
+        "VESTING_CATEGORY_UNSPECIFIED",
+        "VESTING_CATEGORY_TEAM",
+        "VESTING_CATEGORY_INVESTOR"
+      ],
+      "type": "string"
+    },
+    "emission.v1.VestingGrant": {
+      "description": "VestingGrant is one locked genesis allocation. The schedule is fixed at\ngenesis; only the beneficiary can change, in two steps.",
+      "properties": {
+        "beneficiary_address": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/definitions/emission.v1.VestingCategory"
+        },
+        "cliff_months": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "linear_months": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "pending_beneficiary_address": {
+          "description": "Empty when no change is pending.",
+          "type": "string"
+        },
+        "released": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "start_time": {
+          "description": "UNIX seconds, UTC. Every month end is computed from this time: the same day\nof the month and time of day, or the last day of a month that has no such\nday. The first linear part is released one month after the cliff, not at it.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.VestingGrantView": {
+      "description": "VestingGrantView is one grant with its progress at the query height.",
+      "properties": {
+        "claimable": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "grant": {
+          "$ref": "#/definitions/emission.v1.VestingGrant"
+        },
+        "locked": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "next_release_time": {
+          "description": "UNIX seconds of the next release; zero when fully released.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.WhitelistEntry": {
+      "description": "WhitelistEntry admits one public model profile to emission.",
+      "properties": {
+        "cap_multiplier_bps": {
+          "description": "Multiple of the model's stake share its daily pay may reach, in basis\npoints (10000 is one time).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_entities": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_pool_stake": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "profile_version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "reference_quantity": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reference_unit_price": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Outlier limits used while the model has fewer than outlier_window_days of\nhistory."
+        },
+        "standard_spec_hash": {
+          "description": "Hash of the public standard specification. An order on another\nspecification settles as usual and earns no emission.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/emission.v1.WhitelistStatus"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.WhitelistStatus": {
+      "default": "WHITELIST_STATUS_UNSPECIFIED",
+      "description": "WhitelistStatus tells whether orders of an entry may earn emission.\n\n - WHITELIST_STATUS_UNSPECIFIED: Never stored.\n - WHITELIST_STATUS_ACTIVE: Orders may earn emission.\n - WHITELIST_STATUS_DISABLED: Orders settle as usual and earn no emission.",
+      "enum": [
+        "WHITELIST_STATUS_UNSPECIFIED",
+        "WHITELIST_STATUS_ACTIVE",
+        "WHITELIST_STATUS_DISABLED"
+      ],
+      "type": "string"
+    },
     "google.protobuf.Any": {
       "additionalProperties": {},
       "properties": {
@@ -1246,6 +2371,21 @@
       },
       "type": "object"
     },
+    "hub.v1.EconomicsParamsV1": {
+      "description": "EconomicsParamsV1 groups the Hub side of the TO1 economic model.",
+      "properties": {
+        "model_registration_deposit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Refundable deposit of a model registration. It is separate from\nmodel_profile_registration_fee, which may be zero."
+        },
+        "service_unbonding_seconds": {
+          "description": "Unbonding time of a GPU node bond, in seconds. When positive it replaces\nServiceParamsV1.service_unbonding_period_blocks for new requests, so faster\nblocks do not shorten it.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "hub.v1.EmergencyFreezeVote": {
       "default": "EMERGENCY_FREEZE_VOTE_UNSPECIFIED",
       "description": "EmergencyFreezeVote is one validator's ballot on a freeze signal. Values are\nfrozen.\nEmergencyFreezeVote defines the EmergencyFreezeVote wire type.\n\n - EMERGENCY_FREEZE_VOTE_UNSPECIFIED: Never accepted; rejects an unset ballot.\nEMERGENCY_FREEZE_VOTE_UNSPECIFIED identifies the corresponding protocol value.\n - EMERGENCY_FREEZE_VOTE_ACCEPT: Vote to emergency-freeze the profile.\nEMERGENCY_FREEZE_VOTE_ACCEPT identifies the corresponding protocol value.\n - EMERGENCY_FREEZE_VOTE_REJECT: Vote against emergency-freezing the profile.\nEMERGENCY_FREEZE_VOTE_REJECT identifies the corresponding protocol value.",
@@ -1502,7 +2642,7 @@
       "type": "object"
     },
     "hub.v1.HubParamsV2": {
-      "description": "HubParamsV2 is the single Hub parameter root.",
+      "description": "HubParamsV2 is the single Hub parameter root.\n\nThe TRUEOPEN_HUB_PARAMS_V2 frame depends on schema_version: a body below\nversion 4 frames fields 1-17 and leaves economics unset, so a parameter row\npublished before the field existed keeps its commitment; a version 4 body\nframes fields 1-18.",
       "properties": {
         "beacon": {
           "$ref": "#/definitions/hub.v1.BeaconParamsV1"
@@ -1521,6 +2661,10 @@
         },
         "dispatch_weight": {
           "$ref": "#/definitions/hub.v1.DispatchWeightParamsV1"
+        },
+        "economics": {
+          "$ref": "#/definitions/hub.v1.EconomicsParamsV1",
+          "description": "Present exactly when schema_version is 4 or higher."
         },
         "epoch": {
           "$ref": "#/definitions/hub.v1.EpochParamsV1"
@@ -4842,6 +5986,913 @@
       },
       "type": "object"
     },
+    "stakebook.v1.BootstrapActionKind": {
+      "default": "BOOTSTRAP_ACTION_KIND_UNSPECIFIED",
+      "description": "BootstrapActionKind names one change of the bootstrap book.\n\n - BOOTSTRAP_ACTION_KIND_UNSPECIFIED: Never stored.\n - BOOTSTRAP_ACTION_KIND_ALLOCATED: Allocated or extended by the bootstrap operator.\n - BOOTSTRAP_ACTION_KIND_REPLACED: Replaced by the holder's own stake or matured rewards.\n - BOOTSTRAP_ACTION_KIND_RECALLED: Recalled by the bootstrap operator.\n - BOOTSTRAP_ACTION_KIND_EXPIRED: Returned to the pool at expiry.\n - BOOTSTRAP_ACTION_KIND_SLASHED: Taken by a slash and frozen in the pool.",
+      "enum": [
+        "BOOTSTRAP_ACTION_KIND_UNSPECIFIED",
+        "BOOTSTRAP_ACTION_KIND_ALLOCATED",
+        "BOOTSTRAP_ACTION_KIND_REPLACED",
+        "BOOTSTRAP_ACTION_KIND_RECALLED",
+        "BOOTSTRAP_ACTION_KIND_EXPIRED",
+        "BOOTSTRAP_ACTION_KIND_SLASHED"
+      ],
+      "type": "string"
+    },
+    "stakebook.v1.BootstrapHistoryEntry": {
+      "description": "BootstrapHistoryEntry is one change of the bootstrap book.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/stakebook.v1.BootstrapActionKind"
+        },
+        "address": {
+          "type": "string"
+        },
+        "allocation_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/stakebook.v1.StakeRole"
+        },
+        "sequence": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "slot_after": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Slot balance after the change."
+        },
+        "time": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.BootstrapPool": {
+      "description": "BootstrapPool is the pool's book. available + allocated + frozen equals the\nbalance of the pool account.",
+      "properties": {
+        "allocated": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "allocated_on_day": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "allocation_day": {
+          "description": "UTC day allocated_on_day belongs to.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "available": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "frozen": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Taken back by slashes; never paid out."
+        },
+        "role_usage": {
+          "description": "Ascending by role.",
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.BootstrapRoleUsage",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.BootstrapRoleUsage": {
+      "description": "BootstrapRoleUsage is the allocated amount of one role.",
+      "properties": {
+        "allocated": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "role": {
+          "$ref": "#/definitions/stakebook.v1.StakeRole"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.BootstrapSlot": {
+      "description": "BootstrapSlot is bootstrap funding credited to one address and role. The\ncoins stay in the pool account; the holder can neither withdraw nor transfer\nthem, and they give no voting power.",
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "allocation_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "expiry_day": {
+          "description": "UTC day the slot returns to the pool. The return waits until the holder has\nno unfinished order or check.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/stakebook.v1.StakeRole"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.ChannelStake": {
+      "description": "ChannelStake is the stake of one channel.",
+      "properties": {
+        "bootstrap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "channel_address": {
+          "type": "string"
+        },
+        "real": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "unbonding": {
+          "description": "Ascending by id.",
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.UnbondingEntry",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.Delegation": {
+      "description": "Delegation is one delegator's share of a validator's delegated total.",
+      "properties": {
+        "delegator_address": {
+          "type": "string"
+        },
+        "shares": {
+          "description": "Canonical decimal integer.",
+          "type": "string"
+        },
+        "validator_address": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.DelegationView": {
+      "description": "DelegationView is one delegation with its current value.",
+      "properties": {
+        "delegation": {
+          "$ref": "#/definitions/stakebook.v1.Delegation"
+        },
+        "unbonding": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.UnbondingEntry",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.GatewayStake": {
+      "description": "GatewayStake is the stake of one gateway. Gateways take no delegation.",
+      "properties": {
+        "bootstrap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gateway_address": {
+          "type": "string"
+        },
+        "real": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "unbonding": {
+          "description": "Ascending by id.",
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.UnbondingEntry",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.PayerBinding": {
+      "description": "PayerBinding assigns one payer address to one channel. A new channel applies\nfrom effective_day; until then the previous one stays in force.",
+      "properties": {
+        "channel_address": {
+          "description": "Empty when the payer leaves its channel.",
+          "type": "string"
+        },
+        "effective_day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "payer_address": {
+          "type": "string"
+        },
+        "previous_channel_address": {
+          "description": "Channel in force before effective_day; empty when there was none.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.PayerProposal": {
+      "description": "PayerProposal is a channel's offer that the payer has not accepted.",
+      "properties": {
+        "channel_address": {
+          "type": "string"
+        },
+        "payer_address": {
+          "type": "string"
+        },
+        "proposed_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.PayoutMode": {
+      "default": "PAYOUT_MODE_UNSPECIFIED",
+      "description": "PayoutMode tells how a GPU node's order income is paid.\n\n - PAYOUT_MODE_UNSPECIFIED: The role has no order income.\n - PAYOUT_MODE_IMMEDIATE: Paid when each order is final.\n - PAYOUT_MODE_BATCH: Paid with the settlement batch.",
+      "enum": [
+        "PAYOUT_MODE_UNSPECIFIED",
+        "PAYOUT_MODE_IMMEDIATE",
+        "PAYOUT_MODE_BATCH"
+      ],
+      "type": "string"
+    },
+    "stakebook.v1.PayoutModeReason": {
+      "default": "PAYOUT_MODE_REASON_UNSPECIFIED",
+      "description": "PayoutModeReason tells why income is paid with the batch.\n\n - PAYOUT_MODE_REASON_UNSPECIFIED: Income is paid immediately, or the role has no order income.\n - PAYOUT_MODE_REASON_DISABLED: Immediate settlement is turned off.\n - PAYOUT_MODE_REASON_BELOW_STANDARD: Real stake is below the standard line.\n - PAYOUT_MODE_REASON_UNBONDING: The node is unbonding.\n - PAYOUT_MODE_REASON_EXPOSURE_LIMIT: The immediate exposure limit is reached.",
+      "enum": [
+        "PAYOUT_MODE_REASON_UNSPECIFIED",
+        "PAYOUT_MODE_REASON_DISABLED",
+        "PAYOUT_MODE_REASON_BELOW_STANDARD",
+        "PAYOUT_MODE_REASON_UNBONDING",
+        "PAYOUT_MODE_REASON_EXPOSURE_LIMIT"
+      ],
+      "type": "string"
+    },
+    "stakebook.v1.ProposalVoteState": {
+      "description": "ProposalVoteState is the running stake tally of one governance proposal.",
+      "properties": {
+        "abstain_power": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "no_power": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "proposal_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "snapshot_height": {
+          "description": "Height the voting power is read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "stake_voting": {
+          "description": "False while equal validator votes decide.",
+          "type": "boolean"
+        },
+        "tier": {
+          "$ref": "#/definitions/stakebook.v1.VoteTier"
+        },
+        "total_power": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "veto_power": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "yes_power": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryBondSlotsResponse": {
+      "description": "QueryBondSlotsResponse returns both slots and the standard line.",
+      "properties": {
+        "auto_compound_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "bootstrap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "payout_mode": {
+          "$ref": "#/definitions/stakebook.v1.PayoutMode"
+        },
+        "payout_mode_reason": {
+          "$ref": "#/definitions/stakebook.v1.PayoutModeReason"
+        },
+        "real": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "shortfall": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Real stake missing to the standard line."
+        },
+        "standard_line": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryBootstrapHistoryResponse": {
+      "description": "QueryBootstrapHistoryResponse lists the changes.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.BootstrapHistoryEntry",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "next is the start_before of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryBootstrapPoolResponse": {
+      "description": "QueryBootstrapPoolResponse returns the pool.",
+      "properties": {
+        "pool": {
+          "$ref": "#/definitions/stakebook.v1.BootstrapPool"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryBootstrapSlotResponse": {
+      "description": "QueryBootstrapSlotResponse lists the address's slots by role.",
+      "properties": {
+        "blacklisted": {
+          "type": "boolean"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.BootstrapSlot",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryChannelSlotResponse": {
+      "description": "QueryChannelSlotResponse returns the channel's state for the current UTC day.",
+      "properties": {
+        "day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "next_reset_time": {
+          "description": "UNIX seconds of the next UTC day.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "payers": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.PayerBinding",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.PayerProposal",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "queue_tier": {
+          "$ref": "#/definitions/stakebook.v1.QueueTier"
+        },
+        "quota": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "remaining": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "reserved": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "stake": {
+          "$ref": "#/definitions/stakebook.v1.ChannelStake"
+        },
+        "used": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryDelegationCapacityResponse": {
+      "description": "QueryDelegationCapacityResponse returns the validator's delegation room.",
+      "properties": {
+        "cap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "delegated_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "remaining": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryDelegationsResponse": {
+      "description": "QueryDelegationsResponse lists the delegations by validator.",
+      "properties": {
+        "delegations": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.DelegationView",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "next is the start_after of the following page; empty at the end.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryGatewayStakeResponse": {
+      "description": "QueryGatewayStakeResponse returns the gateway's stake and threshold.",
+      "properties": {
+        "meets_threshold": {
+          "type": "boolean"
+        },
+        "stake": {
+          "$ref": "#/definitions/stakebook.v1.GatewayStake"
+        },
+        "threshold": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryParamsResponse": {
+      "description": "QueryParamsResponse returns the parameters.",
+      "properties": {
+        "meta": {
+          "$ref": "#/definitions/stakebook.v1.StakebookParamsMetaState"
+        },
+        "params": {
+          "$ref": "#/definitions/stakebook.v1.StakebookParamsV1"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryPayerChannelResponse": {
+      "description": "QueryPayerChannelResponse returns the binding. binding is unset when the payer\nhas no channel.",
+      "properties": {
+        "binding": {
+          "$ref": "#/definitions/stakebook.v1.PayerBinding"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.PayerProposal",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryPositionsResponse": {
+      "description": "QueryPositionsResponse returns every position. unbonding_total covers stakes\nand delegations.",
+      "properties": {
+        "available": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "claimable_earnings": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "claimable_rewards": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "delegated_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "pending_rewards": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "stakes": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.StakePosition",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "unbonding_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryProposalTierResponse": {
+      "description": "QueryProposalTierResponse returns the tier, its rule and the stake tally.",
+      "properties": {
+        "effective_time": {
+          "description": "UNIX seconds a passed proposal takes effect at; zero while unknown.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/definitions/stakebook.v1.VoteTierParams"
+        },
+        "vote": {
+          "$ref": "#/definitions/stakebook.v1.ProposalVoteState"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryValidatorsResponse": {
+      "description": "QueryValidatorsResponse lists the validators.",
+      "properties": {
+        "next": {
+          "description": "next is the start_after of the following page; empty at the end.",
+          "type": "string"
+        },
+        "validators": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.ValidatorView",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueryVotingPowerResponse": {
+      "description": "QueryVotingPowerResponse returns the power and its sources.",
+      "properties": {
+        "height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.VotingPowerPart",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "power": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.QueueTier": {
+      "default": "QUEUE_TIER_UNSPECIFIED",
+      "description": "QueueTier is a channel's queue tier. The chain only publishes it; gateways\napply it.\n\n - QUEUE_TIER_UNSPECIFIED: Never returned.\n - QUEUE_TIER_P3: No channel, or the part of an order above the quota.\n - QUEUE_TIER_P2: A channel with stake below the P1 line.\n - QUEUE_TIER_P1: Real stake at or above channel_tier2_min_real.\n - QUEUE_TIER_P0: Real stake at or above channel_tier3_min_real.",
+      "enum": [
+        "QUEUE_TIER_UNSPECIFIED",
+        "QUEUE_TIER_P3",
+        "QUEUE_TIER_P2",
+        "QUEUE_TIER_P1",
+        "QUEUE_TIER_P0"
+      ],
+      "type": "string"
+    },
+    "stakebook.v1.RoleCap": {
+      "description": "RoleCap bounds the bootstrap funds of one role.",
+      "properties": {
+        "cap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "per_address_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most one address may hold in the role; zero means only cap applies."
+        },
+        "role": {
+          "$ref": "#/definitions/stakebook.v1.StakeRole"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.StakePosition": {
+      "description": "StakePosition is one address's stake in one role.",
+      "properties": {
+        "bootstrap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "real": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "role": {
+          "$ref": "#/definitions/stakebook.v1.StakeRole"
+        },
+        "unbonding": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.UnbondingEntry",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.StakeRole": {
+      "default": "STAKE_ROLE_UNSPECIFIED",
+      "description": "StakeRole names what a stake is posted for.\n\n - STAKE_ROLE_UNSPECIFIED: Never stored.\n - STAKE_ROLE_GPU: GPU node, for inference or checks. The real stake is held by the hub\nmodule; only the bootstrap slot is kept here.\n - STAKE_ROLE_VALIDATOR: Validator.\n - STAKE_ROLE_GATEWAY: Gateway.\n - STAKE_ROLE_CHANNEL: Channel.",
+      "enum": [
+        "STAKE_ROLE_UNSPECIFIED",
+        "STAKE_ROLE_GPU",
+        "STAKE_ROLE_VALIDATOR",
+        "STAKE_ROLE_GATEWAY",
+        "STAKE_ROLE_CHANNEL"
+      ],
+      "type": "string"
+    },
+    "stakebook.v1.StakebookParamsMetaState": {
+      "description": "StakebookParamsMetaState is written atomically with StakebookParamsV1.",
+      "properties": {
+        "params_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.StakebookParamsV1": {
+      "description": "StakebookParamsV1 is the governed parameter root of stakes, channels,\ndelegation and bootstrap funds.",
+      "properties": {
+        "bootstrap_daily_allocation_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most the bootstrap operator may allocate per UTC day."
+        },
+        "bootstrap_operator_address": {
+          "description": "Account that allocates and recalls bootstrap funds.",
+          "type": "string"
+        },
+        "bootstrap_role_caps": {
+          "description": "At most one entry per role, ascending by role.",
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.RoleCap",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "channel_stake_multiple": {
+          "description": "Channel stake needed per unit of daily in-quota flow.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "channel_tier2_min_real": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Real stake a channel needs for queue tiers 2 and 3."
+        },
+        "channel_tier3_min_real": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "channel_unbond_days": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "checker_bounty_bps": {
+          "description": "Part of a slash paid to the Checker that proved it. Zero pays nothing.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "commission_notice_days": {
+          "description": "Notice before a commission increase applies.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "delegation_cap_multiple": {
+          "description": "Largest delegated total as a multiple of the validator's own stake.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_in_quota_bps": {
+          "description": "Protocol fee added to the net compute amount inside and outside the quota,\nin basis points. An order freezes both when it is admitted.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_over_quota_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_unbond_days": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "high_tier": {
+          "$ref": "#/definitions/stakebook.v1.VoteTierParams"
+        },
+        "max_bootstrap_expiries_per_block": {
+          "description": "Expired slots returned to the pool per block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_commission_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_commission_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "min_vote_power": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Least voting power of an accepted vote."
+        },
+        "operator_threshold_multiple": {
+          "description": "Gateway and validator stake threshold as a multiple of the average.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "routine_tier": {
+          "$ref": "#/definitions/stakebook.v1.VoteTierParams"
+        },
+        "schema_version": {
+          "description": "Parameter body schema version; 1 for this contract.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "single_card_average_bond": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Governed average stake of one card. It is a fixed amount and never computed\nfrom live stakes."
+        },
+        "stake_voting_activation_total": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Total real stake at which voting moves from equal validator votes to real\nstake. The change happens once and is not reversed."
+        },
+        "validator_unbond_days": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.UnbondingEntry": {
+      "description": "UnbondingEntry is one amount on its way out. It gives no quota, no voting\npower and no reward, and can still be slashed.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "mature_time": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "start_time": {
+          "description": "UNIX seconds.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.ValidatorStake": {
+      "description": "ValidatorStake is the TO1 stake of one validator. It does not set consensus\npower, which stays equal per validator.",
+      "properties": {
+        "commission_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "delegated_total": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "exited": {
+          "description": "Set once the validator left the active set in an orderly exit.",
+          "type": "boolean"
+        },
+        "pending_commission_bps": {
+          "description": "Announced increase; both fields are zero when none is pending.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "pending_commission_time": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "self_bootstrap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "self_real": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "total_shares": {
+          "description": "Sum of Delegation.shares, as a canonical decimal integer.",
+          "type": "string"
+        },
+        "unbonding": {
+          "description": "Own stake on its way out, ascending by id.",
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.UnbondingEntry",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "validator_address": {
+          "description": "Account address of the validator operator.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.ValidatorView": {
+      "description": "ValidatorView is one validator with its delegation room.",
+      "properties": {
+        "delegation_cap": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "delegation_remaining": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "meets_threshold": {
+          "description": "Whether the stake is at or above the threshold rewards need.",
+          "type": "boolean"
+        },
+        "stake": {
+          "$ref": "#/definitions/stakebook.v1.ValidatorStake"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.VoteTier": {
+      "default": "VOTE_TIER_UNSPECIFIED",
+      "description": "VoteTier is the pass rule a proposal falls under.\n\n - VOTE_TIER_UNSPECIFIED: Never stored.\n - VOTE_TIER_ROUTINE: Routine proposal.\n - VOTE_TIER_HIGH: High threshold proposal.",
+      "enum": [
+        "VOTE_TIER_UNSPECIFIED",
+        "VOTE_TIER_ROUTINE",
+        "VOTE_TIER_HIGH"
+      ],
+      "type": "string"
+    },
+    "stakebook.v1.VoteTierParams": {
+      "description": "VoteTierParams is the pass rule of one proposal tier.",
+      "properties": {
+        "quorum_bps": {
+          "description": "Least voting power that must take part, in basis points of the snapshot.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "threshold_denominator": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "threshold_numerator": {
+          "description": "Yes share of the non-abstaining votes that must be exceeded, as a fraction.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.VotingPowerPart": {
+      "description": "VotingPowerPart is the power from one source.",
+      "properties": {
+        "power": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "source": {
+          "$ref": "#/definitions/stakebook.v1.VotingPowerSource"
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.VotingPowerSource": {
+      "default": "VOTING_POWER_SOURCE_UNSPECIFIED",
+      "description": "VotingPowerSource names where voting power comes from.\n\n - VOTING_POWER_SOURCE_UNSPECIFIED: Never returned.\n - VOTING_POWER_SOURCE_GPU: Active GPU node stake.\n - VOTING_POWER_SOURCE_GATEWAY: Gateway stake.\n - VOTING_POWER_SOURCE_VALIDATOR_SELF: A validator's own stake.\n - VOTING_POWER_SOURCE_DELEGATION: Delegations given by the address.\n - VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR: Delegations a validator votes for by default.\n - VOTING_POWER_SOURCE_CHANNEL: Channel stake.",
+      "enum": [
+        "VOTING_POWER_SOURCE_UNSPECIFIED",
+        "VOTING_POWER_SOURCE_GPU",
+        "VOTING_POWER_SOURCE_GATEWAY",
+        "VOTING_POWER_SOURCE_VALIDATOR_SELF",
+        "VOTING_POWER_SOURCE_DELEGATION",
+        "VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR",
+        "VOTING_POWER_SOURCE_CHANNEL"
+      ],
+      "type": "string"
+    },
     "task.v1.ActiveTaskRefV1": {
       "description": "ActiveTaskRefV1 is the compact active-duty Task reference of this contract.",
       "properties": {
@@ -6072,6 +8123,17 @@
       },
       "type": "object"
     },
+    "task.v1.DispatchBasisKindV1": {
+      "default": "DISPATCH_BASIS_KIND_V1_UNSPECIFIED",
+      "description": "DispatchBasisKindV1 tells how the worker of an order was chosen.\n\n - DISPATCH_BASIS_KIND_V1_UNSPECIFIED: Unset; rejected in a message.\n - DISPATCH_BASIS_KIND_V1_DRAWN: By the verifiable draw of the dispatch record.\n - DISPATCH_BASIS_KIND_V1_RENEWAL: By reference to an anchor task: same model, same worker, and itself drawn.\n - DISPATCH_BASIS_KIND_V1_COMMERCIAL: By the gateway, for example for cache affinity. The order settles as usual\nand earns no emission.",
+      "enum": [
+        "DISPATCH_BASIS_KIND_V1_UNSPECIFIED",
+        "DISPATCH_BASIS_KIND_V1_DRAWN",
+        "DISPATCH_BASIS_KIND_V1_RENEWAL",
+        "DISPATCH_BASIS_KIND_V1_COMMERCIAL"
+      ],
+      "type": "string"
+    },
     "task.v1.DispatchChallengeGasCapV1": {
       "description": "DispatchChallengeGasCapV1 defines the canonical DispatchChallengeGasCapV1 fields.",
       "properties": {
@@ -6713,6 +8775,20 @@
         "DRAW_SEED_STATUS_V1_UNSPECIFIED",
         "DRAW_SEED_STATUS_V1_COLLECTING",
         "DRAW_SEED_STATUS_V1_READY"
+      ],
+      "type": "string"
+    },
+    "task.v1.EmissionExclusionReasonV1": {
+      "default": "EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED",
+      "description": "EmissionExclusionReasonV1 tells why an order, or a part of it, earns no\nemission.\n\n - EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED: Nothing is excluded, or the order is not final.\n - EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED: The model profile is not on the whitelist, or not in its standard form.\n - EMISSION_EXCLUSION_REASON_V1_NOT_PAID: The order did not end with a payment.\n - EMISSION_EXCLUSION_REASON_V1_COMMERCIAL: The order was dispatched as COMMERCIAL.\n - EMISSION_EXCLUSION_REASON_V1_RENEWAL_LIMIT: The renewal group was over its time or amount limit.\n - EMISSION_EXCLUSION_REASON_V1_SUBSIDY_PAYER: The payer is a registered subsidy payer.\n - EMISSION_EXCLUSION_REASON_V1_ORDER_LIMIT: The part above the per-order limit is excluded.",
+      "enum": [
+        "EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED",
+        "EMISSION_EXCLUSION_REASON_V1_NOT_WHITELISTED",
+        "EMISSION_EXCLUSION_REASON_V1_NOT_PAID",
+        "EMISSION_EXCLUSION_REASON_V1_COMMERCIAL",
+        "EMISSION_EXCLUSION_REASON_V1_RENEWAL_LIMIT",
+        "EMISSION_EXCLUSION_REASON_V1_SUBSIDY_PAYER",
+        "EMISSION_EXCLUSION_REASON_V1_ORDER_LIMIT"
       ],
       "type": "string"
     },
@@ -7863,6 +9939,94 @@
       },
       "type": "object"
     },
+    "task.v1.QueryTaskFeeBreakdownResponse": {
+      "description": "QueryTaskFeeBreakdownResponse returns the fees of one fee rule 5 task. Until\nthe task is settled the amounts are the upper bounds reserved at admission.",
+      "properties": {
+        "channel_address": {
+          "description": "Channel the payer belonged to at admission; empty for none.",
+          "type": "string"
+        },
+        "compute_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Net compute amount, its part inside the channel quota and the rest."
+        },
+        "dispatch_basis": {
+          "$ref": "#/definitions/task.v1.DispatchBasisKindV1"
+        },
+        "emission_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Amount counted for emission before the daily model rules; zero until final."
+        },
+        "emission_exclusion_reason": {
+          "$ref": "#/definitions/task.v1.EmissionExclusionReasonV1"
+        },
+        "fee_in_quota_bps": {
+          "description": "The rates frozen at admission.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_over_quota_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gateway_fee_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "in_quota_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "inference_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "over_quota_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "protocol_fee": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The protocol fee and its three parts."
+        },
+        "quota_day": {
+          "description": "UTC day the quota was taken from.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "refund_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "settled": {
+          "type": "boolean"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "treasury_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_fee_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "verify_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "verify_share_bps": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryTaskFrozenParamsResponse": {
       "description": "QueryTaskFrozenParamsResponse returns the parameter version the Task bound\nwhen it was accepted and that version's complete body. It exists because\ncurrent parameters, and the version a Session froze at its own creation, can\nboth differ from the Task's: a client pricing a challenge round needs\nselected_verifier_count, challenge_verifier_count and challenge_open_bond as\nthe chain will read them for this Task.\n\nAn active Task and a terminal Task that has not been compacted return their\nbound version; version 0 is valid. Existence follows the Task row: a missing\nTask row, whether compacted or never accepted, is NotFound, and the terminal\nsummary carries no parameters. The binding is released with the Task at the\nfinal compaction step. A live Task without a binding, or a bound version whose\nbody is missing, is Internal; neither is ever answered with current\nparameters. A non-canonical task_id is InvalidArgument. The query only reads\nthe existing binding and adds no state.",
       "properties": {
@@ -8753,7 +10917,7 @@
     },
     "task.v1.SettlementItemKindV1": {
       "default": "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
-      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.",
+      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.\n - SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE: Kinds 10-13 are fee rule 5 only. The gateway fee, to gateway_fee_payee.\n - SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE: The validator fee, sent to the validators' daily cash pool. No beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE: The treasury part of the protocol fee. No beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL: The verify share that no payout of this task used, sent to the audit pool.\nNo beneficiary.",
       "enum": [
         "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
         "SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE",
@@ -8764,18 +10928,22 @@
         "SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT",
         "SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE",
         "SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT",
-        "SETTLEMENT_ITEM_KIND_V1_REFUND"
+        "SETTLEMENT_ITEM_KIND_V1_REFUND",
+        "SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE",
+        "SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE",
+        "SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE",
+        "SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL"
       ],
       "type": "string"
     },
     "task.v1.SettlementItemV1": {
-      "description": "SettlementItemV1 is one amount of a settled task. The list is a pure function\nof the SettlementPlanV1, the Worker and session owner addresses and\nTaskSettlementState.worker_net_held_for_batch; it is not committed by any\nhash. Items with a zero amount are omitted, and the amounts sum to\noriginal_reserved_amount. Under fee rule 2 only kinds 1, 3, 6, 7 and 9\nappear: worker_net and maintenance_fee are not split.\n\nQuerySettlement serves the list while the task's settlement row exists. Once\nthe task is compacted, EventTaskSettled.items is the record; an indexer that\nkept a QuerySettlement response can still check its plan against\nTaskTerminalSummaryState.settlement_plan_hash.",
+      "description": "SettlementItemV1 is one amount of a settled task. The list is a pure function\nof the SettlementPlanV1, the Worker and session owner addresses and\nTaskSettlementState.worker_net_held_for_batch; it is not committed by any\nhash. Items with a zero amount are omitted, and the amounts sum to\noriginal_reserved_amount. Under fee rule 2 only kinds 1, 3, 6, 7 and 9\nappear: worker_net and maintenance_fee are not split. Under fee rule 5 only\nkinds 1, 3, 6 and 9-13 appear, and kind 1 is the whole worker_net.\n\nQuerySettlement serves the list while the task's settlement row exists. Once\nthe task is compacted, EventTaskSettled.items is the record; an indexer that\nkept a QuerySettlement response can still check its plan against\nTaskTerminalSummaryState.settlement_plan_hash.",
       "properties": {
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "beneficiary": {
-          "description": "Empty for NETWORK_FEE and UNPAID_SEAT.",
+          "description": "Empty for NETWORK_FEE, UNPAID_SEAT, VALIDATOR_FEE, TREASURY_FEE and\nVERIFY_POOL.",
           "type": "string"
         },
         "held_for_batch": {
@@ -8789,9 +10957,25 @@
       "type": "object"
     },
     "task.v1.SettlementPlanV1": {
-      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
+      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present. Fields 29-42 must be zero or empty in both.\n\nA fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19\nfollowed by fields 29-42, and fields 20-28 must be zero or empty. There,\ncompute_amount is G, the net compute amount the buyer owes, and in_quota_amount\nis q, its part inside the channel quota:\n  verify share      V = floor(G * verify_share_bps / 10000)\n  worker_gross        = worker_net = G - V\n  protocol_fee        = floor(q * fee_in_quota_bps / 10000) +\n                        floor((G - q) * fee_over_quota_bps / 10000)\n  validator_fee       = min(floor(G * validator_fee_bps / 10000), protocol_fee)\n  gateway_fee         = min(floor(G * gateway_fee_bps / 10000),\n                            protocol_fee - validator_fee)\n  treasury_fee        = protocol_fee - gateway_fee - validator_fee\n  verify_pool_amount  = V - the gross of every verifier payout\nworker_maintenance, maintenance_fee and every payout maintenance are zero, and\nG + protocol_fee + the reimbursed gas + refund_amount equals\noriginal_reserved_amount. A task that is refunded in full has G = 0 and pays\nno protocol fee.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
       "properties": {
+        "channel_address": {
+          "description": "Channel whose quota was used; empty when the payer has none.",
+          "type": "string"
+        },
+        "compute_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Fields 29-42 belong to fee rule 5. The rates, the gateway, the channel and\nthe day are the admission snapshots."
+        },
         "effective_verify_round": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_in_quota_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_over_quota_bps": {
           "format": "int64",
           "type": "integer"
         },
@@ -8813,9 +10997,22 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "gateway_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gateway_fee_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_fee_payee": {
+          "type": "string"
+        },
         "generated_token_count": {
           "format": "uint64",
           "type": "string"
+        },
+        "in_quota_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
         },
         "maintenance_fee": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -8831,6 +11028,9 @@
           "type": "string"
         },
         "original_reserved_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "protocol_fee": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "refund_amount": {
@@ -8882,9 +11082,19 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "treasury_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
         "unpaid_seat_total": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Seats of anchor-audit panel members that did not vote, already included in\nmaintenance_fee and sent to the treasury with it."
+        },
+        "validator_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_fee_bps": {
+          "format": "int64",
+          "type": "integer"
         },
         "verifier_payouts": {
           "items": {
@@ -8895,6 +11105,13 @@
         },
         "verifier_slot_gross": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "verify_pool_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "verify_share_bps": {
+          "format": "int64",
+          "type": "integer"
         },
         "work_unit": {
           "format": "uint64",
@@ -9174,6 +11391,19 @@
         "budget_status": {
           "$ref": "#/definitions/task.v1.TaskBudgetStatus"
         },
+        "channel_address": {
+          "description": "Channel of the payer; empty for none.",
+          "type": "string"
+        },
+        "fee_in_quota_bps_snapshot": {
+          "description": "Fields 25-32 are written at admission under fee rule 5 and stay zero or\nempty under fee rules 2 and 3. Under fee rule 5 worker_max + verify_max is\nthe largest net compute amount and verify_max is the part of it that\nverify_ratio_bps_snapshot gives, rounded down. routing_fee_payee is the\ngateway that receives the gateway fee. maintenance_rate_bps_snapshot, fields\n19-22 and field 24 are zero or empty.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_over_quota_bps_snapshot": {
+          "format": "int64",
+          "type": "integer"
+        },
         "fee_policy_version_snapshot": {
           "format": "uint64",
           "type": "string"
@@ -9187,6 +11417,10 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "gas_reimbursement_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_fee_bps_snapshot": {
           "format": "int64",
           "type": "integer"
         },
@@ -9225,6 +11459,18 @@
         "price_bid": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "protocol_fee_max": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Protocol fee reserved on top of the largest net compute amount. The whole\namount is reserved at the over-quota rate, because the quota left when the\norder is recorded is unknown to its signer; the excess is refunded."
+        },
+        "quota_day": {
+          "description": "UTC day and amount of channel quota reserved for the task. Settlement uses\nat most this amount and returns the rest only within the same day.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "quota_reserved": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
         "reserved_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -9250,6 +11496,10 @@
         },
         "tx_fee_reserve_remaining": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_fee_bps_snapshot": {
+          "format": "int64",
+          "type": "integer"
         },
         "verify_max": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -9695,16 +11945,30 @@
       "type": "object"
     },
     "task.v1.TaskFeeParamsV1": {
-      "description": "TaskFeeParamsV1 freezes the Phase 0 billing and reimbursement rule.\n\nThe TRUEOPEN_TASK_PARAMS_V1 frame of this message depends on the body's own\nfee_rule_version: a version 2 body frames fields 1-7 only, so a historical\nversion 2 parameter row keeps the commitment it was published with; a\nversion 3 body frames fields 1-9.",
+      "description": "TaskFeeParamsV1 freezes the Phase 0 billing and reimbursement rule.\n\nThe TRUEOPEN_TASK_PARAMS_V1 frame of this message depends on the body's own\nfee_rule_version: a version 2 body frames fields 1-7 only, so a historical\nversion 2 parameter row keeps the commitment it was published with; a\nversion 3 body frames fields 1-9, so a version 3 row keeps its commitment\ntoo; a version 5 body frames fields 1-15. Version 4 is not used.",
       "properties": {
         "fee_policy_version": {
           "format": "uint64",
           "type": "string"
         },
         "fee_rule_version": {
-          "description": "2 is PHASE0_PER_OUTPUT_TOKEN_V2, 3 is PHASE0_PER_OUTPUT_TOKEN_V3, which adds\nthe routing fee and the model revenue. The current body carries 3. It is\nchanged by an upgrade migration only, never by a parameter update, and is\nfrozen into every task at admission.",
+          "description": "2 is PHASE0_PER_OUTPUT_TOKEN_V2, 3 is PHASE0_PER_OUTPUT_TOKEN_V3, which adds\nthe routing fee and the model revenue. 5 is CHANNEL_QUOTA_FEE_V5, which adds\nthe protocol fee on top of the net compute amount: a lower rate inside the\npayer's channel quota and a higher one above it. It is set by genesis or an\nupgrade migration only, never by a parameter update, and is frozen into\nevery task at admission.",
           "format": "uint64",
           "type": "string"
+        },
+        "gateway_fee_bps": {
+          "description": "Fields 10-15 belong to fee rule 5 and are zero in a version 2 or 3 body.\nUnder fee rule 5 maintenance_rate_bps, routing_fee_bps and\nmodel_revenue_bps must be zero. The two protocol fee rates and the channel\nquota are stakebook parameters, and the verify share is the model profile's\nown; all of them are frozen in TaskBudgetState.\n\nParts of the protocol fee, each a share of the net compute amount in basis\npoints: to the gateway that recorded the task, and to the validators' daily\ncash pool. The treasury receives the rest. Their sum must not exceed\neither protocol fee rate.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "immediate_exposure_bps": {
+          "description": "Largest amount paid this way that is still inside a publication window, in\nbasis points of the worker's own bond. Bootstrap funds do not count. A task\nabove the limit goes to the batch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "immediate_settlement_enabled": {
+          "description": "Whether a worker at or above the standard bond is paid when each task is\nfinal instead of with its batch.",
+          "type": "boolean"
         },
         "maintenance_rate_bps": {
           "format": "int64",
@@ -9729,8 +11993,20 @@
           "format": "int64",
           "type": "integer"
         },
+        "renewal_max_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "renewal_window_seconds": {
+          "description": "Limits of one renewal group: seconds after the anchor task was recorded, and\nthe cumulative amount of its renewals. An order above either limit settles\nas usual and earns no emission.",
+          "format": "uint64",
+          "type": "string"
+        },
         "routing_fee_bps": {
           "description": "Share of the inference charge, in basis points (at most 10000), paid on top\nof the order to the Builder that recorded the task. Fee rule 3 only; zero in\na version 2 body.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "validator_fee_bps": {
           "format": "int64",
           "type": "integer"
         }
@@ -10005,12 +12281,27 @@
     "task.v1.TaskSettlementState": {
       "description": "TaskSettlementState is the single committed settlement authority.",
       "properties": {
+        "channel_address": {
+          "type": "string"
+        },
+        "compute_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Fields 39-52 copy SettlementPlanV1 fields 29-42; they are zero or empty\nunder fee rules 2 and 3."
+        },
         "effective_verify_round": {
           "format": "int64",
           "type": "integer"
         },
         "failure_class": {
           "$ref": "#/definitions/task.v1.TaskFailureClass"
+        },
+        "fee_in_quota_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "fee_over_quota_bps": {
+          "format": "int64",
+          "type": "integer"
         },
         "fee_rule_version": {
           "format": "uint64",
@@ -10031,9 +12322,22 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "gateway_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "gateway_fee_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_fee_payee": {
+          "type": "string"
+        },
         "generated_token_count": {
           "format": "uint64",
           "type": "string"
+        },
+        "in_quota_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
         },
         "infer_receipt_ref_or_zero32": {
           "format": "trueopen-hash32",
@@ -10056,6 +12360,9 @@
           "type": "string"
         },
         "original_reserved_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "protocol_fee": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "refund_amount": {
@@ -10125,8 +12432,18 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "treasury_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
         "unpaid_seat_total": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_fee": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "validator_fee_bps": {
+          "format": "int64",
+          "type": "integer"
         },
         "verdict": {
           "$ref": "#/definitions/task.v1.TaskVerdict"
@@ -10137,6 +12454,13 @@
         },
         "verifier_slot_gross": {
           "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "verify_pool_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "verify_share_bps": {
+          "format": "int64",
+          "type": "integer"
         },
         "work_unit": {
           "format": "uint64",
@@ -12249,6 +14573,148 @@
         }
       },
       "type": "object"
+    },
+    "timelock.v1.OperationStatus": {
+      "default": "OPERATION_STATUS_UNSPECIFIED",
+      "description": "OperationStatus is the lifecycle of one queued operation.\n\n - OPERATION_STATUS_UNSPECIFIED: Never stored.\n - OPERATION_STATUS_QUEUED: Waiting for executable_time.\n - OPERATION_STATUS_EXECUTED: Every message was executed.\n - OPERATION_STATUS_FAILED: A message failed, so none of them took effect.\n - OPERATION_STATUS_CANCELLED: Cancelled by a later proposal before it was executed.",
+      "enum": [
+        "OPERATION_STATUS_UNSPECIFIED",
+        "OPERATION_STATUS_QUEUED",
+        "OPERATION_STATUS_EXECUTED",
+        "OPERATION_STATUS_FAILED",
+        "OPERATION_STATUS_CANCELLED"
+      ],
+      "type": "string"
+    },
+    "timelock.v1.QueryOperationResponse": {
+      "description": "QueryOperationResponse returns the operation.",
+      "properties": {
+        "operation": {
+          "$ref": "#/definitions/timelock.v1.QueuedOperation"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.QueryOperationsResponse": {
+      "description": "QueryOperationsResponse lists the operations.",
+      "properties": {
+        "next": {
+          "description": "next is the start_before of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/definitions/timelock.v1.QueuedOperation",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.QueryParamsResponse": {
+      "description": "QueryParamsResponse returns the parameters.",
+      "properties": {
+        "meta": {
+          "$ref": "#/definitions/timelock.v1.TimelockParamsMetaState"
+        },
+        "params": {
+          "$ref": "#/definitions/timelock.v1.TimelockParamsV1"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.QueuedOperation": {
+      "description": "QueuedOperation is a list of governance messages executed together, in order,\nonce executable_time is reached.",
+      "properties": {
+        "executable_time": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "failed_message_index": {
+          "description": "Set when status is FAILED: position of the message that failed and why.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "failure_reason": {
+          "type": "string"
+        },
+        "finished_height": {
+          "description": "Height the operation reached its final status at; zero while queued.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "messages": {
+          "description": "Every message is signed by the governance authority.",
+          "items": {
+            "$ref": "#/definitions/google.protobuf.Any",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "queued_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "queued_time": {
+          "description": "UNIX seconds.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/timelock.v1.OperationStatus"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.TimelockParamsMetaState": {
+      "description": "TimelockParamsMetaState is written atomically with TimelockParamsV1.",
+      "properties": {
+        "params_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.TimelockParamsV1": {
+      "description": "TimelockParamsV1 is the governed parameter root of the timelock.",
+      "properties": {
+        "delay_seconds": {
+          "description": "Time between queueing and execution. A change does not move operations that\nare already queued.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_executions_per_block": {
+          "description": "Operations executed per block; the rest wait for the next block.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_messages_per_operation": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_operation_gas": {
+          "description": "Gas limit of one operation.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "schema_version": {
+          "description": "Parameter body schema version; 1 for this contract.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
     }
   },
   "info": {
@@ -12256,6 +14722,427 @@
     "version": "version not set"
   },
   "paths": {
+    "/TrueOpen/custody/v1/custodies": {
+      "get": {
+        "operationId": "Query_Custodies",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/custody.v1.QueryCustodiesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Custodies returns every account.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/custody/v1/custody/{custody_id}": {
+      "get": {
+        "operationId": "Query_Custody",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "custody_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/custody.v1.QueryCustodyResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Custody returns one account.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/custody/v1/proposal/{proposal_id}": {
+      "get": {
+        "operationId": "Query_CustodyProposal",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/custody.v1.QueryCustodyProposalResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "CustodyProposal returns one proposal.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/custody/v1/proposals": {
+      "get": {
+        "operationId": "Query_CustodyProposals",
+        "parameters": [
+          {
+            "description": "Zero returns the proposals of every account.",
+            "format": "uint64",
+            "in": "query",
+            "name": "custody_id",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "default": "CUSTODY_PROPOSAL_STATUS_UNSPECIFIED",
+            "description": "UNSPECIFIED returns every status.\n\n - CUSTODY_PROPOSAL_STATUS_UNSPECIFIED: Never stored.\n - CUSTODY_PROPOSAL_STATUS_OPEN: Collecting approvals.\n - CUSTODY_PROPOSAL_STATUS_WAITING: Approved and waiting for executable_time.\n - CUSTODY_PROPOSAL_STATUS_EXECUTED: Executed.\n - CUSTODY_PROPOSAL_STATUS_CANCELLED: Cancelled by the members.\n - CUSTODY_PROPOSAL_STATUS_EXPIRED: Not executed before expires_at.\n - CUSTODY_PROPOSAL_STATUS_VOIDED: The members changed after the proposal was created.\n - CUSTODY_PROPOSAL_STATUS_FAILED: The action was rejected at execution and nothing was applied.",
+            "enum": [
+              "CUSTODY_PROPOSAL_STATUS_UNSPECIFIED",
+              "CUSTODY_PROPOSAL_STATUS_OPEN",
+              "CUSTODY_PROPOSAL_STATUS_WAITING",
+              "CUSTODY_PROPOSAL_STATUS_EXECUTED",
+              "CUSTODY_PROPOSAL_STATUS_CANCELLED",
+              "CUSTODY_PROPOSAL_STATUS_EXPIRED",
+              "CUSTODY_PROPOSAL_STATUS_VOIDED",
+              "CUSTODY_PROPOSAL_STATUS_FAILED"
+            ],
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "start_before resumes below this id (exclusive); zero starts at the newest.",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_before",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/custody.v1.QueryCustodyProposalsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "CustodyProposals pages over the proposals, newest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/bucket": {
+      "get": {
+        "operationId": "Query_Bucket",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryBucketResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Bucket returns the current water level.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/day/{day}": {
+      "get": {
+        "operationId": "Query_DayRecord",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "day",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryDayRecordResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "DayRecord returns one UTC day and its model rows.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/days": {
+      "get": {
+        "operationId": "Query_DayRecords",
+        "parameters": [
+          {
+            "description": "start_before resumes below this day (exclusive); zero starts at the newest.",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_before",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 30, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryDayRecordsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "DayRecords pages over the days, newest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/params": {
+      "get": {
+        "operationId": "Query_Params",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryParamsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Params returns the current parameters and an accepted pending update.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/rewards/{address}": {
+      "get": {
+        "operationId": "Query_Rewards",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "start_before resumes below this day (exclusive); zero starts at the newest.",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_before",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the number of days (default 30, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryRewardsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Rewards returns one address's rewards by day and role, newest day first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/subsidy_payers": {
+      "get": {
+        "operationId": "Query_SubsidyPayers",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QuerySubsidyPayersResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "SubsidyPayers returns the registered subsidy payers.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/supply": {
+      "get": {
+        "operationId": "Query_Supply",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QuerySupplyResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Supply returns the minted, locked and circulating amounts.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/vesting_grants": {
+      "get": {
+        "operationId": "Query_VestingGrants",
+        "parameters": [
+          {
+            "description": "Empty returns every grant.",
+            "in": "query",
+            "name": "beneficiary_address",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryVestingGrantsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "VestingGrants returns the vesting grants and their release progress.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/emission/v1/whitelist": {
+      "get": {
+        "operationId": "Query_Whitelist",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/emission.v1.QueryWhitelistResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Whitelist returns the whitelist.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/hub/v1/beacon/{height}": {
       "get": {
         "operationId": "Query_Beacon",
@@ -14306,6 +17193,487 @@
         ]
       }
     },
+    "/TrueOpen/stakebook/v1/bond_slots/{address}/{role}": {
+      "get": {
+        "operationId": "Query_BondSlots",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "enum": [
+              "STAKE_ROLE_UNSPECIFIED",
+              "STAKE_ROLE_GPU",
+              "STAKE_ROLE_VALIDATOR",
+              "STAKE_ROLE_GATEWAY",
+              "STAKE_ROLE_CHANNEL"
+            ],
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryBondSlotsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BondSlots returns real and bootstrap stake of one address and role.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/bootstrap_history": {
+      "get": {
+        "operationId": "Query_BootstrapHistory",
+        "parameters": [
+          {
+            "description": "Empty returns every address.",
+            "in": "query",
+            "name": "address",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "start_before resumes below this sequence (exclusive); zero starts at the newest.",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_before",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryBootstrapHistoryResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BootstrapHistory pages over the changes of the bootstrap book, newest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/bootstrap_pool": {
+      "get": {
+        "operationId": "Query_BootstrapPool",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryBootstrapPoolResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BootstrapPool returns the pool's book.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/bootstrap_slot/{address}": {
+      "get": {
+        "operationId": "Query_BootstrapSlot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryBootstrapSlotResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BootstrapSlot returns the bootstrap slots of one address.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/channel_slot/{channel_address}": {
+      "get": {
+        "operationId": "Query_ChannelSlot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryChannelSlotResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "ChannelSlot returns one channel's stake, quota and payers.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/delegation_capacity/{validator_address}": {
+      "get": {
+        "operationId": "Query_DelegationCapacity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "validator_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryDelegationCapacityResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "DelegationCapacity returns how much more a validator can take.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/delegations/{delegator_address}": {
+      "get": {
+        "operationId": "Query_Delegations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "delegator_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "start_after resumes after this validator (exclusive); empty starts at the beginning.",
+            "in": "query",
+            "name": "start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryDelegationsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Delegations pages over one delegator's delegations.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/gateway_stake/{gateway_address}": {
+      "get": {
+        "operationId": "Query_GatewayStake",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryGatewayStakeResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "GatewayStake returns one gateway's stake.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/params": {
+      "get": {
+        "operationId": "Query_Params",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryParamsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Params returns the current parameters.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/payer_channel/{payer_address}": {
+      "get": {
+        "operationId": "Query_PayerChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "payer_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryPayerChannelResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PayerChannel returns the channel of one payer.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/positions/{address}": {
+      "get": {
+        "operationId": "Query_Positions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryPositionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Positions returns every TO1 position of one address.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/proposal_tier/{proposal_id}": {
+      "get": {
+        "operationId": "Query_ProposalTier",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryProposalTierResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "ProposalTier returns the pass rule and stake tally of one proposal.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/validators": {
+      "get": {
+        "operationId": "Query_Validators",
+        "parameters": [
+          {
+            "description": "start_after resumes after this address (exclusive); empty starts at the beginning.",
+            "in": "query",
+            "name": "start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryValidatorsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Validators pages over the validators.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/stakebook/v1/voting_power/{address}": {
+      "get": {
+        "operationId": "Query_VotingPower",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Zero reads the current height; otherwise the proposal's snapshot.",
+            "format": "uint64",
+            "in": "query",
+            "name": "proposal_id",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryVotingPowerResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "VotingPower returns one address's voting power by source.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/anchor_audits/pending": {
       "get": {
         "operationId": "Query_AnchorAuditsPending",
@@ -16214,6 +19582,41 @@
         ]
       }
     },
+    "/TrueOpen/task/v1/task_fee_breakdown/{task_id}": {
+      "get": {
+        "operationId": "Query_TaskFeeBreakdown",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryTaskFeeBreakdownResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "TaskFeeBreakdown returns the fees of one fee rule 5 task and whether it\nearns emission.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/v1_dispatch_pauses": {
       "get": {
         "operationId": "Query_V1DispatchPauses",
@@ -16576,6 +19979,117 @@
           }
         },
         "summary": "WorkerLateSubmissions lists a Worker's audits that await or carry a late submission.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/timelock/v1/operation/{operation_id}": {
+      "get": {
+        "operationId": "Query_Operation",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/timelock.v1.QueryOperationResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Operation returns one operation.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/timelock/v1/operations": {
+      "get": {
+        "operationId": "Query_Operations",
+        "parameters": [
+          {
+            "default": "OPERATION_STATUS_UNSPECIFIED",
+            "description": "UNSPECIFIED returns every status.\n\n - OPERATION_STATUS_UNSPECIFIED: Never stored.\n - OPERATION_STATUS_QUEUED: Waiting for executable_time.\n - OPERATION_STATUS_EXECUTED: Every message was executed.\n - OPERATION_STATUS_FAILED: A message failed, so none of them took effect.\n - OPERATION_STATUS_CANCELLED: Cancelled by a later proposal before it was executed.",
+            "enum": [
+              "OPERATION_STATUS_UNSPECIFIED",
+              "OPERATION_STATUS_QUEUED",
+              "OPERATION_STATUS_EXECUTED",
+              "OPERATION_STATUS_FAILED",
+              "OPERATION_STATUS_CANCELLED"
+            ],
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "start_before resumes below this id (exclusive); zero starts at the newest.",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_before",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/timelock.v1.QueryOperationsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Operations pages over the operations, newest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/timelock/v1/params": {
+      "get": {
+        "operationId": "Query_Params",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/timelock.v1.QueryParamsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Params returns the current parameters.",
         "tags": [
           "Query"
         ]

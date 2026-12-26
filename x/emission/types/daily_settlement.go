@@ -69,8 +69,8 @@ func (p DailyParams) builderRate() uint64 {
 	return p.BuilderTeam + p.BuilderInvestor + p.BuilderFoundation
 }
 
-// BucketState is what one day hands to the next. All amounts are uto1.
-type BucketState struct {
+// SettlementState is what one day hands to the next. All amounts are uto1.
+type SettlementState struct {
 	// Day is the day to settle next, counted from 0 at genesis.
 	Day uint64
 	// Water is what earlier days left in the bucket.
@@ -175,8 +175,8 @@ func DecayedQuota(first, num, den, periods uint64) (uint64, error) {
 //	over    = max(0, rest - quota * cap_days), water' = rest - over
 //
 // On error nothing may be minted and state is unchanged.
-func SettleDay(state BucketState, params DailyParams, flow uint64) (DayResult, BucketState, error) {
-	fail := func(err error) (DayResult, BucketState, error) { return DayResult{}, state, err }
+func SettleDay(state SettlementState, params DailyParams, flow uint64) (DayResult, SettlementState, error) {
+	fail := func(err error) (DayResult, SettlementState, error) { return DayResult{}, state, err }
 	if err := params.Validate(); err != nil {
 		return fail(err)
 	}
@@ -225,7 +225,7 @@ func SettleDay(state BucketState, params DailyParams, flow uint64) (DayResult, B
 	if err := result.CheckConservation(); err != nil {
 		return fail(err)
 	}
-	return result, BucketState{
+	return result, SettlementState{
 		Day: nextDay, Water: result.WaterAfter,
 		SupplyQuota: result.SupplyQuota, BuilderQuota: result.BuilderQuota, ValidatorFloor: result.ValidatorFloor,
 	}, nil

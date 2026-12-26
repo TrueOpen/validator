@@ -183,6 +183,7 @@ func (k Keeper) GetHubParams(ctx sdk.Context) types.HubParamsSnapshot {
 		MaxQueryResponseBytes:        params.QueryEvent.MaxQueryResponseBytes,
 		MaxEndblockVisitedItemsTotal: params.QueryEvent.MaxEndblockVisitedItemsTotal,
 		BusinessDenom:                params.Phase0.BusinessDenom,
+		NativeTokenEnabled:           params.Phase0.NativeTokenEnabled,
 		MinValidatorSeparation:       params.Service.MinValidatorSeparation,
 		WorkerQuota: types.WorkerQuotaTerms{
 			PeriodValueBpsOfBond:   params.Service.WorkerQuotaPeriodValueBpsOfBond,

@@ -284,3 +284,8 @@ func (k Keeper) reconstructSettlementPlan(ctx context.Context, settlement types.
 	}
 	return plan, nil
 }
+
+// TaskFeeBreakdown belongs to fee rule 5, which no task of this binary uses.
+func (q *queryServer) TaskFeeBreakdown(context.Context, *types.QueryTaskFeeBreakdownRequest) (*types.QueryTaskFeeBreakdownResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "fee rule 5 is not supported")
+}

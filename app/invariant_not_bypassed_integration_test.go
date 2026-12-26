@@ -189,7 +189,7 @@ func populateSyntheticRetainedStateForP01(tb testing.TB, app *App, ctx sdk.Conte
 	funder := sdk.AccAddress(bytes.Repeat([]byte{0x9A}, 20))
 	totalFund := uint64(n) * 10_000
 	coins := sdk.NewCoins(sdk.NewCoin(denom, sdkmath.NewIntFromUint64(totalFund)))
-	require.NoError(tb, app.BankKeeper.MintCoins(ctx, minttypes.ModuleName, coins))
+	fundMintAccount(tb, app, ctx, coins)
 	require.NoError(tb, app.BankKeeper.SendCoinsFromModuleToAccount(ctx, minttypes.ModuleName, funder, coins))
 
 	escrowTotal := uint64(0)
@@ -298,7 +298,7 @@ func TestEndBlockRuntimeInvariantsAreO1WithoutFullTableScans(t *testing.T) {
 
 	// Corrupt task_escrow bank balance by +1 atomic unit -> O(1) EndBlock custody check fails!
 	oneCoin := sdk.NewCoins(sdk.NewCoin(hubtypes.DefaultBusinessDenom, sdkmath.OneInt()))
-	require.NoError(t, app.BankKeeper.MintCoins(ctx, minttypes.ModuleName, oneCoin))
+	fundMintAccount(t, app, ctx, oneCoin)
 	require.NoError(t, app.BankKeeper.SendCoinsFromModuleToModule(ctx, minttypes.ModuleName, shared.TaskEscrowModuleName, oneCoin))
 	require.ErrorContains(t, app.trueopenInvariants.runChecks(ctx, invariantBlockChecks), "runtime invariant task/escrow_reserved failed")
 }
