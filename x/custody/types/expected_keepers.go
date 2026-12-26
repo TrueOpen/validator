@@ -35,6 +35,13 @@ type StakebookKeeper interface {
 	RecallBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error
 }
 
+// BootstrapReader is the part of x/stakebook that tells how much a slot holds. A
+// recall may succeed and still leave the funds where open work needs them, so
+// only the difference says what came back.
+type BootstrapReader interface {
+	BootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
+}
+
 // BuilderPayeeKeeper lets a custody account act on the daily builder emission it
 // is paid.
 type BuilderPayeeKeeper interface {

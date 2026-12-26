@@ -185,7 +185,7 @@ func emptyFixture(t *testing.T) *fixture {
 	key, bankKey := storetypes.NewKVStoreKey(types.StoreKey), storetypes.NewKVStoreKey("fakebank")
 	ctx := testutil.DefaultContextWithKeys(
 		map[string]*storetypes.KVStoreKey{types.StoreKey: key, "fakebank": bankKey}, nil, nil,
-	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("custody-test-1").WithEventManager(sdk.NewEventManager())
+	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("trueopen-test-1").WithEventManager(sdk.NewEventManager())
 	h := &host{key: bankKey, enabled: true}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
 		Dependencies{Bank: h, Hub: h, Emission: h, Stakebook: h, BuilderPayee: h, Timelock: h})

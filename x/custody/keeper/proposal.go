@@ -120,6 +120,9 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
 			return types.ErrInvalidAction.Wrap("the members and the threshold are already these")
 		}
+		if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), len(content.MemberAddresses), content.Threshold); err != nil {
+			return types.ErrInvalidAction.Wrap(err.Error())
+		}
 		for _, member := range content.MemberAddresses {
 			if err := signer(member); err != nil {
 				return err
@@ -212,6 +215,12 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 		step = action.GetBeneficiary().Step
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
 		step = action.GetBuilderPayee().Step
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
+		if k.rules.TighteningIsImmediate {
+			if tightens, err := custody.Limits.Tightens(*action.GetSetLimits()); err != nil || tightens {
+				return 0, err
+			}
+		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER:
 		if custody.Limits.UnlimitedDaily {
 			return 0, nil
@@ -261,8 +270,14 @@ func (k Keeper) cancel(ctx context.Context, msg *types.MsgCustodyCancel) (types.
 	if slices.Contains(p.CancelAddresses, msg.MemberAddress) {
 		return p.Status, nil
 	}
+	needsThreshold := types.CancelNeedsThreshold(p.Kind)
+	if limits := p.Action.GetSetLimits(); limits != nil && k.rules.TighteningCancelNeedsThreshold {
+		if needsThreshold, err = custody.Limits.Tightens(*limits); err != nil {
+			return p.Status, err
+		}
+	}
 	p.CancelAddresses = append(p.CancelAddresses, msg.MemberAddress)
-	if types.CancelNeedsThreshold(p.Kind) && uint64(len(p.CancelAddresses)) < uint64(custody.Threshold) {
+	if needsThreshold && uint64(len(p.CancelAddresses)) < uint64(custody.Threshold) {
 		return p.Status, k.Proposals.Set(ctx, p.Id, p)
 	}
 	cancelled := types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_CANCELLED

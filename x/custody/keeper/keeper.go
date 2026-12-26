@@ -38,7 +38,8 @@ type Dependencies struct {
 
 // Keeper owns the shared accounts that need several members to agree.
 type Keeper struct {
-	deps Dependencies
+	deps  Dependencies
+	rules types.Rules
 
 	Schema         collections.Schema
 	Custodies      collections.Map[uint64, types.Custody]
@@ -59,7 +60,8 @@ func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec 
 	sb := collections.NewSchemaBuilder(storeService)
 	pairKey := collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)
 	k := Keeper{
-		deps: deps,
+		deps:  deps,
+		rules: types.PresetRules(),
 
 		Custodies:      collections.NewMap(sb, types.CustodiesPrefix, "custodies", collections.Uint64Key, codec.CollValue[types.Custody](cdc)),
 		Proposals:      collections.NewMap(sb, types.ProposalsPrefix, "proposals", collections.Uint64Key, codec.CollValue[types.CustodyProposal](cdc)),
@@ -95,7 +97,11 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 		func(v types.Custody) uint64 { return v.Id }); err != nil {
 		return err
 	}
+	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
 	for _, custody := range gs.Custodies {
+		if err := k.rules.ValidateThreshold(chainID, len(custody.MemberAddresses), custody.Threshold); err != nil {
+			return fmt.Errorf("custody %d: %w", custody.Id, err)
+		}
 		if err := k.CustodyByAddress.Set(ctx, types.CustodyAddress(custody.Id), custody.Id); err != nil {
 			return err
 		}
