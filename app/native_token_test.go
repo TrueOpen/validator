@@ -173,7 +173,7 @@ func nativeTokenGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []b
 	}}
 	stakebook.VotingCheckpoints = []stakebooktypes.VotingCheckpoint{
 		{Address: addressOf(8), Height: 1, Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF},
-		{Address: addressOf(9), Height: 1, Power: amount, Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATION, ValidatorAddress: addressOf(8)},
+		{Address: addressOf(9), Height: 1, Power: amount, Shares: "7", Source: stakebooktypes.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATION, ValidatorAddress: addressOf(8)},
 	}
 	stakebook.VotingTotalCheckpoints = []stakebooktypes.VotingTotalCheckpoint{{Height: 1, Power: amount}}
 	stakebook.ProposalVotes = []stakebooktypes.ProposalVoteState{{ProposalId: 1}}

@@ -49,7 +49,7 @@ func TestStoredRowsKeepTheSchemaV4Fields(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, amount, storedSlash.BootstrapDebit)
 
-	model := types.ModelState{ModelId: id, ProposerAddress: operator, RegistrationDeposit: amount, RegistrationDepositStatus: types.ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_HELD}
+	model := types.ModelState{ModelId: id, ProposerAddress: operator, RegistrationDeposit: amount, StatusSinceTime: 17, RegistrationDepositStatus: types.ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_HELD}
 	require.NoError(t, f.keeper.Model.Set(f.ctx, faultKey, model))
 	storedModel, err := f.keeper.Model.Get(f.ctx, faultKey)
 	require.NoError(t, err)

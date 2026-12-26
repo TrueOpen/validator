@@ -200,8 +200,10 @@ type TaskDispatchBasisState struct {
 	TaskId               []byte              `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	Kind                 DispatchBasisKindV1 `protobuf:"varint,2,opt,name=kind,proto3,enum=task.v1.DispatchBasisKindV1" json:"kind,omitempty"`
 	AnchorTaskIdOrZero32 []byte              `protobuf:"bytes,3,opt,name=anchor_task_id_or_zero32,json=anchorTaskIdOrZero32,proto3" json:"anchor_task_id_or_zero32,omitempty"`
-	// Set when the renewal was over a limit of its group at admission. The order
-	// settles as usual and earns no emission.
+	// Set when the group was past its time limit, or its amount limit was already
+	// used up, at admission. The whole order then earns no emission; it settles as
+	// usual. A renewal that only crosses the amount limit does not set this, and only
+	// the part above the limit is excluded.
 	RenewalOverLimit bool `protobuf:"varint,4,opt,name=renewal_over_limit,json=renewalOverLimit,proto3" json:"renewal_over_limit,omitempty"`
 }
 
