@@ -126,7 +126,7 @@ func (k Keeper) matureRewards(ctx context.Context, budget *uint32) error {
 				return err
 			}); err != nil {
 				// A claim tries again. The others must not wait for it.
-				k.countFailure(ctx, record.Day, rewardRowName("settle", key.K2(), role), err)
+				k.countFailure(ctx, ledgerFailure{record.Day, "settle reward", key.K2(), role}, err)
 			}
 			state.LastPayeeAddress, state.LastRole = key.K2(), role
 			*budget--
@@ -148,10 +148,6 @@ func (k Keeper) matureRewards(ctx context.Context, budget *uint32) error {
 		spendRow(budget)
 	}
 	return nil
-}
-
-func rewardRowName(action, payee string, role types.RewardRole) string {
-	return fmt.Sprintf("%s %s of %s", action, role, payee)
 }
 
 // pruneDispatchFlows removes rows only the closing of the day reads.
@@ -218,13 +214,11 @@ func (k Keeper) mintDay(ctx context.Context, record types.DayRecord) (types.DayR
 	if err := k.moveToVault(ctx, types.ModuleName, unowned); err != nil {
 		return record, err
 	}
-	full, err := k.clockSince(ctx, clockFull, 0, record.Day)
+	latest, _, err := k.latestDay(ctx)
 	if err != nil {
 		return record, err
 	}
-	if err := k.setClock(ctx, clockMatured, record.Day, full); err != nil {
-		return record, err
-	}
+	record.MaturedFullDays = latest.FullDays
 	record.Status, record.MaturedHeight = types.DayStatus_DAY_STATUS_MATURED, uint64(sdk.UnwrapSDKContext(ctx).BlockHeight())
 	if err := k.DayRecords.Set(ctx, record.Day, record); err != nil {
 		return record, err
@@ -272,15 +266,12 @@ func (k Keeper) expireRewards(ctx context.Context, budget *uint32) error {
 			role := types.RewardRole(key.K3())
 			if err := isolated(ctx, func(ctx context.Context) error { return k.expireRow(ctx, record, key.K2(), role) }); err != nil {
 				// The row and its coins stay where they are.
-				k.countFailure(ctx, record.Day, rewardRowName("expire", key.K2(), role), err)
+				k.countFailure(ctx, ledgerFailure{record.Day, "expire reward", key.K2(), role}, err)
 			}
 			state.LastPayeeAddress, state.LastRole = key.K2(), role
 			*budget--
 		}
 		if *budget != 0 {
-			if err := k.dropClock(ctx, state.Day); err != nil {
-				return err
-			}
 			state = nextSweepDay(state)
 			spendRow(budget)
 		}
@@ -307,7 +298,7 @@ func (k Keeper) expireRow(ctx context.Context, record types.DayRecord, payee str
 	if waiting != 0 {
 		// The payee could not take it, so it must not lose it.
 		if err := isolated(ctx, func(ctx context.Context) error { return k.payWaiting(ctx, payee, waiting) }); err != nil {
-			k.countFailure(ctx, record.Day, rewardRowName("pay the waiting part to", payee, role), err)
+			k.countFailure(ctx, ledgerFailure{record.Day, "pay waiting reward", payee, role}, err)
 		} else {
 			left -= waiting
 		}

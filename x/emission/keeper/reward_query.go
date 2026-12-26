@@ -87,7 +87,7 @@ func (q *queryServer) Rewards(ctx context.Context, req *types.QueryRewardsReques
 	} else if !errors.Is(err, collections.ErrNotFound) {
 		return nil, err
 	}
-	debt, err := k.rewardDebt(ctx, address, 0, 0)
+	debt, err := k.rewardDebt(ctx, address)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +95,7 @@ func (q *queryServer) Rewards(ctx context.Context, req *types.QueryRewardsReques
 	// delegator are not touched.
 	totals.claimable -= min(debt, totals.own)
 	response.TotalClaimable, response.TotalPending = shared.NewAmount(totals.claimable), shared.NewAmount(totals.pending)
+	response.OutstandingDebt = shared.NewAmount(debt)
 	response.ClaimableCash = shared.NewAmount(totals.cash)
 	return response, nil
 }
@@ -127,10 +128,7 @@ func (k Keeper) rewardTimes(ctx context.Context, record types.DayRecord) (mature
 		return 0, 0, err
 	}
 	delay, claim := uint64(record.Params.RewardDelayDays), uint64(record.Params.ClaimExpiryDays)
-	ran, err := k.clockSince(ctx, clockRunning, clockRunning, record.Day)
-	if err != nil {
-		return 0, 0, err
-	}
+	ran := latest.RunningDays - min(latest.RunningDays, record.RunningDays)
 	matureDay := shared.SaturatingAddUint64(latest.Day, delay)
 	matureDay -= min(matureDay, ran)
 	if record.Status != types.DayStatus_DAY_STATUS_MATURED {
@@ -167,7 +165,7 @@ func (k Keeper) rewardRow(ctx context.Context, record types.DayRecord, payee str
 	if err != nil {
 		return row, err
 	}
-	revoked, err := k.rewardDebt(ctx, payee, record.Day, role)
+	revoked, err := k.revokedPart(ctx, record.Day, payee, role)
 	if err != nil {
 		return row, err
 	}

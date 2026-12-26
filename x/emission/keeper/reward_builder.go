@@ -135,7 +135,7 @@ func (k Keeper) payBuilders(ctx context.Context, record types.DayRecord) error {
 			continue
 		}
 		if err := isolated(ctx, func(ctx context.Context) error { return k.payBuilder(ctx, record.Day, part.category, amount) }); err != nil {
-			k.announceFailure(ctx, record.Day, 0, failureReason(fmt.Errorf("%s goes to the vault: %w", part.category, err)))
+			k.announceFailure(ctx, ledgerFailure{day: record.Day, step: "pay builder"}, 0, fmt.Errorf("%s goes to the vault: %w", part.category, err))
 			if err := k.moveToVault(ctx, types.ModuleName, amount); err != nil {
 				return err
 			}

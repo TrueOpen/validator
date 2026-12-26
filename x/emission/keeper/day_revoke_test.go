@@ -3,7 +3,6 @@ package keeper
 import (
 	"testing"
 
-	"cosmossdk.io/collections"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TrueOpen/node/x/emission/types"
@@ -58,12 +57,9 @@ func TestRevokedFlowBeforeTheMintCostsBothThatOrder(t *testing.T) {
 	require.Equal(t, uint64(87*to1), units(t, f.claim(who(20), 9).Amount))
 	require.Equal(t, uint64((2+6)*to1), units(t, f.claim(who(10), 9).Amount))
 	require.Equal(t, uint64(116*to1), units(t, f.claim(who(21), 9).Amount), "the others get what they had")
-	debts := 0
-	require.NoError(t, f.k.RewardDebts.Walk(f.last, nil, func(collections.Triple[string, uint64, uint32], uint64) (bool, error) {
-		debts++
-		return false, nil
-	}))
-	require.Zero(t, debts)
+	gs, err := f.k.ExportGenesis(f.last)
+	require.NoError(t, err)
+	require.Empty(t, gs.RewardDebts)
 	f.checkBooks()
 }
 
@@ -80,15 +76,21 @@ func TestRevokedFlowAfterTheMintIsOwedByTheOneAtFault(t *testing.T) {
 	require.Equal(t, uint64(6*to1), units(t, f.claim(who(10), 1).Amount))
 	require.ErrorIs(t, f.k.RevokeOrderFlow(f.last, revoked, who(11)), types.ErrInvalidRequest)
 	require.NoError(t, f.k.RevokeOrderFlow(f.last, revoked, who(10)))
-	debt, err := f.k.rewardDebt(f.last, who(10).String(), 0, 0)
+	debt, err := f.k.rewardDebt(f.last, who(10).String())
 	require.NoError(t, err)
 	require.Equal(t, uint64(6*to1), debt)
+	gs, err := f.k.ExportGenesis(f.last)
+	require.NoError(t, err)
+	require.Len(t, gs.RewardDebts, 1)
+	owing, err := NewQueryServerImpl(f.k).Rewards(f.last, &types.QueryRewardsRequest{Address: who(10).String()})
+	require.NoError(t, err)
+	require.Equal(t, uint64(6*to1), units(t, owing.OutstandingDebt))
 
 	f.block(testGenesisDay + 8)
 	f.checkBooks()
 	require.Equal(t, uint64((87+29)*to1), units(t, f.claim(who(20), 9).Amount), "the node was not at fault")
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, f.claim(who(10), 9).Status)
-	debt, err = f.k.rewardDebt(f.last, who(10).String(), 0, 0)
+	debt, err = f.k.rewardDebt(f.last, who(10).String())
 	require.NoError(t, err)
 	require.Equal(t, uint64(4*to1), debt, "what the next reward did not cover stays owed")
 	f.checkBooks()

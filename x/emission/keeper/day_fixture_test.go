@@ -311,11 +311,11 @@ func (f *ledgerFixture) blockSignedBy(day uint64, signers ...*stakeInfo) sdk.Con
 // keepRunning stands for the blocks between two blocks of a test on the same or
 // the next day. A larger step is a halt.
 func (f *ledgerFixture) keepRunning(ctx sdk.Context) {
-	last, err := f.k.clock(ctx, clockLastBlock, 0)
+	last, err := optional(ctx, f.k.LastBlockTime)
 	require.NoError(f.t, err)
 	now := uint64(ctx.BlockTime().Unix())
-	if last != 0 && now/secondsPerDay <= last/secondsPerDay+1 {
-		require.NoError(f.t, f.k.setClock(ctx, clockLastBlock, 0, now-1))
+	if last != nil && now/secondsPerDay <= *last/secondsPerDay+1 {
+		require.NoError(f.t, f.k.LastBlockTime.Set(ctx, now-1))
 	}
 }
 
@@ -375,10 +375,14 @@ func sum(t testing.TB, amounts ...shared.Amount) (total uint64) {
 // failures returns the reasons of the failure events of the last block.
 func (f *ledgerFixture) failures() (reasons []string) {
 	for _, event := range f.last.EventManager().Events() {
-		if strings.HasSuffix(event.Type, "EventDaySettlementFailed") {
-			reason, ok := event.GetAttribute("reason")
-			require.True(f.t, ok)
-			reasons = append(reasons, reason.Value)
+		if strings.HasSuffix(event.Type, "EventDaySettlementFailed") || strings.HasSuffix(event.Type, "EventLedgerStepFailed") {
+			text := ""
+			for _, name := range []string{"step", "payee_address", "reason"} {
+				if value, ok := event.GetAttribute(name); ok {
+					text += value.Value
+				}
+			}
+			reasons = append(reasons, text)
 		}
 	}
 	return reasons
@@ -448,7 +452,7 @@ func (f *ledgerFixture) checkBooks() {
 		}
 		role := types.RewardRole(key.K3())
 		row, err := k.RewardBalances.Get(ctx, collections.Join3(key.K1(), key.K2(), key.K3()))
-		if errors.Is(err, collections.ErrNotFound) {
+		if errors.Is(err, collections.ErrNotFound) || row.ExpiredAmount != zeroAmount {
 			earned, err := k.earnedReward(ctx, key.K1(), key.K2(), role)
 			require.NoError(t, err)
 			owed += earned.amount + earned.forfeited
