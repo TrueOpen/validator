@@ -1,0 +1,278 @@
+package types
+
+import (
+	"encoding/hex"
+	"fmt"
+	"unicode/utf8"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
+
+// Kind is the action kind the content belongs to.
+func (a CustodyAction) Kind() CustodyActionKind {
+	switch a.Content.(type) {
+	case *CustodyAction_Transfer:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER
+	case *CustodyAction_AllocateBootstrap:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP
+	case *CustodyAction_RecallBootstrap:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP
+	case *CustodyAction_ClaimVested:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED
+	case *CustodyAction_Beneficiary:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY
+	case *CustodyAction_SetMembers:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS
+	case *CustodyAction_SetLimits:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS
+	case *CustodyAction_BuilderPayee:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE
+	case *CustodyAction_CancelTimelocked:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED
+	default:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED
+	}
+}
+
+// ListableActionKind reports whether kind may stand in allowed_actions.
+// SET_MEMBERS and SET_LIMITS are always allowed and are not listed.
+func ListableActionKind(kind CustodyActionKind) bool {
+	switch kind {
+	case CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED,
+		CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS,
+		CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
+		return false
+	}
+	_, known := CustodyActionKind_name[int32(kind)]
+	return known
+}
+
+// CancelNeedsThreshold reports whether one member is not enough to cancel. One
+// member must neither protect its seat nor disable the timelock's brake.
+func CancelNeedsThreshold(kind CustodyActionKind) bool {
+	return kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS ||
+		kind == CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED
+}
+
+// Validate checks the action against the account that would take it.
+func (a CustodyAction) Validate(custody Custody) error {
+	self := CustodyAddress(custody.Id)
+	notSelf := func(field, value string) error {
+		address, err := ParseAddress(field, value)
+		if err != nil {
+			return err
+		}
+		if address.Equals(self) {
+			return fmt.Errorf("%s must not be the custody account", field)
+		}
+		return nil
+	}
+	bootstrap := func(address string, role CustodyStakeRole, amount shared.Amount) (uint64, error) {
+		if _, err := ParseAddress("address", address); err != nil {
+			return 0, err
+		}
+		if err := validateEnum("role", int32(role), CustodyStakeRole_name); err != nil {
+			return 0, err
+		}
+		return shared.ParseAmount(amount)
+	}
+	twoStep := func(step CustodyBeneficiaryStep, field, next string) error {
+		switch step {
+		case CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_PROPOSE:
+			return notSelf(field, next)
+		case CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT:
+			if next != "" {
+				return fmt.Errorf("%s must be empty for ACCEPT", field)
+			}
+			return nil
+		default:
+			return fmt.Errorf("step is not known")
+		}
+	}
+
+	switch a.Kind() {
+	case CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER:
+		content := a.GetTransfer()
+		if err := notSelf("recipient_address", content.RecipientAddress); err != nil {
+			return err
+		}
+		return requirePositive(shared.ParseAmount(content.Amount))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP:
+		content := a.GetAllocateBootstrap()
+		if content.ExpiryDay == 0 {
+			return fmt.Errorf("expiry_day must be positive")
+		}
+		// A zero amount only extends the slot.
+		_, err := bootstrap(content.Address, content.Role, content.Amount)
+		return err
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP:
+		content := a.GetRecallBootstrap()
+		return requirePositive(bootstrap(content.Address, content.Role, content.Amount))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED:
+		return requireID("grant_id", a.GetClaimVested().GrantId)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
+		content := a.GetBeneficiary()
+		if err := requireID("grant_id", content.GrantId); err != nil {
+			return err
+		}
+		return twoStep(content.Step, "new_beneficiary_address", content.NewBeneficiaryAddress)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
+		content := a.GetBuilderPayee()
+		if err := validateEnum("category", int32(content.Category), CustodyBuilderCategory_name); err != nil {
+			return err
+		}
+		return twoStep(content.Step, "new_payee_address", content.NewPayeeAddress)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
+		content := a.GetSetMembers()
+		return ValidateMembers(content.MemberAddresses, content.Threshold)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
+		return a.GetSetLimits().Validate(self, custody.AllowedActions)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+		content := a.GetCancelTimelocked()
+		if err := requireID("operation_id", content.OperationId); err != nil {
+			return err
+		}
+		if len(content.Reason) == 0 || len(content.Reason) > maxCancelReasonBytes || !utf8.ValidString(content.Reason) {
+			return fmt.Errorf("reason must be 1-%d bytes of UTF-8", maxCancelReasonBytes)
+		}
+		return nil
+	default:
+		return fmt.Errorf("the action has no content")
+	}
+}
+
+func requireID(field string, id uint64) error {
+	if id == 0 {
+		return fmt.Errorf("%s must be positive", field)
+	}
+	return nil
+}
+
+func requirePositive(amount uint64, err error) error {
+	if err != nil {
+		return err
+	}
+	return requireID("amount", amount)
+}
+
+func validateEnum(field string, value int32, names map[int32]string) error {
+	if _, known := names[value]; !known || value == 0 {
+		return fmt.Errorf("%s is not known", field)
+	}
+	return nil
+}
+
+// ActionHash is the digest of one proposal under TRUEOPEN_CUSTODY_ACTION_V1, in
+// 64 lowercase hex digits. The fields of the content follow the head in
+// field-number order.
+func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, action CustodyAction) (string, error) {
+	h := &actionHasher{builder: shared.NewCanonicalHashBuilderV1(shared.DomainCustodyActionV1)}
+	h.builder.Raw([]byte(chainID))
+	h.uint64(custodyID)
+	h.uint64(proposalID)
+	h.uint64(memberVersion)
+	h.enum(int32(action.Kind()))
+
+	switch action.Kind() {
+	case CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER:
+		content := action.GetTransfer()
+		h.address(content.RecipientAddress)
+		h.amount(content.Amount)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP:
+		content := action.GetAllocateBootstrap()
+		h.address(content.Address)
+		h.enum(int32(content.Role))
+		h.amount(content.Amount)
+		h.uint64(content.ExpiryDay)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP:
+		content := action.GetRecallBootstrap()
+		h.address(content.Address)
+		h.enum(int32(content.Role))
+		h.amount(content.Amount)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED:
+		h.uint64(action.GetClaimVested().GrantId)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
+		content := action.GetBeneficiary()
+		h.uint64(content.GrantId)
+		h.enum(int32(content.Step))
+		h.optionalAddress(content.NewBeneficiaryAddress)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
+		content := action.GetSetMembers()
+		h.addresses(content.MemberAddresses)
+		h.builder.Raw(shared.Uint32BE(content.Threshold))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
+		content := action.GetSetLimits()
+		h.amount(content.DailyLimit)
+		h.builder.Raw(shared.BoolByte(content.UnlimitedDaily))
+		h.uint64(content.DelaySeconds)
+		h.uint64(content.ProposalLifetimeSeconds)
+		h.optionalAddress(content.HotOperatorAddress)
+		h.amount(content.HotDailyLimit)
+		h.addresses(content.HotDestinationAddresses)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
+		content := action.GetBuilderPayee()
+		h.enum(int32(content.Category))
+		h.enum(int32(content.Step))
+		h.optionalAddress(content.NewPayeeAddress)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+		content := action.GetCancelTimelocked()
+		h.uint64(content.OperationId)
+		h.builder.Raw([]byte(content.Reason))
+	default:
+		return "", fmt.Errorf("the action has no content")
+	}
+	if h.err != nil {
+		return "", h.err
+	}
+	sum, err := h.builder.Sum()
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum), nil
+}
+
+// actionHasher keeps the first error, so the field lists above stay readable.
+type actionHasher struct {
+	builder *shared.CanonicalHashBuilderV1
+	err     error
+}
+
+func (h *actionHasher) uint64(value uint64) { h.builder.Raw(shared.Uint64BE(value)) }
+
+func (h *actionHasher) enum(value int32) { h.builder.Raw(shared.EnumBE(uint32(value))) }
+
+func (h *actionHasher) amount(amount shared.Amount) {
+	frame, err := shared.CanonicalAmountFrameV1(amount)
+	h.keep(err)
+	h.builder.Nested(frame)
+}
+
+func (h *actionHasher) address(value string) { h.builder.Raw(h.raw(value)) }
+
+func (h *actionHasher) optionalAddress(value string) {
+	if value == "" {
+		h.builder.Field(shared.OptionalAbsentCanonicalFieldV1())
+		return
+	}
+	h.builder.Field(shared.OptionalPresentCanonicalFieldV1(h.raw(value)))
+}
+
+func (h *actionHasher) addresses(values []string) {
+	fields := make([][]byte, len(values))
+	for i, value := range values {
+		fields[i] = h.raw(value)
+	}
+	h.builder.Nested(shared.CanonicalRepeatedFieldsV1(shared.RawCanonicalFieldsV1(fields...)))
+}
+
+func (h *actionHasher) raw(value string) []byte {
+	address, err := ParseAddress("address", value)
+	h.keep(err)
+	return address
+}
+
+func (h *actionHasher) keep(err error) {
+	if h.err == nil {
+		h.err = err
+	}
+}
