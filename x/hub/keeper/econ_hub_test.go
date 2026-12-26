@@ -837,3 +837,62 @@ func tableEmpty[K any, I interface {
 	}
 	return !iter.Valid(), iter.Close()
 }
+
+func TestBondFunders(t *testing.T) {
+	f, _ := econFixture(t)
+	operator := econNode(t, f, 0x3c, 1_000_000)
+	require.Error(t, f.keeper.AddBondFunder(f.ctx, operator, operator))
+	require.Error(t, f.keeper.AddBondFunder(f.ctx, operator, "x"))
+	require.Error(t, f.keeper.AddBondFunder(f.ctx, hubAddress(t, 1), hubAddress(t, 2)))
+	for fill := byte(9); fill > 5; fill-- {
+		require.NoError(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, fill)))
+	}
+	require.NoError(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, 9)), "twice is once")
+	require.ErrorIs(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, 5)), types.ErrLimitExceeded)
+	bond, err := f.keeper.GetServiceBondState(f.ctx, operator)
+	require.NoError(t, err)
+	require.Len(t, bond.BondFunderAddresses, 4)
+	require.IsIncreasing(t, bond.BondFunderAddresses)
+	requireGenesisRoundTrip(t, f)
+
+	below := initFixture(t)
+	require.NoError(t, below.keeper.InitGenesis(below.ctx, *types.DefaultGenesis()))
+	require.ErrorContains(t, below.keeper.AddBondFunder(below.ctx, operator, hubAddress(t, 9)), "schema version 4")
+}
+
+func TestVerifierViewCountsBootstrapFunds(t *testing.T) {
+	f, hooks := econFixture(t)
+	operator := econNode(t, f, 0x3d, 1_000_000)
+	hooks.set(operator, 400_000)
+	view, exists, err := f.keeper.V1VerifierBond(f.ctx, operator)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, uint64(1_400_000), view.EffectiveActiveBond)
+	stored, err := f.keeper.GetServiceBondState(f.ctx, operator)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1_000_000), stored.EffectiveActiveBond)
+}
+
+// The pool snapshot is what the subsidy and dispatch rules read.
+func TestCandidatePoolSnapshotCountsBootstrapFunds(t *testing.T) {
+	f := initCandidatePoolFixture(t)
+	f.at(1, econStart)
+	hooks := newEconHooks()
+	f.keeper.SetEconomicsHooks(hooks, hooks, hooks)
+	genesis := types.DefaultGenesis()
+	genesis.Params = econTestParams()
+	genesis.Params.CandidatePool.CandidateSlotHardCapacity = 8
+	genesis.Params.CandidatePool.CandidateBitmapSegmentBytes = 1
+	genesis.Params.CandidatePool.MaxCandidatePoolBuildMembersPerBlock = 8
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *genesis))
+	operator := econNode(t, f, 0x3e, 2*testServiceBondMinInitial)
+	hooks.set(operator, 300_000)
+	require.NoError(t, f.keeper.OnBootstrapChanged(f.ctx, sdk.MustAccAddressFromBech32(operator)))
+	_, err := f.keeper.ProcessDirtyCandidatePools(f.ctx, 1, 8)
+	require.NoError(t, err)
+	reverse, err := f.keeper.ReadOperatorCandidateSlot(f.ctx, operator)
+	require.NoError(t, err)
+	member, err := f.keeper.ReadCandidatePoolMember(f.ctx, types.NewCandidatePoolMemberKey(0, reverse.Slot))
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(2*testServiceBondMinInitial+300_000), member.WeightInputs.ActiveBond)
+}

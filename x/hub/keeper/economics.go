@@ -151,13 +151,14 @@ func (k Keeper) zeroBondMayLive(ctx context.Context, bond types.ServiceBondState
 
 // recordBondFloors writes the bond floor of each tier the operator meets for the
 // first time. A later raise of the floor then does not take work away from it.
+// The floors and the bond funders end when the operator has left.
 func (k Keeper) recordBondFloors(ctx context.Context, bond *types.ServiceBondState) error {
 	params, err := k.Params.Get(ctx)
 	if err != nil || !params.EconomicsEnabled() {
 		return err
 	}
 	if bond.Status == types.ServiceBondStatusExited {
-		bond.BondFloorSnapshots = nil
+		bond.BondFloorSnapshots, bond.BondFunderAddresses = nil, nil
 		return nil
 	}
 	if !types.IsCandidateEligibleBondStatus(bond.Status) {

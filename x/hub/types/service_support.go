@@ -65,7 +65,7 @@ func (s ServiceBondState) Validate() error {
 	// between a slash and the CloseTaskLiabilityReservation that releases each
 	// frozen reserved_amount. Rejecting it here made a fully-reserved
 	// operator unslashable and panicked Genesis/invariants on legal post-slash
-	// rows. types.AvailableBond is the single reader that has to cope with it and
+	// rows. The keeper's backedServiceBond is the single reader that has to cope with it and
 	// reports the condition instead of wrapping the subtraction.
 	// A live bond may be zero: stakeless admission registers nodes without a
 	// bond and keeps them live at zero. Genesis rejects such rows while the
