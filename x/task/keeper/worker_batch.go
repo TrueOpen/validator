@@ -13,8 +13,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
-	"github.com/TrueOpen/node/x/shared/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )

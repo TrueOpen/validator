@@ -11,7 +11,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
-	"github.com/TrueOpen/node/x/shared/blockstep"
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
