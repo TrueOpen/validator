@@ -96,22 +96,12 @@ func TestGenesisStakesNeedTheirCoins(t *testing.T) {
 	require.ErrorContains(t, initChain(app, state), "less than the 22 of all stakes")
 }
 
-func TestActivateEconomics(t *testing.T) {
-	app := newTestApp(t)
-	state, valHash := nativeTokenGenesis(t, app)
-	require.NoError(t, initChain(app, state))
-	commitFirstBlocks(t, app, valHash, 1)
-	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(20_600*86_400, 0)})
-	require.NoError(t, app.activateEconomics(ctx, proposedEconomics()))
-	params, err := app.HubKeeper.Params.Get(ctx)
-	require.NoError(t, err)
-	require.Equal(t, hubtypes.HubParamsSchemaVersionV4, params.SchemaVersion)
-
+func TestActivateEconomicsLeavesOtherChainsAlone(t *testing.T) {
 	plain := newTestApp(t)
-	state, valHash = minimalGenesisMap(t, plain)
+	state, valHash := minimalGenesisMap(t, plain)
 	require.NoError(t, initChain(plain, state))
 	commitFirstBlocks(t, plain, valHash, 1)
-	ctx = plain.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2})
+	ctx := plain.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2})
 	before, err := plain.HubKeeper.Params.Get(ctx)
 	require.NoError(t, err)
 	require.NoError(t, plain.activateEconomics(ctx, proposedEconomics()))

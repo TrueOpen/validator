@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 
 	"cosmossdk.io/depinject"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -78,12 +77,6 @@ func (h StakebookHub) ProtocolFeeParts(ctx context.Context) (gatewayBps, validat
 	return params.Fee.GatewayFeeBps, params.Fee.ValidatorFeeBps, err
 }
 
-// HasOpenGatewayOrders fails until x/task keeps the orders of a gateway. Matured
-// stake of a gateway then waits.
 func (h StakebookHub) HasOpenGatewayOrders(ctx context.Context, gateway sdk.AccAddress, acceptedBefore uint64) (bool, error) {
-	orders, ok := any(*h.task).(stakebooktypes.GatewayOrderView)
-	if !ok {
-		return false, errors.New("x/task does not keep the open orders of a gateway")
-	}
-	return orders.HasOpenGatewayOrders(ctx, gateway, acceptedBefore)
+	return h.task.HasOpenGatewayOrders(ctx, gateway, acceptedBefore)
 }

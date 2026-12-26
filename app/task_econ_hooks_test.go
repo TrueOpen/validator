@@ -1,0 +1,183 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+	"time"
+
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/stretchr/testify/require"
+
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
+)
+
+// setV1Tasks sets the fee rule and the protocol a genesis needs to move to fee
+// rule 5.
+func setV1Tasks(t *testing.T, app *App, state map[string]json.RawMessage) {
+	t.Helper()
+	var task tasktypes.GenesisState
+	app.AppCodec().MustUnmarshalJSON(state[tasktypes.ModuleName], &task)
+	task.Params = task.Params.WithV1Recommended(1).WithFeeRuleV3()
+	state[tasktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&task)
+}
+
+func TestTaskEconHooksReachTheModules(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(20_600*86_400, 0)})
+	hooks := app.taskEconHooks()
+	account := func(b byte) sdk.AccAddress {
+		raw := make([]byte, 20)
+		raw[0] = b
+		return raw
+	}
+
+	inQuota, overQuota, err := hooks.Quota.ChannelFeeRates(ctx)
+	require.NoError(t, err)
+	params, err := app.StakebookKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []uint32{params.FeeInQuotaBps, params.FeeOverQuotaBps}, []uint32{inQuota, overQuota})
+
+	// Account 5 is bound to the channel of account 6 in the genesis.
+	channel, reserved, err := hooks.Quota.ReserveQuota(ctx, account(5), 20_600, 1)
+	require.NoError(t, err)
+	require.Equal(t, account(6).String(), channel)
+	require.LessOrEqual(t, reserved, uint64(1))
+	channel, _, err = hooks.Quota.ReserveQuota(ctx, account(77), 20_600, 1)
+	require.NoError(t, err)
+	require.Empty(t, channel)
+
+	model := append([]byte{1}, make([]byte, 31)...)
+	spec, listed, err := hooks.Policy.WhitelistedSpec(ctx, model, 1)
+	require.NoError(t, err)
+	require.True(t, listed)
+	require.Equal(t, model, spec)
+	_, listed, err = hooks.Policy.WhitelistedSpec(ctx, model, 2)
+	require.NoError(t, err)
+	require.False(t, listed)
+	for payer, want := range map[byte]bool{2: true, 3: false} {
+		subsidy, err := hooks.Policy.IsSubsidyPayer(ctx, account(payer))
+		require.NoError(t, err)
+		require.Equal(t, want, subsidy)
+	}
+
+	allowed, err := hooks.Gateway.GatewayMayDispatch(ctx, account(4))
+	require.NoError(t, err)
+	require.False(t, allowed, "a gateway without stake takes no order")
+
+	pool, err := app.EmissionKeeper.ValidatorCashPool.Get(ctx)
+	require.NoError(t, err)
+	require.NoError(t, hooks.Ledger.CreditValidatorCash(ctx, 3))
+	after, err := app.EmissionKeeper.ValidatorCashPool.Get(ctx)
+	require.NoError(t, err)
+	before, err := shared.ParseAmount(pool.Balance)
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(before+3), after.Balance)
+}
+
+// Every field is set to a value of its own, so a field the conversion forgets or
+// swaps shows up.
+func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
+	flow := tasktypes.OrderFlow{
+		TaskID: []byte{9}, Day: 1, ModelID: bytes.Repeat([]byte{2}, 32), ProfileVersion: 3,
+		Payer: sdk.AccAddress{4}, Gateway: sdk.AccAddress{5}, Worker: sdk.AccAddress{6}, ComputeAmount: 8, InferenceFee: 7,
+		CheckerFees: []tasktypes.OrderCheckerFee{{Checker: sdk.AccAddress{10}, Amount: 11}, {Checker: sdk.AccAddress{12}, Amount: 13}},
+	}
+	for kind, basis := range map[tasktypes.DispatchBasisKindV1]emissiontypes.DispatchBasis{
+		tasktypes.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN:      emissiontypes.DispatchBasisDrawn,
+		tasktypes.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL:    emissiontypes.DispatchBasisRenewal,
+		tasktypes.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL: emissiontypes.DispatchBasisCommercial,
+	} {
+		flow.Basis = kind
+		want := emissiontypes.OrderFlow{
+			Day: 1, ModelID: flow.ModelID, ProfileVersion: 3, Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
+			ComputeAmount: 8, InferenceFee: 7, Basis: basis,
+			CheckerFees: []emissiontypes.CheckerFee{{Checker: sdk.AccAddress{10}, Amount: 11}, {Checker: sdk.AccAddress{12}, Amount: 13}},
+		}
+		require.Equal(t, want, emissionOrderFlow(flow))
+		require.NoError(t, emissionOrderFlow(flow).Validate())
+	}
+	require.Len(t, tasktypes.DispatchBasisKindV1_name, 4, "a new kind needs its emission counterpart")
+}
+
+// Without the hooks MigrateFeeRuleV5 refuses, so this also fails when the
+// application stops connecting them.
+func TestActivateEconomicsStartsFeeRule5(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	setV1Tasks(t, app, state)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: time.Unix(20_600*86_400, 0)})
+	require.NoError(t, app.activateEconomics(ctx, proposedEconomics()))
+	hub, err := app.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, hubtypes.HubParamsSchemaVersionV4, hub.SchemaVersion)
+	task, err := app.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint32(tasktypes.TaskFeeRuleVersionV5), uint32(task.Fee.FeeRuleVersion))
+
+	stakebookHub := ProvideStakebookHub(app.HubKeeper)
+	stakebookHub.connect(app.TaskKeeper)
+	open, err := stakebookHub.HasOpenGatewayOrders(ctx, make(sdk.AccAddress, 20), ^uint64(0))
+	require.NoError(t, err)
+	require.False(t, open)
+}
+
+func TestGenesisChecksFeeRule5AcrossModules(t *testing.T) {
+	start := func(native bool, change func(*tasktypes.TaskParamsV1, *stakebooktypes.StakebookParamsV1)) error {
+		app := newTestApp(t)
+		build := minimalGenesisMap
+		if native {
+			build = nativeTokenGenesis
+		}
+		state, _ := build(t, app)
+		setV1Tasks(t, app, state)
+		var task tasktypes.GenesisState
+		app.AppCodec().MustUnmarshalJSON(state[tasktypes.ModuleName], &task)
+		task.Params = task.Params.WithFeeRuleV5()
+		var stakebook stakebooktypes.GenesisState
+		app.AppCodec().MustUnmarshalJSON(state[stakebooktypes.ModuleName], &stakebook)
+		change(&task.Params, &stakebook.Params)
+		state[tasktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&task)
+		state[stakebooktypes.ModuleName] = app.AppCodec().MustMarshalJSON(&stakebook)
+		return initChain(app, state)
+	}
+	same := func(*tasktypes.TaskParamsV1, *stakebooktypes.StakebookParamsV1) {}
+	require.NoError(t, start(true, same))
+	require.ErrorContains(t, start(false, same), "needs the native token")
+	require.ErrorContains(t, start(true, func(_ *tasktypes.TaskParamsV1, p *stakebooktypes.StakebookParamsV1) {
+		p.FeeInQuotaBps = tasktypes.RecommendedGatewayFeeBps + tasktypes.RecommendedValidatorFeeBps
+	}), "less than both total rates")
+}
+
+func TestEconModulesUpgradeShortensTheTestnetTimelock(t *testing.T) {
+	app := bootAppMinimal(t)
+	for chainID, want := range map[string]uint64{
+		"trueopen-1": timelocktypes.MainnetMinDelaySeconds, "trueopen-testnet-1": timelocktypes.RecommendedTestnetDelaySeconds,
+	} {
+		ctx, _ := app.NewUncachedContext(false, cmtproto.Header{ChainID: chainID, Height: 2}).CacheContext()
+		require.NoError(t, app.econModulesUpgrade().afterMigrations(ctx))
+		params, err := app.TimelockKeeper.Params.Get(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, params.DelaySeconds, chainID)
+	}
+}
+
+// The check for mixed proposals passes this one, so only the timelock check can
+// refuse it.
+func TestProposalTimelockGuardIsWiredIntoApp(t *testing.T) {
+	app := bootAppMinimal(t)
+	ctx := app.NewUncachedContext(true, cmtproto.Header{ChainID: SimAppChainID, Height: 2})
+	_, err := app.App.BaseApp.AnteHandler()(ctx, stubTx{msgs: []sdk.Msg{submission(t, &hubtypes.MsgUpdateHubParams{})}}, false)
+	require.ErrorContains(t, err, "must be wrapped")
+}

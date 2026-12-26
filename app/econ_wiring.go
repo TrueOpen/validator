@@ -32,6 +32,7 @@ var (
 // give them, because those keepers depend on the modules themselves.
 func (app *App) wireEconModules(stakebookHub StakebookHub) error {
 	stakebookHub.connect(app.TaskKeeper)
+	app.TaskKeeper.SetEconHooks(app.taskEconHooks())
 	app.HubKeeper.SetEconomicsHooks(app.StakebookKeeper, app.StakebookKeeper, app.EmissionKeeper)
 	if err := app.HubKeeper.CheckEconomicsWiring(); err != nil {
 		return err

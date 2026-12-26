@@ -31,15 +31,19 @@ func proposedEconomics() hubtypes.EconomicsParamsV1 {
 	}
 }
 
-// activateEconomics turns on Hub parameter schema version 4. It does nothing on a
-// chain without the native token, and the native token is decided at genesis. The
-// voting power and the bootstrap book must be connected before it runs, because
-// it reports every bond to them.
+// activateEconomics turns on Hub parameter schema version 4 and fee rule 5. It
+// does nothing on a chain without the native token, and the native token is
+// decided at genesis. The economic modules must be connected before it runs: it
+// reports every bond to the voting power and the bootstrap book, and fee rule 5
+// reads its total rates from x/stakebook.
 func (app *App) activateEconomics(ctx sdk.Context, economics hubtypes.EconomicsParamsV1) error {
 	if !app.HubKeeper.GetHubParams(ctx).NativeTokenEnabled {
 		return nil
 	}
-	return app.HubKeeper.MigrateHubEconomics(ctx, economics)
+	if err := app.HubKeeper.MigrateHubEconomics(ctx, economics); err != nil {
+		return err
+	}
+	return app.TaskKeeper.MigrateFeeRuleV5(ctx)
 }
 
 // econModulesUpgrade adds the four module stores. Their default genesis leaves
@@ -51,6 +55,9 @@ func (app *App) econModulesUpgrade() upgrade {
 			custodytypes.StoreKey, emissiontypes.StoreKey, stakebooktypes.StoreKey, timelocktypes.StoreKey,
 		}},
 		afterMigrations: func(ctx sdk.Context) error {
+			if err := app.shortenTestnetTimelock(ctx); err != nil {
+				return err
+			}
 			if err := app.activateEconomics(ctx, proposedEconomics()); err != nil {
 				return err
 			}

@@ -9,12 +9,14 @@ import (
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 // ensureNativeTokenState checks what no single module can see. A chain without
 // the native token has no uto1 and nothing recorded in the economic modules. A
 // chain with it holds no more uto1 than the mint ledger accounts for, and the
-// stakebook account covers every stake.
+// stakebook account covers every stake. Fee rule 5 needs the native token, and its
+// parts must fit in the total rates of x/stakebook.
 func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 	supply := app.BankKeeper.GetSupply(ctx, shared.NativeDenom).Amount
 	emission, err := app.EmissionKeeper.ExportGenesis(ctx)
@@ -25,7 +27,21 @@ func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 	if err != nil {
 		return err
 	}
+	task, err := app.TaskKeeper.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	feeRule5 := task.Fee.FeeRuleVersion == tasktypes.TaskFeeRuleVersionV5
 	if app.HubKeeper.GetHubParams(ctx).NativeTokenEnabled {
+		if feeRule5 {
+			inQuota, overQuota, err := app.StakebookKeeper.ChannelFeeRates(ctx)
+			if err != nil {
+				return err
+			}
+			if err := tasktypes.ValidateFeeRule5NodeRates(task.Fee.GatewayFeeBps, task.Fee.ValidatorFeeBps, inQuota, overQuota); err != nil {
+				return err
+			}
+		}
 		if err := emission.ValidateBuilderPayees(); err != nil {
 			return err
 		}
@@ -45,6 +61,9 @@ func (app *App) ensureNativeTokenState(ctx sdk.Context) error {
 			return fmt.Errorf("the stakebook account holds %s%s, less than the %d of all stakes", balance, shared.NativeDenom, held)
 		}
 		return nil
+	}
+	if feeRule5 {
+		return fmt.Errorf("fee rule %d needs the native token", tasktypes.TaskFeeRuleVersionV5)
 	}
 	custody, err := app.CustodyKeeper.ExportGenesis(ctx)
 	if err != nil {
