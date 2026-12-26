@@ -28,35 +28,55 @@ func (k Keeper) V1FeeBypassParams(ctx context.Context) (typeURLs []string, maxGa
 // It reads, in order, the service-address index, the operator's current
 // service key and its service bond; every read is metered on ctx.
 func (k Keeper) ResolveActiveCortexServiceOperator(ctx context.Context, serviceAddress string) (operatorAddress string, role types.ServiceRoleLockV1, ok bool) {
+	bond, ok := k.cortexServiceBond(ctx, serviceAddress)
+	if !ok || bond.ActiveBond == 0 {
+		return "", 0, false
+	}
+	return bond.OperatorAddress, bond.RoleLock, true
+}
+
+// cortexServiceBond returns the live bond, of any amount, of the operator whose
+// current, active service address this is.
+func (k Keeper) cortexServiceBond(ctx context.Context, serviceAddress string) (types.ServiceBondState, bool) {
 	serviceAddress = strings.TrimSpace(serviceAddress)
 	if serviceAddress == "" {
-		return "", 0, false
+		return types.ServiceBondState{}, false
 	}
 	index, err := k.GetCurrentServiceAddressIndex(ctx, types.NewCurrentServiceAddressIndexKey(shared.ParticipantType_PARTICIPANT_TYPE_CORTEX, serviceAddress))
 	if err != nil || index.OperatorAddress == "" {
-		return "", 0, false
+		return types.ServiceBondState{}, false
 	}
 	key, err := k.GetCurrentServiceKey(ctx, shared.ParticipantTypeCortexNode, index.OperatorAddress)
 	if err != nil || key.Status != types.ServiceKeyStatusActive || key.ServiceAddress != serviceAddress ||
 		key.OperatorAddress != index.OperatorAddress || key.AuthorizationNonce != index.ServiceAuthorizationNonce {
-		return "", 0, false
+		return types.ServiceBondState{}, false
 	}
 	bond, exists, err := k.loadServiceBond(ctx, index.OperatorAddress)
-	if err != nil || !exists || bond.ActiveBond == 0 || !types.IsLiveServiceBondStatus(bond.Status) {
-		return "", 0, false
+	if err != nil || !exists || !types.IsLiveServiceBondStatus(bond.Status) {
+		return types.ServiceBondState{}, false
 	}
-	return index.OperatorAddress, bond.RoleLock, true
+	return bond, true
 }
 
 // V1FeeExemptCortexRole resolves a transaction signer to the Cortex operator
 // whose current, active service address it is and reports the role the
 // operator's live service bond holds. ok is false when the signer is no current
 // Cortex service address, its key is not active, or the operator has no live
-// bond (status REGISTERED or ACTIVE with a positive active bond).
+// bond (status REGISTERED or ACTIVE with a positive active bond, or with
+// bootstrap funds behind it: such a node does the same work).
 //
 // It reads, in order, the service-address index, the operator's current
-// service key and its service bond; every read is metered on ctx.
+// service key and its service bond, and the bootstrap funds of a zero bond;
+// every read is metered on ctx.
 func (k Keeper) V1FeeExemptCortexRole(ctx context.Context, serviceAddress string) (role types.ServiceRoleLockV1, ok bool) {
-	_, role, ok = k.ResolveActiveCortexServiceOperator(ctx, serviceAddress)
-	return role, ok
+	bond, ok := k.cortexServiceBond(ctx, serviceAddress)
+	if !ok {
+		return 0, false
+	}
+	if bond.ActiveBond == 0 {
+		if bootstrap, err := k.bootstrapBehind(ctx, bond.OperatorAddress); err != nil || bootstrap == 0 {
+			return 0, false
+		}
+	}
+	return bond.RoleLock, true
 }

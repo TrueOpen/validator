@@ -20,9 +20,11 @@ import (
 // three messages are refused, and the Task module calls the methods only on
 // V1 tasks.
 
-// V1VerifierBond returns the operator's service bond as the panel draw sees it:
-// its two amounts include the usable bootstrap funds. It is a view, never to be
-// written back.
+// V1VerifierBond returns the operator's service bond as the panel draw sees it.
+// effective_active_bond, which the draw checks, includes the usable bootstrap
+// funds. active_bond stays the real bond: a reference Verifier needs one of its
+// own, and its check reads that field. The result is a view, never to be written
+// back.
 func (k Keeper) V1VerifierBond(ctx context.Context, operatorAddress string) (types.ServiceBondState, bool, error) {
 	bond, exists, err := k.loadServiceBond(ctx, operatorAddress)
 	if err != nil || !exists {
@@ -32,7 +34,6 @@ func (k Keeper) V1VerifierBond(ctx context.Context, operatorAddress string) (typ
 	if err != nil {
 		return types.ServiceBondState{}, false, err
 	}
-	bond.ActiveBond = saturatingAdd(bond.ActiveBond, bootstrap)
 	bond.EffectiveActiveBond = saturatingAdd(bond.EffectiveActiveBond, bootstrap)
 	return bond, true, nil
 }
