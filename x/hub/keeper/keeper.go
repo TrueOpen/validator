@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
+	collcodec "cosmossdk.io/collections/codec"
 	"cosmossdk.io/core/address"
 	corestore "cosmossdk.io/core/store"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -43,7 +44,10 @@ type Keeper struct {
 	EconTreasurySpendRecord   collections.Map[uint64, types.TreasurySpendRecordState]
 	EconTreasurySpendYear     collections.Item[types.TreasurySpendYearState]
 	EconTreasurySpendSequence collections.Item[uint64]
-	vrfPoPVerifier                VrfPoPVerifier
+	// EndBlockStepFailingTime is step -> (seconds it has been failing, UNIX time
+	// of its last failing block).
+	EndBlockStepFailingTime collections.Map[string, collections.Pair[uint64, uint64]]
+	vrfPoPVerifier          VrfPoPVerifier
 
 	Schema                       collections.Schema
 	Params                       collections.Item[types.HubParamsV2]
@@ -589,6 +593,8 @@ func NewKeeper(
 	k.EconTreasurySpendRecord = collections.NewMap(sb, types.EconTreasurySpendRecordKey, "econ_treasury_spend_record", collections.Uint64Key, codec.CollValue[types.TreasurySpendRecordState](cdc))
 	k.EconTreasurySpendYear = collections.NewItem(sb, types.EconTreasurySpendYearKey, "econ_treasury_spend_year", codec.CollValue[types.TreasurySpendYearState](cdc))
 	k.EconTreasurySpendSequence = collections.NewItem(sb, types.EconTreasurySpendSequenceKey, "econ_treasury_spend_sequence", collections.Uint64Value)
+	k.EndBlockStepFailingTime = collections.NewMap(sb, types.EndBlockStepFailingTimeKey, "endblock_step_failing_time", collections.StringKey,
+		collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)))
 
 	schema, err := sb.Build()
 	if err != nil {
