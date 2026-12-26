@@ -89,9 +89,9 @@ func (k Keeper) channelStake(ctx context.Context, channel string) (types.Channel
 	return stake, err
 }
 
-// storeChannelStake is the only writer of a channel's row outside genesis. It
+// storeChannelStake makes every change of a channel's real or bootstrap stake. It
 // records the day's highest quota from the stake before and after the change and
-// reports a changed real stake to the voting snapshots. An empty row is removed.
+// reports a changed real stake to the voting snapshots.
 func (k Keeper) storeChannelStake(ctx context.Context, before, after types.ChannelStake) error {
 	quotaBefore, err := k.channelQuota(ctx, before)
 	if err != nil {
@@ -110,16 +110,11 @@ func (k Keeper) storeChannelStake(ctx context.Context, before, after types.Chann
 	if err != nil {
 		return err
 	}
-	real, bootstrap, err := stakeSlots(after)
+	real, _, err := stakeSlots(after)
 	if err != nil {
 		return err
 	}
-	if real == 0 && bootstrap == 0 && len(after.Unbonding) == 0 {
-		err = k.ChannelStakes.Remove(ctx, after.ChannelAddress)
-	} else {
-		err = k.ChannelStakes.Set(ctx, after.ChannelAddress, after)
-	}
-	if err != nil || real == realBefore {
+	if err := k.writeChannelStake(ctx, after); err != nil || real == realBefore {
 		return err
 	}
 	return k.recordChannelPower(ctx, after.ChannelAddress, real)
@@ -324,9 +319,10 @@ func (k Keeper) takeUnbondingID(ctx context.Context) (uint64, error) {
 }
 
 // withdrawChannelUnbonded removes the matured entries and returns their sum. The
-// caller pays it.
+// caller pays it. An entry that cannot be read stays and does not hold back the
+// others; it is an error only when nothing else is due.
 func (k Keeper) withdrawChannelUnbonded(ctx context.Context, channel string) (amount uint64, entries uint32, err error) {
-	before, err := k.channelStake(ctx, channel)
+	stake, err := k.channelStake(ctx, channel)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -334,20 +330,24 @@ func (k Keeper) withdrawChannelUnbonded(ctx context.Context, channel string) (am
 	if err != nil {
 		return 0, 0, err
 	}
-	after := before
-	after.Unbonding = nil
-	for _, entry := range before.Unbonding {
+	var kept []types.UnbondingEntry
+	var bad error
+	for _, entry := range stake.Unbonding {
 		if entry.MatureTime > now {
-			after.Unbonding = append(after.Unbonding, entry)
+			kept = append(kept, entry)
 			continue
 		}
 		value, err := shared.ParseAmount(entry.Amount)
 		if err != nil {
-			return 0, 0, err
+			reportChannelRow(ctx, "withdraw unbonded", fmt.Sprintf("%s/%d", channel, entry.Id), err)
+			bad = errors.Join(bad, fmt.Errorf("unbonding entry %d: %w", entry.Id, err))
+			kept = append(kept, entry)
+			continue
 		}
 		sum, overflow := shared.CheckedAddUint64(amount, value)
 		if overflow {
-			return 0, 0, errorsmod.Wrap(types.ErrInvalidStakeAmount, "matured entries exceed uint64")
+			kept = append(kept, entry) // the next withdrawal pays it
+			continue
 		}
 		amount, entries = sum, entries+1
 		if err := k.ChannelUnbondQueue.Remove(ctx, collections.Join(entry.MatureTime, entry.Id)); err != nil {
@@ -355,9 +355,21 @@ func (k Keeper) withdrawChannelUnbonded(ctx context.Context, channel string) (am
 		}
 	}
 	if entries == 0 {
-		return 0, 0, nil
+		return 0, 0, bad
 	}
-	return amount, entries, k.storeChannelStake(ctx, before, after)
+	// The stake itself does not change, so neither does the quota, and the
+	// matured money can leave even when the stake cannot be read.
+	stake.Unbonding = kept
+	return amount, entries, k.writeChannelStake(ctx, stake)
+}
+
+// writeChannelStake stores the row, or removes one that holds nothing.
+func (k Keeper) writeChannelStake(ctx context.Context, stake types.ChannelStake) error {
+	real, bootstrap, err := stakeSlots(stake)
+	if err == nil && real == 0 && bootstrap == 0 && len(stake.Unbonding) == 0 {
+		return k.ChannelStakes.Remove(ctx, stake.ChannelAddress)
+	}
+	return k.ChannelStakes.Set(ctx, stake.ChannelAddress, stake)
 }
 
 // stakeAccount is the address that holds every real stake of this module.

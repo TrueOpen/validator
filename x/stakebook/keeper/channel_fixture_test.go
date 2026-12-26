@@ -1,9 +1,11 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -218,4 +220,15 @@ func (f *fixture) endBlock() {
 func (f *fixture) requireVotingPower() {
 	f.t.Helper()
 	require.NoError(f.t, f.k.CheckVotingPower(f.ctx))
+}
+
+// sortByBytes puts addresses in store order, which is not that of their text.
+func (f *fixture) sortByBytes(addresses []string) {
+	slices.SortFunc(addresses, func(a, b string) int {
+		left, err := f.k.addressCodec.StringToBytes(a)
+		require.NoError(f.t, err)
+		right, err := f.k.addressCodec.StringToBytes(b)
+		require.NoError(f.t, err)
+		return bytes.Compare(left, right)
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	"cosmossdk.io/core/address"
 	"github.com/cosmos/cosmos-sdk/codec"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -246,55 +247,80 @@ func (s ChannelStore) exportChannels(ctx context.Context, gs *types.GenesisState
 
 // pruneChannelUsage drops the quota use of days no order can refer to and
 // finishes the channel changes that took effect. Both parts are bounded per
-// block and nothing else depends on when they run.
+// block and nothing else depends on when they run. A row that fails leaves its
+// queue, so it does not come first again in every block.
 func (k Keeper) pruneChannelUsage(ctx context.Context) error {
 	today, err := utcDay(ctx)
 	if err != nil {
 		return err
 	}
+	var daysErr error
 	if today >= 2 {
 		// The current and the previous day are kept.
-		days, err := firstKeys(ctx, k.ChannelUsageDays, today-2)
-		if err != nil {
-			return err
-		}
-		for _, key := range days {
-			if err := k.removeUsage(ctx, key.K2(), key.K1()); err != nil {
-				return err
-			}
-		}
+		daysErr = k.eachChannelRow(ctx, "prune channel usage", k.ChannelUsageDays, today-2, func(ctx context.Context, key dayKey) error {
+			return k.removeUsage(ctx, key.K2(), key.K1())
+		})
 	}
-	switches, err := firstKeys(ctx, k.PayerSwitches, today)
+	return errors.Join(daysErr, k.eachChannelRow(ctx, "finish channel change", k.PayerSwitches, today, k.finishSwitch))
+}
+
+// finishSwitch forgets the channel a payer has left.
+func (k Keeper) finishSwitch(ctx context.Context, key dayKey) error {
+	binding, found, err := k.payerBinding(ctx, key.K2())
 	if err != nil {
 		return err
 	}
-	for _, key := range switches {
-		binding, found, err := k.payerBinding(ctx, key.K2())
-		if err != nil {
-			return err
+	if !found || binding.EffectiveDay != key.K1() {
+		return k.PayerSwitches.Remove(ctx, key)
+	}
+	if binding.ChannelAddress == "" {
+		return k.removeBinding(ctx, binding.PayerAddress)
+	}
+	binding.PreviousChannelAddress = ""
+	return k.setBinding(ctx, binding)
+}
+
+type dayKey = collections.Pair[uint64, string]
+
+// eachChannelRow runs work on its own for each of the first rows of a queue and
+// takes a row whose work failed out of the queue.
+func (k Keeper) eachChannelRow(ctx context.Context, name string, queue collections.KeySet[dayKey], lastDay uint64, work func(context.Context, dayKey) error) error {
+	keys, err := firstKeys(ctx, queue, lastDay)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		row := fmt.Sprintf("%d/%s", key.K1(), key.K2())
+		run := func(work func(context.Context, dayKey) error, failed func()) {
+			step := modulekit.Step{Name: name, Run: func(ctx context.Context) error { return work(ctx, key) }}
+			modulekit.RunSteps(ctx, []modulekit.Step{step}, func(ctx context.Context, step string, err error) {
+				reportChannelRow(ctx, step, row, err)
+				failed()
+			})
 		}
-		if !found {
-			err = k.PayerSwitches.Remove(ctx, key)
-		} else if binding.ChannelAddress == "" {
-			err = k.removeBinding(ctx, binding.PayerAddress)
-		} else {
-			binding.PreviousChannelAddress = ""
-			err = k.setBinding(ctx, binding)
-		}
-		if err != nil {
-			return err
-		}
+		run(work, func() { run(queue.Remove, func() {}) })
 	}
 	return nil
+}
+
+// eventChannelRowSkipped reports a stored row that could not be handled. It is
+// no typed event: the wire release has none for it.
+const eventChannelRowSkipped = "stakebook_channel_row_skipped"
+
+func reportChannelRow(ctx context.Context, step, row string, err error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	sdkCtx.Logger().Error("channel row skipped", "module", types.ModuleName, "step", step, "row", row, "err", err)
+	sdkCtx.EventManager().EmitEvent(sdk.NewEvent(eventChannelRowSkipped,
+		sdk.NewAttribute("step", step), sdk.NewAttribute("row", row)))
 }
 
 // maxChannelPrunePerBlock bounds each part of pruneChannelUsage.
 const maxChannelPrunePerBlock = 200
 
 // firstKeys returns the first keys whose day is at most lastDay.
-func firstKeys(ctx context.Context, set collections.KeySet[collections.Pair[uint64, string]], lastDay uint64) ([]collections.Pair[uint64, string], error) {
-	keys := []collections.Pair[uint64, string]{}
-	err := set.Walk(ctx, collections.NewPrefixUntilPairRange[uint64, string](lastDay), func(key collections.Pair[uint64, string]) (bool, error) {
+func firstKeys(ctx context.Context, set collections.KeySet[dayKey], lastDay uint64) ([]dayKey, error) {
+	keys := []dayKey{}
+	err := set.Walk(ctx, collections.NewPrefixUntilPairRange[uint64, string](lastDay), func(key dayKey) (bool, error) {
 		keys = append(keys, key)
 		return len(keys) == maxChannelPrunePerBlock, nil
 	})
