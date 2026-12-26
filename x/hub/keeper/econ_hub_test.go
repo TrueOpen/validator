@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
+	codectestutil "github.com/cosmos/cosmos-sdk/codec/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/gogoproto/jsonpb"
 	"github.com/stretchr/testify/require"
@@ -175,6 +177,11 @@ func TestEconParamsHashFramesTheGroupOnlyFromSchemaV4(t *testing.T) {
 	missing := econTestParams()
 	missing.Economics = nil
 	require.ErrorContains(t, missing.Validate(), "requires economics")
+	stakeless := econTestParams()
+	stakeless.DispatchWeight.WeightRuleVersion, stakeless.DispatchWeight.StakelessAdmission = types.WeightRuleVersionV2, true
+	require.ErrorContains(t, stakeless.Validate(), "exclude each other")
+	stakeless.SchemaVersion, stakeless.Economics = types.HubParamsSchemaVersionV3, nil
+	require.NoError(t, stakeless.Validate())
 	short := econTestParams()
 	short.Economics.RoleFaultRetentionSeconds = econUnbonding - 1
 	require.ErrorContains(t, short.Validate(), "role_fault_retention_seconds")
@@ -797,6 +804,7 @@ func TestNothingChangesBelowSchemaV4(t *testing.T) {
 	require.NoError(t, err)
 	slashForFault(t, f, request.OperatorAddress, "low", 1<<40, 3)
 	require.Equal(t, uint64(1_000_000), hooks.funds[request.OperatorAddress], "bootstrap funds do not exist yet")
+	require.Empty(t, hooks.bonds, "voting power hears of no bond yet")
 	require.NoError(t, f.keeper.ReleaseTaskLiabilities(f.ctx, "s", hex.EncodeToString(request.TaskID), 3))
 	_, err = f.keeper.ReleaseCandidatePoolTaskRef(f.ctx, request.TaskID, request.CandidatePoolSnapshotID, 3)
 	require.NoError(t, err)
@@ -841,23 +849,52 @@ func tableEmpty[K any, I interface {
 func TestBondFunders(t *testing.T) {
 	f, _ := econFixture(t)
 	operator := econNode(t, f, 0x3c, 1_000_000)
-	require.Error(t, f.keeper.AddBondFunder(f.ctx, operator, operator))
-	require.Error(t, f.keeper.AddBondFunder(f.ctx, operator, "x"))
-	require.Error(t, f.keeper.AddBondFunder(f.ctx, hubAddress(t, 1), hubAddress(t, 2)))
-	for fill := byte(9); fill > 5; fill-- {
-		require.NoError(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, fill)))
+	register := func(on *fixture, operator, funder string) (*types.MsgRegisterBondFunderResponse, int, error) {
+		ctx := sdk.UnwrapSDKContext(on.ctx).WithEventManager(sdk.NewEventManager())
+		response, err := keeper.NewMsgServerImpl(on.keeper).RegisterBondFunder(ctx, &types.MsgRegisterBondFunder{OperatorAddress: operator, FunderAddress: funder})
+		return response, len(ctx.EventManager().Events()), err
 	}
-	require.NoError(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, 9)), "twice is once")
-	require.ErrorIs(t, f.keeper.AddBondFunder(f.ctx, operator, hubAddress(t, 5)), types.ErrLimitExceeded)
+	for _, pair := range [][2]string{{operator, operator}, {operator, "x"}, {"x", operator}, {hubAddress(t, 1), hubAddress(t, 2)}} {
+		_, events, err := register(f, pair[0], pair[1])
+		require.Error(t, err)
+		require.Zero(t, events)
+	}
+	var last *types.MsgRegisterBondFunderResponse
+	for fill := byte(9); fill > 5; fill-- {
+		response, events, err := register(f, operator, hubAddress(t, fill))
+		require.NoError(t, err)
+		require.Equal(t, 1, events)
+		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Status)
+		require.Contains(t, response.BondFunderAddresses, hubAddress(t, fill))
+		last = response
+	}
+	again, events, err := register(f, operator, hubAddress(t, 9))
+	require.NoError(t, err)
+	require.Zero(t, events)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, again.Status)
+	require.Equal(t, last.BondFunderAddresses, again.BondFunderAddresses)
+	_, _, err = register(f, operator, hubAddress(t, 5))
+	require.ErrorIs(t, err, types.ErrLimitExceeded)
 	bond, err := f.keeper.GetServiceBondState(f.ctx, operator)
 	require.NoError(t, err)
+	require.Equal(t, last.BondFunderAddresses, bond.BondFunderAddresses)
 	require.Len(t, bond.BondFunderAddresses, 4)
 	require.IsIncreasing(t, bond.BondFunderAddresses)
 	requireGenesisRoundTrip(t, f)
 
 	below := initFixture(t)
 	require.NoError(t, below.keeper.InitGenesis(below.ctx, *types.DefaultGenesis()))
-	require.ErrorContains(t, below.keeper.AddBondFunder(below.ctx, operator, hubAddress(t, 9)), "schema version 4")
+	_, _, err = register(below, operator, hubAddress(t, 9))
+	require.ErrorContains(t, err, "schema version 4")
+}
+
+// One signature alone would let a stranger tie honest nodes into one entity.
+func TestBondFunderMessageNeedsBothSignatures(t *testing.T) {
+	cdc := codectestutil.CodecOptions{AccAddressPrefix: sdk.GetConfig().GetBech32AccountAddrPrefix()}.NewCodec()
+	operator, funder := hubAddress(t, 21), hubAddress(t, 22)
+	signers, _, err := cdc.GetMsgV1Signers(&types.MsgRegisterBondFunder{OperatorAddress: operator, FunderAddress: funder})
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{sdk.MustAccAddressFromBech32(operator), sdk.MustAccAddressFromBech32(funder)}, signers)
 }
 
 func TestVerifierViewCountsBootstrapFunds(t *testing.T) {
@@ -981,4 +1018,72 @@ func TestBadUnbondingQueueEntryIsSkipped(t *testing.T) {
 	left, err := tableEmpty(f, f.keeper.EconUnbondingMaturityTime.Iterate)
 	require.NoError(t, err)
 	require.True(t, left)
+}
+
+// gas_used is part of the block results, so below schema version 4 the new
+// checks must cost nothing and the registration response must keep its bytes.
+func TestNoGasAndNoNewResponseFieldBelowSchemaV4(t *testing.T) {
+	f, _ := econFixture(t)
+	gas := func() uint64 {
+		meter := storetypes.NewInfiniteGasMeter()
+		on, err := f.keeper.EconomicsOnForTest(sdk.UnwrapSDKContext(f.ctx).WithGasMeter(meter))
+		require.NoError(t, err)
+		require.Equal(t, on, meter.GasConsumed() != 0)
+		return meter.GasConsumed()
+	}
+	require.NotZero(t, gas())
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.SchemaVersion, params.Economics = types.HubParamsSchemaVersionV3, nil
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	require.Zero(t, gas())
+	server, _, request, response := econModel(t, f, "old")
+	require.Empty(t, response.RegistrationDepositPaid.AtomicUnits)
+	replay, err := server.RegisterModelProfile(f.ctx, request)
+	require.NoError(t, err)
+	require.True(t, replay.IdempotentReplay)
+	require.Empty(t, replay.RegistrationDepositPaid.AtomicUnits)
+}
+
+// Models that wait for their orders hold up no other, however small the limit.
+func TestWaitingDelistedModelsHoldUpNoOther(t *testing.T) {
+	f, _ := econFixture(t)
+	ids := make([]shared.Hash32Key, 5)
+	for i := range ids {
+		ids[i] = bytes.Repeat([]byte{byte(i + 1)}, shared.Hash32KeySize)
+		require.NoError(t, f.keeper.EconDelistedModel.Set(f.ctx, ids[i]))
+	}
+	waiting := func() (left []int) {
+		for i := range ids {
+			has, err := f.keeper.EconDelistedModel.Has(f.ctx, ids[i])
+			require.NoError(t, err)
+			if has {
+				left = append(left, i)
+			}
+		}
+		return left
+	}
+	run := func(blocks int, limit uint64) {
+		for range blocks {
+			visited, err := f.keeper.ProcessDelistedModels(f.ctx, limit)
+			require.NoError(t, err)
+			require.LessOrEqual(t, visited, limit)
+		}
+	}
+	for _, i := range []int{0, 1, 3} {
+		require.NoError(t, f.keeper.EconModelOpenOrders.Set(f.ctx, ids[i], 1))
+	}
+	run(3, 2)
+	require.Equal(t, []int{0, 1, 3}, waiting())
+	// The orders of one in front end while the others still wait.
+	require.NoError(t, f.keeper.EconModelOpenOrders.Remove(f.ctx, ids[1]))
+	run(3, 1)
+	require.Equal(t, []int{0, 3}, waiting())
+	require.NoError(t, f.keeper.EconModelOpenOrders.Clear(f.ctx, nil))
+	run(1, 10)
+	require.Empty(t, waiting())
+	run(1, 10)
+	has, err := f.keeper.EconDelistedModelCursor.Has(f.ctx)
+	require.NoError(t, err)
+	require.False(t, has)
 }

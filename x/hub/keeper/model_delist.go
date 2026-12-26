@@ -1,7 +1,9 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 
 	"cosmossdk.io/collections"
@@ -75,43 +77,86 @@ func (k Keeper) clearModelSupportRecheck(ctx context.Context, model *types.Model
 }
 
 // ProcessDelistedModels starts the support cleanup of delisted models whose
-// accepted orders are all final. It visits at most limit rows; a row that still
-// waits stays in front only as long as its orders run.
+// accepted orders are all final. It visits at most limit rows and goes on after
+// the last one in the next block, so a model that waits, or fails, holds up no
+// other.
 func (k Keeper) ProcessDelistedModels(ctx context.Context, limit uint64) (uint64, error) {
 	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled || limit == 0 {
 		return 0, err
 	}
-	models, err := firstKeys(ctx, k.EconDelistedModel, limit)
-	if err != nil || len(models) == 0 {
+	unattributed, err := keysAfter(ctx, k.EconUnattributedOrder, nil, 1)
+	if err != nil {
 		return 0, err
 	}
-	if unattributed, err := firstKeys(ctx, k.EconUnattributedOrder, 1); err != nil || len(unattributed) != 0 {
-		return 1, err
+	if len(unattributed) != 0 {
+		return 1, nil
+	}
+	models, err := k.nextDelistedModels(ctx, limit)
+	if err != nil {
+		return 0, err
 	}
 	for _, modelID := range models {
-		open, err := k.modelOpenOrders(ctx, modelID)
-		if err != nil {
-			return uint64(len(models)), err
-		}
-		if open != 0 {
-			continue
-		}
-		if sweeping, err := k.ModelSupportDeactivateCursor.Has(ctx, modelID); err != nil {
-			return uint64(len(models)), err
-		} else if !sweeping {
-			if err := k.EnqueueModelSupportDeactivation(ctx, modelID); err != nil {
-				return uint64(len(models)), err
-			}
-		}
-		if err := k.EconDelistedModel.Remove(ctx, modelID); err != nil {
-			return uint64(len(models)), err
-		}
+		isolateItem(ctx, "delisted_models", hex.EncodeToString(modelID), func(cache context.Context) error {
+			return k.cleanDelistedModel(cache, modelID)
+		})
 	}
 	return uint64(len(models)), nil
 }
 
-func firstKeys(ctx context.Context, set collections.KeySet[shared.Hash32Key], limit uint64) ([]shared.Hash32Key, error) {
-	iter, err := set.Iterate(ctx, nil)
+func (k Keeper) cleanDelistedModel(ctx context.Context, modelID shared.Hash32Key) error {
+	if open, err := k.modelOpenOrders(ctx, modelID); err != nil || open != 0 {
+		return err
+	}
+	if sweeping, err := k.ModelSupportDeactivateCursor.Has(ctx, modelID); err != nil {
+		return err
+	} else if !sweeping {
+		if err := k.EnqueueModelSupportDeactivation(ctx, modelID); err != nil {
+			return err
+		}
+	}
+	return k.EconDelistedModel.Remove(ctx, modelID)
+}
+
+// nextDelistedModels returns up to limit waiting models after the last one of
+// the previous visit, wrapping to the first. The place is not in genesis: a new
+// round from the first model does no harm.
+func (k Keeper) nextDelistedModels(ctx context.Context, limit uint64) ([]shared.Hash32Key, error) {
+	last, err := k.EconDelistedModelCursor.Get(ctx)
+	if err != nil && !errors.Is(err, collections.ErrNotFound) {
+		return nil, err
+	}
+	models, err := keysAfter(ctx, k.EconDelistedModel, last, limit)
+	if err != nil {
+		return nil, err
+	}
+	if len(last) != 0 && uint64(len(models)) < limit {
+		first, err := keysAfter(ctx, k.EconDelistedModel, nil, limit-uint64(len(models)))
+		if err != nil {
+			return nil, err
+		}
+		for _, modelID := range first {
+			if bytes.Compare(modelID, last) > 0 {
+				break
+			}
+			models = append(models, modelID)
+		}
+	}
+	if uint64(len(models)) == limit {
+		return models, k.EconDelistedModelCursor.Set(ctx, models[len(models)-1])
+	}
+	if len(last) != 0 {
+		return models, k.EconDelistedModelCursor.Remove(ctx)
+	}
+	return models, nil
+}
+
+// keysAfter returns up to limit keys after last, or from the first without one.
+func keysAfter(ctx context.Context, set collections.KeySet[shared.Hash32Key], last shared.Hash32Key, limit uint64) ([]shared.Hash32Key, error) {
+	var ranger collections.Ranger[shared.Hash32Key]
+	if len(last) != 0 {
+		ranger = new(collections.Range[shared.Hash32Key]).StartExclusive(last)
+	}
+	iter, err := set.Iterate(ctx, ranger)
 	if err != nil {
 		return nil, err
 	}
