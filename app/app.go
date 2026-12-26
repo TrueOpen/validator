@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	clienthelpers "cosmossdk.io/client/v2/helpers"
 	"cosmossdk.io/core/appmodule"
@@ -107,6 +108,8 @@ type App struct {
 	closeErr       error
 	// scheduledUpgrade is the upgrade ScheduleUpgradeEnv starts at one height.
 	scheduledUpgrade *scheduledUpgrade
+	// checkStateReady is set once CheckTx has seen a check state with a height.
+	checkStateReady atomic.Bool
 }
 
 func init() {
