@@ -476,7 +476,7 @@ func (m *ValidatorView) GetMeetsThreshold() bool {
 type QueryValidatorsRequest struct {
 	// start_after resumes after this address (exclusive); empty starts at the beginning.
 	StartAfter string `protobuf:"bytes,1,opt,name=start_after,json=startAfter,proto3" json:"start_after,omitempty"`
-	// limit caps the page (default 50, maximum 200).
+	// limit caps the page (default 50; a value above 200 means 200).
 	Limit uint32 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
 }
 
@@ -586,7 +586,7 @@ type QueryDelegationsRequest struct {
 	DelegatorAddress string `protobuf:"bytes,1,opt,name=delegator_address,json=delegatorAddress,proto3" json:"delegator_address,omitempty"`
 	// start_after resumes after this validator (exclusive); empty starts at the beginning.
 	StartAfter string `protobuf:"bytes,2,opt,name=start_after,json=startAfter,proto3" json:"start_after,omitempty"`
-	// limit caps the page (default 50, maximum 200).
+	// limit caps the page (default 50; a value above 200 means 200).
 	Limit uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 }
 
@@ -1411,7 +1411,7 @@ type QueryChannelSlotRequest struct {
 	// proposals_start_after resumes the proposals after this payer address
 	// (exclusive); empty starts at the beginning.
 	ProposalsStartAfter string `protobuf:"bytes,3,opt,name=proposals_start_after,json=proposalsStartAfter,proto3" json:"proposals_start_after,omitempty"`
-	// limit caps each of the two lists (default 50, maximum 200).
+	// limit caps each of the two lists (default 50; a value above 200 means 200).
 	Limit uint32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 }
 
@@ -1477,6 +1477,9 @@ func (m *QueryChannelSlotRequest) GetLimit() uint32 {
 }
 
 // QueryChannelSlotResponse returns the channel's state for the current UTC day.
+// Both lists are in the order of the address bytes, not of the text. A page can
+// hold fewer rows than the limit, or none, and still have a following page: only
+// an empty next value ends a list.
 type QueryChannelSlotResponse struct {
 	Stake     ChannelStake `protobuf:"bytes,1,opt,name=stake,proto3" json:"stake"`
 	Day       uint64       `protobuf:"varint,2,opt,name=day,proto3" json:"day,omitempty"`
@@ -1487,9 +1490,9 @@ type QueryChannelSlotResponse struct {
 	QueueTier QueueTier    `protobuf:"varint,7,opt,name=queue_tier,json=queueTier,proto3,enum=stakebook.v1.QueueTier" json:"queue_tier,omitempty"`
 	// UNIX seconds of the next UTC day.
 	NextResetTime uint64 `protobuf:"varint,8,opt,name=next_reset_time,json=nextResetTime,proto3" json:"next_reset_time,omitempty"`
-	// Ascending by payer address.
+	// Ascending by the bytes of the payer address.
 	Payers []PayerBinding `protobuf:"bytes,9,rep,name=payers,proto3" json:"payers"`
-	// Ascending by payer address.
+	// Ascending by the bytes of the payer address.
 	Proposals []PayerProposal `protobuf:"bytes,10,rep,name=proposals,proto3" json:"proposals"`
 	// next_payers is the payers_start_after of the following page; empty at the end.
 	NextPayers string `protobuf:"bytes,11,opt,name=next_payers,json=nextPayers,proto3" json:"next_payers,omitempty"`
@@ -1621,7 +1624,7 @@ type QueryPayerChannelRequest struct {
 	// start_after resumes the proposals after this channel address (exclusive);
 	// empty starts at the beginning.
 	StartAfter string `protobuf:"bytes,2,opt,name=start_after,json=startAfter,proto3" json:"start_after,omitempty"`
-	// limit caps the page (default 50, maximum 200).
+	// limit caps the page (default 50; a value above 200 means 200).
 	Limit uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 }
 
@@ -1683,9 +1686,10 @@ func (m *QueryPayerChannelRequest) GetLimit() uint32 {
 // has no channel.
 type QueryPayerChannelResponse struct {
 	Binding *PayerBinding `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
-	// Ascending by channel address.
+	// Ascending by the bytes of the channel address.
 	Proposals []PayerProposal `protobuf:"bytes,2,rep,name=proposals,proto3" json:"proposals"`
-	// next is the start_after of the following page; empty at the end.
+	// next is the start_after of the following page; empty at the end. A page can
+	// hold fewer rows than the limit and still have a following page.
 	Next string `protobuf:"bytes,3,opt,name=next,proto3" json:"next,omitempty"`
 }
 
@@ -1929,7 +1933,7 @@ type QueryBootstrapHistoryRequest struct {
 	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
 	// start_before resumes below this sequence (exclusive); zero starts at the newest.
 	StartBefore uint64 `protobuf:"varint,2,opt,name=start_before,json=startBefore,proto3" json:"start_before,omitempty"`
-	// limit caps the page (default 50, maximum 200).
+	// limit caps the page (default 50; a value above 200 means 200).
 	Limit uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 }
 
