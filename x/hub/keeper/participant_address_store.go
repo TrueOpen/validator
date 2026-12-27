@@ -61,6 +61,7 @@ func (k Keeper) cortexNodeStateToStore(state types.CortexNodeState) (internaltyp
 		PreviousServiceAuthorizationNonce: state.GetPreviousServiceAuthorizationNonce(),
 		PreviousRetiredHeight:             state.GetPreviousRetiredHeight(),
 		RevokedHeight:                     state.GetRevokedHeight(),
+		PreviousKeyRevoked:                state.PreviousKeyRevoked,
 	}, nil
 }
 
@@ -85,6 +86,7 @@ func (k Keeper) ProjectCortexNodeStore(stored internaltypes.CortexNodeStoreState
 		ActiveTaskLiabilityCount:       stored.ActiveTaskLiabilityCount,
 		PendingStageDutyCount:          stored.PendingStageDutyCount,
 		PendingEvidenceSubmissionCount: stored.PendingEvidenceSubmissionCount,
+		PreviousKeyRevoked:             stored.PreviousKeyRevoked,
 	}
 	if err := types.ValidatePreviousServiceKeyBinding(stored.ServiceAuthorizationNonce, stored.CurrentServicePubkey, stored.PreviousServicePubkey, stored.PreviousServiceAuthorizationNonce, stored.PreviousRetiredHeight); err != nil {
 		return types.CortexNodeState{}, err
@@ -181,6 +183,7 @@ func (k Keeper) builderStateToStore(state types.BuilderState) (internaltypes.Bui
 		PreviousServiceAuthorizationNonce: state.GetPreviousServiceAuthorizationNonce(),
 		PreviousRetiredHeight:             state.GetPreviousRetiredHeight(),
 		RevokedHeight:                     state.GetRevokedHeight(),
+		PreviousKeyRevoked:                state.PreviousKeyRevoked,
 	}, nil
 }
 
@@ -205,6 +208,7 @@ func (k Keeper) ProjectBuilderStore(stored internaltypes.BuilderStoreState) (typ
 		ActiveTaskLiabilityCount:       stored.ActiveTaskLiabilityCount,
 		PendingStageDutyCount:          stored.PendingStageDutyCount,
 		PendingEvidenceSubmissionCount: stored.PendingEvidenceSubmissionCount,
+		PreviousKeyRevoked:             stored.PreviousKeyRevoked,
 	}
 	if err := types.ValidatePreviousServiceKeyBinding(stored.ServiceAuthorizationNonce, stored.CurrentServicePubkey, stored.PreviousServicePubkey, stored.PreviousServiceAuthorizationNonce, stored.PreviousRetiredHeight); err != nil {
 		return types.BuilderState{}, err

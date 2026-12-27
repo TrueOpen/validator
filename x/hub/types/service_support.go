@@ -28,6 +28,9 @@ func (s CortexNodeState) Validate() error {
 	if (s.XPreviousServicePubkey == nil) != (s.XPreviousServiceAuthorizationNonce == nil) || (s.XPreviousServicePubkey == nil) != (s.XPreviousRetiredHeight == nil) || s.XPreviousServicePubkey != nil && len(s.GetPreviousServicePubkey()) == 0 {
 		return fmt.Errorf("previous service key fields must be present together")
 	}
+	if s.PreviousKeyRevoked && s.XPreviousServicePubkey == nil {
+		return fmt.Errorf("previous_key_revoked needs a previous service key")
+	}
 	if err := ValidatePreviousServiceKeyBinding(s.ServiceAuthorizationNonce, s.CurrentServicePubkey, s.GetPreviousServicePubkey(), s.GetPreviousServiceAuthorizationNonce(), s.GetPreviousRetiredHeight()); err != nil {
 		return err
 	}

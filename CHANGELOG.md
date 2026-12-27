@@ -3,12 +3,18 @@
 ## Unreleased
 
 - **Parameters for the submission of audit material.** Upgrade plan
-  `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
+  `v0.6.20-task-lifecycle`; no store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,
   `late_unsubmitted_slash_tier2_bps`, `late_unsubmitted_tombstone_count`,
   `late_unsubmitted_forfeit_batch`, `late_unsubmitted_jail_blocks` and
   `late_submission_slash_bps`. Rule 0, the value of every existing parameter
   body, keeps the current rules and every parameter hash.
+- **How a replaced service key ended.** Same plan. The state of a Builder and of
+  a Cortex node records whether its previous service key was revoked or retired
+  by an ordinary rotation (`previous_key_revoked`, also in
+  `Query/CurrentServiceKey`). The plan fills it in the rows that already have a
+  previous key: a Builder's counts as revoked, a Cortex node's when it did not
+  retire at an epoch start.
 - **Audit material committed by the Worker.** Same plan. Task parameters
   `verification.material_lock_rule`, `material_no_progress_blocks`,
   `escalation_extensions_max` and `material_fault_min_references`; rule 0, the
