@@ -87,7 +87,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 			if err := checkMainnetCustody(chainID, custody, bank); err != nil {
 				return err
 			}
-			return checkMainnetSeats(custody, task, stakebook, emission)
+			return checkMainnetSeats(custody, timelock, task, stakebook, emission)
 		}},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
@@ -227,6 +227,9 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 // liquidity, each in its own account, and the foundation's part, and their totals to say so. x/custody only reports a
 // difference, because a running chain must not stop over one.
 func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
+	if len(custody.Proposals)+len(custody.DayUsages) != 0 {
+		return fmt.Errorf("a new chain has no custody proposals and no used daily limits")
+	}
 	balances := map[string]sdkmath.Int{}
 	for _, balance := range bank.Balances {
 		balances[balance.Address] = balance.Coins.AmountOf(shared.NativeDenom)
@@ -283,7 +286,7 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 // checkMainnetSeats requires a custody account, which acts only when several members
 // agree, wherever one address holds a power over other people's money: a single key
 // must not. The chain has no multisig keys, so nothing else can stand for several.
-func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
+func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
 	type kind = custodytypes.CustodyActionKind
 	type seat struct {
 		name, address string
@@ -291,6 +294,9 @@ func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.Genesis
 	}
 	seats := []seat{
 		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority},
+		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		}},
 		{name: "bootstrap_operator_address", address: stakebook.Params.BootstrapOperatorAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,

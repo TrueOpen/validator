@@ -257,3 +257,15 @@ func TestQueries(t *testing.T) {
 	_, err = f.query.CustodyProposals(f.ctx, &types.QueryCustodyProposalsRequest{Limit: maxProposalPage + 1})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 }
+
+func TestASeatMayNeedAnAction(t *testing.T) {
+	f := newFixture(t, func(c *types.Custody) { c.AllowedActions = []types.CustodyActionKind{1} })
+	ctx := f.ctx.WithChainID("trueopen-1")
+	custody, err := f.k.Custodies.Get(ctx, 1)
+	require.NoError(t, err)
+	custody.MemberAddresses, custody.Threshold = make([]string, 5), 3
+	require.NoError(t, f.k.Custodies.Set(ctx, 1, custody))
+	require.NoError(t, f.k.CheckSeat(ctx, custody.Address, 1))
+	require.ErrorIs(t, f.k.CheckSeat(ctx, custody.Address, 1, 9), types.ErrActionNotAllowed)
+	require.NoError(t, f.k.CheckSeat(f.ctx, "", 9), "another chain takes any address")
+}
