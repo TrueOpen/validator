@@ -553,4 +553,12 @@ func TestUrgentCustodyMessagesKeepTheirOwnQuota(t *testing.T) {
 		require.Zero(t, f.dec.gas)
 	}
 	require.Equal(t, uint64(30_000_000), hubtypes.RecommendedV1MaxCustodyBypassGasPerBlock)
+
+	// Nor do the duties of a member who also runs a node take up the urgent message.
+	node := feeExemptTestSigner(t, f.verifier)
+	signers[node] = true
+	ctx := f.ctx(12, "0.005")
+	require.NoError(t, f.run(ctx, zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false))
+	urgent := zeroFeeTx(f.verifier, most, &custodytypes.MsgCustodyReviewPenalties{MemberAddress: node, CustodyId: 3})
+	require.NoError(t, f.run(ctx, urgent, false))
 }
