@@ -3111,6 +3111,11 @@
         },
         "treasury": {
           "$ref": "#/definitions/hub.v1.TreasuryParamsV1"
+        },
+        "worker_limit_history_start_height": {
+          "description": "First height from which the chain keeps WorkerLimitHistoryState,\nWorkerLimitTermsState and their Task counterparts. Zero keeps none of them.\n\nIt must be zero when schema_version is below 4. Unlike fields 18 and 19 it is\nframed in params_hash only when it is not zero, and then as a frame of two\nvalues: the field number 20 as uint32, and the height as uint64. A body that\nleaves it unset keeps its commitment.",
+          "format": "uint64",
+          "type": "string"
         }
       },
       "type": "object"
