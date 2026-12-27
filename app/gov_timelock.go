@@ -41,8 +41,10 @@ import (
 // The software and the voting rules are on the list since 2026-12-27 (item 12 of the
 // owner's decisions of that day): a proposal could otherwise lower what a vote needs
 // and let the next one replace the program at once. x/staking's max_validators says
-// who can vote. The canceller's custody account can let a queued upgrade, and nothing
-// else, run without the rest of the wait. Withdrawing an upgrade does not wait.
+// who can vote, x/slashing who stays a validator, and x/consensus and x/auth which
+// transactions the chain takes. All of these stay as they are while an operation waits.
+// The canceller's custody account can let a queued upgrade, and nothing else, run
+// without the rest of the wait. Withdrawing an upgrade does not wait.
 //
 // TestEveryGovernanceMessageIsClassified fails when a governance message is
 // added without deciding whether it belongs here.
@@ -61,6 +63,9 @@ var timelockedMsgTypeURLs = map[string]bool{
 	"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade": true,
 	"/cosmos.gov.v1.MsgUpdateParams":             true,
 	"/cosmos.staking.v1beta1.MsgUpdateParams":    true,
+	"/cosmos.slashing.v1beta1.MsgUpdateParams":   true,
+	"/cosmos.consensus.v1.MsgUpdateParams":       true,
+	"/cosmos.auth.v1beta1.MsgUpdateParams":       true,
 	// The community pool collects a share of the transaction fees.
 	"/cosmos.distribution.v1beta1.MsgCommunityPoolSpend": true,
 }
