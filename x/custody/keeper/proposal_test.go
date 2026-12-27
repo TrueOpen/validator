@@ -556,7 +556,7 @@ func TestTheRulesCanBeTurnedOff(t *testing.T) {
 	require.Equal(t, cancelled, status)
 }
 
-func TestAMainnetNeedsThreeOfFive(t *testing.T) {
+func TestAMainnetBoundsTheThreshold(t *testing.T) {
 	set := func(f *fixture, members int, threshold uint32) error {
 		_, err := f.msg.CustodySetMembers(f.ctx, &types.MsgCustodySetMembers{
 			MemberAddress: f.members[0], CustodyId: 1, MemberAddresses: f.members[:members], Threshold: threshold,
@@ -570,12 +570,22 @@ func TestAMainnetNeedsThreeOfFive(t *testing.T) {
 		members   int
 		threshold uint32
 		ok        bool
-	}{{5, 1, false}, {5, 2, false}, {5, 4, true}, {4, 2, false}, {4, 3, false}, {4, 4, false}, {3, 2, false}, {3, 3, false}, {1, 1, false}, {3, 4, false}} {
+	}{{5, 1, false}, {5, 2, false}, {5, 4, true}, {4, 2, false}, {4, 3, true}, {4, 4, true}, {3, 1, false}, {3, 2, true}, {3, 3, true}, {2, 2, false}, {1, 1, false}, {3, 4, false}} {
 		if err := set(f, tc.members, tc.threshold); tc.ok {
 			require.NoError(t, err, "%d of %d", tc.threshold, tc.members)
 		} else {
 			require.ErrorIs(t, err, types.ErrInvalidAction, "%d of %d", tc.threshold, tc.members)
 		}
+	}
+
+	// An account without a bound of its own needs three of five.
+	other := f.custody()
+	other.Id = 5
+	for members, ok := range map[int]bool{4: false, 5: true} {
+		err := f.k.checkAction(f.ctx, other, types.CustodyAction{Content: &types.CustodyAction_SetMembers{
+			SetMembers: &types.CustodySetMembers{MemberAddresses: f.members[:members], Threshold: 4},
+		}})
+		require.Equal(t, ok, err == nil, "4 of %d: %v", members, err)
 	}
 
 	for chainID, refused := range map[string]bool{"trueopen-1": true, "": true, "trueopen-testnet-1": false, "trueopen-devnet-1": false} {

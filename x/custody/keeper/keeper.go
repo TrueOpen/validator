@@ -125,7 +125,7 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	}
 	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
 	for _, custody := range gs.Custodies {
-		if err := k.rules.ValidateThreshold(chainID, len(custody.MemberAddresses), custody.Threshold); err != nil {
+		if err := k.rules.ValidateThreshold(chainID, custody.Id, len(custody.MemberAddresses), custody.Threshold); err != nil {
 			return fmt.Errorf("custody %d: %w", custody.Id, err)
 		}
 		if err := k.CustodyByAddress.Set(ctx, types.CustodyAddress(custody.Id), custody.Id); err != nil {
@@ -243,7 +243,7 @@ func (k Keeper) CheckSeat(ctx context.Context, address string, needs ...types.Cu
 	if err != nil {
 		return err
 	}
-	if err := k.rules.ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
+	if err := k.rules.ValidateThreshold(chainID, id, len(account.MemberAddresses), account.Threshold); err != nil {
 		return fmt.Errorf("custody %d: %w", id, err)
 	}
 	for _, action := range needs {
