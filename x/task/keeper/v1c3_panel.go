@@ -671,7 +671,11 @@ func (k Keeper) v1SubstituteEligible(ctx context.Context, panel types.V1PanelAss
 	if err != nil {
 		return false, err
 	}
-	if v1ReferenceBondRequired(params) && !(exists && v1LiveReferenceBond(bond)) {
+	rule, err := k.v1PanelReferenceBondRule(ctx, hub, panel, params)
+	if err != nil {
+		return false, err
+	}
+	if !rule.admits(bond, exists) {
 		return false, nil
 	}
 	if _, ok := k.v1ServiceIdentityClear(ctx, operator); !ok {
