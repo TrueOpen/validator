@@ -1,10 +1,6 @@
 package types
 
-import (
-	"fmt"
-
-	shared "github.com/TrueOpen/node/x/shared/types"
-)
+import "fmt"
 
 const (
 	// EventTypeDailyRewardCapped reports how many operators reached the daily reward
@@ -16,7 +12,9 @@ const (
 	// zero.
 	RewardFlowBpsOfBond = uint64(2_500)
 
-	maxDailyRewardCaps = 16
+	// RecommendedOperatorDailyRewardBpsOfBond is the value a mainnet genesis starts with.
+	RecommendedOperatorDailyRewardBpsOfBond = uint32(500)
+
 	// maxRewardFlowBpsOfBond is ten times the bond.
 	maxRewardFlowBpsOfBond = uint32(100_000)
 )
@@ -27,43 +25,10 @@ func (p EmissionParamsV1) DailyFlowAllowance(bond uint64) uint64 {
 	return mulDivSaturating(bond, orConstant(p.RewardFlowBpsOfBond, RewardFlowBpsOfBond), uint64(maxBasisPoints))
 }
 
-// DailyRewardCaps is the parsed form of EmissionParamsV1.operator_daily_reward_caps.
-type DailyRewardCaps []struct{ fromBond, maxReward uint64 }
-
-// DailyRewardCaps parses and checks the limits. No operator is limited without entries.
-func (p EmissionParamsV1) DailyRewardCaps() (DailyRewardCaps, error) {
-	if len(p.OperatorDailyRewardCaps) > maxDailyRewardCaps {
-		return nil, fmt.Errorf("operator_daily_reward_caps has %d entries, at most %d are allowed", len(p.OperatorDailyRewardCaps), maxDailyRewardCaps)
-	}
-	caps := make(DailyRewardCaps, len(p.OperatorDailyRewardCaps))
-	for i, entry := range p.OperatorDailyRewardCaps {
-		var err error
-		if caps[i].fromBond, err = shared.ParseAmount(entry.FromBond); err != nil {
-			return nil, fmt.Errorf("operator_daily_reward_caps[%d].from_bond: %w", i, err)
-		}
-		if caps[i].maxReward, err = shared.ParseAmount(entry.MaxReward); err != nil {
-			return nil, fmt.Errorf("operator_daily_reward_caps[%d].max_reward: %w", i, err)
-		}
-		if caps[i].maxReward == 0 {
-			return nil, fmt.Errorf("operator_daily_reward_caps[%d].max_reward must be positive", i)
-		}
-		if i != 0 && (caps[i].fromBond <= caps[i-1].fromBond || caps[i].maxReward < caps[i-1].maxReward) {
-			return nil, fmt.Errorf("operator_daily_reward_caps[%d] must have a larger from_bond than the entry before and no smaller max_reward", i)
-		}
-	}
-	return caps, nil
-}
-
-// For returns the limit of a bond: that of the last entry it reaches, and of the first
-// one when it reaches none. The caller checked that there are entries.
-func (c DailyRewardCaps) For(bond uint64) uint64 {
-	limit := c[0].maxReward
-	for _, entry := range c {
-		if bond >= entry.fromBond {
-			limit = entry.maxReward
-		}
-	}
-	return limit
+// DailyRewardLimit is the largest INFERENCE and CHECKER reward of an operator with this
+// bond on a day. It holds only while operator_daily_reward_bps_of_bond is not zero.
+func (p EmissionParamsV1) DailyRewardLimit(bond uint64) uint64 {
+	return mulDivSaturating(bond, uint64(p.OperatorDailyRewardBpsOfBond), uint64(maxBasisPoints))
 }
 
 // ShareOfRoundedUp is ShareOf, rounded up.

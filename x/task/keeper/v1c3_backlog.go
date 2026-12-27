@@ -31,7 +31,8 @@ func (k Keeper) v1SetBacklog(ctx context.Context, backlog types.ModelEnvVerifyBa
 	return k.V1C3.Backlog.Set(ctx, v1BacklogKey(backlog.ModelId, backlog.EnvClassId), backlog)
 }
 
-// v1PauseLine is T_pause = max(min_ref_backlog_pause_floor, C_ref).
+// v1PauseLine is T_pause = max(min_ref_backlog_pause_floor, C_ref). It counts the
+// reference Verifiers that may check the latest profile of the model.
 func (k Keeper) v1PauseLine(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1) (line, capacity uint64, err error) {
 	refs, err := k.v1CoveringReferences(ctx, modelID, env)
 	if err != nil {
@@ -41,12 +42,16 @@ func (k Keeper) v1PauseLine(ctx context.Context, modelID []byte, env string, par
 	if err != nil {
 		return 0, 0, err
 	}
+	rule, err := k.v1ReferenceBondRule(ctx, hub, modelID, 0, params)
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, ref := range refs {
 		bond, exists, err := hub.V1VerifierBond(ctx, ref.OperatorAddress)
 		if err != nil {
 			return 0, 0, err
 		}
-		if v1ReferenceBondRequired(params) && !(exists && v1LiveReferenceBond(bond)) {
+		if !rule.admits(bond, exists) {
 			continue
 		}
 		capacity += v1VerifierCapacity(bond, exists, params)

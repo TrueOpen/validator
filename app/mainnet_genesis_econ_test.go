@@ -60,6 +60,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
 	g.stakebook.Params.ValidatorVotesNeedMajority = true
 	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
+	g.emission.Params.OperatorDailyRewardBpsOfBond = emissiontypes.RecommendedOperatorDailyRewardBpsOfBond
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
 		beneficiary := custodytypes.CustodyAddress(4)
@@ -173,11 +174,12 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"with the economics group":                              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"model_profile_registration_fee must be 1000000000uto1": func(g *mainnetGenesis) { g.hub.Params.Treasury.ModelProfileRegistrationFee = one },
 		"worker_quota_period_value_bps_of_bond":                 func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
-		"allocated or frozen":                                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
+		"nothing frozen":                                        func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
 		"validator_votes_need_majority must be true":            func(g *mainnetGenesis) { g.stakebook.Params.ValidatorVotesNeedMajority = false },
 		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
 		"stake_voting_since_time 0":                             func(g *mainnetGenesis) { g.stakebook.StakeVotingSinceTime = 1 },
 		"stake_voting_activation_days must be at least 14":      func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 13 },
+		"operator_daily_reward_bps_of_bond":                     func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond = 0 },
 		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
 		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
 		"reward_debts and day_clawbacks":                        func(g *mainnetGenesis) { g.emission.DayClawbacks = []emissiontypes.DayClawback{{}} },

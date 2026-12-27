@@ -888,13 +888,10 @@
           "format": "int64",
           "type": "integer"
         },
-        "operator_daily_reward_caps": {
-          "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nby the size of its bond. The last entry whose from_bond the bond reaches applies,\nand the first one below that. What is above it stays in the bucket; the pay for\norders is not affected. Empty sets no limit. Ascending by from_bond, each value\nonce, with max_reward never lower than in the entry before; at most 16 entries.",
-          "items": {
-            "$ref": "#/definitions/emission.v1.OperatorDailyRewardCapV1",
-            "type": "object"
-          },
-          "type": "array"
+        "operator_daily_reward_bps_of_bond": {
+          "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nas a part of its whole bond in basis points. What is above it stays in the\nbucket; the pay for orders is not affected. Zero sets no limit. At most 10000.",
+          "format": "int64",
+          "type": "integer"
         },
         "outlier_bucket_width_bps": {
           "description": "Relative width of one histogram bucket, in basis points.",
@@ -978,19 +975,6 @@
         "MODEL_DAY_OUTCOME_FEW_ENTITIES"
       ],
       "type": "string"
-    },
-    "emission.v1.OperatorDailyRewardCapV1": {
-      "description": "OperatorDailyRewardCapV1 is the daily reward limit from a size of the bond on.",
-      "properties": {
-        "from_bond": {
-          "$ref": "#/definitions/shared.v1.Amount"
-        },
-        "max_reward": {
-          "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Positive."
-        }
-      },
-      "type": "object"
     },
     "emission.v1.OverflowVaultState": {
       "description": "OverflowVaultState is the sealed vault that receives overflow, forfeited and\nexpired rewards.",
@@ -6845,6 +6829,11 @@
           "description": "The gateway dispatches again only after its operator sends\nMsgResumeGatewayDispatch, at resume_from_height or later.",
           "type": "boolean"
         },
+        "distribute_by_height": {
+          "description": "The faults executed by this height share undistributed, whatever is still\npending; zero while there is nothing to pay out.",
+          "format": "uint64",
+          "type": "string"
+        },
         "executed_count": {
           "description": "Penalties executed, for good.",
           "format": "int64",
@@ -6867,12 +6856,17 @@
           "format": "uint64",
           "type": "string"
         },
+        "stopped_since_height": {
+          "description": "Height the gateway was stopped at; zero while it may dispatch. An order whose\nearliest_submit_height is at most 10 blocks above it is still recorded.",
+          "format": "uint64",
+          "type": "string"
+        },
         "tombstoned": {
           "type": "boolean"
         },
         "undistributed": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Coins of the running penalty that are not paid out yet. They wait until each of\nits faults was executed or cancelled."
+          "description": "Coins of the running penalty that are not paid out yet. They wait until each of\nits faults was executed or cancelled, or until distribute_by_height."
         }
       },
       "type": "object"

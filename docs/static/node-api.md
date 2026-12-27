@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 214 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 215 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -201,6 +201,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`OperatorEnvClass`](#rpc-task-operatorenvclass) | `/TrueOpen/task/v1/operator_env_class/{operator_address}` |
 | `task` | `Query` | [`OrderSequence`](#rpc-task-ordersequence) | `/TrueOpen/task/v1/session/{session_id}/order/{order_sequence}` |
 | `task` | `Query` | [`Params`](#rpc-task-params) | `/TrueOpen/task/v1/params` |
+| `task` | `Query` | [`PenaltyHoldCount`](#rpc-task-penaltyholdcount) | `/TrueOpen/task/v1/penalty_hold_count/{authority_address}` |
 | `task` | `Query` | [`QuotaOvercharge`](#rpc-task-quotaovercharge) | `/TrueOpen/task/v1/quota_overcharge/{task_id}` |
 | `task` | `Query` | [`ResultReceipt`](#rpc-task-resultreceipt) | `/TrueOpen/task/v1/task/{task_id}/result_receipt/{verify_round}/{verifier_operator_address}` |
 | `task` | `Query` | [`RoleActiveTasks`](#rpc-task-roleactivetasks) | `/TrueOpen/task/v1/role/{operator_address}/{duty}/active_tasks` |
@@ -5516,6 +5517,7 @@ Response fields:
 | `claim.claim_window_close_height` | `uint64` / JSON decimal string | claim window close height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `claim.earliest_submit_height` | `uint64` / JSON decimal string | Frozen from the claim's verified original order, including unrecorded orders. Positive and strictly below claimed_height; retained unchanged through resolution, Query and Genesis. Record/reject proofs each compare the maximum of this height and bound_change_height with their own key's cutoff. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `claim.bound_change_height` | `uint64` / JSON decimal string | Frozen from the signed ticket; never read from a later live Session. Retained unchanged with earliest_submit_height through Query and Genesis. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `claim.accept_height` | `uint64` / JSON decimal string | accept_height of the Worker's signed acceptance; zero when it had none. Written only while objective_fault_ladder_kinds has DISPATCH_CONTRADICTION. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-dispatchcompensationclaimsbybuilder"></a> `task.DispatchCompensationClaimsByBuilder`
 
@@ -5837,6 +5839,29 @@ Response fields:
 | `meta.params_version` | `uint64` / JSON decimal string | params version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `meta.params_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | params hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `meta.updated_height` | `uint64` / JSON decimal string | updated height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-penaltyholdcount"></a> `task.PenaltyHoldCount`
+
+- gRPC: `/task.v1.Query/PenaltyHoldCount`
+- REST: `GET /TrueOpen/task/v1/penalty_hold_count/{authority_address}`
+- Request/response: `task.v1.QueryPenaltyHoldCountRequest` -> `task.v1.QueryPenaltyHoldCountResponse`
+- Purpose: Reads the authoritative on-chain state behind `PenaltyHoldCount`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `authority_address` | `string` | authority address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `count` | `task.v1.PenaltyHoldCountState` object | count; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `count.authority_address` | `string` | authority address; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `count.expired_total` | `uint64` / JSON decimal string | expired total; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-quotaovercharge"></a> `task.QuotaOvercharge`
 
