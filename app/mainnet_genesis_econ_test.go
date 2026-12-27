@@ -59,7 +59,11 @@ func newMainnetGenesis() mainnetGenesis {
 	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
-		return emissiontypes.VestingGrant{Category: category, BeneficiaryAddress: custodytypes.CustodyAddress(4).String(), Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
+		beneficiary := custodytypes.CustodyAddress(4)
+		if category == emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM {
+			beneficiary = custodytypes.CustodyAddress(5)
+		}
+		return emissiontypes.VestingGrant{Category: category, BeneficiaryAddress: beneficiary.String(), Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
 	}
 	g.emission.VestingGrants = []emissiontypes.VestingGrant{
 		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM, 800_000_000, 12),
@@ -74,9 +78,13 @@ func newMainnetGenesis() mainnetGenesis {
 	setAccounts(&g, append(members, sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String())...)
 	actions := map[uint64][]custodytypes.CustodyActionKind{
 		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
-		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER},
+		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
 		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
-		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
+		4: {
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		},
+		5: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
 	}
 	g.stakebook.Params.BootstrapOperatorAddress = custodytypes.CustodyAddress(3).String()
 	g.task.Params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(3).String()
@@ -84,7 +92,7 @@ func newMainnetGenesis() mainnetGenesis {
 		Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION, PayeeAddress: custodytypes.CustodyAddress(4).String(),
 	}}
 	g.stakebook.BootstrapPool.Available = shared.NewAmount(1_050_000_000 * to1)
-	for id, amount := range map[uint64]uint64{1: 630_000_000 * to1, 2: 210_000_000 * to1, 3: 0, 4: 420_000_000 * to1} {
+	for id, amount := range map[uint64]uint64{1: 630_000_000 * to1, 2: 210_000_000 * to1, 3: 0, 4: 420_000_000 * to1, 5: 0} {
 		address := custodytypes.CustodyAddress(id).String()
 		g.custody.Custodies = append(g.custody.Custodies, custodytypes.Custody{
 			Id: id, Address: address, MemberAddresses: members, Threshold: 3, AllowedActions: actions[id],
@@ -179,7 +187,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"custody 2 holds tokens and must be allowed to TRANSFER":   func(g *mainnetGenesis) { custodyOf(g, 2).AllowedActions = nil },
 		"beneficiary_address: custody 3 must be allowed to CUSTODY_ACTION_KIND_TRANSFER": func(g *mainnetGenesis) {
 			custodyOf(g, 3).AllowedActions = append(custodyOf(g, 3).AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED)
-			g.emission.VestingGrants[0].BeneficiaryAddress = custodytypes.CustodyAddress(3).String()
+			g.emission.VestingGrants[2].BeneficiaryAddress = custodytypes.CustodyAddress(3).String()
 		},
 		"FOUNDATION: custody 3 must be allowed to CUSTODY_ACTION_KIND_TRANSFER": func(g *mainnetGenesis) {
 			g.emission.BuilderPayees[0].PayeeAddress = custodytypes.CustodyAddress(3).String()
@@ -200,16 +208,33 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP": func(g *mainnetGenesis) {
 			custodyOf(g, 3).AllowedActions = slices.Delete(slices.Clone(custodyOf(g, 3).AllowedActions), 1, 2)
 		},
-		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES":                  func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:2] },
-		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":                      func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:1] },
-		"vesting_grants[1].beneficiary_address must be a custody":                  func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
-		"no change of beneficiary under way":                                       func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
-		"FOUNDATION must be a custody":                                             func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
-		"no change of payee under way":                                             func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
-		"custody 4: threshold must be at least 3 for 5 members":                    func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
-		"at least two custody accounts must be allowed to REVIEW_PENALTIES, got 1": func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:2] },
-		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
-			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
+		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:2] },
+		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":     func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:1] },
+		"vesting_grants[1].beneficiary_address must be a custody": func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
+		"no change of beneficiary under way":                      func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
+		"FOUNDATION must be a custody":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
+		"no change of payee under way":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
+		"custody 4: threshold must be at least 3 for 5 members":   func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
+		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES], got 1": func(g *mainnetGenesis) {
+			disallow(g, 4, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
+		},
+		"timelock canceller_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED], got 1": func(g *mainnetGenesis) {
+			disallow(g, 2, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
+		},
+		"bootstrap_operator_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP], got 1": func(g *mainnetGenesis) {
+			disallow(g, 4, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP)
+		},
+		"custody 3: an account needs at least 3 members": func(g *mainnetGenesis) {
+			custodyOf(g, 3).MemberAddresses, custodyOf(g, 3).Threshold = custodyOf(g, 3).MemberAddresses[:2], 2
+		},
+		"custody 5: an account needs at least 5 members": func(g *mainnetGenesis) {
+			custodyOf(g, 5).MemberAddresses = custodyOf(g, 5).MemberAddresses[:4]
+		},
+		"vesting_grants[0].beneficiary_address: custody 4 is not for the team": func(g *mainnetGenesis) {
+			g.emission.VestingGrants[0].BeneficiaryAddress = custodytypes.CustodyAddress(4).String()
+		},
+		"the builder payee of BUILDER_CATEGORY_TEAM: custody 4 is not for the team": func(g *mainnetGenesis) {
+			g.emission.BuilderPayees[0].Category = emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM
 		},
 		"needs an account in the auth genesis": func(g *mainnetGenesis) { setAccounts(g, custodyOf(g, 1).MemberAddresses[:4]...) },
 		"custody 2: " + oneKey + " needs an account": func(g *mainnetGenesis) {
@@ -233,6 +258,11 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		require.ErrorContains(t, check("trueopen-1", change), want)
 		require.NoError(t, check("trueopen-testnet-1", change), "a chain without real value may do as it likes")
 	}
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) {
+		for id := range uint64(4) {
+			custodyOf(g, id+1).MemberAddresses, custodyOf(g, id+1).Threshold = custodyOf(g, id+1).MemberAddresses[:3], 2
+		}
+	}), "two of three is enough for the foundation and the investors")
 	for _, change := range []func(*emissiontypes.MintLedger){
 		func(l *emissiontypes.MintLedger) { l.GenesisMinted = shared.NewAmount(nativeGenesisSupply - 1) },
 		func(l *emissiontypes.MintLedger) { l.SupplySideMinted = one },
@@ -307,4 +337,10 @@ func TestCheckMainnetGenesisHoldsAnExportToItsFeeRule(t *testing.T) {
 	require.NoError(t, check("trueopen-1", func(*mainnetGenesis) {}))
 	require.ErrorContains(t, check("trueopen-1", rule5), "fee rule 5 is not ready")
 	require.NoError(t, check("trueopen-testnet-1", rule5))
+}
+
+// disallow takes an action away from a custody account.
+func disallow(g *mainnetGenesis, id uint64, action custodytypes.CustodyActionKind) {
+	account := custodyOf(g, id)
+	account.AllowedActions = slices.DeleteFunc(slices.Clone(account.AllowedActions), func(kind custodytypes.CustodyActionKind) bool { return kind == action })
 }

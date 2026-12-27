@@ -72,12 +72,11 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	for i := range genesis.emission.VestingGrants {
 		genesis.emission.VestingGrants[i].Id, genesis.emission.VestingGrants[i].StartTime = uint64(i+1), 1_800_000_000
 	}
-	payee := genesis.emission.BuilderPayees[0].PayeeAddress
 	genesis.emission.BuilderPayees = nil
-	for _, category := range []emissiontypes.BuilderCategory{
-		emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM, emissiontypes.BuilderCategory_BUILDER_CATEGORY_INVESTOR, emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION,
-	} {
-		genesis.emission.BuilderPayees = append(genesis.emission.BuilderPayees, emissiontypes.BuilderPayee{Category: category, PayeeAddress: payee})
+	for i, id := range []uint64{5, 4, 4} {
+		genesis.emission.BuilderPayees = append(genesis.emission.BuilderPayees, emissiontypes.BuilderPayee{
+			Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM + emissiontypes.BuilderCategory(i), PayeeAddress: custodytypes.CustodyAddress(id).String(),
+		})
 	}
 	zeroUnsetAmounts(reflect.ValueOf(genesis.custody))
 	zeroUnsetAmounts(reflect.ValueOf(genesis.emission))

@@ -19,8 +19,12 @@ import (
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // TestBankTransfersAreBookedForCustody runs the real bank: every way coins reach
@@ -304,11 +308,93 @@ func TestGovernanceKeepsTheReviewOfPenaltiesWithSeveralPeople(t *testing.T) {
 	}
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to(account)), "custody 1 may not CUSTODY_ACTION_KIND_REVIEW_PENALTIES")
 	custody.AllowedActions = []custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES}
-	require.NoError(t, update("trueopen-1", 5, 3, to(account)))
+	require.NoError(t, update("trueopen-1", 3, 2, to(account)))
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to(member(1))), "is not a custody account")
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to("")), "is not a custody account")
-	require.ErrorContains(t, update("trueopen-1", 5, 2, to(account)), "threshold must be at least 3")
-	require.ErrorContains(t, update("trueopen-1", 4, 3, to(account)), "at least 5 members")
-	require.NoError(t, update("trueopen-1", 4, 3, func(*tasktypes.TaskParamsV1) {}), "an update that leaves the holder alone")
+	require.ErrorContains(t, update("trueopen-1", 3, 1, to(account)), "threshold must be at least 2")
+	require.ErrorContains(t, update("trueopen-1", 2, 2, to(account)), "at least 3 members")
+	require.NoError(t, update("trueopen-1", 2, 2, func(*tasktypes.TaskParamsV1) {}), "an update that leaves the holder alone")
 	require.NoError(t, update(SimAppChainID, 1, 1, to(member(1))), "a chain without real value may do as it likes")
+}
+
+// On a chain with real value governance can neither turn off the canceller and the
+// bootstrap operator nor give one of the two to a single key.
+func TestGovernanceKeepsTheOtherSeatsWithSeveralPeople(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	custody, err := app.CustodyKeeper.Custodies.Get(app.NewContext(true), 1)
+	require.NoError(t, err)
+	gov := authtypes.NewModuleAddress(govtypes.ModuleName).String()
+	member := func(i byte) string { return sdk.AccAddress(append(make([]byte, 19), i)).String() }
+
+	for name, seat := range map[string]struct {
+		needs  []custodytypes.CustodyActionKind
+		update func(ctx sdk.Context, to *string) error
+	}{
+		"canceller_address": {
+			[]custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
+			func(ctx sdk.Context, to *string) error {
+				params, err := app.TimelockKeeper.Params.Get(ctx)
+				require.NoError(t, err)
+				meta, err := app.TimelockKeeper.ParamsMeta.Get(ctx)
+				require.NoError(t, err)
+				params.DelaySeconds = timelocktypes.DefaultParams().DelaySeconds
+				params.CancellerAddress = member(9)
+				require.NoError(t, app.TimelockKeeper.Params.Set(ctx, params))
+				if to != nil {
+					params.CancellerAddress = *to
+				}
+				_, err = timelockkeeper.NewMsgServerImpl(app.TimelockKeeper).UpdateTimelockParams(ctx,
+					&timelocktypes.MsgUpdateTimelockParams{Authority: gov, ExpectedVersion: meta.ParamsVersion, Params: params})
+				return err
+			},
+		},
+		"bootstrap_operator_address": {
+			[]custodytypes.CustodyActionKind{
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+			},
+			func(ctx sdk.Context, to *string) error {
+				params, err := app.StakebookKeeper.Params.Get(ctx)
+				require.NoError(t, err)
+				meta, err := app.StakebookKeeper.ParamsMeta.Get(ctx)
+				require.NoError(t, err)
+				params.BootstrapOperatorAddress = member(9)
+				require.NoError(t, app.StakebookKeeper.Params.Set(ctx, params))
+				if to != nil {
+					params.BootstrapOperatorAddress = *to
+				}
+				_, err = stakebookkeeper.NewMsgServerImpl(app.StakebookKeeper).UpdateStakebookParams(ctx,
+					&stakebooktypes.MsgUpdateStakebookParams{Authority: gov, ExpectedVersion: meta.ParamsVersion, Params: params})
+				return err
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			update := func(chainID string, members int, threshold uint32, needs []custodytypes.CustodyActionKind, to *string) error {
+				ctx, _ := app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: chainID, Time: time.Unix(1_800_000_000, 0)}).CacheContext()
+				account := custody
+				account.MemberAddresses, account.Threshold, account.AllowedActions = nil, threshold, needs
+				for i := range members {
+					account.MemberAddresses = append(account.MemberAddresses, member(byte(i+1)))
+				}
+				require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 1, account))
+				return seat.update(ctx, to)
+			}
+			several, oneKey, nobody := custody.Address, member(1), ""
+			require.NoError(t, update("trueopen-1", 3, 2, seat.needs, &several))
+			for _, to := range []*string{&oneKey, &nobody} {
+				require.ErrorContains(t, update("trueopen-1", 5, 3, seat.needs, to), name+": \""+*to+"\" is not a custody account")
+				require.NoError(t, update(SimAppChainID, 1, 1, nil, to), "a chain without real value may do as it likes")
+			}
+			for i, action := range seat.needs {
+				without := append(append([]custodytypes.CustodyActionKind{}, seat.needs[:i]...), seat.needs[i+1:]...)
+				require.ErrorContains(t, update("trueopen-1", 5, 3, without, &several), "custody 1 may not "+action.String())
+			}
+			require.ErrorContains(t, update("trueopen-1", 3, 1, seat.needs, &several), "threshold must be at least 2")
+			require.ErrorContains(t, update("trueopen-1", 2, 2, seat.needs, &several), "at least 3 members")
+			require.NoError(t, update("trueopen-1", 2, 2, nil, nil), "an update that leaves the holder alone")
+		})
+	}
 }

@@ -255,7 +255,7 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 	want := map[uint64]uint64{liquidityCustodyID: mainnetGenesisLiquidity, exchangeCustodyID: mainnetGenesisExchange}
 	held := sdkmath.ZeroInt()
 	for _, account := range custody.Custodies {
-		if err := custodytypes.PresetRules().ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
+		if err := custodytypes.PresetRules().ValidateThreshold(chainID, account.Id, len(account.MemberAddresses), account.Threshold); err != nil {
 			return fmt.Errorf("custody %d: %w", account.Id, err)
 		}
 		booked, balance := sdkmath.ZeroInt(), sdkmath.ZeroInt()
@@ -326,8 +326,11 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 	type seat struct {
 		name, address string
 		needs         []kind
+		// team is set for what belongs to the team, whose account may not have a lower
+		// bound of its own.
+		team bool
 	}
-	seats := []seat{
+	replaceable := []seat{
 		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		}},
@@ -339,12 +342,14 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
 		}},
 	}
+	seats := slices.Clone(replaceable)
 	for i, grant := range emission.VestingGrants {
 		if grant.PendingBeneficiaryAddress != "" {
 			return fmt.Errorf("vesting_grants[%d]: a new chain has no change of beneficiary under way", i)
 		}
 		seats = append(seats, seat{
 			name: fmt.Sprintf("vesting_grants[%d].beneficiary_address", i), address: grant.BeneficiaryAddress,
+			team: grant.Category == emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM,
 			needs: []kind{
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
@@ -355,9 +360,11 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		if payee.PendingPayeeAddress != "" {
 			return fmt.Errorf("the builder payee of %s: a new chain has no change of payee under way", payee.Category)
 		}
-		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress, needs: []kind{
-			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
-		}})
+		seats = append(seats, seat{
+			name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress,
+			team:  payee.Category == emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM,
+			needs: []kind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER},
+		})
 	}
 	accounts := map[string]custodytypes.Custody{}
 	for _, account := range custody.Custodies {
@@ -368,22 +375,28 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		if !ok {
 			return fmt.Errorf("%s must be a custody account of this genesis, got %q", seat.name, seat.address)
 		}
+		if seat.team && custodytypes.PresetRules().HasOwnFloor(account.Id) {
+			return fmt.Errorf("%s: custody %d is not for the team, whose account needs more members to agree", seat.name, account.Id)
+		}
 		for _, action := range seat.needs {
 			if !slices.Contains(account.AllowedActions, action) {
 				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
 			}
 		}
 	}
-	// The allowed actions are fixed at genesis, so an account that can take over the
-	// review has to exist from the start.
-	reviewers := 0
-	for _, account := range custody.Custodies {
-		if slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES) {
-			reviewers++
+	// Governance may give these three only to another account that has the actions, and
+	// the allowed actions are fixed at genesis. With a single one, lost or stolen keys
+	// could never be replaced.
+	for _, seat := range replaceable {
+		able := 0
+		for _, account := range custody.Custodies {
+			if !slices.ContainsFunc(seat.needs, func(action kind) bool { return !slices.Contains(account.AllowedActions, action) }) {
+				able++
+			}
 		}
-	}
-	if reviewers < 2 {
-		return fmt.Errorf("at least two custody accounts must be allowed to REVIEW_PENALTIES, got %d", reviewers)
+		if able < 2 {
+			return fmt.Errorf("%s: at least two custody accounts must be allowed to %s, got %d", seat.name, seat.needs, able)
+		}
 	}
 	return nil
 }

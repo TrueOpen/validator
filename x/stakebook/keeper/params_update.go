@@ -49,6 +49,14 @@ func (m *msgServer) UpdateStakebookParams(ctx context.Context, req *types.MsgUpd
 	if err := m.k.checkProtocolFeeParts(ctx, current, req.Params); err != nil {
 		return nil, err
 	}
+	if req.Params.BootstrapOperatorAddress != current.BootstrapOperatorAddress {
+		if err := m.k.CheckBootstrapWiring(); err != nil {
+			return nil, errorsmod.Wrap(types.ErrNotImplemented, err.Error())
+		}
+		if err := m.k.links.checkBootstrapOperator(ctx, req.Params.BootstrapOperatorAddress); err != nil {
+			return nil, errorsmod.Wrapf(types.ErrInvalidParams, "bootstrap_operator_address: %s", err)
+		}
+	}
 	version, overflow := shared.CheckedAddUint64(meta.ParamsVersion, 1)
 	if overflow {
 		return nil, errorsmod.Wrap(types.ErrInvalidParams, "params_version is used up")
