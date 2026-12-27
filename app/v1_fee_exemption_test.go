@@ -77,8 +77,17 @@ func (b feeExemptTestBuilders) IsActiveTaskBuilderService(ctx context.Context, s
 	return b[submitter]
 }
 
-// feeExemptTestCustody are the signers of custody accounts.
+// feeExemptTestCustody are the signers of custody accounts. A review is urgent for
+// the account it names, whose threshold is 3.
 type feeExemptTestCustody map[string]bool
+
+func (c feeExemptTestCustody) UrgentFor(ctx context.Context, msg sdk.Msg) (uint64, uint32, bool) {
+	sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(feeExemptTestReadGas, "urgent")
+	if review, ok := msg.(*custodytypes.MsgCustodyReviewPenalties); ok {
+		return review.CustodyId, 3, true
+	}
+	return 0, 0, false
+}
 
 func (c feeExemptTestCustody) IsCustodySigner(ctx context.Context, address string) (bool, error) {
 	sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(feeExemptTestReadGas, "custody")
@@ -484,9 +493,7 @@ func TestFeeExemptionOfCustodySigners(t *testing.T) {
 	} {
 		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
 	}
-	for range hubtypes.RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock {
-		require.NoError(t, f.run(ctx, zeroFeeTx(memberRaw, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx, approve), false))
-	}
+	require.NoError(t, f.run(ctx, zeroFeeTx(memberRaw, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx, approve), false))
 	require.ErrorIs(t, f.run(ctx, zeroFeeTx(memberRaw, 300_000, approve), false), sdkerrors.ErrInsufficientFee, "over the cap of a block")
 	require.NoError(t, f.run(f.ctx(11, "0.005"), zeroFeeTx(memberRaw, 300_000, approve), false))
 
@@ -507,4 +514,51 @@ func TestFeeExemptionOfCustodySigners(t *testing.T) {
 	require.Equal(t, hubtypes.RecommendedV1MaxCustodyBypassGasPerBlock, admitted)
 	require.Equal(t, f.hub.maxGas, f.dec.gas)
 	require.NoError(t, f.run(f.ctx(13, "0.005"), zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false))
+}
+
+// Whatever the other custody messages use, and those that are urgent for another
+// account, a threshold of members can act for their account in every block.
+func TestUrgentCustodyMessagesKeepTheirOwnQuota(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	f.hub.listed = hubtypes.DefaultHubParams().WithV1FeeBypassRecommended().WithCustodyFeeBypass().Phase0.FeeBypassTypeUrls
+	signers := feeExemptTestCustody{}
+	f.dec.custody = signers
+	const most = hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx
+	raws, addresses := make([][]byte, 8), make([]string, 8)
+	for i := range raws {
+		raws[i], addresses[i] = feeExemptTestAddr(t, 0x70+byte(i))
+		signers[addresses[i]] = true
+	}
+	ordinary := func(i int) feeExemptTestTx {
+		return zeroFeeTx(raws[i], most, &custodytypes.MsgCustodyApprove{MemberAddress: addresses[i]})
+	}
+	review := func(i int, custodyID uint64) feeExemptTestTx {
+		return zeroFeeTx(raws[i], most, &custodytypes.MsgCustodyReviewPenalties{MemberAddress: addresses[i], CustodyId: custodyID})
+	}
+	for height := range int64(2) {
+		ctx := f.ctx(10+height, "0.005")
+		for i := range 3 {
+			require.NoError(t, f.run(ctx, ordinary(i), false))
+		}
+		require.ErrorIs(t, f.run(ctx, ordinary(3), false), sdkerrors.ErrInsufficientFee, "the shared total is used up")
+		for i := range 3 {
+			require.NoError(t, f.run(ctx, review(5+i, 4), false), "for another account")
+		}
+		require.ErrorIs(t, f.run(ctx, review(4, 4), false), sdkerrors.ErrInsufficientFee, "the total of account 4 is used up")
+		require.NoError(t, f.run(ctx, review(0, 3), false), "a message that could wait does not count")
+		require.ErrorIs(t, f.run(ctx, review(0, 3), false), sdkerrors.ErrInsufficientFee, "one per signer")
+		require.ErrorIs(t, f.run(ctx, review(0, 5), false), sdkerrors.ErrInsufficientFee, "one per signer for all accounts")
+		require.NoError(t, f.run(ctx, review(1, 3), false))
+		require.NoError(t, f.run(ctx, review(2, 3), false))
+		require.Zero(t, f.dec.gas)
+	}
+	require.Equal(t, uint64(30_000_000), hubtypes.RecommendedV1MaxCustodyBypassGasPerBlock)
+
+	// Nor do the duties of a member who also runs a node take up the urgent message.
+	node := feeExemptTestSigner(t, f.verifier)
+	signers[node] = true
+	ctx := f.ctx(12, "0.005")
+	require.NoError(t, f.run(ctx, zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false))
+	urgent := zeroFeeTx(f.verifier, most, &custodytypes.MsgCustodyReviewPenalties{MemberAddress: node, CustodyId: 3})
+	require.NoError(t, f.run(ctx, urgent, false))
 }

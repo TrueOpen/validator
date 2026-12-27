@@ -90,7 +90,10 @@ const (
 	// accounts: what one signer may send per block, each transaction with one
 	// message, the gas_wanted of a transaction, and that of all of them in a block.
 	// The last is apart from max_bypass_gas_per_block, which the duties of nodes and
-	// gateways need, and lets a threshold of three act in one block.
+	// gateways need, and lets a threshold of three act in one block. Urgent messages
+	// (custody Keeper.UrgentFor) count in none of the two: each account has a total for
+	// them of its threshold times the gas of a transaction, and each signer may send
+	// one per block for all accounts together.
 	//
 	// The largest approval measured is 3,770,000 gas, for a review of 64 penalties of
 	// one node with full history rows. A tightening of the limits costs the same
