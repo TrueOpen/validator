@@ -63,7 +63,7 @@ func (m msgServer) RebutDispatchCompensation(ctx context.Context, req *types.Msg
 	cacheCtx, commit := sdk.UnwrapSDKContext(ctx).CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
 	if req.GetReject() != nil {
-		current, err := m.k.Params.Get(cache)
+		current, err := m.k.Params.Get(withoutGas(cache))
 		if err != nil {
 			return nil, err
 		}

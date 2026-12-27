@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -745,4 +746,26 @@ func TestOutageSinceSeesAnOutageBetweenTwoGoodBlocks(t *testing.T) {
 	got, err := f.keeper.v1OutageSince(f.ctx, 1_001)
 	require.NoError(t, err)
 	require.True(t, got)
+}
+
+// TestRulesOutOfForceCostNoGas compares what a transaction pays for with the penalty
+// parameters at zero with what it paid for before they were there.
+func TestRulesOutOfForceCostNoGas(t *testing.T) {
+	f, _ := newV1C2Fixture(t)
+	gas := func(run func(ctx context.Context) error) uint64 {
+		meter := storetypes.NewGasMeter(100_000_000)
+		require.NoError(t, run(sdk.UnwrapSDKContext(f.at(1_000)).WithGasMeter(meter)))
+		return meter.GasConsumed()
+	}
+	for _, operator := range []string{f.worker, v1TestAddress(0x5e)} { // busy, and with nothing open
+		before := gas(func(ctx context.Context) error {
+			_, err := f.keeper.WorkerHasOpenObligations(ctx, operator)
+			return err
+		})
+		require.NotZero(t, before)
+		require.Equal(t, before, gas(func(ctx context.Context) error {
+			_, _, err := f.keeper.WorkerWithdrawalLock(ctx, operator)
+			return err
+		}))
+	}
 }

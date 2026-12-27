@@ -37,11 +37,8 @@ func (k Keeper) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccA
 	if err != nil {
 		return false, err
 	}
-	keys, err := k.payeeRowKeys(ctx, day, address, role)
-	if err != nil {
-		return false, err
-	}
-	if record.Status == types.DayStatus_DAY_STATUS_MATURED {
+	matured := record.Status == types.DayStatus_DAY_STATUS_MATURED
+	if matured {
 		clawed, err := k.clawsBack(ctx, day)
 		if err != nil {
 			return false, err
@@ -49,6 +46,12 @@ func (k Keeper) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccA
 		if !clawed {
 			return false, types.ErrDayMatured.Wrapf("day %d", day)
 		}
+	}
+	keys, err := k.payeeRowKeys(ctx, day, address, role)
+	if err != nil {
+		return false, err
+	}
+	if matured {
 		if len(keys) == 0 { // nothing earned, or expired
 			return false, nil
 		}

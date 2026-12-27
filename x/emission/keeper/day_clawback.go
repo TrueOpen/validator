@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -20,8 +22,14 @@ import (
 // clawsBack reports a day whose minted rewards can be taken back. Of an older day
 // nothing tells how much was taken from it before the rule was there.
 func (k Keeper) clawsBack(ctx context.Context, day uint64) (bool, error) {
-	params, err := k.Params.Get(ctx)
+	params, err := k.currentParams(ctx)
 	return params.MintedDayClawbackFromDay != 0 && day >= params.MintedDayClawbackFromDay, err
+}
+
+// currentParams reads the parameters to tell whether a rule is in force. It is not
+// metered: a transaction costs the same gas as before while the rule is not.
+func (k Keeper) currentParams(ctx context.Context) (types.EmissionParamsV1, error) {
+	return k.Params.Get(sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter()))
 }
 
 func (k Keeper) dayClawback(ctx context.Context, day uint64, payee string, role types.RewardRole) (types.DayClawback, error) {

@@ -7,6 +7,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	internaltypes "github.com/TrueOpen/node/x/hub/internal/types"
@@ -256,6 +257,8 @@ func (k Keeper) withdrawableBond(ctx context.Context, bond types.ServiceBondStat
 	if err != nil {
 		return 0, err
 	}
+	// The caller paid for the same reads when it asked for open obligations.
+	ctx = sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
 	params, err := k.Params.Get(ctx)
 	if err != nil || !params.Service.UnbondRequiresNoOpenTasks || k.workerSettlement == nil {
 		return own, err

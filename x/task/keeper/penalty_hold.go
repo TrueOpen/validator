@@ -285,7 +285,7 @@ func (k Keeper) v1BatchLetGo(ctx context.Context, worker types.AddrKey, batch ty
 // blocked when something else, or a penalty that is still to be decided in time, keeps
 // all of it.
 func (k Keeper) WorkerWithdrawalLock(ctx context.Context, operator string) (locked uint64, blocked bool, err error) {
-	params, err := k.Params.Get(ctx)
+	params, err := k.Params.Get(withoutGas(ctx))
 	if err != nil {
 		return 0, false, err
 	}

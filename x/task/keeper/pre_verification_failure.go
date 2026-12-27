@@ -183,7 +183,7 @@ func (k Keeper) applyPreVerificationFailure(
 		}
 		faults = append(faults, fault)
 		_ = k.runEconHook(ctx, "infer_timeout", core.TaskId, func(ctx context.Context) error {
-			current, err := k.Params.Get(ctx)
+			current, err := k.Params.Get(withoutGas(ctx))
 			if err != nil {
 				return err
 			}

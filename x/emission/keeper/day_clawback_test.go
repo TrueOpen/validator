@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"testing"
 
+	storetypes "cosmossdk.io/store/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TrueOpen/node/x/emission/types"
@@ -276,4 +278,15 @@ func TestDayClawbacksGenesisIsChecked(t *testing.T) {
 	gs := ledgerGenesis()
 	gs.DayClawbacks = []types.DayClawback{row(func(*types.DayClawback) {}), row(func(*types.DayClawback) {})}
 	require.Error(t, f.k.InitGenesis(f.ctx, *gs), "one row for a payee, a role and a day")
+}
+
+// TestClawbackRuleIsReadWithoutGas keeps the cost of a claim what it was before there
+// was a rule to look up.
+func TestClawbackRuleIsReadWithoutGas(t *testing.T) {
+	f := newClawbackLedger(t, 0)
+	meter := storetypes.NewGasMeter(1_000_000)
+	clawed, err := f.k.clawsBack(sdk.UnwrapSDKContext(f.last).WithGasMeter(meter), testGenesisDay)
+	require.NoError(t, err)
+	require.False(t, clawed)
+	require.Zero(t, meter.GasConsumed())
 }

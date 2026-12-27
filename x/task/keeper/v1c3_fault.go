@@ -465,6 +465,9 @@ func (k Keeper) v1DropPenalty(ctx context.Context, penalty types.V1VerifierPendi
 // pending penalty, or a suspension in force: each keeps its bond in until it
 // ends (C3 counterpart of the Worker's obligations).
 func (k Keeper) v1VerifierHasOpenObligations(ctx context.Context, raw types.AddrKey, operator string) (bool, error) {
+	if seats, err := k.v1VerifierHasSeats(ctx, raw); err != nil || seats {
+		return seats, err
+	}
 	penalties, err := k.V1C3.VerifierPenaltyIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](raw))
 	if err != nil {
 		return false, err
@@ -472,15 +475,6 @@ func (k Keeper) v1VerifierHasOpenObligations(ctx context.Context, raw types.Addr
 	open := penalties.Valid()
 	if err := penalties.Close(); err != nil || open {
 		return open, err
-	}
-	return k.v1VerifierOpenObligations(ctx, raw, operator)
-}
-
-// v1VerifierOpenObligations is v1VerifierHasOpenObligations without the pending
-// penalties.
-func (k Keeper) v1VerifierOpenObligations(ctx context.Context, raw types.AddrKey, operator string) (bool, error) {
-	if seats, err := k.v1VerifierHasSeats(ctx, raw); err != nil || seats {
-		return seats, err
 	}
 	return k.v1VerifierSuspended(ctx, operator)
 }

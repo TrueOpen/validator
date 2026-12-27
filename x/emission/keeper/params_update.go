@@ -70,7 +70,7 @@ func (m *msgServer) UpdateEmissionParams(ctx context.Context, req *types.MsgUpda
 	if err != nil {
 		return nil, err
 	}
-	current, err := k.Params.Get(ctx)
+	current, err := k.currentParams(ctx)
 	if err != nil {
 		return nil, err
 	}

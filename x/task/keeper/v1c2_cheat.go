@@ -72,7 +72,7 @@ func (k Keeper) v1ConfirmCheat(ctx context.Context, params types.TaskParamsV1, w
 		return err
 	}
 	history.Worker = worker
-	behaviour, err := k.v1RecordHeight(ctx, triggerTask)
+	behaviour, err := k.v1RecordHeight(withoutGas(ctx), triggerTask)
 	if err != nil {
 		return err
 	}
@@ -347,7 +347,7 @@ func (k Keeper) v1RefreshPendingCheatPause(ctx context.Context, worker string, w
 		pending = err == nil && until > height
 	}
 	if !pending {
-		if pending, err = k.inferTimeoutPaused(ctx, workerKey, height); err != nil {
+		if pending, err = k.inferTimeoutPaused(withoutGas(ctx), workerKey, height); err != nil {
 			return err
 		}
 	}
@@ -607,7 +607,7 @@ func (k Keeper) v1ExecuteEffect(ctx context.Context, effect types.PendingCheatEf
 			}
 		}
 	}
-	if err := k.v1OffencePaid(ctx, workerKey, effect, target); err != nil {
+	if err := k.v1OffencePaid(withoutGas(ctx), workerKey, effect, target); err != nil {
 		return err
 	}
 	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
@@ -858,7 +858,11 @@ func (m msgServer) ResolvePendingCheatEffect(ctx context.Context, req *types.Msg
 		return nil, status.Error(codes.InvalidArgument, "authority is not an address")
 	}
 	governance := bytes.Equal(authority, m.k.authority)
-	params, err := m.k.v1C2Params(ctx)
+	paramsCtx := ctx
+	if governance {
+		paramsCtx = withoutGas(ctx)
+	}
+	params, err := m.k.v1C2Params(paramsCtx)
 	if err != nil {
 		return nil, err
 	}

@@ -36,7 +36,11 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 		return nil, status.Error(codes.InvalidArgument, "authority is not an address")
 	}
 	governance := bytes.Equal(authority, m.k.authority)
-	params, err := m.k.v1C2Params(ctx)
+	paramsCtx := ctx
+	if governance {
+		paramsCtx = withoutGas(ctx)
+	}
+	params, err := m.k.v1C2Params(paramsCtx)
 	if err != nil {
 		return nil, err
 	}
