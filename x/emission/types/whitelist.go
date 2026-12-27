@@ -70,13 +70,18 @@ const (
 	maxCapMultiplierBps = uint32(1_000_000)
 )
 
+// HubBondKeeper reads the bond of an operator from x/hub.
+type HubBondKeeper interface {
+	GetServiceBondState(ctx context.Context, operatorAddress string) (hubtypes.ServiceBondState, error)
+}
+
 // HubPoolKeeper is what the model gate reads from x/hub.
 type HubPoolKeeper interface {
+	HubBondKeeper
 	GetCurrentCandidatePool(ctx sdk.Context) (hubtypes.CandidatePoolSnapshotState, bool)
 	GetCandidatePoolLayout(ctx context.Context, snapshotID []byte) (slotCapacity, segmentBytes, segmentCount uint32, ok bool)
 	CandidatePoolSegmentBitmap(ctx context.Context, snapshotID []byte, segmentIndex uint32) ([]byte, error)
 	ResolveCandidatePoolMember(ctx context.Context, snapshotID []byte, slot uint32) (hubtypes.CandidatePoolMemberState, hubtypes.CandidateSlotBindingState, error)
-	GetServiceBondState(ctx context.Context, operatorAddress string) (hubtypes.ServiceBondState, error)
 	GetCurrentServiceKey(ctx context.Context, participantType, operatorAddress string) (hubtypes.CurrentServiceKeySnapshot, error)
 }
 

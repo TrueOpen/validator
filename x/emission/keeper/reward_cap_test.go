@@ -1,13 +1,18 @@
 package keeper
 
 import (
+	"context"
+	"encoding/binary"
+	"errors"
 	"math/rand"
 	"testing"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TrueOpen/node/x/emission/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 )
 
 const checkerRole = types.RewardRole_REWARD_ROLE_CHECKER
@@ -281,4 +286,171 @@ func TestDailyRewardCapJustBelowTheReward(t *testing.T) {
 		limit := run(1<<40) - 1
 		require.LessOrEqual(t, run(limit), limit)
 	}
+}
+
+// bondedHub answers with the bonds operators have of their own.
+type bondedHub struct {
+	*ledgerBank
+	bonds map[string]uint64
+}
+
+func (h *bondedHub) GetServiceBondState(_ context.Context, operator string) (hubtypes.ServiceBondState, error) {
+	bond, found := h.bonds[operator]
+	if !found {
+		return hubtypes.ServiceBondState{}, errors.New("no bond")
+	}
+	return hubtypes.ServiceBondState{OperatorAddress: operator, ActiveBond: bond, EffectiveActiveBond: bond + 500_000*to1}, nil
+}
+
+// An operator that only checks is in no read of the pool. Its limit goes by its own
+// bond, the largest one it had when its fees of the last days were recorded.
+func TestDailyRewardCapOfAChecker(t *testing.T) {
+	f := newCappedLedger(t, 500)
+	hub := &bondedHub{ledgerBank: f.bank, bonds: map[string]uint64{who(30).String(): 20_000 * to1, who(31).String(): 3_000_000 * to1, who(32).String(): 0}}
+	f.k.hubKeeper = hub
+	check := func(checker byte) {
+		f.send(f.order(1, 10, 20, 100_000*to1, types.CheckerFee{Checker: who(checker), Amount: 50_000 * to1}))
+	}
+	f.block(testGenesisDay)
+	for checker := byte(30); checker <= 33; checker++ {
+		check(checker)
+	}
+	hub.bonds[who(30).String()] = 2_000 * to1
+	check(30)
+	f.block(testGenesisDay + 1)
+	require.Empty(t, f.failures())
+	capped := f.reward(testGenesisDay, 30, checkerRole)
+	require.LessOrEqual(t, capped, 1_000*to1)
+	require.InDelta(t, float64(1_000*to1), float64(capped), 10)
+	require.Zero(t, f.reward(testGenesisDay, 32, checkerRole))
+	for _, checker := range []byte{31, 33} {
+		require.Greater(t, f.reward(testGenesisDay, checker, checkerRole), 5_000*to1, "checker %d", checker)
+		require.Zero(t, f.weight(testGenesisDay, checker, checkerRole).CappedWeight)
+	}
+
+	// The bond of the day before still counts, that of three days before does not.
+	for day := testGenesisDay + 1; day <= testGenesisDay+3; day++ {
+		check(30)
+		f.block(day + 1)
+		want := 1_000 * to1
+		if day == testGenesisDay+3 {
+			want = 100 * to1
+		}
+		require.InDelta(t, float64(want), float64(f.reward(day, 30, checkerRole)), 10, "day %d", day)
+	}
+	f.checkBooks()
+}
+
+func node(i uint64) sdk.AccAddress {
+	return binary.BigEndian.AppendUint64(make([]byte, 12), i+1<<32)
+}
+
+// crowdedLedger has a day with more payee rows than one block reads: every operator
+// earns for all three models. Those with an even number are above their limit.
+func crowdedLedger(t *testing.T, operators uint64) (*ledgerFixture, types.OrderFlow) {
+	f := newCappedLedger(t, 500)
+	f.block(testGenesisDay)
+	var first types.OrderFlow
+	for i := range operators {
+		for model := byte(1); model <= 3; model++ {
+			order := f.order(model, 10, 20, (100+i%50)*to1)
+			order.Worker = node(i)
+			f.send(order)
+			if i == 0 && model == 1 {
+				first = order
+			}
+		}
+		require.NoError(t, f.k.WorkerBonds.Set(f.last, collections.Join(testGenesisDay, node(i).String()), 200*to1+i%2*1_000_000*to1))
+	}
+	return f, first
+}
+
+func (f *ledgerFixture) closeCrowded(day uint64) (blocks int) {
+	f.t.Helper()
+	for f.record(day).Status == types.DayStatus_DAY_STATUS_OPEN {
+		f.block(day + 1)
+		require.Empty(f.t, f.failures())
+		blocks++
+		require.Less(f.t, blocks, 50)
+	}
+	return blocks
+}
+
+func (f *ledgerFixture) requireCrowdedLimits(operators uint64) {
+	f.t.Helper()
+	models := map[uint32]uint64{}
+	for i := range operators {
+		reward, err := f.k.earnedReward(f.last, testGenesisDay, node(i).String(), inferenceRole)
+		require.NoError(f.t, err)
+		if i%2 == 0 {
+			require.LessOrEqual(f.t, reward.amount, 10*to1)
+			require.InDelta(f.t, float64(10*to1), float64(reward.amount), 20)
+		} else {
+			require.Greater(f.t, reward.amount, 10*to1)
+		}
+		for model := byte(1); model <= 3; model++ {
+			row, err := f.k.DayPayeeWeights.Get(f.last, collections.Join4(testGenesisDay, modelKey(testModel(model), 1), node(i).String(), uint32(inferenceRole)))
+			require.NoError(f.t, err)
+			require.Equal(f.t, i%2 == 0, row.CappedWeight != 0)
+			models[uint32(model)] += row.CappedWeight
+		}
+	}
+	for model := byte(1); model <= 3; model++ {
+		row, err := f.k.DayModelFlows.Get(f.last, collections.Join(testGenesisDay, modelKey(testModel(model), 1)))
+		require.NoError(f.t, err)
+		require.Equal(f.t, models[uint32(model)], row.CappedGpuWeight)
+	}
+	for name, has := range map[string]func(context.Context) (bool, error){"cursor": f.k.CapCursor.Has, "summed": f.k.CapSummed.Has} {
+		left, err := has(f.last)
+		require.NoError(f.t, err)
+		require.False(f.t, left, name)
+	}
+	rest, _, err := f.k.nextCapRewards(f.last, 1)
+	require.NoError(f.t, err)
+	require.Empty(f.t, rest)
+}
+
+// A day with more rows than a block reads is limited over several blocks and closes
+// after that. An import on the way, or an order taken back, starts it over.
+func TestDailyRewardCapOverSeveralBlocks(t *testing.T) {
+	const operators = 3_000
+	f, _ := crowdedLedger(t, operators)
+	require.Greater(t, f.closeCrowded(testGenesisDay), 4)
+	f.requireCrowdedLimits(operators)
+	want := f.record(testGenesisDay)
+
+	for _, steps := range []int{2, 4, 6} {
+		g, first := crowdedLedger(t, operators)
+		for range steps {
+			g.block(testGenesisDay + 1)
+		}
+		require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, g.record(testGenesisDay).Status)
+		copied := newStore(t)
+		importInto(t, g, copied)
+		last, err := g.k.LastBlockTime.Get(g.last)
+		require.NoError(t, err)
+		require.NoError(t, copied.k.LastBlockTime.Set(copied.last, last))
+		copied.closeCrowded(testGenesisDay)
+		copied.requireCrowdedLimits(operators)
+		require.Equal(t, want.Pay, copied.record(testGenesisDay).Pay, "after %d blocks", steps)
+		require.Equal(t, want.WaterAfter, copied.record(testGenesisDay).WaterAfter)
+
+		require.NoError(t, g.k.RevokeOrderFlow(g.last, first, node(0)))
+		g.closeCrowded(testGenesisDay)
+		g.requireCrowdedRevoked(operators)
+	}
+}
+
+func (f *ledgerFixture) requireCrowdedRevoked(operators uint64) {
+	f.t.Helper()
+	row, err := f.k.DayPayeeWeights.Get(f.last, collections.Join4(testGenesisDay, modelKey(testModel(1), 1), node(0).String(), uint32(inferenceRole)))
+	require.NoError(f.t, err)
+	require.Zero(f.t, row.Weight)
+	require.Zero(f.t, row.CappedWeight)
+	for i := uint64(1); i < operators; i++ {
+		reward, err := f.k.earnedReward(f.last, testGenesisDay, node(i).String(), inferenceRole)
+		require.NoError(f.t, err)
+		require.Equal(f.t, i%2 == 0, reward.amount <= 10*to1)
+	}
+	f.checkBooks()
 }

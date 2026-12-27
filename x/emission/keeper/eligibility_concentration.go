@@ -56,15 +56,8 @@ func (k Keeper) recordWorkerShares(ctx context.Context, day uint64, model ModelK
 				return err
 			}
 		}
-		bondKey := collections.Join(day, worker.operator)
-		bond, err := k.WorkerBonds.Get(ctx, bondKey)
-		if err != nil && !errors.Is(err, collections.ErrNotFound) {
+		if err := k.keepLargestBond(ctx, day, worker.operator, worker.bond); err != nil {
 			return err
-		}
-		if err != nil || worker.bond > bond {
-			if err := k.WorkerBonds.Set(ctx, bondKey, worker.bond); err != nil {
-				return err
-			}
 		}
 	}
 	return k.ShareTotals.Set(ctx, collections.Join(day, model), total)
@@ -94,15 +87,22 @@ type shareWindow struct {
 	complete bool
 }
 
+// windowDays returns day and the days before it that count for its limits.
+func windowDays(day uint64) (days []uint64) {
+	for back := uint64(0); back < types.ShareWindowDays && back <= day; back++ {
+		days = append(days, day-back)
+	}
+	return days
+}
+
 // shareWindowOf returns the window of day. When the pool was not read on any of its
 // days, the first read after them stands in: the first order that earns emission may
 // be in the last block of its day. It returns none while there is no read at all.
 func (k Keeper) shareWindowOf(ctx context.Context, day uint64, model ModelKey) (*shareWindow, error) {
-	var window shareWindow
+	window := shareWindow{days: windowDays(day)}
 	read := 0
-	for back := uint64(0); back < types.ShareWindowDays && back <= day; back++ {
-		window.days = append(window.days, day-back)
-		has, err := k.ShareTotals.Has(ctx, collections.Join(day-back, model))
+	for _, at := range window.days {
+		has, err := k.ShareTotals.Has(ctx, collections.Join(at, model))
 		if err != nil {
 			return nil, err
 		}
