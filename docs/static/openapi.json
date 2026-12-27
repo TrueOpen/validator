@@ -64,6 +64,9 @@
         "claim_vested": {
           "$ref": "#/definitions/custody.v1.CustodyClaimVested"
         },
+        "expedite_upgrade": {
+          "$ref": "#/definitions/custody.v1.CustodyExpediteUpgrade"
+        },
         "recall_bootstrap": {
           "$ref": "#/definitions/custody.v1.CustodyRecallBootstrap"
         },
@@ -84,7 +87,7 @@
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Let one software upgrade in the timelock run at once. It has no delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -96,7 +99,8 @@
         "CUSTODY_ACTION_KIND_SET_LIMITS",
         "CUSTODY_ACTION_KIND_BUILDER_PAYEE",
         "CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED",
-        "CUSTODY_ACTION_KIND_REVIEW_PENALTIES"
+        "CUSTODY_ACTION_KIND_REVIEW_PENALTIES",
+        "CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE"
       ],
       "type": "string"
     },
@@ -212,6 +216,19 @@
         },
         "normal_used": {
           "$ref": "#/definitions/shared.v1.Amount"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyExpediteUpgrade": {
+      "description": "CustodyExpediteUpgrade is the content of an EXPEDITE_UPGRADE proposal.",
+      "properties": {
+        "operation_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
         }
       },
       "type": "object"
@@ -6716,6 +6733,10 @@
         "total_power": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "validator_majority": {
+          "description": "StakebookParamsV1.validator_votes_need_majority, frozen together with\ntier_params. Always false with stake_voting.",
+          "type": "boolean"
+        },
         "veto_power": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -7243,6 +7264,10 @@
         "validator_unbond_days": {
           "format": "int64",
           "type": "integer"
+        },
+        "validator_votes_need_majority": {
+          "description": "While equal validator votes decide, a proposal also needs a yes from more than\nhalf of the validators that can vote when it is tallied. It has no effect once\nstake voting is active.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -15150,6 +15175,17 @@
           "format": "uint64",
           "type": "string"
         },
+        "expedite_reason": {
+          "type": "string"
+        },
+        "expedited_by_address": {
+          "description": "Set when the canceller let the operation, a software upgrade, run without the\nrest of its wait.",
+          "type": "string"
+        },
+        "expedited_height": {
+          "format": "uint64",
+          "type": "string"
+        },
         "failed_message_index": {
           "description": "Set when status is FAILED: position of the message that failed and why.",
           "format": "int64",
@@ -15184,7 +15220,7 @@
           "type": "string"
         },
         "queued_time": {
-          "description": "UNIX seconds.",
+          "description": "UNIX seconds. executable_time moves only when the operation is expedited, to\nthe block time of that moment.",
           "format": "uint64",
           "type": "string"
         },
@@ -15212,7 +15248,7 @@
       "description": "TimelockParamsV1 is the governed parameter root of the timelock.",
       "properties": {
         "canceller_address": {
-          "description": "The only address that can cancel a queued operation, meant to be a custody\naccount. It can do nothing else here: it cannot queue, change or bring\nforward an operation. Empty turns cancelling off.",
+          "description": "The only address that can cancel a queued operation, meant to be a custody\naccount. Such an account can also let a queued software upgrade run at once\n(custody.v1.MsgCustodyExpediteUpgrade). It can do nothing else here: it cannot\nqueue or change an operation. Empty turns both off.",
           "type": "string"
         },
         "delay_seconds": {
