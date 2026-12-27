@@ -530,7 +530,7 @@
       "type": "object"
     },
     "emission.v1.DayModelFlow": {
-      "description": "DayModelFlow is the qualified net flow of one whitelisted model on one day\n(key (day, model_id, profile_version)), and its part of the day's pools.\n\nThe GPU node and gateway pools are divided in two steps when the day closes.\nFirst over the models: gpu_amount = floor(DayRecord.gpu_amount *\ncounted_amount / DayRecord.qualified_flow), and gateway_amount likewise. Then\ninside each model over its payees by weight (DayPayeeWeight). What a model\nloses to a limit never stays with its own payees: it is missing from\nqualified_flow. While the day's pay is below its largest allowed amount\n(relief_multiple, or the water available), the pay is lower by that part, which\nstays in the bucket. When the remaining flow still reaches that amount, the pay\ndoes not change and the models share it in proportion to their counted flow, so\nthe part goes to them.",
+      "description": "DayModelFlow is the qualified net flow of one whitelisted model on one day\n(key (day, model_id, profile_version)), and its part of the day's pools.\n\nThe GPU node and gateway pools are divided in two steps when the day closes.\nFirst over the models: gpu_amount = floor(DayRecord.gpu_amount *\ncounted_amount / DayRecord.qualified_flow), and gateway_amount likewise; where the\ndaily reward limit of operators applies, both GPU amounts are lower by what stays in\nthe bucket for it (capped_gpu_weight). Then\ninside each model over its payees by weight (DayPayeeWeight). What a model\nloses to a limit never stays with its own payees: it is missing from\nqualified_flow. While the day's pay is below its largest allowed amount\n(relief_multiple, or the water available), the pay is lower by that part, which\nstays in the bucket. When the remaining flow still reaches that amount, the pay\ndoes not change and the models share it in proportion to their counted flow, so\nthe part goes to them.",
       "properties": {
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount",
@@ -539,6 +539,11 @@
         "cap_multiplier_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "capped_gpu_weight": {
+          "description": "Sum of capped_weight over the model's rows, a part of gpu_total_weight. While\nit is not zero, gpu_amount is lower in the proportion (gpu_total_weight -\ncapped_gpu_weight) / gpu_total_weight, and the rest stays in the bucket.",
+          "format": "uint64",
+          "type": "string"
         },
         "concentration_excluded_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
@@ -781,6 +786,11 @@
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Daily flow of one (gateway, model, worker) exempt from the limit."
         },
+        "concentration_exempt_bond_bps": {
+          "description": "Most that is exempt from the concentration limit for a node, as a part of its\nbond in basis points, next to concentration_exempt_amount. Zero means 100.",
+          "format": "int64",
+          "type": "integer"
+        },
         "concentration_multiple_bps": {
           "description": "Largest share of a gateway's flow on one model a worker may earn emission\nfor, as a multiple of the worker's weight share, in basis points (10000 is\none time). Zero disables the limit. See DayDispatchFlow.",
           "format": "int64",
@@ -814,8 +824,21 @@
           "format": "int64",
           "type": "integer"
         },
+        "operator_daily_reward_caps": {
+          "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nby the size of its bond. The last entry whose from_bond the bond reaches applies,\nand the first one below that. What is above it stays in the bucket; the pay for\norders is not affected. Empty sets no limit. Ascending by from_bond, each value\nonce, with max_reward never lower than in the entry before; at most 16 entries.",
+          "items": {
+            "$ref": "#/definitions/emission.v1.OperatorDailyRewardCapV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
         "outlier_bucket_width_bps": {
           "description": "Relative width of one histogram bucket, in basis points.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_min_samples": {
+          "description": "Samples the days of the outlier window need together before their percentile\nis used. Zero means 100.",
           "format": "int64",
           "type": "integer"
         },
@@ -826,6 +849,16 @@
         },
         "outlier_percentile_bps": {
           "description": "Percentile above which an order's unit price or quantity is truncated for\nemission, in basis points.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_price_cap_multiple_bps": {
+          "description": "The largest price limit as a multiple of the reference price of the model, in\nbasis points. Zero means 30000.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_quantity_multiple_bps": {
+          "description": "The quantity limit as a multiple of the percentile, in basis points. Zero\nmeans 20000.",
           "format": "int64",
           "type": "integer"
         },
@@ -845,6 +878,11 @@
         },
         "reward_delay_days": {
           "description": "Days between the reward day and the day its rewards are minted.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "reward_flow_bps_of_bond": {
+          "description": "How much of the flow of a node may earn emission on a day, as a part of its\nbond in basis points. Orders above it are accepted and paid as before; they\nonly earn nothing for the node, the gateway and the validators. Zero means\n2500. At most 100000, ten times the bond.",
           "format": "int64",
           "type": "integer"
         },
@@ -876,6 +914,19 @@
         "MODEL_DAY_OUTCOME_FEW_ENTITIES"
       ],
       "type": "string"
+    },
+    "emission.v1.OperatorDailyRewardCapV1": {
+      "description": "OperatorDailyRewardCapV1 is the daily reward limit from a size of the bond on.",
+      "properties": {
+        "from_bond": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "max_reward": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Positive."
+        }
+      },
+      "type": "object"
     },
     "emission.v1.OverflowVaultState": {
       "description": "OverflowVaultState is the sealed vault that receives overflow, forfeited and\nexpired rewards.",
@@ -14068,8 +14119,37 @@
           "format": "uint64",
           "type": "string"
         },
+        "late_submission_slash_bps": {
+          "description": "Rule 1: slash of a material submitted in the late window, beyond the free\nperiods, in place of anchor_timeout_slash_bps. 0 charges nothing and books\nno late period.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_forfeit_batch": {
+          "description": "The Worker's settlement batch of the task's period is forfeited.",
+          "type": "boolean"
+        },
+        "late_unsubmitted_jail_blocks": {
+          "description": "Stop of new dispatch, counted from the height the material expired; 0 adds\nnone. While a penalty waits for its execution the Worker is stopped in any\ncase.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_unsubmitted_rule": {
+          "description": "V1 protocol, C2: rule for audit material that is submitted late or not at\nall. Fields 193-198 are framed in the params hash only when at least one of\nthem is set.\n0: the rule of v0.7.0; fields 194-198 must be unset.\n1: late_unsubmitted_slash_tier1_bps and fields 194-198 apply; each may be\nzero. The late window itself is the same under both rules.",
+          "format": "int64",
+          "type": "integer"
+        },
         "late_unsubmitted_slash_tier1_bps": {
           "description": "Slash of the first undelivered material inside the 30-day window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_slash_tier2_bps": {
+          "description": "Slash from the second time in the window on; 0..10000, not below tier 1.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_tombstone_count": {
+          "description": "Count in the window from which the Worker is tombstoned; 0 never does,\notherwise 2..64.",
           "format": "int64",
           "type": "integer"
         },
