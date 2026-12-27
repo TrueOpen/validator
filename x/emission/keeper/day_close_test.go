@@ -136,17 +136,25 @@ func TestOnlyQualifiedOrdersCount(t *testing.T) {
 	commercial.Basis = types.DispatchBasisCommercial
 	commercial.CheckerFees = []types.CheckerFee{{Checker: who(30), Amount: 7}}
 	subsidy.Payer = who(99)
+	subsidy.CheckerFees = commercial.CheckerFees
 	for _, flow := range []types.OrderFlow{unlisted, off, commercial, subsidy} {
 		f.send(flow)
 	}
+	models, err := f.k.dayModels(f.last, testGenesisDay)
+	require.NoError(t, err)
+	require.Empty(t, models)
 	renewal := f.order(1, 10, 20, 100)
 	renewal.Basis = types.DispatchBasisRenewal
+	renewal.CheckerFees = []types.CheckerFee{{Checker: who(31), Amount: 5}}
+	unpaid := f.order(1, 10, 20, 100)
+	unpaid.ComputeAmount, unpaid.InferenceFee, unpaid.CheckerFees = 0, 0, []types.CheckerFee{{Checker: who(31), Amount: 3}}
+	f.send(unpaid)
 	f.send(renewal)
-	models, err := f.k.dayModels(f.last, testGenesisDay)
+	models, err = f.k.dayModels(f.last, testGenesisDay)
 	require.NoError(t, err)
 	require.Len(t, models, 1)
 	require.Equal(t, uint64(100), units(t, models[0].Amount))
-	require.Equal(t, uint64(98+7), models[0].GpuTotalWeight)
+	require.Equal(t, uint64(98+5+3), models[0].GpuTotalWeight)
 	require.Equal(t, uint64(100), models[0].GatewayTotalWeight)
 
 	wrongDay := f.order(1, 10, 20, 100)
@@ -160,6 +168,53 @@ func TestOnlyQualifiedOrdersCount(t *testing.T) {
 	huge := f.order(1, 10, 20, ^uint64(0))
 	require.Error(t, f.k.OnOrderFinal(f.last, huge))
 	require.Equal(t, before, exported(t, f))
+}
+
+// The check fee of an order that was not paid, or was taken back, still earns the
+// Checker its weight when the order qualified at dispatch. The GPU node and the gateway
+// get none for it. A commercial order gives nobody any.
+func TestCheckFeeOfAnUnpaidOrder(t *testing.T) {
+	const fee = 7
+	for name, tc := range map[string]struct {
+		basis   types.DispatchBasis
+		revoked bool
+		want    uint64
+	}{
+		"drawn, not paid":      {types.DispatchBasisDrawn, false, fee},
+		"renewal, not paid":    {types.DispatchBasisRenewal, false, fee},
+		"drawn, taken back":    {types.DispatchBasisDrawn, true, fee},
+		"commercial, not paid": {types.DispatchBasisCommercial, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLedger(t)
+			f.block(testGenesisDay)
+			flow := f.order(1, 10, 20, 100, types.CheckerFee{Checker: who(30), Amount: fee})
+			flow.Basis = tc.basis
+			if !tc.revoked {
+				flow.ComputeAmount, flow.InferenceFee = 0, 0
+			}
+			f.send(flow)
+			if tc.revoked {
+				flow.CheckerFees = nil
+				require.NoError(t, f.k.RevokeOrderFlow(f.last, flow, who(20)))
+			}
+			got := map[types.RewardRole]uint64{}
+			require.NoError(t, f.k.DayPayeeWeights.Walk(f.last, nil, func(_ collections.Quad[uint64, ModelKey, string, uint32], row types.DayPayeeWeight) (bool, error) {
+				got[row.Role] += row.Weight
+				return false, nil
+			}))
+			require.Equal(t, tc.want, got[types.RewardRole_REWARD_ROLE_CHECKER])
+			require.Zero(t, got[types.RewardRole_REWARD_ROLE_INFERENCE])
+			require.Zero(t, got[types.RewardRole_REWARD_ROLE_GATEWAY])
+			models, err := f.k.dayModels(f.last, testGenesisDay)
+			require.NoError(t, err)
+			for _, model := range models {
+				require.Zero(t, units(t, model.Amount))
+				require.Equal(t, tc.want, model.GpuTotalWeight)
+				require.Zero(t, model.GatewayTotalWeight)
+			}
+		})
+	}
 }
 
 // TestHaltOverManyDays stops the chain across a decay and compares every day
@@ -530,9 +585,18 @@ func TestExportAndImport(t *testing.T) {
 	randomStakes(f)
 	params := types.DefaultParams()
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
-	params.OperatorDailyRewardCaps = rewardCaps(0, 100_000)
+	params.OperatorDailyRewardBpsOfBond = 1
+	f.nodeBond = 300_000 * to1
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
+	capped := 0
+	require.NoError(t, f.k.DayModelFlows.Walk(f.last, nil, func(_ collections.Pair[uint64, ModelKey], row types.DayModelFlow) (bool, error) {
+		if row.CappedGpuWeight != 0 {
+			capped++
+		}
+		return false, nil
+	}))
+	require.NotZero(t, capped)
 	next := testGenesisDay + 20
 	message := &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params}
 	message.Params.ClaimExpiryDays = 30
@@ -542,6 +606,7 @@ func TestExportAndImport(t *testing.T) {
 	require.NoError(t, err)
 
 	copied := newStore(t)
+	copied.nodeBond = f.nodeBond
 	importInto(t, f, copied)
 	requireSameExport(t, f, copied)
 	// The first block after an import counts as one after a halt, which lengthens
@@ -659,12 +724,17 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 	randomStakes(f)
 	params := types.DefaultParams()
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
-	params.OperatorDailyRewardCaps = rewardCaps(1_000, 100_000)
+	params.OperatorDailyRewardBpsOfBond = 1
 	params.ForfeitDelegatorRewards = true
 	params.ConcentrationExemptBondBps, params.RewardFlowBpsOfBond = 100, 1_000
 	params.OutlierMinSamples, params.OutlierPriceCapMultipleBps, params.OutlierQuantityMultipleBps = 5, 20_000, 20_000
 	require.NoError(t, params.Validate())
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	for day := testGenesisDay; day < testGenesisDay+20; day++ {
+		for worker := byte(20); worker < 29; worker++ {
+			require.NoError(t, f.k.WorkerBonds.Set(f.ctx, collections.Join(day, who(worker).String()), 1_000*to1))
+		}
+	}
 	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
 	gs, err := f.k.ExportGenesis(f.last)
 	require.NoError(t, err)
@@ -703,16 +773,13 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 // leave empty. Other tests cover what writes them.
 const fieldsWithoutADay = `
 BuilderPayees[].PendingPayeeAddress
-DayDispatchFlows[].ExcludedAmount
 DayModelFlows[].CapMultiplierBps
-DayModelFlows[].ConcentrationExcludedAmount
 DayModelFlows[].LowestEntityCount
 DayModelFlows[].LowestPoolStake
 DayModelFlows[].MinEntities
 DayModelFlows[].MinPoolStake
 DayModelFlows[].ModelCap
 DayModelSamples
-DayPayeeWeights[].ExcludedWeight
 DayPayerSamples
 DayRecords[].FailedAttempts
 DayRecords[].LastFailureReason
@@ -721,7 +788,6 @@ DayRecords[].OverflowBuilderAmount
 NextParams
 NextParamsMeta
 NextValidatorFloor
-NodeDayBonds
 OverflowVault.SpendYear
 OverflowVault.SpentInYear
 OverflowVault.SpentTotal
