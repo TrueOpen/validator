@@ -346,9 +346,14 @@ func node(i uint64) sdk.AccAddress {
 }
 
 // crowdedLedger has a day with more payee rows than one block reads: every operator
-// earns for all three models. Those with an even number are above their limit.
+// earns for all three models. Those with an even number are above their limit, the first
+// one only while it has all of its orders.
 func crowdedLedger(t *testing.T, operators uint64) (*ledgerFixture, types.OrderFlow) {
 	f := newCappedLedger(t, 500)
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.RewardFlowBpsOfBond = 100_000
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	f.block(testGenesisDay)
 	var first types.OrderFlow
 	for i := range operators {
@@ -360,9 +365,19 @@ func crowdedLedger(t *testing.T, operators uint64) (*ledgerFixture, types.OrderF
 				first = order
 			}
 		}
-		require.NoError(t, f.k.WorkerBonds.Set(f.last, collections.Join(testGenesisDay, node(i).String()), 200*to1+i%2*1_000_000*to1))
+		require.NoError(t, f.k.WorkerBonds.Set(f.last, collections.Join(testGenesisDay, node(i).String()), 20*crowdedLimit(i)))
 	}
 	return f, first
+}
+
+func crowdedLimit(i uint64) uint64 {
+	switch {
+	case i == 0:
+		return 80 * to1
+	case i%2 == 0:
+		return 10 * to1
+	}
+	return 50_000 * to1
 }
 
 func (f *ledgerFixture) closeCrowded(day uint64) (blocks int) {
@@ -383,8 +398,8 @@ func (f *ledgerFixture) requireCrowdedLimits(operators uint64) {
 		reward, err := f.k.earnedReward(f.last, testGenesisDay, node(i).String(), inferenceRole)
 		require.NoError(f.t, err)
 		if i%2 == 0 {
-			require.LessOrEqual(f.t, reward.amount, 10*to1)
-			require.InDelta(f.t, float64(10*to1), float64(reward.amount), 20)
+			require.LessOrEqual(f.t, reward.amount, crowdedLimit(i))
+			require.InDelta(f.t, float64(crowdedLimit(i)), float64(reward.amount), 20)
 		} else {
 			require.Greater(f.t, reward.amount, 10*to1)
 		}
@@ -447,10 +462,18 @@ func (f *ledgerFixture) requireCrowdedRevoked(operators uint64) {
 	require.NoError(f.t, err)
 	require.Zero(f.t, row.Weight)
 	require.Zero(f.t, row.CappedWeight)
+	row, err = f.k.DayPayeeWeights.Get(f.last, collections.Join4(testGenesisDay, modelKey(testModel(2), 1), node(0).String(), uint32(inferenceRole)))
+	require.NoError(f.t, err)
+	require.NotZero(f.t, row.Weight)
+	require.Zero(f.t, row.CappedWeight, "it is below its limit now")
 	for i := uint64(1); i < operators; i++ {
 		reward, err := f.k.earnedReward(f.last, testGenesisDay, node(i).String(), inferenceRole)
 		require.NoError(f.t, err)
-		require.Equal(f.t, i%2 == 0, reward.amount <= 10*to1)
+		if i%2 == 0 {
+			require.InDelta(f.t, float64(crowdedLimit(i)), float64(reward.amount), 20)
+		} else {
+			require.Greater(f.t, reward.amount, 80*to1)
+		}
 	}
 	f.checkBooks()
 }
