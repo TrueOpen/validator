@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/server"
@@ -41,8 +42,8 @@ func checkStartVrfKey(serverCtx *server.Context) error {
 	return app.CheckVrfKeyForStart(chainID, serverCtx.Config.RootDir, cfg.VrfKeyRequired)
 }
 
-// addMainnetGenesisCheck makes `genesis validate` also run CheckGenesisChainName
-// and CheckMainnetGenesis,
+// addMainnetGenesisCheck makes `genesis validate` also run CheckGenesisChainName,
+// CheckMainnetGenesis and CheckMainnetBlockLimits,
 // so an operator finds a development leftover before the chain is started.
 func addMainnetGenesisCheck(genesisCmd *cobra.Command) {
 	for _, validate := range genesisCmd.Commands() {
@@ -64,6 +65,14 @@ func addMainnetGenesisCheck(genesisCmd *cobra.Command) {
 			}
 			cdc := client.GetClientContextFromCmd(cmd).Codec
 			if err := app.CheckMainnetGenesis(cdc, genesis.ChainID, genesis.InitialHeight, genesis.AppState); err != nil {
+				return err
+			}
+			// A file without consensus params starts with the defaults of CometBFT.
+			block := cmttypes.DefaultConsensusParams().Block
+			if genesis.Consensus != nil && genesis.Consensus.Params != nil {
+				block = genesis.Consensus.Params.Block
+			}
+			if err := app.CheckMainnetBlockLimits(genesis.ChainID, genesis.InitialHeight, genesis.AppState, block.MaxBytes, block.MaxGas); err != nil {
 				return err
 			}
 			if app.SkipsMainnetGenesisCheck(genesis.ChainID, genesis.InitialHeight, genesis.AppState) {
