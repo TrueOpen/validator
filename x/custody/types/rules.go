@@ -48,6 +48,10 @@ type Rules struct {
 	// MainnetMinThresholdBps is the least share of the members, rounded up, that has
 	// to agree in any account on such a chain.
 	MainnetMinThresholdBps uint32
+	// MainnetMaxHotDailyLimit is the most, in uto1, the hot key of the exchange's
+	// account may take out in a day on such a chain. The members of an account need no
+	// daily limit for themselves.
+	MainnetMaxHotDailyLimit uint64
 }
 
 // PresetRules are preset values. Decided are three of five members for the team and
@@ -64,7 +68,8 @@ func PresetRules() Rules {
 			FoundationCustodyID: twoOfThree, InvestorCustodyID: twoOfThree,
 		},
 		// More than half, so that two of four is not enough either.
-		MainnetMinThresholdBps: 5_001,
+		MainnetMinThresholdBps:  5_001,
+		MainnetMaxHotDailyLimit: 50_000_000 * 1_000_000,
 	}
 }
 
@@ -94,10 +99,21 @@ func (r Rules) ValidateThreshold(chainID string, custodyID uint64, members int, 
 	return nil
 }
 
-// ValidateHotOperator keeps every hot key away from the liquidity on a mainnet.
-func (r Rules) ValidateHotOperator(chainID string, custodyID uint64, operator string) error {
-	if operator != "" && custodyID == LiquidityCustodyID && shieldtypes.RequiresMainnetSafeguards(chainID) {
-		return fmt.Errorf("custody %d may have no hot operator on chain %q", custodyID, chainID)
+// ValidateHotKey allows a hot key on a mainnet only for the account that supplies the
+// exchange, and bounds what a stolen one takes out every day until the members stop it.
+func (r Rules) ValidateHotKey(chainID string, custodyID uint64, limits CustodyLimits) error {
+	if limits.HotOperatorAddress == "" || !shieldtypes.RequiresMainnetSafeguards(chainID) {
+		return nil
+	}
+	if custodyID != ExchangeCustodyID {
+		return fmt.Errorf("custody %d must have no hot operator on chain %q: only custody %d supplies the exchange", custodyID, chainID, ExchangeCustodyID)
+	}
+	daily, err := shared.ParseAmount(limits.HotDailyLimit)
+	if err != nil {
+		return fmt.Errorf("hot_daily_limit: %w", err)
+	}
+	if daily == 0 || daily > r.MainnetMaxHotDailyLimit {
+		return fmt.Errorf("hot_daily_limit must be in [1, %d] on chain %q, got %d", r.MainnetMaxHotDailyLimit, chainID, daily)
 	}
 	return nil
 }

@@ -98,8 +98,10 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	for _, balance := range balances {
 		addBankSupply(t, app, state, balance.Coins[0], balance.Address)
 	}
+	bootstrap, err := shared.ParseAmount(genesis.stakebook.BootstrapPool.Available)
+	require.NoError(t, err)
 	for module, amount := range map[string]uint64{
-		stakebooktypes.BootstrapPoolModuleName: mainnetGenesisBootstrap, emissiontypes.VestingModuleName: mainnetGenesisTeam + mainnetGenesisInvestors,
+		stakebooktypes.BootstrapPoolModuleName: bootstrap, emissiontypes.VestingModuleName: mainnetGenesisTeam + mainnetGenesisInvestors,
 	} {
 		addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(amount)), authtypes.NewModuleAddress(module).String())
 	}

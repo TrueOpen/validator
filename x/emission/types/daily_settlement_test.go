@@ -24,7 +24,7 @@ func presetParams() types.DailyParams {
 	return types.DailyParams{
 		EmissionRatePPM: 330_000,
 		SplitGPU:        29, SplitGateway: 2, SplitValidator: 2,
-		BuilderTeam: 12_500, BuilderInvestor: 9_375, BuilderFoundation: 6_250,
+		BuilderTeam: 9_375, BuilderInvestor: 9_375, BuilderFoundation: 9_375,
 		BucketCapDays: 60, ReliefMultiple: 10,
 		DecayNum: 97, DecayDen: 100, PeriodDays: 30,
 	}
@@ -50,22 +50,22 @@ func TestSettleDayDesignExamples(t *testing.T) {
 		{"A one order of 100, empty bucket", 0, 0, 100 * to1, quotas(types.DayResult{
 			MaxOut: firstSupplyQuota,
 			Paid:   33 * to1, GPU: 29 * to1, Gateway: 2 * to1, ValidatorShare: 2 * to1, ValidatorTopUp: 299_998 * to1,
-			Team: 4_125_000, Investor: 3_093_750, Foundation: 2_062_500, WaterAfter: 13_139_969 * to1,
+			Team: 3_093_750, Investor: 3_093_750, Foundation: 3_093_750, WaterAfter: 13_139_969 * to1,
 		})},
 		{"B flow of 10 million, empty bucket", 0, 0, 10_000_000 * to1, quotas(types.DayResult{
 			MaxOut: firstSupplyQuota,
 			Paid:   3_300_000 * to1, GPU: 2_900_000 * to1, Gateway: 200_000 * to1, ValidatorShare: 200_000 * to1, ValidatorTopUp: 100_000 * to1,
-			Team: 412_500 * to1, Investor: 309_375 * to1, Foundation: 206_250 * to1, WaterAfter: 10_040_000 * to1,
+			Team: 309_375 * to1, Investor: 309_375 * to1, Foundation: 309_375 * to1, WaterAfter: 10_040_000 * to1,
 		})},
 		{"C flow of 100 million, empty bucket", 0, 0, 100_000_000 * to1, quotas(types.DayResult{
 			MaxOut: firstSupplyQuota,
 			Paid:   firstSupplyQuota, GPU: 11_810_909_090_910, Gateway: 814_545_454_545, ValidatorShare: 814_545_454_545,
-			Team: 1_680_000 * to1, Investor: 1_260_000 * to1, Foundation: 840_000 * to1,
+			Team: 1_260_000 * to1, Investor: 1_260_000 * to1, Foundation: 1_260_000 * to1,
 		})},
 		{"D flow of 1 billion, full bucket", 0, fullBucket, 1_000_000_000 * to1, quotas(types.DayResult{
 			WaterBefore: fullBucket, MaxOut: 10 * firstSupplyQuota,
 			Paid: 10 * firstSupplyQuota, GPU: 118_109_090_909_092, Gateway: 8_145_454_545_454, ValidatorShare: 8_145_454_545_454,
-			Team: 16_800_000 * to1, Investor: 12_600_000 * to1, Foundation: 8_400_000 * to1, WaterAfter: 685_440_000 * to1,
+			Team: 12_600_000 * to1, Investor: 12_600_000 * to1, Foundation: 12_600_000 * to1, WaterAfter: 685_440_000 * to1,
 		})},
 		{"E no flow, full bucket", 0, fullBucket, 0, quotas(types.DayResult{
 			WaterBefore: fullBucket, MaxOut: 10 * firstSupplyQuota, ValidatorTopUp: 300_000 * to1,

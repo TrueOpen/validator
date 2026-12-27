@@ -44,9 +44,9 @@ func TestRewardsMatureAfterSevenDays(t *testing.T) {
 	f.block(testGenesisDay + 7)
 	require.Equal(t, types.DayStatus_DAY_STATUS_MATURED, f.record(testGenesisDay).Status)
 	require.Equal(t, uint64(300_031*to1+9_281_250), f.bank.get(f.last, "supply"))
-	require.Equal(t, uint64(4_125_000), f.bank.get(f.last, who(200).String()))
+	require.Equal(t, uint64(3_093_750), f.bank.get(f.last, who(200).String()))
 	require.Equal(t, uint64(3_093_750), f.bank.get(f.last, who(201).String()))
-	require.Equal(t, uint64(2_062_500), f.bank.get(f.last, who(202).String()))
+	require.Equal(t, uint64(3_093_750), f.bank.get(f.last, who(202).String()))
 	f.checkBooks()
 
 	// Inference and checks of one node share the pool of the model.
@@ -621,12 +621,12 @@ func TestBuilderPayeeChangesInTwoSteps(t *testing.T) {
 	f.block(testGenesisDay + 1)
 	f.send(f.order(1, 10, 20, 100*to1))
 	f.run(testGenesisDay+2, testGenesisDay+7)
-	require.Equal(t, uint64(4_125_000), f.bank.get(f.last, current), "paid until the new payee accepts")
+	require.Equal(t, uint64(3_093_750), f.bank.get(f.last, current), "paid until the new payee accepts")
 	require.NoError(t, accept(next))
 	require.ErrorIs(t, accept(next), types.ErrNotPayee)
 	f.block(testGenesisDay + 8)
-	require.Equal(t, uint64(4_125_000), f.bank.get(f.last, current))
-	require.Equal(t, uint64(4_125_000), f.bank.get(f.last, next))
+	require.Equal(t, uint64(3_093_750), f.bank.get(f.last, current))
+	require.Equal(t, uint64(3_093_750), f.bank.get(f.last, next))
 	f.checkBooks()
 }
 

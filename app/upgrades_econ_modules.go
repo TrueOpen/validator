@@ -28,7 +28,7 @@ func proposedEconomics() hubtypes.EconomicsParamsV1 {
 	return hubtypes.EconomicsParamsV1{
 		ServiceUnbondingSeconds:   14 * day,
 		ModelRegistrationDeposit:  shared.NewAmount(0),
-		TreasuryAnnualSpendCap:    shared.NewAmount(1_050_000 * emissiontypes.UTO1PerTO1),
+		TreasuryAnnualSpendCap:    shared.NewAmount(210_000_000 * emissiontypes.UTO1PerTO1),
 		TreasuryLargeSpendAmount:  shared.NewAmount(0),
 		RoleFaultRetentionSeconds: 30 * day,
 	}
