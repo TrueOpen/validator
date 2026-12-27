@@ -200,12 +200,14 @@ func (s *ledgerStakes) DelegationStarts(_ context.Context, delegator sdk.AccAddr
 }
 
 type ledgerFixture struct {
-	t      testing.TB
-	k      Keeper
-	ctx    sdk.Context
-	bank   *ledgerBank
-	stakes *ledgerStakes
-	gate   modelGateFunc
+	// nodeBond is the bond every node is read with, none for zero.
+	nodeBond uint64
+	t        testing.TB
+	k        Keeper
+	ctx      sdk.Context
+	bank     *ledgerBank
+	stakes   *ledgerStakes
+	gate     modelGateFunc
 	// last is the state of the block that ran last, with its events.
 	last sdk.Context
 	// unread leaves out the read of the pool that stands behind every order.
@@ -338,6 +340,9 @@ func (f *ledgerFixture) send(flow types.OrderFlow) {
 		key := modelKey(flow.ModelID, flow.ProfileVersion)
 		require.NoError(f.t, f.k.ShareTotals.Set(f.last, collections.Join(flow.Day, key), 1))
 		require.NoError(f.t, f.k.WorkerShares.Set(f.last, collections.Join3(flow.Day, key, flow.Worker.String()), types.ShareDenominator))
+		if f.nodeBond != 0 {
+			require.NoError(f.t, f.k.WorkerBonds.Set(f.last, collections.Join(flow.Day, flow.Worker.String()), f.nodeBond))
+		}
 	}
 }
 
