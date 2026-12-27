@@ -332,14 +332,18 @@ func TestTimelockedProposalsRunOnTheRealChain(t *testing.T) {
 // Upgrades and voting rules wait like the economic rules do. Three of the five
 // members of the canceller's account let one upgrade run early, once, and nothing else.
 func TestTheCancellerExpeditesOnlyAPassedUpgrade(t *testing.T) {
-	app, voter := bootAppForGovTally(t)
-	chain := &timelockChain{t: t, app: app, now: time.Unix(1_800_000_000, 0).UTC()}
+	app, ctx, _, _ := doubleSignChain(t)
+	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
 	chain.block(0)
 	authority := app.GovKeeper.GetAuthority()
 
-	ctx := chain.context()
+	ctx = chain.context()
+	delegations, err := app.StakingKeeper.GetAllDelegations(ctx)
+	require.NoError(t, err)
+	require.Len(t, delegations, 1)
+	voter := sdk.MustAccAddressFromBech32(delegations[0].DelegatorAddress)
 	custody := custodytypes.Custody{
-		Id: 1, Address: custodytypes.CustodyAddress(1).String(), Name: "canceller", Threshold: 3, MemberVersion: 1,
+		Id: 2, Address: custodytypes.CustodyAddress(2).String(), Name: "canceller", Threshold: 3, MemberVersion: 1,
 		AllowedActions: []custodytypes.CustodyActionKind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
 		},
@@ -348,8 +352,8 @@ func TestTheCancellerExpeditesOnlyAPassedUpgrade(t *testing.T) {
 	for i := range byte(5) {
 		custody.MemberAddresses = append(custody.MemberAddresses, testAccount(0x51+i).String())
 	}
-	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 1, custody))
-	require.NoError(t, app.CustodyKeeper.CustodyByAddress.Set(ctx, custodytypes.CustodyAddress(1), 1))
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, custody.Id, custody))
+	require.NoError(t, app.CustodyKeeper.CustodyByAddress.Set(ctx, custodytypes.CustodyAddress(custody.Id), custody.Id))
 	params, err := app.TimelockKeeper.Params.Get(ctx)
 	require.NoError(t, err)
 	params.CancellerAddress = custody.Address
@@ -382,12 +386,12 @@ func TestTheCancellerExpeditesOnlyAPassedUpgrade(t *testing.T) {
 			_, err := app.MsgServiceRouter().Handler(msg)(ctx, msg)
 			require.NoError(t, err)
 		}
-		deliver(&custodytypes.MsgCustodyExpediteUpgrade{MemberAddress: custody.MemberAddresses[0], CustodyId: 1, OperationId: id, Reason: "stops a fault"})
+		deliver(&custodytypes.MsgCustodyExpediteUpgrade{MemberAddress: custody.MemberAddresses[0], CustodyId: custody.Id, OperationId: id, Reason: "stops a fault"})
 		proposals++
 		for _, member := range custody.MemberAddresses[1:approvals] {
 			proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
 			require.NoError(t, err)
-			deliver(&custodytypes.MsgCustodyApprove{MemberAddress: member, CustodyId: 1, ProposalId: proposals, ActionHash: proposal.ActionHash})
+			deliver(&custodytypes.MsgCustodyApprove{MemberAddress: member, CustodyId: custody.Id, ProposalId: proposals, ActionHash: proposal.ActionHash})
 		}
 		proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
 		require.NoError(t, err)
