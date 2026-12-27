@@ -1,6 +1,8 @@
 package keeper
 
 import (
+	"math"
+	"math/rand"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -109,12 +111,17 @@ func TestDailyRewardCapFollowsTheBond(t *testing.T) {
 		f.send(f.order(1, 10, worker, 100_000*to1))
 	}
 	f.bond(testGenesisDay-3, 22, 300_000)
+	// This one earns more than the lowest limit and less than its own.
+	f.bond(testGenesisDay, 25, 300_000)
+	f.send(f.order(1, 10, 25, 6_000*to1))
 	f.block(testGenesisDay + 1)
 	for worker, want := range map[byte]uint64{20: 1_000, 21: 2_500, 22: 1_500, 23: 1_500, 24: 1_000} {
 		got := f.reward(testGenesisDay, worker, inferenceRole)
 		require.LessOrEqual(t, got, want*to1)
 		require.InDelta(t, float64(want*to1), float64(got), 10, "worker %d", worker)
 	}
+	require.Greater(t, f.reward(testGenesisDay, 25, inferenceRole), 1_500*to1)
+	require.Zero(t, f.weight(testGenesisDay, 25, inferenceRole).CappedWeight)
 	f.block(testGenesisDay + 1)
 	f.checkBooks()
 }
@@ -159,4 +166,67 @@ func TestDailyRewardCapOutOfReach(t *testing.T) {
 		records = append(records, record)
 	}
 	require.Equal(t, records[0], records[1])
+}
+
+// However the reward of an operator is spread over the models, rounding never takes it
+// above the limit.
+func TestDailyRewardCapIsNeverExceeded(t *testing.T) {
+	f := newCappedLedger(t)
+	random := rand.New(rand.NewSource(1))
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	capped := 0
+	for i := uint64(0); i < 200; i++ {
+		day := testGenesisDay + i
+		if i == 0 {
+			f.block(day)
+		}
+		// The day has the parameters it was opened with.
+		limit := uint64(math.MaxUint64)
+		if caps := f.record(day).Params.OperatorDailyRewardCaps; len(caps) != 0 {
+			limit = units(t, caps[0].MaxReward)
+		}
+		params.OperatorDailyRewardCaps = []types.OperatorDailyRewardCapV1{{FromBond: shared.NewAmount(0), MaxReward: shared.NewAmount(uint64(random.Intn(1_500) + 1))}}
+		require.NoError(t, f.k.Params.Set(f.ctx, params))
+		for model := byte(1); model <= 3; model++ {
+			f.send(f.order(model, 10, 20, uint64(random.Intn(2_000)+50)))
+			f.send(f.order(model, 10, 21, uint64(random.Intn(2_000)+50)))
+		}
+		f.block(day + 1)
+		for _, worker := range []byte{20, 21} {
+			got := f.reward(day, worker, inferenceRole)
+			require.LessOrEqual(t, got, limit)
+			if f.weight(day, worker, inferenceRole).CappedWeight != 0 {
+				capped++
+				require.InDelta(t, float64(limit), float64(got), 10)
+			}
+		}
+	}
+	require.Greater(t, capped, 100)
+}
+
+// A limit just below the reward is where rounding matters most.
+func TestDailyRewardCapJustBelowTheReward(t *testing.T) {
+	random := rand.New(rand.NewSource(2))
+	for range 30 {
+		var amounts [6]uint64
+		for i := range amounts {
+			amounts[i] = uint64(random.Intn(2_000) + 50)
+		}
+		run := func(limit uint64) uint64 {
+			f := newCappedLedger(t)
+			params, err := f.k.Params.Get(f.ctx)
+			require.NoError(t, err)
+			params.OperatorDailyRewardCaps = []types.OperatorDailyRewardCapV1{{FromBond: shared.NewAmount(0), MaxReward: shared.NewAmount(limit)}}
+			require.NoError(t, f.k.Params.Set(f.ctx, params))
+			f.block(testGenesisDay)
+			for i, amount := range amounts {
+				f.send(f.order(byte(i%3)+1, 10, 20+byte(i/3), amount))
+			}
+			f.block(testGenesisDay + 1)
+			return f.reward(testGenesisDay, 20, inferenceRole)
+		}
+		limit := run(math.MaxUint64) - 1
+		require.LessOrEqual(t, run(limit), limit)
+	}
 }

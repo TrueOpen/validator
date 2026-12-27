@@ -417,6 +417,7 @@ func TestFlowOfANodeIsBoundedPerDay(t *testing.T) {
 		}
 		f.send(f.order(1, 20, 10, step.sent/4*to1))
 		f.send(f.order(1, 21, 10, step.sent/4*3*to1))
+		require.NoError(t, f.k.BeginBlocker(f.last))
 		f.block(at + 1)
 		excluded := f.excluded(at, 20, 10) + f.excluded(at, 21, 10)
 		require.InDelta(t, float64((step.sent-step.counted)*to1), float64(excluded), 2, "day %d", i)
