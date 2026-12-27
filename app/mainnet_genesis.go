@@ -116,9 +116,9 @@ func (app *App) RequireGenesisChainName() { app.checkGenesisChainName = true }
 // CheckMainnetGenesis refuses a fresh mainnet genesis that still carries
 // development settings. It does nothing on a test chain or the public testnet.
 //
-// An export that is imported again at its own height is not checked: anyone can
-// send coins to a development address on a running chain, and that must not stop
-// the chain from being restored. An export made with --for-zero-height looks like
+// Of an export that is imported again at its own height only the fee rule is
+// checked: anyone can send coins to a development address on a running chain, and
+// that must not stop the chain from being restored. An export made with --for-zero-height looks like
 // a new chain and is checked.
 func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int64, appState json.RawMessage) error {
 	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
@@ -128,8 +128,12 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 	if err := json.Unmarshal(appState, &modules); err != nil {
 		return fmt.Errorf("decode genesis app_state: %w", err)
 	}
-	if exported, err := isExportedGenesis(initialHeight, modules); err != nil || exported {
+	exported, err := isExportedGenesis(initialHeight, modules)
+	if err != nil {
 		return err
+	}
+	if exported {
+		return checkExportedFeeRule(cdc, chainID, modules)
 	}
 	lower := bytes.ToLower(appState)
 	for _, address := range developmentAddresses {
@@ -173,7 +177,7 @@ func isExportedGenesis(initialHeight int64, modules map[string]json.RawMessage) 
 }
 
 // SkipsMainnetGenesisCheck reports whether CheckMainnetGenesis takes the genesis of
-// a mainnet chain for an export and so checks nothing.
+// a mainnet chain for an export and so checks only its fee rule.
 func SkipsMainnetGenesisCheck(chainID string, initialHeight int64, appState json.RawMessage) bool {
 	var modules map[string]json.RawMessage
 	if !shieldtypes.RequiresMainnetSafeguards(chainID) || json.Unmarshal(appState, &modules) != nil {
