@@ -238,6 +238,7 @@ func TestAllocateRefusals(t *testing.T) {
 		"role beyond int32":      {role: 1<<32 - 1, amount: 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapInput},
 		"no holder":              {holder: sdk.AccAddress{}, role: roleGPU, amount: 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapInput},
 		"expires today":          {role: roleGPU, amount: 1, expiry: bootstrapStart, want: types.ErrBootstrapInput},
+		"beyond the term":        {role: roleGPU, amount: 1, expiry: bootstrapStart + 181, want: types.ErrBootstrapInput},
 		"extends nothing":        {role: roleGPU, amount: 0, expiry: bootstrapStart + 1, want: types.ErrBootstrapInput},
 		"more than the pool":     {role: roleGPU, amount: bootstrapPoolSize + 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapCap},
 		"overflow":               {role: roleGPU, amount: 1<<64 - 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapCap},
@@ -266,6 +267,19 @@ func TestAllocateRefusals(t *testing.T) {
 			require.Equal(t, before, f.dump())
 		})
 	}
+}
+
+// Funds are lent for 180 days at most, counted from the day of the request.
+func TestLongestTermOfALoan(t *testing.T) {
+	f := newBootstrapFixture(t)
+	holder := bootstrapHolder(1)
+	f.lend(t, holder, roleGPU, 100, bootstrapStart+180)
+	extend := func() error {
+		return f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 0, bootstrapStart+181)
+	}
+	require.ErrorIs(t, extend(), types.ErrBootstrapInput)
+	f.ctx = f.ctx.WithBlockTime(f.ctx.BlockTime().Add(24 * time.Hour))
+	require.NoError(t, extend())
 }
 
 func TestPresetHasNoOperator(t *testing.T) {
@@ -644,7 +658,7 @@ func TestRecallEndsASlotInUse(t *testing.T) {
 		f := newBootstrapFixture(t)
 		holder := bootstrapHolder(1)
 		key := string(holder)
-		f.lend(t, holder, role, 100, bootstrapStart+300)
+		f.lend(t, holder, role, 100, bootstrapStart+types.MaxBootstrapTermDays)
 		f.hub.busy[key], f.hub.told = true, nil
 		recall := func(amount uint64) error { return f.k.RecallBootstrapFor(f.ctx, f.operator, holder, role, amount) }
 
