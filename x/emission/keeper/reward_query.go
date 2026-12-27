@@ -129,6 +129,9 @@ func (k Keeper) rewardTimes(ctx context.Context, record types.DayRecord) (mature
 	}
 	delay, claim := uint64(record.Params.RewardDelayDays), uint64(record.Params.ClaimExpiryDays)
 	ran := latest.RunningDays - min(latest.RunningDays, record.RunningDays)
+	if record.Status == types.DayStatus_DAY_STATUS_SET_ASIDE {
+		ran = 0 // counted from its settlement
+	}
 	matureDay := shared.SaturatingAddUint64(latest.Day, delay)
 	matureDay -= min(matureDay, ran)
 	if record.Status != types.DayStatus_DAY_STATUS_MATURED {
