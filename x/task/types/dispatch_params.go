@@ -92,6 +92,9 @@ func validateDispatchParams(p DispatchParamsV1, session SessionParamsV1) error {
 			return err
 		}
 	}
+	if p.FullWalkHeight != 0 {
+		return fmt.Errorf("dispatch.full_walk_height is not supported") // no rule reads it yet
+	}
 	if p.MaxSkips > MaxCandidateUnionMembersLimit {
 		return fmt.Errorf("dispatch.max_skips exceeds %d", MaxCandidateUnionMembersLimit)
 	}
@@ -185,7 +188,13 @@ func canonicalDispatchParamsFields(p DispatchParamsV1) []shared.CanonicalFieldV1
 	}
 	fields = append(fields, canonicalTaskParamsAmountFields(p.BuilderCompensationAccountMinBalance)...)
 	fields = append(fields, shared.RawCanonicalFieldsV1(shared.Uint64BE(p.DispatchEvidenceRetentionBlocks), shared.Uint32BE(p.WorkerDispatchContradictionSlashBps), shared.Uint64BE(p.MaxOrderLifetimeBlocks))...)
-	return append(fields, acceptWindowCanonicalFields(p)...)
+	fields = append(fields, acceptWindowCanonicalFields(p)...)
+	// Field 31 is framed only when set: a body recorded before it existed keeps
+	// its hash.
+	if p.FullWalkHeight != 0 {
+		fields = append(fields, shared.RawCanonicalFieldV1(shared.Uint64BE(p.FullWalkHeight)))
+	}
+	return fields
 }
 
 func canonicalDispatchAmountEntry(key uint32, amount shared.Amount) shared.CanonicalFieldV1 {

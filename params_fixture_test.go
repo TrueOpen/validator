@@ -182,15 +182,15 @@ func (f paramsFixture) produced() []paramsVector {
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
 	// One vector per params domain, plus the economics body of the Hub domain and
-	// the fee rule 2, isolated-session, fee rule 5 and accept window bodies of the
-	// Task domain.
+	// the fee rule 2, isolated-session, fee rule 5, accept window and full walk bodies
+	// of the Task domain.
 	names := make([]string, 0, len(fixture.Vectors))
 	for _, vector := range fixture.Vectors {
 		names = append(names, vector.Name)
 	}
 	require.Equal(t, []string{
 		"hub_params_v2", "hub_params_v2_economics", "task_params_v1", "task_params_v1_fee_rule_2",
-		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_accept_window", "shield_params_v1",
+		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_accept_window", "task_params_v1_full_walk", "shield_params_v1",
 	}, names)
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[2]))
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[3]))
@@ -501,6 +501,9 @@ func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescri
 		if paramsFieldOmittedByVersion(descriptor, message, field) {
 			continue
 		}
+		if paramsDispatchFieldUnset(descriptor, message, field) {
+			continue
+		}
 		name := string(field.Name())
 		if field.IsList() {
 			list := message.Get(field).List()
@@ -625,14 +628,39 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 		message.Set(field, paramsValueFromField(t, field, published, nil, child))
 	}
 	framed := paramsFramedFieldCount(descriptor, message)
-	require.Len(t, seen, framed,
+	unset := 0
+	for i := 0; i < framed; i++ {
+		if paramsDispatchFieldUnset(descriptor, message, descriptor.Fields().Get(i)) {
+			unset++
+		}
+	}
+	require.Len(t, seen, framed-unset,
 		"%s must publish every field %s frames; the canonical encoding frames all of them, including the ones holding proto3 defaults",
 		where, descriptor.FullName())
 	for i := 0; i < framed; i++ {
+		if paramsDispatchFieldUnset(descriptor, message, descriptor.Fields().Get(i)) {
+			continue
+		}
 		_, published := seen[string(descriptor.Fields().Get(i).Name())]
 		require.True(t, published, "%s must publish %s", where, descriptor.Fields().Get(i).Name())
 	}
 	return message
+}
+
+// paramsDispatchFieldUnset reports a DispatchParamsV1 field that is framed only
+// when it is set: fields 24 and 25 when one of them is, field 31 on its own.
+func paramsDispatchFieldUnset(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {
+	if descriptor.FullName() != "task.v1.DispatchParamsV1" {
+		return false
+	}
+	value := func(name protoreflect.Name) uint64 { return message.Get(descriptor.Fields().ByName(name)).Uint() }
+	switch field.Name() {
+	case "accept_expiry_blocks", "worker_record_window_blocks":
+		return value("accept_expiry_blocks") == 0 && value("worker_record_window_blocks") == 0
+	case "full_walk_height":
+		return value("full_walk_height") == 0
+	}
+	return false
 }
 
 // paramsFramedFieldCount is how many leading fields, in field-number order,
@@ -677,12 +705,6 @@ func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message p
 		}
 		if message.Get(version).Uint() == tasktypes.TaskFeeRuleVersionV3 {
 			return 9
-		}
-	case "task.v1.DispatchParamsV1":
-		// Fields 24 and 25 are framed only when one of them is set.
-		fields := descriptor.Fields()
-		if message.Get(fields.ByName("accept_expiry_blocks")).Uint() == 0 && message.Get(fields.ByName("worker_record_window_blocks")).Uint() == 0 {
-			return 23
 		}
 	case "hub.v1.HubParamsV2":
 		// Field 18 (economics) belongs to schema version 4 and higher.
