@@ -906,6 +906,10 @@ func (app *App) ensureBusObjectiveEvidenceResponsibilities(ctx context.Context) 
 			}
 			seenBuilders[binding.OperatorAddress] = struct{}{}
 			frozen, err := app.HubKeeper.ReadBusObjectiveEvidenceResponsibility(ctx, builder, core.SessionId, core.TaskId)
+			if errors.Is(err, collections.ErrNotFound) {
+				// It had no active service key when the task was admitted.
+				continue
+			}
 			if err != nil {
 				selections.Close()
 				return fmt.Errorf("Task %s Builder %s has no frozen evidence responsibility: %w", taskHex, builder, err)

@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -141,6 +142,8 @@ func TestBusObjectiveEvidenceResponsibilityLifecycle(t *testing.T) {
 	newAfterRevoke := busObjectiveEvidenceLocator(identity, "bus-responsibility-session", "new-task-after-revoke")
 	_, err = f.keeper.AcquireBusObjectiveEvidenceResponsibility(f.ctx, newAfterRevoke)
 	require.ErrorContains(t, err, "not ACTIVE")
+	_, err = f.keeper.ReadBusObjectiveEvidenceResponsibility(f.ctx, newAfterRevoke.BuilderOperator, newAfterRevoke.SessionId, newAfterRevoke.TaskId)
+	require.ErrorIs(t, err, collections.ErrNotFound)
 
 	released, err := f.keeper.ReleaseBusObjectiveEvidenceResponsibility(f.ctx, locator)
 	require.NoError(t, err)
