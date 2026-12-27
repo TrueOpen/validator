@@ -276,7 +276,7 @@ func addMemberToModels(ctx context.Context, pool types.HubPoolKeeper, snapshot h
 		if err != nil || weight == 0 {
 			continue
 		}
-		models[model].workers = append(models[model].workers, workerWeight{operator: member.OperatorAddress, weight: uint64(weight)})
+		models[model].workers = append(models[model].workers, workerWeight{operator: member.OperatorAddress, weight: uint64(weight), bond: active})
 		minimum, err := shared.ParseAmount(profile.MinStakeSnapshot)
 		if err != nil || active < minimum {
 			continue

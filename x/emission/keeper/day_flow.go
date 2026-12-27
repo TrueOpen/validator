@@ -141,6 +141,9 @@ func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey,
 	key := collections.Join4(day, gateway, model, worker)
 	row, err := k.DayDispatchFlows.Get(ctx, key)
 	if errors.Is(err, collections.ErrNotFound) {
+		if err := k.expectWorkerShares(ctx); err != nil {
+			return err
+		}
 		row, err = types.DayDispatchFlow{
 			Day: day, GatewayAddress: gateway, ModelId: flow.ModelID, ProfileVersion: flow.ProfileVersion, WorkerAddress: worker,
 			Amount: zeroAmount, ExcludedAmount: zeroAmount, InferenceAmount: zeroAmount,

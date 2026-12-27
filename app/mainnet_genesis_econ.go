@@ -146,6 +146,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 			tasktypes.RecommendedDispatchChallengeWindowBlocks, tasktypes.RecommendedDispatchChallengeResponseBlocks,
 			dispatch.DispatchChallengeWindowBlocks, dispatch.DispatchChallengeResponseBlocks)
 	}
+	if params.Verification.BatchSettlementPeriodBlocks == 0 {
+		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive, or the orders of a GPU node have no quota")
+	}
 	return nil
 }
 
