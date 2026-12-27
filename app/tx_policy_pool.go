@@ -102,10 +102,16 @@ type txPolicyPool struct {
 	// failed at, and the height a payer could not pay at.
 	failedDuties map[string]int64
 	unpaidPayers map[string]int64
+	// waiting are the transactions this node's proposals choose from
+	// (tx_policy_proposal.go). They survive the block too: a recheck renews them,
+	// and it may not get through all of them before the next proposal.
+	waiting  map[[sha256.Size]byte]*waitingTx
+	arrivals uint64
 }
 
 func newTxPolicyPool(hub txPolicyPoolHub, task txPolicyPoolTask, accounts txPolicyPoolAccounts) *txPolicyPool {
-	p := &txPolicyPool{hub: hub, task: task, accounts: accounts, failedDuties: map[string]int64{}, unpaidPayers: map[string]int64{}}
+	p := &txPolicyPool{hub: hub, task: task, accounts: accounts, failedDuties: map[string]int64{}, unpaidPayers: map[string]int64{},
+		waiting: map[[sha256.Size]byte]*waitingTx{}}
 	p.reset(0)
 	return p
 }
@@ -125,6 +131,11 @@ func (p *txPolicyPool) reset(height int64) {
 	for payer, failed := range p.unpaidPayers {
 		if height-failed >= poolUnpaidPause {
 			delete(p.unpaidPayers, payer)
+		}
+	}
+	for hash, tx := range p.waiting {
+		if height-tx.checked > proposalStaleBlocks || tx.ran != 0 && tx.ran < height {
+			delete(p.waiting, hash)
 		}
 	}
 }
@@ -317,20 +328,27 @@ func (p *txPolicyPool) feeUnpaid(ctx sdk.Context, payer sdk.AccAddress, isGatewa
 
 // txPoolUndo collects what a CheckTx booked, for the end of the whole ante
 // handler: a transaction that a later check refuses must free its place.
-type txPoolUndo struct{ undo func() }
+type txPoolUndo struct {
+	undo func()
+	// policed is set once the policy let the transaction through, as class.
+	policed bool
+	class   txClass
+}
 
 type txPoolUndoKey struct{}
 
 // withPoolBookkeeping runs the ante handler and releases the place of a refused
 // transaction. In a block it counts the transactions that failed before they
 // paid, by reason: the ante handler's writes are dropped, the fee included.
-func withPoolBookkeeping(run sdk.AnteHandler) sdk.AnteHandler {
+func withPoolBookkeeping(pool *txPolicyPool, run sdk.AnteHandler) sdk.AnteHandler {
 	return func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
 		if !simulate && ctx.ExecMode() == sdk.ExecModeFinalize && ctx.BlockHeight() > 0 {
 			newCtx, err := run(ctx, tx, simulate)
 			if err != nil {
 				countUnpaid(err)
 			}
+			// CometBFT drops every transaction of a final block, a failed one too.
+			pool.ran(ctx.TxBytes(), ctx.BlockHeight())
 			return newCtx, err
 		}
 		if simulate || !ctx.IsCheckTx() {
@@ -341,6 +359,9 @@ func withPoolBookkeeping(run sdk.AnteHandler) sdk.AnteHandler {
 			if booked.undo != nil {
 				booked.undo()
 			}
+			if ctx.IsReCheckTx() {
+				pool.forget(ctx.TxBytes())
+			}
 		}
 		finished := false
 		defer func() {
@@ -350,6 +371,9 @@ func withPoolBookkeeping(run sdk.AnteHandler) sdk.AnteHandler {
 		}()
 		newCtx, err := run(ctx.WithValue(txPoolUndoKey{}, booked), tx, simulate)
 		finished = err == nil
+		if finished && booked.policed && pool != nil {
+			pool.note(ctx, tx, booked.class)
+		}
 		return newCtx, err
 	}
 }

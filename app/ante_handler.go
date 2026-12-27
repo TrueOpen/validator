@@ -55,7 +55,7 @@ func (app *App) installBridgeAnteHandler() error {
 	stakingGuard := appbridge.NewStakingExitGuard(app.StakingKeeper)
 	decorator := appbridge.NewBridgeDecorator(app.HubKeeper)
 	terminal := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil }
-	app.SetAnteHandler(withPoolBookkeeping(func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
+	app.SetAnteHandler(withPoolBookkeeping(app.txPolicy.pool, func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
 		// BootstrapFeeExemption only relaxes the min-gas-price floor and writes
 		// nothing, so it runs first, before the stock fee decorator reads it.
 		ctx, err := bootstrap.AnteHandle(ctx, tx, simulate, stock)
