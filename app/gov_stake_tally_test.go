@@ -103,6 +103,7 @@ func TestProposalsFollowTheStakeAfterTheSwitch(t *testing.T) {
 	}
 	params, err := app.GovKeeper.Params.Get(ctx)
 	require.NoError(t, err)
+	params.Quorum = "0.15" // as on a mainnet; the 0.334 of the SDK would apply on top
 	params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 100))
 	params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 200))
 	require.NoError(t, app.GovKeeper.Params.Set(ctx, params))
