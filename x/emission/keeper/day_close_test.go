@@ -585,9 +585,18 @@ func TestExportAndImport(t *testing.T) {
 	randomStakes(f)
 	params := types.DefaultParams()
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
-	params.OperatorDailyRewardCaps = rewardCaps(0, 100_000)
+	params.OperatorDailyRewardBpsOfBond = 1
+	f.nodeBond = 300_000 * to1
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
+	capped := 0
+	require.NoError(t, f.k.DayModelFlows.Walk(f.last, nil, func(_ collections.Pair[uint64, ModelKey], row types.DayModelFlow) (bool, error) {
+		if row.CappedGpuWeight != 0 {
+			capped++
+		}
+		return false, nil
+	}))
+	require.NotZero(t, capped)
 	next := testGenesisDay + 20
 	message := &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params}
 	message.Params.ClaimExpiryDays = 30
@@ -597,6 +606,7 @@ func TestExportAndImport(t *testing.T) {
 	require.NoError(t, err)
 
 	copied := newStore(t)
+	copied.nodeBond = f.nodeBond
 	importInto(t, f, copied)
 	requireSameExport(t, f, copied)
 	// The first block after an import counts as one after a halt, which lengthens
@@ -714,12 +724,17 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 	randomStakes(f)
 	params := types.DefaultParams()
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
-	params.OperatorDailyRewardCaps = rewardCaps(1_000, 100_000)
+	params.OperatorDailyRewardBpsOfBond = 1
 	params.ForfeitDelegatorRewards = true
 	params.ConcentrationExemptBondBps, params.RewardFlowBpsOfBond = 100, 1_000
 	params.OutlierMinSamples, params.OutlierPriceCapMultipleBps, params.OutlierQuantityMultipleBps = 5, 20_000, 20_000
 	require.NoError(t, params.Validate())
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	for day := testGenesisDay; day < testGenesisDay+20; day++ {
+		for worker := byte(20); worker < 29; worker++ {
+			require.NoError(t, f.k.WorkerBonds.Set(f.ctx, collections.Join(day, who(worker).String()), 1_000*to1))
+		}
+	}
 	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
 	gs, err := f.k.ExportGenesis(f.last)
 	require.NoError(t, err)
@@ -758,16 +773,13 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 // leave empty. Other tests cover what writes them.
 const fieldsWithoutADay = `
 BuilderPayees[].PendingPayeeAddress
-DayDispatchFlows[].ExcludedAmount
 DayModelFlows[].CapMultiplierBps
-DayModelFlows[].ConcentrationExcludedAmount
 DayModelFlows[].LowestEntityCount
 DayModelFlows[].LowestPoolStake
 DayModelFlows[].MinEntities
 DayModelFlows[].MinPoolStake
 DayModelFlows[].ModelCap
 DayModelSamples
-DayPayeeWeights[].ExcludedWeight
 DayPayerSamples
 DayRecords[].FailedAttempts
 DayRecords[].LastFailureReason
@@ -776,7 +788,6 @@ DayRecords[].OverflowBuilderAmount
 NextParams
 NextParamsMeta
 NextValidatorFloor
-NodeDayBonds
 OverflowVault.SpendYear
 OverflowVault.SpentInYear
 OverflowVault.SpentTotal

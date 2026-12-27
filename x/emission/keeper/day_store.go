@@ -38,6 +38,9 @@ type DayStore struct {
 	// RemainderCursor is set while the rounding remainder of the last closed day
 	// is being summed: the key fields name the last row, weight is the sum.
 	RemainderCursor collections.Item[types.DayPayeeWeight]
+	// LateDays holds the days that were set aside until their rewards have been
+	// swept, with the position of that sweep.
+	LateDays collections.Map[uint64, types.RewardSweepState]
 }
 
 // Derived rows of the daily ledger, out of the range 16-39.
@@ -49,6 +52,7 @@ var (
 	lastBlockTimeKey    = collections.NewPrefix(35)
 	payeeModelsPrefix   = collections.NewPrefix(36)
 	rewardDebtsPrefix   = collections.NewPrefix(37)
+	lateDaysPrefix      = collections.NewPrefix(38)
 )
 
 func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec address.Codec) DayStore {
@@ -79,6 +83,7 @@ func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec ad
 		LastBlockTime:    collections.NewItem(sb, lastBlockTimeKey, "last_block_time", collections.Uint64Value),
 		ValidatorRowsDue: collections.NewItem(sb, validatorRowsDueKey, "validator_rows_due", collections.Uint64Value),
 		RemainderCursor:  collections.NewItem(sb, remainderCursorKey, "remainder_cursor", codec.CollValue[types.DayPayeeWeight](cdc)),
+		LateDays:         collections.NewMap(sb, lateDaysPrefix, "late_days", collections.Uint64Key, codec.CollValue[types.RewardSweepState](cdc)),
 	}
 }
 
@@ -138,6 +143,9 @@ func (s DayStore) rebuildDerived(ctx context.Context, gs types.GenesisState) err
 		if err := s.indexPayee(ctx, row); err != nil {
 			return err
 		}
+	}
+	if err := s.rebuildLateDays(ctx, gs); err != nil {
+		return err
 	}
 	for _, record := range gs.DayRecords {
 		if record.Day == gs.Bucket.Day && record.Status == types.DayStatus_DAY_STATUS_PUBLISHED {
