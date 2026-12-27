@@ -6,6 +6,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
+	dispatch "github.com/TrueOpen/wire/dispatch"
+
 	"github.com/TrueOpen/node/x/hub/keeper"
 	"github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -60,8 +62,34 @@ func TestPreviousKeyEndingIsStoredQueriedAndExported(t *testing.T) {
 			require.Len(t, exported.Builders, 1)
 			require.Equal(t, tc.want, exported.Builders[0].PreviousKeyRevoked)
 			require.NoError(t, exported.Builders[0].Validate())
+
+			imported := initFixture(t)
+			imported.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(imported.ctx).WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight()))
+			require.NoError(t, imported.keeper.InitGenesis(imported.ctx, *exported))
+			require.Equal(t, tc.want, previousRevoked(t, imported, operator))
 		})
 	}
+}
+
+// The field describes the latest previous key only.
+func TestPreviousKeyEndingFollowsTheLatestReplacement(t *testing.T) {
+	f, operator := rotatedBuilder(t, 100)
+	require.True(t, previousRevoked(t, f, operator))
+	interval, err := dispatch.ServiceKeyRotationInterval(shared.DispatchRotationWindowHardLimits())
+	require.NoError(t, err)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight() + int64(interval)))
+	next := hubIdentity(t, 210)
+	proof := serviceKeyRotationProofBytes(sdk.UnwrapSDKContext(f.ctx).ChainID(), builderRole, sdk.MustAccAddressFromBech32(operator).Bytes(), next.PubKey, 2, 3)
+	_, err = keeper.NewMsgServerImpl(f.keeper).RotateServiceKey(f.ctx, &types.MsgRotateServiceKey{
+		ParticipantType: builderRole, OperatorAddress: operator, NewServicePubkey: next.PubKey,
+		ExpectedCurrentServiceAuthorizationNonce: 2, NewServiceKeyProof: hubSign(t, next, proof),
+	})
+	require.NoError(t, err)
+	activateServiceRotationForTest(t, f, builderRole, operator)
+	snapshot, err := f.keeper.GetDispatchServiceProofKey(f.ctx, builderRole, operator)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), snapshot.PreviousAuthorizationNonce)
+	require.False(t, snapshot.PreviousRevoked)
 }
 
 func TestPreviousKeyEndingNeedsAPreviousKey(t *testing.T) {
