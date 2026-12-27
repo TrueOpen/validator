@@ -107,15 +107,15 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if params.Fee.FeeRuleVersion == tasktypes.TaskFeeRuleVersionV5 && !feeRule5Ready {
 		return fmt.Errorf("fee rule %d is not ready", tasktypes.TaskFeeRuleVersionV5)
 	}
-	if params.Verification.BatchSettlementPeriodBlocks == 0 {
-		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive, or the orders of a GPU node have no quota")
-	}
 	dispatch := params.Dispatch
 	if dispatch.DispatchChallengeWindowBlocks < tasktypes.RecommendedDispatchChallengeWindowBlocks ||
 		dispatch.DispatchChallengeResponseBlocks < tasktypes.RecommendedDispatchChallengeResponseBlocks {
 		return fmt.Errorf("a dispatch must stay open to challenge for %d blocks and to an answer for %d, got %d and %d",
 			tasktypes.RecommendedDispatchChallengeWindowBlocks, tasktypes.RecommendedDispatchChallengeResponseBlocks,
 			dispatch.DispatchChallengeWindowBlocks, dispatch.DispatchChallengeResponseBlocks)
+	}
+	if params.Verification.BatchSettlementPeriodBlocks == 0 {
+		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive, or the orders of a GPU node have no quota")
 	}
 	return nil
 }
