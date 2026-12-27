@@ -101,7 +101,7 @@ noded query task params
 |---|---|---|
 | T-14d | Publish the upgrade proposal | Lead maintainer |
 | T-14d | Announce the halt height, the new binary and the migration semantics | Lead maintainer |
-| T-7d | Fetch the new binary and dry-run it locally with `--halt-height` | Each validator |
+| T-7d | Fetch the published binary, compare its SHA-256 with the announcement, and dry-run it locally with `--halt-height` | Each validator |
 | T-3d | Take and archive a snapshot | Each validator |
 | T-1d | Confirm the proposal reached quorum | Lead maintainer |
 | T-0 | The chain halts at the planned height | Automatic |

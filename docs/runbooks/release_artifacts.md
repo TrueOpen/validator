@@ -7,7 +7,7 @@ rolled back.
 
 | Artifact | Produced by | Consumed by |
 |---|---|---|
-| Source tarball `noded-<version>-source.tar.gz` | `git archive` on the tag | Validators building from source |
+| Source tarball `noded-<version>-source.tar.gz` | `git archive` on the tag | Checking the binaries against the source |
 | Platform binaries `noded-<version>-<os>-<arch>.tar.gz` | `.github/workflows/release.yml` | Most validators |
 | Container image `ghcr.io/trueopen/noded:<version>` | `Dockerfile`, multi-stage | Containerised validators, Kubernetes, compose |
 
@@ -81,9 +81,28 @@ cosign verify ghcr.io/trueopen/noded:v1.2.3 \
     --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 ```
 
-The Dockerfile builds with `-trimpath` and fixed ldflags, so the same tag built
-on different machines produces the same digest. Before a mainnet release, verify
-that on three machines.
+`make release-binary` compiles in the pinned container of the Dockerfile, so the
+same tag built on different machines produces the same binary. Before a mainnet
+release, verify that on three machines:
+
+```bash
+make release-binary VERSION=v1.2.3 BUILD_TAGS=mainnet
+sha256sum build/release/linux-amd64/noded
+```
+
+### Which binary a validator runs
+
+Every validator of a network runs the same published binary. Before the first
+start and before every upgrade, compare its SHA-256 with the one in the release
+and in the upgrade announcement, and compare the running process as well:
+
+```bash
+sha256sum /proc/$(pgrep -x noded)/exe
+```
+
+Do not run the output of `make build` or `go build` on a validator, even from the
+same tag. To check the published binary against the source, build it with
+`make release-binary` and compare the checksums.
 
 ## Distribution
 
