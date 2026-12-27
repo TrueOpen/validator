@@ -219,22 +219,27 @@ func (k Keeper) servedModels(ctx context.Context, window shareWindow, worker str
 	return uint64(len(served)), nil
 }
 
-// workerLimits returns the exempt amount of a node on a day, and how much of its
-// flow may count: quotaBps of its bond. The settlement period is a number of blocks, so
+// workerLimits returns the exempt amount of a node on a day, and how much of its flow
+// for a model may count: quotaBps of its bond, which is divided over the models the node
+// served, as it is for its shares. The settlement period is a number of blocks, so
 // without this the emission a bond can earn per day would follow the block time. A node
 // whose bond is not known has the whole exempt amount and no such bound.
-func (k Keeper) workerLimits(ctx context.Context, window shareWindow, params types.EmissionParamsV1, day uint64, worker string, exemptAmount uint64, quotaBps uint32) (exempt, allowance uint64, err error) {
+func (k Keeper) workerLimits(ctx context.Context, window shareWindow, params types.EmissionParamsV1, day uint64, model ModelKey, worker string, exemptAmount uint64, quotaBps uint32) (exempt, allowance uint64, err error) {
 	bond, known, err := window.largest(func(day uint64) (uint64, error) {
 		return k.WorkerBonds.Get(ctx, collections.Join(day, worker))
 	})
 	if err != nil || !known {
 		return exemptAmount, math.MaxUint64, err
 	}
-	before, err := k.WorkerDayFlows.Get(ctx, collections.Join(day-1, worker))
+	models, err := k.servedModels(ctx, window, worker)
+	if err != nil {
+		return 0, 0, err
+	}
+	before, err := k.WorkerDayFlows.Get(ctx, collections.Join3(day-1, worker, model))
 	if err != nil && !errors.Is(err, collections.ErrNotFound) {
 		return 0, 0, err
 	}
-	return params.ExemptAmount(exemptAmount, bond), types.DailyAllowance(hubtypes.WorkerPeriodQuota(bond, quotaBps), before), nil
+	return params.ExemptAmount(exemptAmount, bond), types.DailyAllowance(hubtypes.WorkerPeriodQuota(bond, quotaBps)/max(1, models), before), nil
 }
 
 // limitConcentration writes what the concentration limit excludes from a day that
@@ -363,11 +368,11 @@ func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window s
 		}
 		// The exempt amount of a node is one for the day. Each gateway and model has
 		// the part of it that it has of the node's flow.
-		whole, err := k.WorkerDayFlows.Get(ctx, collections.Join(record.Day, row.WorkerAddress))
+		whole, wholeModel, err := k.workerDayFlow(ctx, record.Day, row.WorkerAddress, key)
 		if err != nil {
 			return err
 		}
-		nodeExempt, allowance, err := k.workerLimits(ctx, window, record.Params, record.Day, row.WorkerAddress, exempt, quotaBps)
+		nodeExempt, allowance, err := k.workerLimits(ctx, window, record.Params, record.Day, key, row.WorkerAddress, exempt, quotaBps)
 		if err != nil {
 			return err
 		}
@@ -376,8 +381,8 @@ func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window s
 		if flows[i].Exempt, err = types.ShareOf(nodeExempt, amounts[i], whole); err != nil {
 			return err
 		}
-		if whole > allowance {
-			if flows[i].Amount, err = types.ShareOf(allowance, amounts[i], whole); err != nil {
+		if wholeModel > allowance {
+			if flows[i].Amount, err = types.ShareOf(allowance, amounts[i], wholeModel); err != nil {
 				return err
 			}
 		}

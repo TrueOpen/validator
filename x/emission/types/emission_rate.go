@@ -24,14 +24,16 @@ const (
 	RecommendedEmissionRateRaiseMarginBps = uint32(1_000)
 )
 
-// RecommendedEmissionRateTiers go with an emission_rate_ppm of 330000.
+// RecommendedEmissionRateTiers go with an emission_rate_ppm of 330000
+// and a concentration_multiple_bps of 30000.
 func RecommendedEmissionRateTiers() []EmissionRateTierV1 {
 	return []EmissionRateTierV1{
-		{FromUtilizationBps: 250, EmissionRatePpm: 250_000},
-		{FromUtilizationBps: 500, EmissionRatePpm: 190_000},
-		{FromUtilizationBps: 1_000, EmissionRatePpm: 160_000},
-		{FromUtilizationBps: 1_500, EmissionRatePpm: 140_000},
-		{FromUtilizationBps: 2_000, EmissionRatePpm: 130_000},
+		{FromUtilizationBps: 200, EmissionRatePpm: 260_000},
+		{FromUtilizationBps: 400, EmissionRatePpm: 200_000},
+		{FromUtilizationBps: 700, EmissionRatePpm: 165_000},
+		{FromUtilizationBps: 1_000, EmissionRatePpm: 140_000},
+		{FromUtilizationBps: 1_500, EmissionRatePpm: 120_000},
+		{FromUtilizationBps: 2_000, EmissionRatePpm: 110_000},
 		{FromUtilizationBps: 2_500, EmissionRatePpm: 100_000},
 	}
 }

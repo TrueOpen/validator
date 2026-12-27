@@ -26,7 +26,7 @@ func (s EligibilityStore) importEligibility(ctx context.Context, gs types.Genesi
 		if err != nil {
 			return err
 		}
-		if err := s.addWorkerDayFlow(ctx, row.Day, row.WorkerAddress, 0, amount); err != nil {
+		if err := s.addWorkerDayFlow(ctx, row.Day, row.WorkerAddress, modelKey(row.ModelId, row.ProfileVersion), 0, amount); err != nil {
 			return err
 		}
 	}

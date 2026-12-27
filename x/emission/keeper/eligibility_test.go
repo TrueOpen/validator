@@ -217,9 +217,10 @@ func TestExemptAmountIsOnePerNode(t *testing.T) {
 	require.NoError(t, err)
 	imported := newStore(t)
 	require.NoError(t, imported.k.InitGenesis(imported.ctx, *gs))
-	whole, err := imported.k.WorkerDayFlows.Get(imported.ctx, collections.Join(day, who(10).String()))
+	whole, one, err := imported.k.workerDayFlow(imported.ctx, day, who(10).String(), modelKey(testModel(1), 1))
 	require.NoError(t, err)
 	require.Equal(t, sent, whole)
+	require.LessOrEqual(t, one, whole)
 }
 
 // A chain whose orders earn no emission keeps no shares.
@@ -439,6 +440,44 @@ func TestFlowOfANodeIsBoundedPerDay(t *testing.T) {
 		has, err := f.k.WorkerBonds.Has(f.last, collections.Join(day+6-back, who(10).String()))
 		require.NoError(t, err)
 		require.Equal(t, want, has, "the bond of %d days before", back)
+	}
+}
+
+// The bond is divided over the models a node serves, so what counts for one of them is
+// bounded by its part, however the flow is spread. What the day before left of the part
+// is added.
+func TestFlowOfANodeIsBoundedPerModel(t *testing.T) {
+	f := newUnreadLedger(t)
+	f.bank.quotaBps = 1_000
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.ConcentrationMultipleBps = 0
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	counted := func(day uint64, model, gateway byte) uint64 {
+		row, err := f.k.DayDispatchFlows.Get(f.last, collections.Join4(day, who(gateway).String(), modelKey(testModel(model), 1), who(10).String()))
+		require.NoError(t, err)
+		return units(t, row.Amount) - units(t, row.ExcludedAmount)
+	}
+	// The bond of 300,000 allows 30,000 per day, 10,000 for each of three models.
+	for i, step := range []struct{ one, two, countedOne, countedTwo uint64 }{
+		{40_000, 4_000, 20_000, 4_000},
+		{40_000, 4_000, 10_000, 4_000},
+		{4_000, 40_000, 4_000, 16_000},
+	} {
+		at := testGenesisDay + uint64(i)
+		f.block(at)
+		f.weigh(map[byte]uint64{10: 1})
+		for model := byte(1); model <= 3; model++ {
+			key := modelKey(testModel(model), 1)
+			require.NoError(t, f.k.WorkerShares.Set(f.last, collections.Join3(at, who(10).String(), key), 3*types.ShareDenominator))
+			require.NoError(t, f.k.ShareTotals.Set(f.last, collections.Join(at, key), 1))
+		}
+		f.send(f.order(1, 20, 10, step.one/4*to1))
+		f.send(f.order(1, 21, 10, step.one/4*3*to1))
+		f.send(f.order(2, 20, 10, step.two*to1))
+		f.block(at + 1)
+		require.InDelta(t, float64(step.countedOne*to1), float64(counted(at, 1, 20)+counted(at, 1, 21)), 2, "day %d", i)
+		require.InDelta(t, float64(step.countedTwo*to1), float64(counted(at, 2, 20)), 2, "day %d", i)
 	}
 }
 

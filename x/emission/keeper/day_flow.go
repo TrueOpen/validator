@@ -158,7 +158,7 @@ func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey,
 	if err := addToAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
 		return err
 	}
-	if err := k.addWorkerDayFlow(ctx, day, worker, 0, flow.ComputeAmount); err != nil {
+	if err := k.addWorkerDayFlow(ctx, day, worker, model, 0, flow.ComputeAmount); err != nil {
 		return err
 	}
 	return k.DayDispatchFlows.Set(ctx, key, row)

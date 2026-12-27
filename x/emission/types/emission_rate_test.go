@@ -9,11 +9,27 @@ import (
 
 func tieredParams() EmissionParamsV1 {
 	params := DefaultParams()
-	params.EmissionRateTiers = RecommendedEmissionRateTiers()
+	params.EmissionRateTiers = []EmissionRateTierV1{
+		{FromUtilizationBps: 250, EmissionRatePpm: 250_000},
+		{FromUtilizationBps: 500, EmissionRatePpm: 190_000},
+		{FromUtilizationBps: 1_000, EmissionRatePpm: 160_000},
+		{FromUtilizationBps: 1_500, EmissionRatePpm: 140_000},
+		{FromUtilizationBps: 2_000, EmissionRatePpm: 130_000},
+		{FromUtilizationBps: 2_500, EmissionRatePpm: 100_000},
+	}
 	params.EmissionRateMinEntities = RecommendedEmissionRateMinEntities
 	params.EmissionRateAverageDays = RecommendedEmissionRateAverageDays
 	params.EmissionRateRaiseMarginBps = RecommendedEmissionRateRaiseMarginBps
 	return params
+}
+
+func TestRecommendedEmissionRates(t *testing.T) {
+	params := tieredParams()
+	params.EmissionRateTiers = RecommendedEmissionRateTiers()
+	require.NoError(t, params.Validate())
+	require.Equal(t, uint32(330_000), params.ModelEmissionRate(199, RecommendedEmissionRateMinEntities, 0))
+	require.Equal(t, uint32(260_000), params.ModelEmissionRate(200, RecommendedEmissionRateMinEntities, 0))
+	require.Equal(t, uint32(100_000), params.ModelEmissionRate(2_500, RecommendedEmissionRateMinEntities, 0))
 }
 
 func TestUtilization(t *testing.T) {

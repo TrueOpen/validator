@@ -134,12 +134,15 @@ are the `RecommendedEmissionRate*` in `x/emission/types/emission_rate.go`:
 | Utilization from | Rate |
 |---|---|
 | 0 | 0.33 (`emission_rate_ppm`) |
-| 2.5% | 0.25 |
-| 5% | 0.19 |
-| 10% | 0.16 |
-| 15% | 0.14 |
-| 20% | 0.13 |
+| 2% | 0.26 |
+| 4% | 0.20 |
+| 7% | 0.165 |
+| 10% | 0.14 |
+| 15% | 0.12 |
+| 20% | 0.11 |
 | 25% | 0.10 |
+
+They go with a `concentration_multiple_bps` of 30000. Review them together.
 
 The utilization of a model on a day is its flow after the limits, divided by its pool
 stake times `service.worker_quota_period_value_bps_of_bond`. The larger of the day and
@@ -156,4 +159,7 @@ The concentration limit compares a node with its part of the stake in the pool o
 model. The bond of a node is divided evenly over the models it can be drawn for, as it
 is for the pool stake itself: every whitelisted model that any read of the pool in the
 last three days found it available for. A model it no longer serves counts until those
-days have passed. Only list models a node really serves.
+days have passed. The same part of the bond bounds what the flow of the node on a day
+may count for on each model. Only list models a node really serves. A node whose bond is
+at least the minimum stake times the models it serves keeps its ordinary flow under the
+concentration limit.

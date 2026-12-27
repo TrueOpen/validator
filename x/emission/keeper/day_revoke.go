@@ -180,7 +180,7 @@ func (k Keeper) subtractDispatchFlow(ctx context.Context, flow types.OrderFlow) 
 	if err := subtractAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
 		return err
 	}
-	if err := k.addWorkerDayFlow(ctx, flow.Day, worker, flow.ComputeAmount, 0); err != nil {
+	if err := k.addWorkerDayFlow(ctx, flow.Day, worker, modelKey(flow.ModelID, flow.ProfileVersion), flow.ComputeAmount, 0); err != nil {
 		return err
 	}
 	return k.DayDispatchFlows.Set(ctx, key, row)

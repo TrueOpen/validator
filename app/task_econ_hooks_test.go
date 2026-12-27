@@ -347,7 +347,7 @@ func TestFeeRule5NeedsTheOrderLimits(t *testing.T) {
 		ComputeAmount: sent, InferenceFee: sent, Basis: tasktypes.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN,
 	}))
 	require.NoError(t, app.EmissionKeeper.ShareTotals.Set(ctx, collections.Join(day, key), 100))
-	require.NoError(t, app.EmissionKeeper.WorkerShares.Set(ctx, collections.Join3(day, key, account(3).String()), emissiontypes.ShareDenominator/100))
+	require.NoError(t, app.EmissionKeeper.WorkerShares.Set(ctx, collections.Join3(day, account(3).String(), key), emissiontypes.ShareDenominator/100))
 	next := ctx.WithBlockTime(ctx.BlockTime().Add(24 * time.Hour))
 	require.NoError(t, app.EmissionKeeper.BeginBlocker(next))
 	record, err = app.EmissionKeeper.DayRecords.Get(next, day)

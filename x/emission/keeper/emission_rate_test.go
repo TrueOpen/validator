@@ -18,7 +18,14 @@ func newTieredLedger(t *testing.T, mutate func(*types.EmissionParamsV1)) *ledger
 	f := newLedger(t)
 	f.bank.quotaBps = 1_000
 	params := types.DefaultParams()
-	params.EmissionRateTiers = types.RecommendedEmissionRateTiers()
+	params.EmissionRateTiers = []types.EmissionRateTierV1{
+		{FromUtilizationBps: 250, EmissionRatePpm: 250_000},
+		{FromUtilizationBps: 500, EmissionRatePpm: 190_000},
+		{FromUtilizationBps: 1_000, EmissionRatePpm: 160_000},
+		{FromUtilizationBps: 1_500, EmissionRatePpm: 140_000},
+		{FromUtilizationBps: 2_000, EmissionRatePpm: 130_000},
+		{FromUtilizationBps: 2_500, EmissionRatePpm: 100_000},
+	}
 	if mutate != nil {
 		mutate(&params)
 	}
@@ -108,6 +115,29 @@ func TestRateRisesOnlyBelowTheMargin(t *testing.T) {
 	require.Equal(t, uint32(160_000), f.use(950, 3).EmissionRatePpm)
 	require.Equal(t, uint32(190_000), f.use(900, 3).EmissionRatePpm)
 	require.Equal(t, uint32(160_000), f.use(1_000, 3).EmissionRatePpm)
+}
+
+// The rate before is the one of the last day, not of an older one.
+func TestRateRisesFromTheDayBefore(t *testing.T) {
+	f := newTieredLedger(t, func(p *types.EmissionParamsV1) { p.EmissionRateRaiseMarginBps, p.EmissionRateAverageDays = 1_000, 4 })
+	require.Equal(t, uint32(160_000), f.use(1_000, 3).EmissionRatePpm)
+	require.Equal(t, uint32(190_000), f.use(900, 3).EmissionRatePpm)
+	require.Equal(t, uint32(190_000), f.use(950, 3).EmissionRatePpm)
+}
+
+// The close of a day measures the use after the limits.
+func TestCloseLeavesExcludedFlowOutOfTheRate(t *testing.T) {
+	f := newTieredLedger(t, nil)
+	f.sample(1, tierCapacity*100, 3)
+	f.send(f.order(1, 10, 20, 5_000*to1))
+	row := collections.Join3(testGenesisDay, who(20).String(), modelKey(testModel(1), 1))
+	require.NoError(t, f.k.WorkerShares.Set(f.last, row, types.ShareDenominator/10))
+	f.block(testGenesisDay + 1)
+	// 3000 of the 5000 are exempt from the limit.
+	model := f.model(testGenesisDay)
+	require.Equal(t, uint64(2_000*to1), units(t, model.ConcentrationExcludedAmount))
+	require.Equal(t, uint32(300), model.UtilizationBps)
+	require.Equal(t, uint32(250_000), model.EmissionRatePpm)
 }
 
 func TestFewEntitiesEarnTheLastTier(t *testing.T) {
