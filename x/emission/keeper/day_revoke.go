@@ -174,7 +174,11 @@ func (k Keeper) subtractDispatchFlow(ctx context.Context, flow types.OrderFlow) 
 	if err != nil {
 		return err
 	}
+	fillGatewayAmount(&row)
 	if err := subtractAmount(&row.Amount, flow.ComputeAmount); err != nil {
+		return err
+	}
+	if err := subtractAmount(&row.GatewayAmount, flow.ComputeAmount); err != nil {
 		return err
 	}
 	if err := subtractAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {

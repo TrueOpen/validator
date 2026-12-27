@@ -95,3 +95,32 @@ func TestRevokedFlowAfterTheMintIsOwedByTheOneAtFault(t *testing.T) {
 	require.Equal(t, uint64(4*to1), debt, "what the next reward did not cover stays owed")
 	f.checkBooks()
 }
+
+func TestDispatchFlowKeepsTheGatewayAmount(t *testing.T) {
+	f := newLedger(t)
+	f.block(testGenesisDay)
+	first, second := f.order(1, 10, 20, 100*to1), f.order(1, 10, 20, 50*to1)
+	key := collections.Join4(testGenesisDay, who(10).String(), modelKey(testModel(1), 1), who(20).String())
+	amounts := func() (uint64, uint64) {
+		row, err := f.k.DayDispatchFlows.Get(f.last, key)
+		require.NoError(t, err)
+		return units(t, row.Amount), units(t, row.GatewayAmount)
+	}
+	unset := func() {
+		row, err := f.k.DayDispatchFlows.Get(f.last, key)
+		require.NoError(t, err)
+		row.GatewayAmount = shared.Amount{}
+		require.NoError(t, f.k.DayDispatchFlows.Set(f.last, key, row))
+	}
+	f.send(first)
+	unset() // as a row from before the field existed
+	f.send(second)
+	all, gateway := amounts()
+	require.Equal(t, uint64(150*to1), all)
+	require.Equal(t, all, gateway)
+	unset()
+	require.NoError(t, f.k.RevokeOrderFlow(f.last, second, who(10)))
+	all, gateway = amounts()
+	require.Equal(t, uint64(100*to1), all)
+	require.Equal(t, all, gateway)
+}
