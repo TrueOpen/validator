@@ -52,7 +52,10 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 	if err != nil {
 		return err
 	}
-	qualified := flow.ComputeAmount != 0 && flow.Basis != types.DispatchBasisCommercial && !subsidy
+	// A commercial or subsidised order leaves no weight, that of its Checkers included.
+	if flow.Basis == types.DispatchBasisCommercial || subsidy || (flow.ComputeAmount == 0 && len(flow.CheckerFees) == 0) {
+		return nil
+	}
 	model, err := k.dayModelFlow(ctx, record.Day, key)
 	if err != nil {
 		return err
@@ -62,7 +65,7 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 			return err
 		}
 	}
-	if qualified {
+	if flow.ComputeAmount != 0 {
 		if err := addToAmount(&model.Amount, flow.ComputeAmount); err != nil {
 			return err
 		}
@@ -75,9 +78,6 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 		if err := k.addDispatchFlow(ctx, record.Day, key, flow); err != nil {
 			return err
 		}
-	}
-	if !qualified && len(flow.CheckerFees) == 0 {
-		return nil
 	}
 	return k.DayModelFlows.Set(ctx, collections.Join(record.Day, key), model)
 }
@@ -146,13 +146,17 @@ func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey,
 		}
 		row, err = types.DayDispatchFlow{
 			Day: day, GatewayAddress: gateway, ModelId: flow.ModelID, ProfileVersion: flow.ProfileVersion, WorkerAddress: worker,
-			Amount: zeroAmount, ExcludedAmount: zeroAmount, InferenceAmount: zeroAmount,
+			Amount: zeroAmount, ExcludedAmount: zeroAmount, InferenceAmount: zeroAmount, GatewayAmount: zeroAmount,
 		}, nil
 	}
 	if err != nil {
 		return err
 	}
+	fillGatewayAmount(&row)
 	if err := addToAmount(&row.Amount, flow.ComputeAmount); err != nil {
+		return err
+	}
+	if err := addToAmount(&row.GatewayAmount, flow.ComputeAmount); err != nil {
 		return err
 	}
 	if err := addToAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
@@ -162,4 +166,12 @@ func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey,
 		return err
 	}
 	return k.DayDispatchFlows.Set(ctx, key, row)
+}
+
+// fillGatewayAmount completes a row written before it had this amount, which means
+// all of its flow counts for the gateway.
+func fillGatewayAmount(row *types.DayDispatchFlow) {
+	if row.GatewayAmount.AtomicUnits == "" {
+		row.GatewayAmount = row.Amount
+	}
 }
