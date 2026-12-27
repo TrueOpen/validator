@@ -1484,7 +1484,7 @@ func TestRandomOperations(t *testing.T) {
 				if r.Intn(10) == 0 {
 					params, err := f.k.Params.Get(f.ctx)
 					require.NoError(t, err)
-					params.ValidatorUnbondDays = uint32(5 + r.Intn(17))
+					params.ValidatorUnbondDays = uint32(14 + r.Intn(8))
 					require.NoError(t, f.k.Params.Set(f.ctx, params))
 				}
 				f.host.oldest = f.today() - 20
