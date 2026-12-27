@@ -572,7 +572,7 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 		members   int
 		threshold uint32
 		ok        bool
-	}{{5, 1, false}, {5, 2, false}, {5, 4, true}, {4, 2, false}, {4, 3, true}, {4, 4, true}, {3, 1, false}, {3, 2, true}, {3, 3, true}, {2, 2, false}, {1, 1, false}, {3, 4, false}} {
+	}{{5, 1, false}, {5, 2, false}, {5, 4, true}, {4, 2, false}, {4, 3, false}, {4, 4, false}, {3, 2, false}, {3, 3, false}, {2, 2, false}, {1, 1, false}, {3, 4, false}} {
 		if err := set(f, tc.members, tc.threshold); tc.ok {
 			require.NoError(t, err, "%d of %d", tc.threshold, tc.members)
 		} else {
@@ -580,14 +580,14 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 		}
 	}
 
-	// An account without a bound of its own needs three of five.
-	other := f.custody()
-	other.Id = 5
-	for members, ok := range map[int]bool{4: false, 5: true} {
-		err := f.k.checkAction(f.ctx, other, types.CustodyAction{Content: &types.CustodyAction_SetMembers{
-			SetMembers: &types.CustodySetMembers{MemberAddresses: f.members[:members], Threshold: 4},
+	// The account of the team has a bound of its own, two of three.
+	team := f.custody()
+	team.Id = types.TeamCustodyID
+	for members, ok := range map[int]bool{2: false, 3: true, 4: false} {
+		err := f.k.checkAction(f.ctx, team, types.CustodyAction{Content: &types.CustodyAction_SetMembers{
+			SetMembers: &types.CustodySetMembers{MemberAddresses: f.members[:members], Threshold: 2},
 		}})
-		require.Equal(t, ok, err == nil, "4 of %d: %v", members, err)
+		require.Equal(t, ok, err == nil, "2 of %d: %v", members, err)
 	}
 
 	for chainID, refused := range map[string]bool{"trueopen-1": true, "": true, "trueopen-testnet-1": false, "trueopen-devnet-1": false} {
@@ -608,7 +608,7 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 	gs, err := source.k.ExportGenesis(source.ctx)
 	require.NoError(t, err)
 	target := emptyFixture(t)
-	require.NoError(t, target.k.InitGenesis(target.ctx.WithChainID("trueopen-1"), *gs))
+	require.ErrorContains(t, target.k.InitGenesis(target.ctx.WithChainID("trueopen-1"), *gs), "at least 5 members")
 }
 
 func TestOnlyTheExchangeGetsAHotKeyOnAMainnet(t *testing.T) {
