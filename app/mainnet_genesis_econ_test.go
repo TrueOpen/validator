@@ -161,10 +161,10 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},
 		"service address of a gateway": func(g *mainnetGenesis) {
-			g.hub.Builders = []hubtypes.BuilderState{{CurrentServiceAddress: sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()}}
+			g.hub.Builders = []hubtypes.BuilderState{{CurrentServiceAddress: sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()}}
 		},
 		"service address of a GPU node": func(g *mainnetGenesis) {
-			g.hub.CortexNodes = []hubtypes.CortexNodeState{{CurrentServiceAddress: sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()}}
+			g.hub.CortexNodes = []hubtypes.CortexNodeState{{CurrentServiceAddress: sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()}}
 		},
 		"bootstrap_pool must have":          func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Available = one },
 		"allocated or frozen":               func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
