@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1194,6 +1195,81 @@ func TestExitCheckGoesRound(t *testing.T) {
 	require.False(t, set)
 }
 
+// A validator that closed delegation, or that is jailed, takes nothing new, moves from
+// others included. What it holds stays and can leave.
+func TestAValidatorThatTakesNoDelegation(t *testing.T) {
+	f := newOperatorFixture(t)
+	name := f.validator(1, 100)
+	f.validator(3, 100)
+	require.NoError(t, f.delegate(2, 1, 50))
+	require.NoError(t, f.delegate(2, 3, 50))
+	view := func() types.ValidatorView {
+		page, err := f.q.Validators(f.ctx, &types.QueryValidatorsRequest{})
+		require.NoError(t, err)
+		for _, v := range page.Validators {
+			if v.Stake.ValidatorAddress == name {
+				return v
+			}
+		}
+		t.Fatal("not listed")
+		return types.ValidatorView{}
+	}
+	set := func(who string, closed bool) (shared.MutationStatusV1, error) {
+		response, err := f.msg.SetDelegationClosed(f.ctx, &types.MsgSetDelegationClosed{ValidatorAddress: who, Closed: closed})
+		if err != nil {
+			return 0, err
+		}
+		return response.Status, nil
+	}
+	jail := func(jailed bool) {
+		record := f.host.validators[name]
+		record.Jailed = jailed
+		f.host.validators[name] = record
+	}
+	open := view()
+	require.True(t, open.AcceptsDelegation)
+	require.NotEqual(t, shared.NewAmount(0), open.DelegationRemaining)
+
+	for reason, change := range map[string]func(bool){
+		"has closed delegation": func(on bool) {
+			status, err := set(name, on)
+			require.NoError(t, err)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, status)
+			status, err = set(name, on)
+			require.NoError(t, err)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, status)
+		},
+		"is jailed": jail,
+	} {
+		change(true)
+		for _, err := range []error{f.delegate(2, 1, 1), f.redelegate(2, 3, 1, 1)} {
+			require.ErrorIs(t, err, types.ErrValidatorUnavailable)
+			require.ErrorContains(t, err, reason)
+		}
+		closed := view()
+		require.False(t, closed.AcceptsDelegation, reason)
+		require.Equal(t, shared.NewAmount(0), closed.DelegationRemaining, reason)
+		require.Equal(t, open.Stake.DelegatedTotal, closed.Stake.DelegatedTotal, "what is there stays")
+		weight, err := f.k.ValidatorWeightedStake(f.ctx, opAddr(1))
+		require.NoError(t, err)
+		require.NotZero(t, weight)
+		require.NoError(t, f.undelegate(2, 1, 1))
+		require.NoError(t, f.redelegate(2, 1, 3, 1))
+		f.check()
+		change(false)
+		require.NoError(t, f.delegate(2, 1, 2))
+	}
+	_, err := set(name, true)
+	require.NoError(t, err)
+	exported, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	require.True(t, exported.ValidatorStakes[slices.IndexFunc(exported.ValidatorStakes, func(v types.ValidatorStake) bool { return v.ValidatorAddress == name })].DelegationClosed)
+	_, err = set(f.user(9), true)
+	require.ErrorIs(t, err, types.ErrOperatorStake)
+	_, err = set("nobody", true)
+	require.Error(t, err)
+}
+
 func TestCommissionTiming(t *testing.T) {
 	f := newOperatorFixture(t)
 	name := f.validator(1, 100)
@@ -1541,6 +1617,7 @@ func TestOperatorMessagesMatchWireVectors(t *testing.T) {
 	want := map[string]sdk.Msg{
 		"delegate": &types.MsgDelegate{}, "undelegate": &types.MsgUndelegate{}, "redelegate": &types.MsgRedelegate{},
 		"edit_commission": &types.MsgEditCommission{}, "set_auto_compound": &types.MsgSetAutoCompound{},
+		"set_delegation_closed": &types.MsgSetDelegationClosed{},
 	}
 	seen := 0
 	for _, vector := range doc.Cases {

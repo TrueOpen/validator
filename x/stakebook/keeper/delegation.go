@@ -166,30 +166,74 @@ func (m *msgServer) Redelegate(ctx context.Context, req *types.MsgRedelegate) (*
 	return &types.MsgRedelegateResponse{Shares: issued.String(), Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, MatureTime: entry.MatureTime}, nil
 }
 
-// openValidator returns the book of a validator that takes delegations: it is
-// registered in the consensus set and has not left.
+// openValidator returns the book of a validator that takes delegations now.
 func (k Keeper) openValidator(ctx context.Context, field, validator string) (*validatorBook, error) {
-	address, err := k.operatorAddress(field, validator)
-	if err != nil {
-		return nil, err
-	}
-	registered, err := k.consensusValidators()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := registered.GetValidator(ctx, sdk.ValAddress(address)); errors.Is(err, stakingtypes.ErrNoValidatorFound) {
-		return nil, types.ErrValidatorUnavailable.Wrapf("%s is not a validator", validator)
-	} else if err != nil {
+	if _, err := k.operatorAddress(field, validator); err != nil {
 		return nil, err
 	}
 	book, _, err := k.loadValidator(ctx, validator)
 	if err != nil {
 		return nil, err
 	}
-	if book.row.Exited {
-		return nil, types.ErrValidatorUnavailable.Wrapf("%s has left the validator set", validator)
+	return book, k.takesDelegation(ctx, book)
+}
+
+// takesDelegation returns ErrValidatorUnavailable when a validator takes no new
+// delegation: it is not in the consensus set, is jailed, has left or has closed it.
+func (k Keeper) takesDelegation(ctx context.Context, book *validatorBook) error {
+	name := book.row.ValidatorAddress
+	address, err := k.operatorAddress("validator_address", name)
+	if err != nil {
+		return err
 	}
-	return book, nil
+	registered, err := k.consensusValidators()
+	if err != nil {
+		return err
+	}
+	validator, err := registered.GetValidator(ctx, sdk.ValAddress(address))
+	switch {
+	case errors.Is(err, stakingtypes.ErrNoValidatorFound):
+		return types.ErrValidatorUnavailable.Wrapf("%s is not a validator", name)
+	case err != nil:
+		return err
+	case validator.IsJailed():
+		return types.ErrValidatorUnavailable.Wrapf("%s is jailed", name)
+	case book.row.Exited:
+		return types.ErrValidatorUnavailable.Wrapf("%s has left the validator set", name)
+	case book.row.DelegationClosed:
+		return types.ErrValidatorUnavailable.Wrapf("%s has closed delegation", name)
+	}
+	return nil
+}
+
+// SetDelegationClosed says whether the signing validator takes new delegations. Those
+// it has stay, and leave as before.
+func (m *msgServer) SetDelegationClosed(ctx context.Context, req *types.MsgSetDelegationClosed) (*types.MsgSetDelegationClosedResponse, error) {
+	k := m.k
+	if !k.Enabled(ctx) {
+		return nil, types.ErrDisabled
+	}
+	if _, err := k.operatorAddress("validator_address", req.ValidatorAddress); err != nil {
+		return nil, err
+	}
+	book, found, err := k.loadValidator(ctx, req.ValidatorAddress)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, types.ErrOperatorStake.Wrapf("%s has no validator stake", req.ValidatorAddress)
+	}
+	if book.row.DelegationClosed == req.Closed {
+		return &types.MsgSetDelegationClosedResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP}, nil
+	}
+	book.row.DelegationClosed = req.Closed
+	if err := k.saveValidator(ctx, book); err != nil {
+		return nil, err
+	}
+	if err := emitOperatorEvent(ctx, &types.EventDelegationClosedSet{ValidatorAddress: req.ValidatorAddress, Closed: req.Closed}); err != nil {
+		return nil, err
+	}
+	return &types.MsgSetDelegationClosedResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
 }
 
 // addDelegation books amount for the delegator, whose coins are already in the
