@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/TrueOpen/wire/dispatch"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -137,6 +138,95 @@ func TestUnclaimedStickyIsNoFault(t *testing.T) {
 	require.Equal(t, "w", record.StickySnapshot.GetLastRecordWinner(), "the stored record is not changed")
 	record.StickyApplied = true
 	require.Equal(t, "w", withoutUnclaimedSticky(record).StickySnapshot.GetLastRecordWinner())
+}
+
+// The last winner was asked first and did not take the order. Its limits were lowered
+// between the draw and the record: no fault. A member put at another place than the
+// claimed order gives it stays one, and so does a claim that names nobody.
+func TestClaimedStickyOutlivesLoweredLimits(t *testing.T) {
+	pool := make([]dispatch.RosterMember, 4)
+	for i := range pool {
+		pool[i] = dispatch.RosterMember{Slot: uint32(i), SlotVersion: 1, OperatorAddress: fmt.Sprintf("op%d", i), CandidateWeight: uint64(i + 1)}
+	}
+	params := types.DefaultTaskParams()
+	params.Dispatch.StickyWindowBlocks, params.Dispatch.StickyMaxOrders = 10, 5
+	order, _, err := dispatchExpectedOrder("chain", types.DispatchRecordState{VrfOutput: bytes32(0x21), StickySnapshot: &types.DispatchStickySnapshotV1{}}, pool, pool, dispatchClasses{}, params, 2)
+	require.NoError(t, err)
+	ref := func(slot uint32) *types.CandidateMemberRefV1 {
+		return &types.CandidateMemberRefV1{Slot: slot, SlotVersion: 1, OperatorAddress: pool[slot].OperatorAddress}
+	}
+	last, next := order[2], order[0]
+	claimed := func(second uint32) types.DispatchRecordState {
+		return types.DispatchRecordState{
+			VrfOutput: bytes32(0x21), EarliestSubmitHeight: 108, StickyApplied: true, StickyAnchorSequence: 2, StickyRunCount: 1, Winner: ref(second),
+			StickySnapshot: &types.DispatchStickySnapshotV1{XLastRecordWinner: &types.DispatchStickySnapshotV1_LastRecordWinner{LastRecordWinner: pool[last].OperatorAddress}, AnchorSequence: 1, AnchorHeight: 100, RunCount: 3},
+			Rounds:         []*types.DispatchRoundV1{{Attempts: []*types.DispatchAttemptV1{{Rank: 0, Member: ref(last)}, {Rank: 1, Member: ref(second)}}}},
+		}
+	}
+	wrong := func(record types.DispatchRecordState, params types.TaskParamsV1) bool {
+		in := dispatchDrawInputs{roster: pool, first: pool, pool: pool, params: params}
+		expected, sticky, err := dispatchExpectedOrder("chain", record, pool, pool, dispatchClasses{}, params, 2)
+		require.NoError(t, err)
+		return dispatchDrawIsWrong(record, 2, 0, in, expected, sticky)
+	}
+	honest := claimed(next)
+	require.False(t, wrong(honest, params))
+	for name, lower := range map[string]func(*types.DispatchParamsV1){
+		"window": func(p *types.DispatchParamsV1) { p.StickyWindowBlocks = 7 },
+		"orders": func(p *types.DispatchParamsV1) { p.StickyMaxOrders = 3 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			lowered := params
+			lower(&lowered.Dispatch)
+			require.True(t, wrong(honest, lowered), "without the change")
+			require.False(t, wrong(honest, claimedStickyParams(honest, lowered)))
+			assigned := claimed(order[1])
+			require.True(t, wrong(assigned, claimedStickyParams(assigned, lowered)))
+			nobody := claimed(next)
+			nobody.StickySnapshot = &types.DispatchStickySnapshotV1{}
+			require.True(t, wrong(nobody, claimedStickyParams(nobody, lowered)))
+			unclaimed := claimed(next)
+			unclaimed.StickyApplied = false
+			require.Equal(t, lowered, claimedStickyParams(unclaimed, lowered))
+			require.True(t, wrong(withoutUnclaimedSticky(unclaimed), lowered), "promoted without a claim")
+		})
+	}
+}
+
+// An order sent again after a failed round has a new signature and so another task
+// hash. The reject of the earlier round still answers a skip challenge on it, one
+// the record does not hold does not.
+func TestRejectOfAnEarlierRoundAnswersASkipChallenge(t *testing.T) {
+	for _, rule5 := range []bool{false, true} {
+		t.Run(fmt.Sprint("rule5=", rule5), func(t *testing.T) {
+			f := newDispatchFixture(t)
+			order := f.signedOrder(t, 0, f.delegateKey)
+			if rule5 {
+				f, _ = newFeeRule5DispatchFixture(t)
+				order = f.feeRule5Order(t, 0, 0)
+			}
+			entry, reject := f.rejectedEntryOf(t, order, func(r *types.DispatchRejectV1) { r.TaskHash = bytes32(0x77) })
+			result, err := f.recordEntry(entry)
+			require.NoError(t, err)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status, result.String())
+			server := NewMsgServerImpl(f.keeper)
+			opened, err := server.ChallengeDispatchSkip(f.ctx, &types.MsgChallengeDispatchSkip{TaskId: entry.Record.TaskId, AttemptRank: 0, ChallengerAddress: f.owner})
+			require.NoError(t, err)
+			answer := func(r *types.DispatchRejectV1) error {
+				_, err := server.RespondDispatchChallenge(f.ctx, &types.MsgRespondDispatchChallenge{ChallengeId: opened.Challenge.ChallengeId, ResponderAddress: f.hub.builders[0], Response: &types.MsgRespondDispatchChallenge_Reject{Reject: r}})
+				return err
+			}
+			other := *reject
+			other.TaskHash, other.ServiceSignature = bytes32(0x78), nil
+			signDispatchTestMaterial(t, dispatchRejectMessageName, &other, f.hub.keys[reject.Member.OperatorAddress], func(s []byte) { other.ServiceSignature = s })
+			require.Error(t, answer(&other))
+			if rule5 {
+				require.NoError(t, answer(reject))
+			} else {
+				require.Error(t, answer(reject), "older orders are judged as before")
+			}
+		})
+	}
 }
 
 // An order found dispatched twice before it was recorded earns no emission when a

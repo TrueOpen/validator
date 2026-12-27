@@ -3,6 +3,7 @@ package keeper
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/TrueOpen/wire/dispatch"
 
@@ -58,13 +59,27 @@ func withoutUnclaimedSticky(record types.DispatchRecordState) types.DispatchReco
 // challenged, COMMERCIAL ones too: an order whose Workers do not stand where the draw
 // put them earns no emission, but its gateway still chose who is paid for the work.
 //
-// A task without a basis is on an older fee rule and is judged as before.
-func (k Keeper) judgedDraw(ctx context.Context, record types.DispatchRecordState) (types.DispatchRecordState, error) {
+// asClaimed tells to judge it with claimedStickyParams too. A task without a basis is
+// on an older fee rule and is judged as before.
+func (k Keeper) judgedDraw(ctx context.Context, record types.DispatchRecordState) (judged types.DispatchRecordState, asClaimed bool, err error) {
 	has, err := k.Econ.DispatchBasis.Has(ctx, types.NewTaskKey(record.TaskId))
 	if err != nil || !has {
-		return record, err
+		return record, false, err
 	}
-	return withoutUnclaimedSticky(record), nil
+	return withoutUnclaimedSticky(record), true, nil
+}
+
+// claimedStickyParams returns the parameters without the limits of stickiness when
+// the record claims it. A gateway draws with the parameters it knows at the time,
+// and the task is held to those in force when it is recorded, so a change of the
+// limits in between is not the gateway's doing. The limits are enforced when the
+// record comes in, on every order the last winner takes again. What is left is an
+// order it was asked for first and did not take, where they change nothing.
+func claimedStickyParams(record types.DispatchRecordState, params types.TaskParamsV1) types.TaskParamsV1 {
+	if record.StickyApplied {
+		params.Dispatch.StickyWindowBlocks, params.Dispatch.StickyMaxOrders = math.MaxUint64, math.MaxUint32
+	}
+	return params
 }
 
 // attemptsFollowDraw reports whether the attempts of a record follow the draw. The

@@ -57,9 +57,15 @@ func TestDispatchSkipResponseRequiresCommittedAuthenticatedReject(t *testing.T) 
 
 func (f *dispatchFixture) rejectedDispatchEntry(t *testing.T) (*types.DispatchEntryV1, *types.DispatchRejectV1) {
 	t.Helper()
-	entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
+	return f.rejectedEntryOf(t, f.signedOrder(t, 0, f.delegateKey), func(*types.DispatchRejectV1) {})
+}
+
+func (f *dispatchFixture) rejectedEntryOf(t *testing.T, order types.SignedOrderV2, change func(*types.DispatchRejectV1)) (*types.DispatchEntryV1, *types.DispatchRejectV1) {
+	t.Helper()
+	entry := f.entry(t, order, f.hub.builders[0])
 	member := &types.CandidateMemberRefV1{CandidatePoolSnapshotId: f.hub.pool.SnapshotId, Slot: 0, SlotVersion: 1, OperatorAddress: f.hub.builders[2]}
 	reject := &types.DispatchRejectV1{SchemaVersion: 1, ChainId: "dispatch-test", TaskId: entry.Record.TaskId, TaskHash: entry.Record.TaskHash, DispatchTicketHash: bytes32(0x66), Member: member, ServiceAuthorizationNonce: 1, RejectReason: types.DispatchRejectReasonV1_DISPATCH_REJECT_REASON_V1_NO_CAPACITY}
+	change(reject)
 	signDispatchTestMaterial(t, dispatchRejectMessageName, reject, f.hub.keys[member.OperatorAddress], func(s []byte) { reject.ServiceSignature = s })
 	digest, err := dispatchMaterialDigest(dispatchRejectMessageName, reject)
 	require.NoError(t, err)
