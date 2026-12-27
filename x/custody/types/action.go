@@ -31,6 +31,8 @@ func (a CustodyAction) Kind() CustodyActionKind {
 		return CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED
 	case *CustodyAction_ExpediteUpgrade:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE
+	case *CustodyAction_AcceptCanceller:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER
 	case *CustodyAction_ReviewPenalties:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
 	default:
@@ -53,11 +55,12 @@ func ListableActionKind(kind CustodyActionKind) bool {
 
 // CancelNeedsThreshold reports whether one member is never enough to cancel
 // this kind. One member must neither protect its seat nor disable the timelock's
-// brake, its way for an emergency or the review of a penalty. The keeper adds the changes that tighten the limits.
+// brake, its way for an emergency, the change of who holds both, or the review of a penalty. The keeper adds the changes that tighten the limits.
 func CancelNeedsThreshold(kind CustodyActionKind) bool {
 	return kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS ||
 		kind == CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED ||
 		kind == CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE ||
+		kind == CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER ||
 		kind == CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
 }
 
@@ -109,6 +112,9 @@ func (a CustodyAction) Validate(custody Custody) error {
 		if content.ExpiryDay == 0 {
 			return fmt.Errorf("expiry_day must be positive")
 		}
+		if content.VerifiedCards != 0 && content.Role != CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU {
+			return fmt.Errorf("only a GPU node has verified_cards")
+		}
 		// A zero amount only extends the slot.
 		_, err := bootstrap(content.Address, content.Role, content.Amount)
 		return err
@@ -146,6 +152,8 @@ func (a CustodyAction) Validate(custody Custody) error {
 			return err
 		}
 		return validateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
+		return validateReason(a.GetAcceptCanceller().Reason)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		content := a.GetReviewPenalties()
 		if err := validateEnum("penalty_kind", int32(content.PenaltyKind), CustodyPenaltyKind_name); err != nil {
@@ -220,6 +228,7 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		h.enum(int32(content.Role))
 		h.amount(content.Amount)
 		h.uint64(content.ExpiryDay)
+		h.builder.Raw(shared.Uint32BE(content.VerifiedCards))
 	case CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP:
 		content := action.GetRecallBootstrap()
 		h.address(content.Address)
@@ -258,6 +267,8 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		content := action.GetExpediteUpgrade()
 		h.uint64(content.OperationId)
 		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
+		h.builder.Raw([]byte(action.GetAcceptCanceller().Reason))
 	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		content := action.GetReviewPenalties()
 		h.enum(int32(content.PenaltyKind))
