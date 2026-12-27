@@ -136,13 +136,17 @@ func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerN
 	if plan.FeeRuleVersion != TaskFeeRuleVersionV5 {
 		return items, nil
 	}
+	gatewayKind, gatewayPayee := SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE, plan.GatewayFeePayee
+	if plan.GatewayFeeToSecurityFund {
+		gatewayKind, gatewayPayee = SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND, ""
+	}
 	for _, item := range []struct {
 		name        string
 		kind        SettlementItemKindV1
 		beneficiary string
 		amount      shared.Amount
 	}{
-		{"gateway_fee", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE, plan.GatewayFeePayee, plan.GatewayFee},
+		{"gateway_fee", gatewayKind, gatewayPayee, plan.GatewayFee},
 		{"validator_fee", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE, "", plan.ValidatorFee},
 		{"treasury_fee", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE, "", plan.TreasuryFee},
 		{"verify_pool_amount", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL, "", plan.VerifyPoolAmount},
@@ -166,7 +170,8 @@ func settlementItemWithoutBeneficiary(kind SettlementItemKindV1) bool {
 		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT,
 		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE,
 		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE,
-		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL:
+		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL,
+		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND:
 		return true
 	default:
 		return false

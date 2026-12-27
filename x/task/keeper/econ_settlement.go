@@ -85,6 +85,9 @@ func (k Keeper) buildFeeRule5Plan(
 	plan.VerifierSlotGross, plan.VerifierPayouts = shared.NewAmount(slot), payouts
 	plan.RefundAmount = shared.NewAmount(reserved - spent)
 	setPlanFeeRule5(&plan, inputs.Budget, split)
+	if plan.GatewayFeeToSecurityFund, err = k.gatewayShareToSecurityFund(ctx, inputs.Core.TaskId); err != nil {
+		return fail(err)
+	}
 	plan.VerifyPoolAmount = shared.NewAmount(split.Verify - paidVerifiers)
 	if reserved == mustAmount(inputs.Budget.OriginalReservedAmount) {
 		if err := types.CheckFeeRule5Plan(plan); err != nil {
@@ -143,10 +146,40 @@ func setPlanFeeRule5(plan *types.SettlementPlanV1, budget types.TaskBudgetState,
 	plan.VerifyPoolAmount, plan.ChannelAddress = shared.NewAmount(split.Verify), budget.ChannelAddress
 }
 
+// gatewayShareToSecurityFund reports whether the Worker did what the Task Builders
+// of the task left undone, under a rule that then sends their share to the
+// security fund.
+func (k Keeper) gatewayShareToSecurityFund(ctx context.Context, taskID []byte) (bool, error) {
+	meta, err := k.V1.AuditMeta.Get(ctx, types.NewTaskKey(taskID))
+	if errIsNotFound(err) {
+		return false, nil
+	}
+	return meta.GatewayShareRule == types.UnsubmittedGatewayShareSecurityFund, err
+}
+
+// payGatewayShareToSecurityFund moves the gateway fee of such a plan and books it.
+func (k Keeper) payGatewayShareToSecurityFund(ctx context.Context, plan types.SettlementPlanV1) error {
+	amount, err := shared.ParseAmount(plan.GatewayFee)
+	if err != nil || amount == 0 || !plan.GatewayFeeToSecurityFund {
+		return err
+	}
+	hub, ok := k.v1C2Hub()
+	if !ok {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "the Hub keeper does not support the security fund")
+	}
+	if err := k.sendFromTaskEscrow(ctx, hubtypes.SecurityFundModuleName, amount); err != nil {
+		return err
+	}
+	return hub.CreditSecurityFund(ctx, amount)
+}
+
 // payFeeRule5Pools moves the parts of a plan that no account can claim: the
-// treasury's and the validators' parts of the protocol fee and what goes to the
-// verification pool.
+// treasury's and the validators' parts of the protocol fee, what goes to the
+// verification pool and a gateway fee that goes to the security fund.
 func (k Keeper) payFeeRule5Pools(ctx context.Context, plan types.SettlementPlanV1) error {
+	if err := k.payGatewayShareToSecurityFund(ctx, plan); err != nil {
+		return err
+	}
 	treasury, err := shared.ParseAmount(plan.TreasuryFee)
 	if err != nil {
 		return err
@@ -221,6 +254,9 @@ func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget
 			if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
 				return err
 			}
+		}
+		if flow.GatewayUnpaid, err = k.gatewayShareToSecurityFund(ctx, core.TaskId); err != nil {
+			return err
 		}
 		if err := setFlowAmount(&flow, budget, counted); err != nil {
 			return err

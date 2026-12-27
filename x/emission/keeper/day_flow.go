@@ -69,7 +69,7 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 		if err := k.addPayeeWeight(ctx, &model, flow.Worker, types.RewardRole_REWARD_ROLE_INFERENCE, flow.InferenceFee); err != nil {
 			return err
 		}
-		if err := k.addPayeeWeight(ctx, &model, flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.ComputeAmount); err != nil {
+		if err := k.addPayeeWeight(ctx, &model, flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.GatewayWeight()); err != nil {
 			return err
 		}
 		if err := k.addDispatchFlow(ctx, record.Day, key, flow); err != nil {
@@ -129,6 +129,15 @@ func (k Keeper) addPayeeWeight(ctx context.Context, model *types.DayModelFlow, p
 	return k.DayPayeeWeights.Set(ctx, key, row)
 }
 
+// gatewayAmount is the gateway_amount of a row. A row written before the field
+// existed has none: all of its amount counts for the gateway.
+func gatewayAmount(row types.DayDispatchFlow) shared.Amount {
+	if row.GatewayAmount.AtomicUnits == "" {
+		return row.Amount
+	}
+	return row.GatewayAmount
+}
+
 func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey, flow types.OrderFlow) error {
 	gateway, err := k.addressCodec.BytesToString(flow.Gateway)
 	if err != nil {
@@ -146,10 +155,14 @@ func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey,
 		}
 		row, err = types.DayDispatchFlow{
 			Day: day, GatewayAddress: gateway, ModelId: flow.ModelID, ProfileVersion: flow.ProfileVersion, WorkerAddress: worker,
-			Amount: zeroAmount, ExcludedAmount: zeroAmount, InferenceAmount: zeroAmount,
+			Amount: zeroAmount, ExcludedAmount: zeroAmount, InferenceAmount: zeroAmount, GatewayAmount: zeroAmount,
 		}, nil
 	}
 	if err != nil {
+		return err
+	}
+	row.GatewayAmount = gatewayAmount(row)
+	if err := addToAmount(&row.GatewayAmount, flow.GatewayWeight()); err != nil {
 		return err
 	}
 	if err := addToAmount(&row.Amount, flow.ComputeAmount); err != nil {
