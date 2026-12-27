@@ -1,10 +1,14 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"math/rand"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -557,3 +561,177 @@ func TestExportAndImport(t *testing.T) {
 	}
 	requireSameExport(t, f, copied)
 }
+
+// setFields adds the path of every field of a value that is not zero, with one path
+// for all rows of a list.
+func setFields(value reflect.Value, path string, all, set map[string]bool) {
+	switch value.Kind() {
+	case reflect.Pointer:
+		all[path] = true
+		if !value.IsNil() {
+			set[path] = true
+			setFields(value.Elem(), path, all, set)
+		}
+	case reflect.Struct:
+		if amount, ok := value.Interface().(shared.Amount); ok {
+			all[path] = true
+			if amount.AtomicUnits != "" && amount.AtomicUnits != "0" {
+				set[path] = true
+			}
+			return
+		}
+		for i := range value.NumField() {
+			setFields(value.Field(i), path+"."+value.Type().Field(i).Name, all, set)
+		}
+	case reflect.Slice:
+		all[path] = true
+		if value.Len() != 0 {
+			set[path] = true
+		}
+		if value.Type().Elem().Kind() == reflect.Struct {
+			setFields(reflect.Zero(value.Type().Elem()), path+"[]", all, map[string]bool{})
+			for i := range value.Len() {
+				setFields(value.Index(i), path+"[]", all, set)
+			}
+		}
+	default:
+		all[path] = true
+		if !value.IsZero() {
+			set[path] = true
+		}
+	}
+}
+
+// fillFields gives a value to every field that is not in set, in the first row of a
+// list and in a new row where a list has none.
+func fillFields(value reflect.Value, path string, set map[string]bool) {
+	if kind := value.Kind(); kind != reflect.Struct && kind != reflect.Slice && kind != reflect.Pointer && set[path] {
+		return
+	}
+	switch value.Kind() {
+	case reflect.Pointer:
+		if value.IsNil() {
+			value.Set(reflect.New(value.Type().Elem()))
+		}
+		fillFields(value.Elem(), path, set)
+	case reflect.Struct:
+		if _, ok := value.Interface().(shared.Amount); ok {
+			if !set[path] {
+				value.Set(reflect.ValueOf(shared.NewAmount(7)))
+			}
+			return
+		}
+		for i := range value.NumField() {
+			fillFields(value.Field(i), path+"."+value.Type().Field(i).Name, set)
+		}
+	case reflect.Slice:
+		if value.Type().Elem().Kind() == reflect.Uint8 {
+			if !set[path] {
+				value.SetBytes(bytes.Repeat([]byte{7}, 32))
+			}
+			return
+		}
+		if value.Len() == 0 {
+			value.Set(reflect.MakeSlice(value.Type(), 1, 1))
+		}
+		fillFields(value.Index(0), path+"[]", set)
+	case reflect.String:
+		value.SetString(who(90).String())
+	case reflect.Bool:
+		value.SetBool(true)
+	case reflect.Uint32, reflect.Uint64:
+		value.SetUint(7)
+	case reflect.Int32:
+		value.SetInt(1)
+	default:
+		panic(value.Kind())
+	}
+}
+
+// TestExportHoldsTheWholeLedger starts a ledger from a genesis file in which every
+// field of every row has a value. Its export has to be the same bytes, and so has the
+// export of a ledger that starts from that one.
+//
+// The rows come from random days. The fields these leave empty are listed here, so a
+// new field that no one writes fails the test until somebody has looked at it.
+func TestExportHoldsTheWholeLedger(t *testing.T) {
+	f := newLedger(t)
+	randomStakes(f)
+	params := types.DefaultParams()
+	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
+	params.OperatorDailyRewardCaps = rewardCaps(1_000, 100_000)
+	params.ForfeitDelegatorRewards = true
+	params.ConcentrationExemptBondBps, params.RewardFlowBpsOfBond = 100, 1_000
+	params.OutlierMinSamples, params.OutlierPriceCapMultipleBps, params.OutlierQuantityMultipleBps = 5, 20_000, 20_000
+	require.NoError(t, params.Validate())
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
+	gs, err := f.k.ExportGenesis(f.last)
+	require.NoError(t, err)
+
+	all, set := map[string]bool{}, map[string]bool{}
+	setFields(reflect.ValueOf(*gs), "", all, set)
+	var empty []string
+	for path := range all {
+		if list, _, inRow := strings.Cut(path, "[]"); !set[path] && (!inRow || set[list]) {
+			empty = append(empty, strings.TrimPrefix(path, "."))
+		}
+	}
+	slices.Sort(empty)
+	require.Equal(t, strings.Fields(fieldsWithoutADay), empty)
+
+	next := gs.Params
+	fillFields(reflect.ValueOf(gs).Elem(), "", set)
+	gs.NextParams = &next
+	gs.NextParamsMeta.ParamsVersion = gs.ParamsMeta.ParamsVersion + 1
+	gs.VestingGrants = []types.VestingGrant{} // no part of the ledger, and it needs a bank with a vesting account
+	require.NoError(t, gs.Validate())
+	want, err := json.MarshalIndent(gs, "", " ")
+	require.NoError(t, err)
+	for range 2 {
+		store := newStore(t)
+		require.NoError(t, store.k.InitGenesis(store.ctx, *gs))
+		gs, err = store.k.ExportGenesis(store.ctx)
+		require.NoError(t, err)
+		got, err := json.MarshalIndent(gs, "", " ")
+		require.NoError(t, err)
+		require.Equal(t, strings.Split(string(want), "\n"), strings.Split(string(got), "\n"))
+	}
+}
+
+// fieldsWithoutADay are the fields that the days of TestExportHoldsTheWholeLedger
+// leave empty. Other tests cover what writes them.
+const fieldsWithoutADay = `
+BuilderPayees[].PendingPayeeAddress
+DayDispatchFlows[].ExcludedAmount
+DayModelFlows[].CapMultiplierBps
+DayModelFlows[].ConcentrationExcludedAmount
+DayModelFlows[].LowestEntityCount
+DayModelFlows[].LowestPoolStake
+DayModelFlows[].MinEntities
+DayModelFlows[].MinPoolStake
+DayModelFlows[].ModelCap
+DayModelSamples
+DayPayeeWeights[].ExcludedWeight
+DayPayerSamples
+DayRecords[].FailedAttempts
+DayRecords[].LastFailureReason
+DayRecords[].Overflow
+DayRecords[].OverflowBuilderAmount
+NextParams
+NextParamsMeta
+NextValidatorFloor
+NodeDayBonds
+OverflowVault.SpendYear
+OverflowVault.SpentInYear
+OverflowVault.SpentTotal
+ParamsMeta.EffectiveDay
+ParamsMeta.UpdatedHeight
+PendingWhitelist
+RewardBalances[].CompoundedAmount
+RewardBalances[].ConvertedAmount
+RewardDebts
+SubsidyPayers
+VestingGrants
+Whitelist[].EffectiveDay
+`
