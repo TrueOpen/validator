@@ -746,12 +746,16 @@
         },
         "remainder_carried": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Rounding remainder of both division steps, carried into the next day's GPU\nnode pool."
+          "description": "Rounding remainder of both division steps, carried into the next day's GPU\nnode pool. That of a day that was set aside goes to the overflow vault."
         },
         "running_days": {
           "description": "Days the chain ran, so that a halt shortens neither the wait before the day's\nrewards are minted nor the period to claim them. running_days counts the days\nup to and including this one that had a block; the wait uses it. full_days\ncounts the days before this one that no halt touched; the claim period uses\nit, from matured_full_days, its value on the day of the minting.",
           "format": "uint64",
           "type": "string"
+        },
+        "set_aside": {
+          "$ref": "#/definitions/emission.v1.DaySetAside",
+          "description": "Set once later days stopped waiting for this one, and kept."
         },
         "status": {
           "$ref": "#/definitions/emission.v1.DayStatus"
@@ -794,14 +798,37 @@
       },
       "type": "object"
     },
+    "emission.v1.DaySetAside": {
+      "description": "DaySetAside is kept in the record of a day that later days did not wait for.\n\nWhile the day is set aside, water_before + supply_side_standard = reserved +\noverflow + water_after. After its settlement, reserved = pay + validator_top_up +\nreturned + what the overflow grew by, and the wait before its rewards are minted\ncounts from the day it was settled on.",
+      "properties": {
+        "bucket": {
+          "$ref": "#/definitions/emission.v1.BucketState",
+          "description": "The bucket the day is settled with. Unset when the amounts of the day were\ncomputed already and only their division among the payees failed."
+        },
+        "height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reserved": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The most the day can pay, validator top-up included. It left the bucket."
+        },
+        "returned": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The unused part that went back into the bucket. What found no room under the\ncapacity of the bucket is part of the overflow of the day."
+        }
+      },
+      "type": "object"
+    },
     "emission.v1.DayStatus": {
       "default": "DAY_STATUS_UNSPECIFIED",
-      "description": "DayStatus is the lifecycle of one UTC day.\n\n - DAY_STATUS_UNSPECIFIED: Never stored.\n - DAY_STATUS_OPEN: The day is still collecting flow, or its settlement failed and is retried\non the next block. Later days wait until it succeeds.\n - DAY_STATUS_PUBLISHED: The day is closed and its result is public; nothing is minted yet.\n - DAY_STATUS_MATURED: The day's rewards are minted and claimable.",
+      "description": "DayStatus is the lifecycle of one UTC day.\n\n - DAY_STATUS_UNSPECIFIED: Never stored.\n - DAY_STATUS_OPEN: The day is still collecting flow, or its settlement failed and is retried\non the next block. After repeated failures it is set aside.\n - DAY_STATUS_PUBLISHED: The day is closed and its result is public; nothing is minted yet.\n - DAY_STATUS_MATURED: The day's rewards are minted and claimable.\n - DAY_STATUS_SET_ASIDE: The settlement of the day failed repeatedly. The most the day can pay is\nreserved (DayRecord.set_aside), later days go on, and the settlement is tried\nagain from time to time. Once it succeeds the day is PUBLISHED.",
       "enum": [
         "DAY_STATUS_UNSPECIFIED",
         "DAY_STATUS_OPEN",
         "DAY_STATUS_PUBLISHED",
-        "DAY_STATUS_MATURED"
+        "DAY_STATUS_MATURED",
+        "DAY_STATUS_SET_ASIDE"
       ],
       "type": "string"
     },

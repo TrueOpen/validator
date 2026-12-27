@@ -493,17 +493,17 @@ func emitModelGateEvent(ctx context.Context, kind string, row types.DayModelFlow
 	}, extra...)...))
 }
 
-// pruneModelGate removes samples of closed days. The closed DayModelFlow keeps
+// pruneModelGate removes samples of settled days. The closed DayModelFlow keeps
 // their values.
 func (k Keeper) pruneModelGate(ctx context.Context, today uint64) error {
-	bucket, err := k.Bucket.Get(ctx)
+	oldest, err := k.oldestUnsettledDay(ctx)
 	if errors.Is(err, collections.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	closed := func(day uint64) bool { return day <= bucket.Day && day < today }
+	closed := func(day uint64) bool { return day < oldest && day < today }
 	var samples []modelGateKey
 	if err := k.ModelGateSamples.Walk(ctx, nil, func(key modelGateKey, _ types.DayModelFlow) (bool, error) {
 		if !closed(key.K1()) || len(samples) == maxModelGatePrune {
@@ -604,9 +604,9 @@ func (k Keeper) gateModel(ctx context.Context, day uint64, key ModelKey, flow ui
 }
 
 // modelGateDayLimits returns the largest order-driven pay of the next day to
-// close and the emission rate it is computed with.
+// close, or of a day that was set aside, and the emission rate it is computed with.
 func (k Keeper) modelGateDayLimits(ctx context.Context, day uint64) (maxOut, ratePPM uint64, err error) {
-	bucket, err := k.Bucket.Get(ctx)
+	bucket, err := k.bucketOfDay(ctx, day)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -699,8 +699,9 @@ func saturatingUint64(value *big.Int) uint64 {
 // reading from the start of the day. The newest row of a model, closed or not, is
 // its last sample.
 func (s WhitelistStore) importModelGate(ctx context.Context, gs types.GenesisState) error {
+	unsettled := unsettledModelFlows(gs)
 	for i, flow := range gs.DayModelFlows {
-		open := openModelFlow(flow, gs.Bucket)
+		open := unsettled(flow)
 		if flow.CapMultiplierBps == 0 || (!open && flow.Outcome == types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED) {
 			continue
 		}
@@ -750,8 +751,9 @@ func (s WhitelistStore) exportModelGate(ctx context.Context, gs *types.GenesisSt
 	for i, flow := range gs.DayModelFlows {
 		rows[rowKey(flow)] = i
 	}
+	unsettled := unsettledModelFlows(*gs)
 	if err := s.ModelGateSamples.Walk(ctx, nil, func(_ modelGateKey, sample types.DayModelFlow) (bool, error) {
-		if !openModelFlow(sample, gs.Bucket) {
+		if !unsettled(sample) {
 			return false, nil
 		}
 		seen, err := s.ModelGateSeen.Get(ctx, sample.Day)
@@ -769,7 +771,7 @@ func (s WhitelistStore) exportModelGate(ctx context.Context, gs *types.GenesisSt
 			return false, nil
 		}
 		flow := &gs.DayModelFlows[i]
-		if openModelFlow(*flow, gs.Bucket) {
+		if unsettled(*flow) {
 			flow.LowestPoolStake, flow.LowestEntityCount = sample.LowestPoolStake, sample.LowestEntityCount
 			flow.MinPoolStake, flow.MinEntities, flow.CapMultiplierBps = sample.MinPoolStake, sample.MinEntities, sample.CapMultiplierBps
 		}
@@ -783,6 +785,15 @@ func (s WhitelistStore) exportModelGate(ctx context.Context, gs *types.GenesisSt
 	return nil
 }
 
-func openModelFlow(flow types.DayModelFlow, bucket types.BucketState) bool {
-	return flow.Day > bucket.Day && flow.Outcome == types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED
+// unsettledModelFlows tells which rows belong to a day that is still to be settled.
+func unsettledModelFlows(gs types.GenesisState) func(types.DayModelFlow) bool {
+	aside := map[uint64]bool{}
+	for _, record := range gs.DayRecords {
+		if awaitsSettlement(record) {
+			aside[record.Day] = true
+		}
+	}
+	return func(flow types.DayModelFlow) bool {
+		return (flow.Day > gs.Bucket.Day || aside[flow.Day]) && flow.Outcome == types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED
+	}
 }
