@@ -182,14 +182,15 @@ func (f paramsFixture) produced() []paramsVector {
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
 	// One vector per params domain, plus the economics body of the Hub domain and
-	// the fee rule 2, isolated-session and fee rule 5 bodies of the Task domain.
+	// the fee rule 2, isolated-session, fee rule 5 and accept window bodies of the
+	// Task domain.
 	names := make([]string, 0, len(fixture.Vectors))
 	for _, vector := range fixture.Vectors {
 		names = append(names, vector.Name)
 	}
 	require.Equal(t, []string{
 		"hub_params_v2", "hub_params_v2_economics", "task_params_v1", "task_params_v1_fee_rule_2",
-		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "shield_params_v1",
+		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_accept_window", "shield_params_v1",
 	}, names)
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[2]))
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[3]))
