@@ -893,7 +893,7 @@ func (app *App) ensureBusObjectiveEvidenceResponsibilities(ctx context.Context) 
 			return fmt.Errorf("active Task Builder selection %s commitment is invalid", taskHex)
 		}
 		seenBuilders := make(map[string]struct{}, len(selection.SelectedTaskBuilders))
-		for _, builder := range selection.SelectedTaskBuilders {
+		for position, builder := range selection.SelectedTaskBuilders {
 			binding, err := app.HubKeeper.GetDispatchServiceProofKey(ctx, shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, builder)
 			if err != nil || binding.ParticipantType != shared.ParticipantTypeBuilder ||
 				binding.OperatorAddress != builder || binding.AuthorizationNonce == 0 {
@@ -906,8 +906,10 @@ func (app *App) ensureBusObjectiveEvidenceResponsibilities(ctx context.Context) 
 			}
 			seenBuilders[binding.OperatorAddress] = struct{}{}
 			frozen, err := app.HubKeeper.ReadBusObjectiveEvidenceResponsibility(ctx, builder, core.SessionId, core.TaskId)
-			if errors.Is(err, collections.ErrNotFound) {
-				// It had no active service key when the task was admitted.
+			if errors.Is(err, collections.ErrNotFound) && position != 0 &&
+				(binding.Status == hubtypes.ServiceKeyStatusRevoked || binding.PreviousAuthorizationNonce != 0) {
+				// It can have had no active service key when the task was
+				// admitted. The first one recorded the task, so it had one.
 				continue
 			}
 			if err != nil {
