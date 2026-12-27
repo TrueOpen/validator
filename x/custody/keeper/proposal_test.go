@@ -547,7 +547,7 @@ func TestTheRulesCanBeTurnedOff(t *testing.T) {
 	require.Equal(t, cancelled, status)
 }
 
-func TestAMainnetNeedsAMajorityThreshold(t *testing.T) {
+func TestAMainnetNeedsThreeOfFive(t *testing.T) {
 	set := func(f *fixture, members int, threshold uint32) error {
 		_, err := f.msg.CustodySetMembers(f.ctx, &types.MsgCustodySetMembers{
 			MemberAddress: f.members[0], CustodyId: 1, MemberAddresses: f.members[:members], Threshold: threshold,
@@ -561,7 +561,7 @@ func TestAMainnetNeedsAMajorityThreshold(t *testing.T) {
 		members   int
 		threshold uint32
 		ok        bool
-	}{{5, 1, false}, {5, 2, false}, {4, 1, false}, {4, 2, true}, {3, 1, false}, {3, 2, true}, {5, 4, true}, {1, 1, false}, {3, 4, false}} {
+	}{{5, 1, false}, {5, 2, false}, {5, 4, true}, {4, 2, false}, {4, 3, false}, {4, 4, false}, {3, 2, false}, {3, 3, false}, {1, 1, false}, {3, 4, false}} {
 		if err := set(f, tc.members, tc.threshold); tc.ok {
 			require.NoError(t, err, "%d of %d", tc.threshold, tc.members)
 		} else {

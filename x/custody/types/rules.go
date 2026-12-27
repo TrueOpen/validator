@@ -19,18 +19,22 @@ type Rules struct {
 	TighteningIsImmediate bool
 	// TighteningCancelNeedsThreshold keeps one member from stopping such a change.
 	TighteningCancelNeedsThreshold bool
-	// MainnetMinThreshold and MainnetMinThresholdBps, a share of the members
-	// rounded up, bound the threshold from below on a chain with real value.
+	// MainnetMinMembers, MainnetMinThreshold and MainnetMinThresholdBps, a share
+	// of the members rounded up, bound an account from below on a chain with real
+	// value.
+	MainnetMinMembers      uint32
 	MainnetMinThreshold    uint32
 	MainnetMinThresholdBps uint32
 }
 
-// PresetRules are preset values that are still to be confirmed.
+// PresetRules are preset values. Three of five members at least is decided; the
+// rest is still to be confirmed.
 func PresetRules() Rules {
 	return Rules{
 		TighteningIsImmediate:          true,
 		TighteningCancelNeedsThreshold: true,
-		MainnetMinThreshold:            2,
+		MainnetMinMembers:              5,
+		MainnetMinThreshold:            3,
 		MainnetMinThresholdBps:         5_000,
 	}
 }
@@ -40,6 +44,9 @@ func PresetRules() Rules {
 func (r Rules) ValidateThreshold(chainID string, members int, threshold uint32) error {
 	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
 		return nil
+	}
+	if uint64(members) < uint64(r.MainnetMinMembers) {
+		return fmt.Errorf("an account needs at least %d members on chain %q, got %d", r.MainnetMinMembers, chainID, members)
 	}
 	share := (uint64(members)*uint64(r.MainnetMinThresholdBps) + basisPoints - 1) / basisPoints
 	if least := max(uint64(r.MainnetMinThreshold), share); uint64(threshold) < least {

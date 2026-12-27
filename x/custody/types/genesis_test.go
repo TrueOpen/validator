@@ -142,3 +142,12 @@ func TestGenesisValidatesProposals(t *testing.T) {
 		})
 	}
 }
+
+// Three votes are the least even if the share of the members that has to agree is set
+// so low that it would ask for fewer.
+func TestTheLeastThresholdHoldsForAnyShare(t *testing.T) {
+	rules := PresetRules()
+	rules.MainnetMinThresholdBps = 1
+	require.Error(t, rules.ValidateThreshold("trueopen-1", 5, 2))
+	require.NoError(t, rules.ValidateThreshold("trueopen-1", 5, 3))
+}
