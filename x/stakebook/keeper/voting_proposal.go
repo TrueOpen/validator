@@ -16,39 +16,6 @@ func votedTier(tier types.VoteTier) bool {
 	return tier == types.VoteTier_VOTE_TIER_ROUTINE || tier == types.VoteTier_VOTE_TIER_HIGH
 }
 
-// ActivateStakeVoting moves voting to real stake, once and for good. Proposals
-// that already have a snapshot keep equal validator votes.
-func (k Keeper) ActivateStakeVoting(ctx context.Context) error {
-	if !k.Enabled(ctx) {
-		return types.ErrDisabled
-	}
-	active, err := k.StakeVotingActive.Get(ctx)
-	if err != nil || active {
-		return err
-	}
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return err
-	}
-	threshold, err := shared.ParseAmount(params.StakeVotingActivationTotal)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	height := uint64(sdkCtx.BlockHeight())
-	total, err := k.totalAt(ctx, height)
-	if err != nil {
-		return err
-	}
-	if total < threshold {
-		return types.ErrStakeVotingThreshold.Wrapf("%d of %d", total, threshold)
-	}
-	if err := k.StakeVotingActive.Set(ctx, true); err != nil {
-		return err
-	}
-	return sdkCtx.EventManager().EmitTypedEvent(&types.EventStakeVotingActivated{TotalRealStake: shared.NewAmount(total), Height: height})
-}
-
 // SnapshotProposal fixes the voting power of a proposal in the block that
 // creates it. Power is read at the block before, so stake added in the same
 // block, even ahead of the proposal, does not count. The pass rule stays empty

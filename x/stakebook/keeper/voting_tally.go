@@ -124,7 +124,14 @@ func (k Keeper) RecordVote(ctx context.Context, proposalID uint64, voter sdk.Acc
 		return err
 	}
 	if power.Total() < max(least, 1) {
-		return types.ErrVotePowerTooLow.Wrapf("%s had %d at height %d, a vote needs %d", address, power.Total(), vote.SnapshotHeight, max(least, 1))
+		// A validator also has a vote as one of the validators.
+		validator, err := k.isValidator(ctx, voter)
+		if err != nil {
+			return err
+		}
+		if !validator {
+			return types.ErrVotePowerTooLow.Wrapf("%s had %d at height %d, a vote needs %d", address, power.Total(), vote.SnapshotHeight, max(least, 1))
+		}
 	}
 	previous, err := k.votedOptions(ctx, proposalID, address)
 	if err != nil {
@@ -203,12 +210,25 @@ func (k Keeper) votedOptions(ctx context.Context, proposalID uint64, address str
 	return vote.Options, err
 }
 
+func (k Keeper) isValidator(ctx context.Context, address sdk.AccAddress) (bool, error) {
+	set, err := k.consensusValidators()
+	if err != nil {
+		return false, err
+	}
+	_, err = set.GetValidator(ctx, sdk.ValAddress(address))
+	if errors.Is(err, stakingtypes.ErrNoValidatorFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // StakeTally is the result of a proposal that real stake decides.
 type StakeTally struct {
 	Yes, Abstain, No, Veto uint64
 	// Total is all voting power at the snapshot, whether it voted or not.
 	Total uint64
-	// Passes is the rule of the proposal's tier.
+	// Passes is the rule of the proposal's tier, and while the real stake is below
+	// what stake voting started with, the yes of more than half of the validators.
 	Passes bool
 }
 
@@ -219,7 +239,12 @@ func (t StakeTally) Voted() uint64 { return t.Yes + t.Abstain + t.No + t.Veto }
 // which includes every proposal from before the switch. What a validator votes with as
 // a validator does not count while it is jailed or no longer in the active set; other
 // stake of the same address, and delegators who vote themselves, still count.
-func (k Keeper) StakeTally(ctx context.Context, proposalID uint64) (result StakeTally, active bool, err error) {
+//
+// validators are the accounts of all validators that can vote at this moment. When the
+// real stake, the smaller of now and the snapshot, is below the threshold of stake
+// voting, more than half of them have to say yes too, so that little stake alone never
+// decides. Without any stake only they decide.
+func (k Keeper) StakeTally(ctx context.Context, proposalID uint64, validators []sdk.AccAddress) (result StakeTally, active bool, err error) {
 	known, err := k.ProposalVotes.Has(ctx, proposalID)
 	if err != nil || !known {
 		return result, false, err
@@ -237,11 +262,11 @@ func (k Keeper) StakeTally(ctx context.Context, proposalID uint64) (result Stake
 	if err != nil {
 		return result, true, err
 	}
-	validators, err := k.proposalValidators(ctx, proposalID)
+	voted, err := k.proposalValidators(ctx, proposalID)
 	if err != nil {
 		return result, true, err
 	}
-	for _, validator := range validators {
+	for _, validator := range voted {
 		if err := k.dropInactive(ctx, proposalID, validator, &tally); err != nil {
 			return result, true, err
 		}
@@ -254,7 +279,49 @@ func (k Keeper) StakeTally(ctx context.Context, proposalID uint64) (result Stake
 		return StakeTally{}, true, types.ErrVotingBook.Wrapf("%d of %d voted on proposal %d", result.Voted(), result.Total, proposalID)
 	}
 	result.Passes = passes(result, rule)
+	stake, threshold, err := k.currentStake(ctx)
+	if err != nil {
+		return StakeTally{}, true, err
+	}
+	if stake = min(stake, result.Total); stake >= threshold {
+		return result, true, nil
+	}
+	count, err := k.validatorTally(ctx, proposalID, validators)
+	if err != nil {
+		return StakeTally{}, true, err
+	}
+	if stake == 0 {
+		return count, true, nil
+	}
+	result.Passes = result.Passes && count.Passes
 	return result, true, nil
+}
+
+// validatorTally counts one vote for each of the validators, in millionths, because a
+// vote can be split.
+func (k Keeper) validatorTally(ctx context.Context, proposalID uint64, validators []sdk.AccAddress) (result StakeTally, err error) {
+	const one = 1_000_000
+	var tally votePowers
+	for _, validator := range validators {
+		address, err := k.addressCodec.BytesToString(validator)
+		if err != nil {
+			return result, err
+		}
+		options, err := k.votedOptions(ctx, proposalID, address)
+		if err != nil {
+			return result, err
+		}
+		parts, err := split(one, options)
+		if err != nil {
+			return result, err
+		}
+		for i := range tally {
+			tally[i] += parts[i]
+		}
+	}
+	result = StakeTally{Yes: tally[0], Abstain: tally[1], No: tally[2], Veto: tally[3], Total: uint64(len(validators)) * one}
+	result.Passes = 2*result.Yes > result.Total
+	return result, nil
 }
 
 func (k Keeper) proposalValidators(ctx context.Context, proposalID uint64) (validators []string, err error) {
@@ -312,11 +379,65 @@ func passes(tally StakeTally, rule types.VoteTierParams) bool {
 		times(tally.Yes, rule.ThresholdDenominator).Cmp(times(decided, rule.ThresholdNumerator)) > 0
 }
 
-// activateStakeVoting is the block step that makes the switch as soon as enough real
-// stake exists. Proposals made from the next block on are decided by stake.
+// activateStakeVoting is the block step that moves voting to real stake, once and for
+// good, when the total has been at the threshold at the end of every block for
+// stake_voting_activation_days. A lower total starts the count again. Proposals that
+// already have a snapshot keep equal validator votes.
 func (k Keeper) activateStakeVoting(ctx context.Context) error {
-	if err := k.ActivateStakeVoting(ctx); !errors.Is(err, types.ErrStakeVotingThreshold) {
+	active, err := k.StakeVotingActive.Get(ctx)
+	if err != nil || active {
 		return err
 	}
-	return nil
+	since, err := k.StakeVotingSinceTime.Get(ctx)
+	counting := err == nil
+	if err != nil && !errors.Is(err, collections.ErrNotFound) {
+		return err
+	}
+	total, threshold, err := k.currentStake(ctx)
+	if err != nil {
+		return err
+	}
+	if total < threshold {
+		if !counting {
+			return nil
+		}
+		return k.StakeVotingSinceTime.Remove(ctx)
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	now := uint64(max(sdkCtx.BlockTime().Unix(), 0))
+	if !counting || since > now {
+		since = now
+		if err := k.StakeVotingSinceTime.Set(ctx, since); err != nil {
+			return err
+		}
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if now-since < uint64(params.StakeVotingActivationDays)*secondsPerDay {
+		return nil
+	}
+	if err := k.StakeVotingActive.Set(ctx, true); err != nil {
+		return err
+	}
+	if err := k.StakeVotingSinceTime.Remove(ctx); err != nil {
+		return err
+	}
+	return sdkCtx.EventManager().EmitTypedEvent(&types.EventStakeVotingActivated{
+		TotalRealStake: shared.NewAmount(total), Height: uint64(sdkCtx.BlockHeight()),
+	})
+}
+
+// currentStake is all real stake at this moment, and what stake voting asks for.
+func (k Keeper) currentStake(ctx context.Context) (total, threshold uint64, err error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if threshold, err = shared.ParseAmount(params.StakeVotingActivationTotal); err != nil {
+		return 0, 0, err
+	}
+	total, err = k.totalAt(ctx, uint64(sdk.UnwrapSDKContext(ctx).BlockHeight()))
+	return total, threshold, err
 }

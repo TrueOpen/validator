@@ -968,6 +968,21 @@ func TestGenesisSeedActivatesVrfKeysFromEpochZero(t *testing.T) {
 	require.ErrorContains(t, err, "repeats")
 }
 
+// x/gov applies its own quorum on top of the tiers of stake voting.
+func TestGenesisSeedQuorum(t *testing.T) {
+	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
+	for chainID, want := range map[string]string{"trueopen-1": "0.15", "trueopen-testnet-1": govv1.DefaultParams().Quorum} {
+		state := map[string]json.RawMessage{
+			govtypes.ModuleName:      mustGenesisSeedJSON(t, cdc, govv1.DefaultGenesisState()),
+			slashingtypes.ModuleName: mustGenesisSeedJSON(t, cdc, slashingtypes.DefaultGenesisState()),
+		}
+		require.NoError(t, applySDKGenesisParams(cdc, state, "uto1", chainID, genesisSeedSlashingParams{SlashFractionDoubleSign: "0.05"}))
+		var governance govv1.GenesisState
+		require.NoError(t, cdc.UnmarshalJSON(state[govtypes.ModuleName], &governance))
+		require.Equal(t, want, governance.Params.Quorum)
+	}
+}
+
 func TestGenesisSeedSlashingParams(t *testing.T) {
 	apply := func(chainID string, seed genesisSeedSlashingParams) (slashingtypes.Params, error) {
 		params := slashingtypes.DefaultParams()

@@ -2,19 +2,24 @@ package app
 
 // Counting proposals by real stake.
 //
-// Until the real stake on this chain has once reached
-// StakebookParamsV1.stake_voting_activation_total, 210 million TO1, x/gov counts
-// `ubond` as it always did: every validator holds the same amount, so every validator
+// Until the real stake on this chain has been at
+// StakebookParamsV1.stake_voting_activation_total, 210 million TO1, for 14 days without
+// a break, x/gov counts `ubond` as it always did: every validator holds the same amount, so every validator
 // has one vote. From then on a proposal is decided by the TO1 its voters had staked in
 // the block before it was made. Basis: item 11 of the owner's decisions of
 // 2026-12-27. The switch happens by itself, once, and is never undone; x/stakebook
 // stores it. A proposal made before the switch is still counted the old way.
+//
+// After the switch, while less than those 210 million are staked, a proposal needs both
+// the stake and a yes from more than half of the validators.
 //
 // x/stakebook keeps the running tally. x/gov calls stakeTally at the end of the
 // voting period, and still applies its own quorum, veto and threshold afterwards.
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/math"
@@ -29,11 +34,11 @@ import (
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
-// highTierMsgTypeURLs are the messages beside the timelocked ones that change who
-// makes blocks or how they are punished.
+// highTierMsgTypeURLs are the messages beside the timelocked ones that touch every
+// account.
 var highTierMsgTypeURLs = map[string]bool{
-	"/cosmos.consensus.v1.MsgUpdateParams":     true,
-	"/cosmos.slashing.v1beta1.MsgUpdateParams": true,
+	"/cosmos.bank.v1beta1.MsgUpdateParams":   true,
+	"/cosmos.bank.v1beta1.MsgSetSendEnabled": true,
 }
 
 // voteTier is the pass rule of a proposal with these messages. One message of the
@@ -100,9 +105,13 @@ func (p govProposals) RemoveVote(ctx context.Context, proposalID uint64, voter s
 func (app *App) installStakeTally() {
 	equalVotes := *app.GovKeeper
 	govkeeper.WithCustomCalculateVoteResultsAndVotingPowerFn(func(
-		ctx context.Context, _ govkeeper.Keeper, proposal govv1.Proposal, _ map[string]govv1.ValidatorGovInfo,
+		ctx context.Context, _ govkeeper.Keeper, proposal govv1.Proposal, validators map[string]govv1.ValidatorGovInfo,
 	) (math.LegacyDec, map[govv1.VoteOption]math.LegacyDec, error) {
-		tally, active, err := app.StakebookKeeper.StakeTally(ctx, proposal.Id)
+		operators, err := validatorAccounts(validators)
+		if err != nil {
+			return math.LegacyDec{}, nil, err
+		}
+		tally, active, err := app.StakebookKeeper.StakeTally(ctx, proposal.Id, operators)
 		if !active {
 			if err != nil {
 				return math.LegacyDec{}, nil, err
@@ -121,6 +130,20 @@ func (app *App) installStakeTally() {
 		total, results := stakeResults(tally, bonded)
 		return total, results, nil
 	})(app.GovKeeper)
+}
+
+// validatorAccounts are the accounts of the validators x/gov counts: all bonded ones
+// that are not jailed. The map is walked in order, so that every node reads alike.
+func validatorAccounts(validators map[string]govv1.ValidatorGovInfo) ([]sdk.AccAddress, error) {
+	accounts := make([]sdk.AccAddress, 0, len(validators))
+	for _, operator := range slices.Sorted(maps.Keys(validators)) {
+		address, err := sdk.ValAddressFromBech32(operator)
+		if err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, sdk.AccAddress(address))
+	}
+	return accounts, nil
 }
 
 // defaultTally is the count of the SDK. x/gov's result has whole ubond, so a vote

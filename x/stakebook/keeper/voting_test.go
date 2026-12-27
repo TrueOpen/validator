@@ -580,21 +580,66 @@ func TestVotingOverrideIsOffWhileValidatorsVoteEqually(t *testing.T) {
 	require.Zero(t, f.writes.sets)
 }
 
-func TestActivateStakeVoting(t *testing.T) {
+// The total has to be there at the end of every block for 14 days.
+func TestStakeVotingWaitsForTheStakeToStay(t *testing.T) {
+	const days = 24 * time.Hour
 	f := newVotingFixture(t)
 	threshold, err := shared.ParseAmount(types.DefaultParams().StakeVotingActivationTotal)
 	require.NoError(t, err)
-	f.stake(voterAddr(1), srcChannel, threshold-1)
-	require.ErrorIs(t, f.ActivateStakeVoting(f.ctx), types.ErrStakeVotingThreshold)
-	f.stake(voterAddr(1), srcChannel, threshold)
-	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
-	require.NoError(t, f.ActivateStakeVoting(f.ctx))
-	f.stake(voterAddr(1), srcChannel, 0)
-	require.NoError(t, f.ActivateStakeVoting(f.ctx), "not reversed")
-	require.Len(t, f.ctx.EventManager().Events(), 1)
-	active, err := f.StakeVotingActive.Get(f.ctx)
+	require.EqualValues(t, 14, types.DefaultParams().StakeVotingActivationDays)
+	start := time.Unix(1_800_000_000, 0).UTC()
+	block := func(after time.Duration) (active bool) {
+		t.Helper()
+		f.at(f.ctx.BlockHeight() + 1)
+		f.ctx = f.ctx.WithBlockTime(start.Add(after))
+		require.NoError(t, f.EndBlocker(f.ctx))
+		active, err := f.StakeVotingActive.Get(f.ctx)
+		require.NoError(t, err)
+		return active
+	}
+	since := func() uint64 {
+		t.Helper()
+		var state types.GenesisState
+		require.NoError(t, f.exportVoting(f.ctx, &state))
+		return state.StakeVotingSinceTime
+	}
+	whale := voterAddr(1)
+	f.stake(whale, srcChannel, threshold-1)
+	require.False(t, block(0))
+	require.Zero(t, since())
+	f.stake(whale, srcChannel, threshold)
+	require.False(t, block(1*days))
+	require.Equal(t, uint64(start.Add(1*days).Unix()), since())
+	require.False(t, block(15*days-time.Second))
+	f.stake(whale, srcChannel, threshold-1)
+	require.False(t, block(15*days), "one block below starts it again")
+	require.Zero(t, since())
+	f.stake(whale, srcChannel, threshold)
+	require.False(t, block(16*days))
+
+	// An export keeps the count.
+	var state types.GenesisState
+	require.NoError(t, f.exportVoting(f.ctx, &state))
+	copied := newBlankVotingFixture(t, f.ctx.BlockHeight()+1)
+	genesis := types.DefaultGenesis()
+	genesis.StakeVotingSinceTime, genesis.VotingCheckpoints, genesis.VotingTotalCheckpoints = state.StakeVotingSinceTime, state.VotingCheckpoints, state.VotingTotalCheckpoints
+	require.NoError(t, copied.importVoting(copied.ctx, *genesis))
+	kept, err := copied.StakeVotingSinceTime.Get(copied.ctx)
 	require.NoError(t, err)
-	require.True(t, active)
+	require.Equal(t, uint64(start.Add(16*days).Unix()), kept)
+	require.True(t, genesis.Issued())
+	require.NoError(t, genesis.Validate())
+	genesis.StakeVotingActive = true
+	require.ErrorContains(t, genesis.Validate(), "stake_voting_since_time")
+
+	require.False(t, block(30*days-time.Second))
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	require.True(t, block(30*days))
+	require.Len(t, f.ctx.EventManager().Events(), 1)
+	require.Zero(t, since())
+	f.stake(whale, srcChannel, 0)
+	require.True(t, block(31*days), "not reversed")
+	require.Len(t, f.ctx.EventManager().Events(), 1)
 }
 
 func TestVotingWritesNothingWithoutTheNativeToken(t *testing.T) {
@@ -605,7 +650,6 @@ func TestVotingWritesNothingWithoutTheNativeToken(t *testing.T) {
 	require.NoError(t, f.onRealStakeChanged(f.ctx, voterAddr(1), srcChannel, "", 5, ""))
 	f.propose(1, voteRoutine)
 	require.NoError(t, f.CloseProposal(f.ctx, 1))
-	require.ErrorIs(t, f.ActivateStakeVoting(f.ctx), types.ErrDisabled)
 	require.NoError(t, f.EndBlocker(f.ctx))
 	require.Zero(t, f.writes.sets+f.writes.deletes)
 }

@@ -25,7 +25,7 @@ func DefaultGenesis() *GenesisState {
 func (gs GenesisState) Issued() bool {
 	zero := shared.NewAmount(0)
 	pool := gs.BootstrapPool
-	return pool.Available != zero || pool.Allocated != zero || pool.Frozen != zero || gs.StakeVotingActive ||
+	return pool.Available != zero || pool.Allocated != zero || pool.Frozen != zero || gs.StakeVotingActive || gs.StakeVotingSinceTime != 0 ||
 		len(gs.ChannelStakes)+len(gs.ChannelDayUsages)+len(gs.PayerBindings)+len(gs.PayerProposals)+
 			len(gs.BootstrapSlots)+len(gs.BootstrapHistory)+len(gs.Blacklist)+len(gs.GatewayStakes)+
 			len(gs.ValidatorStakes)+len(gs.Delegations)+len(gs.DelegationUnbondings)+len(gs.AutoCompoundSettings)+
@@ -44,6 +44,9 @@ func (gs GenesisState) Validate() error {
 	}
 	if gs.NextUnbondingId == 0 || gs.NextAllocationId == 0 || gs.NextHistorySequence == 0 {
 		return fmt.Errorf("the next ids must be positive")
+	}
+	if gs.StakeVotingActive && gs.StakeVotingSinceTime != 0 {
+		return fmt.Errorf("stake_voting_since_time must be 0 once stake voting is active")
 	}
 	for i, entry := range gs.Redelegations {
 		if entry.Id == 0 || entry.Id >= gs.NextUnbondingId {
