@@ -51,8 +51,26 @@ func (app *App) wireEconModules(stakebookHub StakebookHub) error {
 	if err := app.CustodyKeeper.CheckPenaltyWiring(); err != nil {
 		return err
 	}
+	app.TimelockKeeper.SetCancellerCheck(app.checkSeat(custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED))
+	if err := app.TimelockKeeper.CheckWiring(); err != nil {
+		return err
+	}
+	app.StakebookKeeper.SetBootstrapOperatorCheck(app.checkSeat(
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+	))
+	if err := app.StakebookKeeper.CheckBootstrapWiring(); err != nil {
+		return err
+	}
 	app.StakebookKeeper.SetOperatorLinks(app.StakingKeeper, app.EmissionKeeper)
 	return app.StakebookKeeper.CheckOperatorWiring()
+}
+
+// checkSeat returns what keeps a power with several people on a chain with real value,
+// also after governance changes who holds it. The holder must be able to take needs.
+func (app *App) checkSeat(needs ...custodytypes.CustodyActionKind) func(context.Context, string) error {
+	return func(ctx context.Context, address string) error {
+		return app.CustodyKeeper.CheckSeat(ctx, address, needs...)
+	}
 }
 
 // penaltyReviewer sends what the members of a custody account decided through the

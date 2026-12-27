@@ -15,6 +15,7 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
+	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
 )
 
 func TestProposalReaderFollowsGov(t *testing.T) {
@@ -104,6 +105,10 @@ func TestStakebookSeesTheConsensusValidators(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, app.StakebookKeeper.CheckOperatorWiring())
 	require.ErrorContains(t, stakebookkeeper.Keeper{}.CheckOperatorWiring(), "SetOperatorLinks was not called")
+	require.NoError(t, app.StakebookKeeper.CheckBootstrapWiring())
+	require.ErrorContains(t, stakebookkeeper.Keeper{}.CheckBootstrapWiring(), "SetBootstrapOperatorCheck was not called")
+	require.NoError(t, app.TimelockKeeper.CheckWiring())
+	require.ErrorContains(t, timelockkeeper.Keeper{}.CheckWiring(), "SetCancellerCheck was not called")
 }
 
 func TestActivateEconomicsLeavesOtherChainsAlone(t *testing.T) {
