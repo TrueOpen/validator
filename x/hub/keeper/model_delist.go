@@ -24,7 +24,7 @@ import (
 // it may belong to any model.
 
 func (m *msgServer) DelistModel(ctx context.Context, req *types.MsgDelistModel) (*types.MsgDelistModelResponse, error) {
-	economics, _, model, err := m.k.loadOwnModel(ctx, req.GetProposerAddress(), req.GetModelId())
+	model, err := m.k.loadOwnModel(ctx, req.GetProposerAddress(), req.GetModelId())
 	if err != nil {
 		return nil, err
 	}
@@ -56,8 +56,7 @@ func (m *msgServer) DelistModel(ctx context.Context, req *types.MsgDelistModel) 
 	})
 	commit()
 	return &types.MsgDelistModelResponse{
-		DepositRefundableTime: saturatingAdd(blockSeconds(ctx), economics.ModelDepositHoldSeconds),
-		Status:                shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
+		Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
 	}, nil
 }
 

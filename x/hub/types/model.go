@@ -69,12 +69,9 @@ func (s ModelState) Validate() error {
 	if !validModelStatusSource(s.Status, s.StatusSource) {
 		return fmt.Errorf("model status %s is incompatible with status_source %s", s.Status, s.StatusSource)
 	}
-	deposit, err := OptionalAmount(s.RegistrationDeposit)
-	if err != nil {
-		return fmt.Errorf("model registration_deposit: %w", err)
-	}
-	if (deposit == 0) != (s.RegistrationDepositStatus == ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED) {
-		return fmt.Errorf("model registration deposit and its status must be present together")
+	if deposit, err := OptionalAmount(s.RegistrationDeposit); err != nil || deposit != 0 ||
+		s.RegistrationDepositStatus != ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED {
+		return fmt.Errorf("a model has no registration deposit")
 	}
 	return nil
 }

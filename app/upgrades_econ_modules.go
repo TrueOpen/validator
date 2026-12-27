@@ -17,17 +17,20 @@ import (
 // release that ships it is not decided.
 const EconModulesUpgradeName = "economic-model-modules"
 
+// modelRegistrationFee is what registering a new model costs once the economic model
+// is on, in uto1. It goes to the treasury for good. Governance can change it.
+const modelRegistrationFee = 1_000 * emissiontypes.UTO1PerTO1
+
 // proposedEconomics are the values an upgrade puts in force. The amounts are the
 // proposals of the design and still need a decision.
 func proposedEconomics() hubtypes.EconomicsParamsV1 {
 	const day = uint64(24 * 60 * 60)
 	return hubtypes.EconomicsParamsV1{
 		ServiceUnbondingSeconds:   14 * day,
-		ModelRegistrationDeposit:  shared.NewAmount(1_000 * emissiontypes.UTO1PerTO1),
+		ModelRegistrationDeposit:  shared.NewAmount(0),
 		TreasuryAnnualSpendCap:    shared.NewAmount(1_050_000 * emissiontypes.UTO1PerTO1),
 		TreasuryLargeSpendAmount:  shared.NewAmount(0),
 		RoleFaultRetentionSeconds: 30 * day,
-		ModelDepositHoldSeconds:   30 * day,
 	}
 }
 
@@ -42,7 +45,7 @@ func (app *App) activateEconomics(ctx sdk.Context, economics hubtypes.EconomicsP
 	if !app.HubKeeper.GetHubParams(ctx).NativeTokenEnabled {
 		return nil
 	}
-	return app.HubKeeper.MigrateHubEconomics(ctx, economics)
+	return app.HubKeeper.MigrateHubEconomics(ctx, economics, shared.NewAmount(modelRegistrationFee))
 }
 
 // econModulesUpgrade adds the four module stores, whose default genesis leaves the
