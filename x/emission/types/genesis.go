@@ -109,9 +109,8 @@ func (gs GenesisState) Validate() error {
 	if err := gs.Params.Validate(); err != nil {
 		return fmt.Errorf("params: %w", err)
 	}
-	// These rows are read from the pool again after an import.
-	if len(gs.NodeWeightShares)+len(gs.DayModelPoolWeights)+len(gs.NodeDayBonds)+len(gs.DayNodeQuotas) != 0 {
-		return fmt.Errorf("node_weight_shares, day_model_pool_weights, node_day_bonds and day_node_quotas are not supported yet")
+	if err := gs.validateLimitRows(); err != nil {
+		return err
 	}
 	if gs.ParamsMeta.ParamsVersion == 0 {
 		return fmt.Errorf("params_meta.params_version must be positive")

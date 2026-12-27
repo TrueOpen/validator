@@ -49,17 +49,17 @@ func (f *ledgerFixture) use(bps uint64, entities uint32) types.DayModelFlow {
 
 func TestModelInUseEarnsALowerRate(t *testing.T) {
 	f := newTieredLedger(t, nil)
-	row := f.use(549, 3)
-	require.Equal(t, uint32(549), row.UtilizationBps)
+	row := f.use(249, 3)
+	require.Equal(t, uint32(249), row.UtilizationBps)
 	require.Equal(t, uint32(330_000), row.EmissionRatePpm)
-	require.Equal(t, uint64(549*to1*33/100), units(t, f.record(row.Day).Pay))
+	require.Equal(t, uint64(249*to1*33/100), units(t, f.record(row.Day).Pay))
 
-	row = f.use(550, 3)
-	require.Equal(t, uint32(215_000), row.EmissionRatePpm)
-	require.Equal(t, uint64(550*to1), units(t, row.CountedAmount))
+	row = f.use(250, 3)
+	require.Equal(t, uint32(250_000), row.EmissionRatePpm)
+	require.Equal(t, uint64(250*to1), units(t, row.CountedAmount))
 	record := f.record(row.Day)
-	require.Equal(t, uint64(550*to1), units(t, record.QualifiedFlow))
-	require.InDelta(t, float64(550*to1)*0.215, float64(units(t, record.Pay)), 1)
+	require.Equal(t, uint64(250*to1), units(t, record.QualifiedFlow))
+	require.InDelta(t, float64(250*to1)*0.25, float64(units(t, record.Pay)), 1)
 	f.checkBooks()
 }
 
@@ -86,28 +86,28 @@ func TestRateFollowsTheAverage(t *testing.T) {
 	f := newTieredLedger(t, func(p *types.EmissionParamsV1) { p.EmissionRateAverageDays = 4 })
 	require.Equal(t, uint32(100_000), f.use(4_000, 3).EmissionRatePpm, "one busy day is enough")
 	for i, want := range []uint32{
-		165_000, // (4000 + 100) / 4 = 1025
-		165_000, // 1050
-		165_000, // 1075
+		160_000, // (4000 + 100) / 4 = 1025
+		160_000, // 1050
+		160_000, // 1075
 		330_000, // the busy day has left the window
 	} {
 		row := f.use(100, 3)
 		require.Equal(t, uint32(100), row.UtilizationBps)
 		require.Equal(t, want, row.EmissionRatePpm, "quiet day %d", i+1)
 	}
-	// A day without orders counts as unused: (600 + 100 + 100) / 4 = 200.
+	// A day without orders counts as unused: (300 + 100 + 100) / 4 = 125.
 	day, _ := ledgerDay(f.last)
 	f.block(day + 1)
-	require.Equal(t, uint32(215_000), f.use(600, 3).EmissionRatePpm)
+	require.Equal(t, uint32(250_000), f.use(300, 3).EmissionRatePpm)
 	f.checkBooks()
 }
 
 func TestRateRisesOnlyBelowTheMargin(t *testing.T) {
 	f := newTieredLedger(t, func(p *types.EmissionParamsV1) { p.EmissionRateRaiseMarginBps = 1_000 })
-	require.Equal(t, uint32(165_000), f.use(1_000, 3).EmissionRatePpm)
-	require.Equal(t, uint32(165_000), f.use(950, 3).EmissionRatePpm)
-	require.Equal(t, uint32(215_000), f.use(900, 3).EmissionRatePpm)
-	require.Equal(t, uint32(165_000), f.use(1_000, 3).EmissionRatePpm)
+	require.Equal(t, uint32(160_000), f.use(1_000, 3).EmissionRatePpm)
+	require.Equal(t, uint32(160_000), f.use(950, 3).EmissionRatePpm)
+	require.Equal(t, uint32(190_000), f.use(900, 3).EmissionRatePpm)
+	require.Equal(t, uint32(160_000), f.use(1_000, 3).EmissionRatePpm)
 }
 
 func TestFewEntitiesEarnTheLastTier(t *testing.T) {

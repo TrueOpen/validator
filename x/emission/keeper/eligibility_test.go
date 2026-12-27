@@ -32,10 +32,10 @@ func (f *ledgerFixture) weighBonded(bond uint64, weights map[byte]uint64) {
 	flow := collections.Join4(uint64(0), who(1).String(), modelKey(testModel(1), 1), who(1).String())
 	require.NoError(f.t, f.k.DayDispatchFlows.Set(f.last, flow, types.DayDispatchFlow{Amount: shared.NewAmount(0)}))
 	defer func() { require.NoError(f.t, f.k.DayDispatchFlows.Remove(f.last, flow)) }()
-	var workers []workerWeight
+	var workers []workerStake
 	for b := byte(0); b < 255; b++ {
 		if weights[b] != 0 {
-			workers = append(workers, workerWeight{operator: who(b).String(), weight: weights[b], bond: bond})
+			workers = append(workers, workerStake{operator: who(b).String(), stake: weights[b], models: 1, bond: bond})
 		}
 	}
 	require.NoError(f.t, f.k.recordWorkerShares(f.last, day, modelKey(testModel(1), 1), workers))
@@ -226,7 +226,7 @@ func TestExemptAmountIsOnePerNode(t *testing.T) {
 func TestNoSharesBeforeTheFirstFlow(t *testing.T) {
 	f := newUnreadLedger(t)
 	f.block(testGenesisDay)
-	require.NoError(t, f.k.recordWorkerShares(f.last, testGenesisDay, modelKey(testModel(1), 1), []workerWeight{{operator: who(10).String(), weight: 1}}))
+	require.NoError(t, f.k.recordWorkerShares(f.last, testGenesisDay, modelKey(testModel(1), 1), []workerStake{{operator: who(10).String(), stake: 1, models: 1}}))
 	has, err := f.k.ShareTotals.Has(f.last, collections.Join(testGenesisDay, modelKey(testModel(1), 1)))
 	require.NoError(t, err)
 	require.False(t, has)
@@ -577,8 +577,8 @@ func TestConcentrationLimitInParts(t *testing.T) {
 	require.Equal(t, before.GpuTotalWeight, f.model(day).GpuTotalWeight)
 }
 
-// The pool read of the model gate records the shares, with the weight dispatch
-// draws with.
+// The pool read of the model gate records the shares of the stake that counts for each
+// model.
 func TestPoolReadRecordsWorkerShares(t *testing.T) {
 	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
 	host.snapshot(1, threeNodes(300, 1))
@@ -586,7 +586,7 @@ func TestPoolReadRecordsWorkerShares(t *testing.T) {
 	require.NoError(t, k.sampleModelGates(ctx))
 	key := modelKey(gateModelID(1), 1)
 	for _, slot := range []uint32{0, 1, 40} {
-		share, err := k.WorkerShares.Get(ctx, collections.Join3(gateDay, key, nodeName(slot)))
+		share, err := k.WorkerShares.Get(ctx, collections.Join3(gateDay, nodeName(slot), key))
 		require.NoError(t, err)
 		require.Equal(t, types.ShareDenominator/3+1, share)
 	}
@@ -594,7 +594,7 @@ func TestPoolReadRecordsWorkerShares(t *testing.T) {
 	host.snapshot(2, map[uint32]gateNode{0: {bond: 300, models: []byte{1}}})
 	require.NoError(t, k.sampleModelGates(atDay(ctx, gateDay, 50_000)))
 	for slot, want := range map[uint32]uint64{0: types.ShareDenominator, 1: types.ShareDenominator/3 + 1} {
-		share, err := k.WorkerShares.Get(ctx, collections.Join3(gateDay, key, nodeName(slot)))
+		share, err := k.WorkerShares.Get(ctx, collections.Join3(gateDay, nodeName(slot), key))
 		require.NoError(t, err)
 		require.Equal(t, want, share)
 	}
@@ -728,4 +728,147 @@ func TestOrderSamplesSurviveGenesis(t *testing.T) {
 	require.NoError(t, imported.k.InitGenesis(imported.ctx, *gs))
 	imported.last = imported.ctx.WithBlockHeight(f.last.BlockHeight()).WithBlockTime(f.last.BlockTime())
 	require.Equal(t, want, imported.limit(1, 400, 9_000, 1_000_000))
+}
+
+// servedShares returns the share of node 0 in each model at the close of the day.
+func servedShares(t *testing.T, k Keeper, ctx sdk.Context, day uint64, models ...byte) (shares []uint64) {
+	t.Helper()
+	for _, model := range models {
+		key := modelKey(gateModelID(model), 1)
+		window, err := k.shareWindowOf(ctx, day, key)
+		require.NoError(t, err)
+		require.NotNil(t, window)
+		share, _, err := k.workerShare(ctx, *window, key, nodeName(0))
+		require.NoError(t, err)
+		shares = append(shares, share)
+	}
+	return shares
+}
+
+// A node divides its bond over its models, whatever it lists or drops during the
+// window: its parts of the pools never add up to more than its bond.
+func TestShareIsDividedOverTheServedModels(t *testing.T) {
+	type read struct {
+		day    uint64
+		second int64
+		models []byte
+	}
+	for name, tc := range map[string]struct {
+		bond  uint64
+		reads []read
+		want  []uint64
+	}{
+		// Every pool holds three times the largest stake that counts besides node 0.
+		"one model":                      {300, []read{{0, 0, []byte{1}}}, []uint64{250_000_000, 0, 0}},
+		"three models":                   {300, []read{{0, 0, []byte{1, 2, 3}}}, []uint64{100_000_000, 100_000_000, 100_000_000}},
+		"a bond for all three":           {900, []read{{0, 0, []byte{1, 2, 3}}}, []uint64{250_000_000, 250_000_000, 250_000_000}},
+		"one after another within a day": {300, []read{{0, 0, []byte{1}}, {0, 1_000, []byte{2}}, {0, 2_000, []byte{3}}}, []uint64{250_000_000 / 3, 250_000_000 / 3, 250_000_000 / 3}},
+		"one after another over days":    {300, []read{{0, 0, []byte{1}}, {1, 0, []byte{2}}, {2, 0, []byte{3}}}, []uint64{250_000_000 / 3, 250_000_000 / 3, 250_000_000 / 3}},
+		"dropped before the last read":   {300, []read{{0, 0, []byte{1, 2, 3}}, {0, 80_000, []byte{1}}}, []uint64{100_000_000, 100_000_000, 100_000_000}},
+		"dropped three days ago":         {300, []read{{0, 0, []byte{1, 2, 3}}, {1, 0, []byte{1}}, {2, 0, []byte{1}}, {3, 0, []byte{1}}}, []uint64{250_000_000, 0, 0}},
+		"a model it cannot be drawn for": {300, []read{{0, 0, []byte{1, 9}}}, []uint64{250_000_000, 0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 1, 1, 10_000), gateEntry(2, 1, 1, 10_000), gateEntry(3, 1, 1, 10_000)))
+			require.NoError(t, k.DayDispatchFlows.Set(ctx, collections.Join4(gateDay, gateAddress(t, k, who(1)), modelKey(gateModelID(1), 1), gateAddress(t, k, who(2))), types.DayDispatchFlow{Amount: shared.NewAmount(1)}))
+			last := uint64(0)
+			for i, r := range tc.reads {
+				nodes := map[uint32]gateNode{0: {bond: tc.bond, models: r.models}}
+				for slot := range uint32(9) {
+					nodes[slot+1] = gateNode{bond: 300, models: []byte{byte(slot%3) + 1}}
+				}
+				host.snapshot(byte(i+1), nodes)
+				last = gateDay + r.day
+				require.NoError(t, k.sampleModelGates(atDay(ctx, last, r.second)))
+			}
+			got, whole := servedShares(t, k, ctx, last, 1, 2, 3), uint64(0)
+			for i := range got {
+				require.InDelta(t, float64(tc.want[i]), float64(got[i]), 2, "model %d", i+1)
+				whole += got[i]
+			}
+			if tc.bond == 300 {
+				require.LessOrEqual(t, whole, types.ShareDenominator*3/10+3, "never more than a node with one bond")
+			}
+		})
+	}
+}
+
+// The limit goes by the bond, not by the weight dispatch draws with: a node with the
+// least bond has more weight for it than one with a large bond.
+func TestShareFollowsTheBond(t *testing.T) {
+	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 1, 1, 10_000)))
+	require.NoError(t, k.DayDispatchFlows.Set(ctx, collections.Join4(gateDay, gateAddress(t, k, who(1)), modelKey(gateModelID(1), 1), gateAddress(t, k, who(2))), types.DayDispatchFlow{Amount: shared.NewAmount(1)}))
+	host.snapshot(1, map[uint32]gateNode{0: {bond: gateMinStake, models: []byte{1}}, 1: {bond: 3 * gateMinStake, models: []byte{1}}})
+	require.NoError(t, k.sampleModelGates(ctx))
+	require.Equal(t, []uint64{types.ShareDenominator / 4}, servedShares(t, k, ctx, gateDay, 1))
+}
+
+// A chain started from an export limits the open day as the one it came from: the
+// shares, the bonds and the quota of the day are in the file.
+func TestLimitsAreTheSameAfterAnImport(t *testing.T) {
+	f := newUnreadLedger(t)
+	f.bank.quotaBps = 1_000
+	f.block(testGenesisDay)
+	f.send(f.order(1, 10, 20, 50_000*to1))
+	f.send(f.order(1, 10, 21, 45_000*to1))
+	f.send(f.order(1, 10, 22, 10_000*to1))
+	f.weighBonded(200_000*to1, map[byte]uint64{20: 5, 21: 45, 22: 50})
+	// The quota that is in force at the import is not the one of the day.
+	copied := newStore(t)
+	copied.unread, copied.bank.quotaBps = true, 5_000
+	gs, err := f.k.ExportGenesis(f.last)
+	require.NoError(t, err)
+	require.Len(t, gs.NodeWeightShares, 3)
+	require.Len(t, gs.DayModelPoolWeights, 1)
+	require.Len(t, gs.NodeDayBonds, 3)
+	require.Len(t, gs.DayNodeQuotas, 1)
+	importInto(t, f, copied)
+	requireSameExport(t, f, copied)
+	last, err := f.k.LastBlockTime.Get(f.last)
+	require.NoError(t, err)
+	require.NoError(t, copied.k.LastBlockTime.Set(copied.last, last))
+	for _, ledger := range []*ledgerFixture{f, copied} {
+		ledger.block(testGenesisDay + 1)
+		ledger.checkExclusions(testGenesisDay)
+		require.Empty(t, ledger.missingShares())
+	}
+	require.NotZero(t, f.excluded(testGenesisDay, 10, 20), "the share limits this node")
+	require.NotZero(t, f.excluded(testGenesisDay, 10, 21), "and the bond this one")
+	for _, worker := range []byte{20, 21, 22} {
+		require.Equal(t, f.excluded(testGenesisDay, 10, worker), copied.excluded(testGenesisDay, 10, worker))
+	}
+	require.Equal(t, f.record(testGenesisDay).Pay, copied.record(testGenesisDay).Pay)
+
+	for name, duplicate := range map[string]func(*types.GenesisState){
+		"shares": func(gs *types.GenesisState) {
+			gs.NodeWeightShares = append(gs.NodeWeightShares, gs.NodeWeightShares[0])
+		},
+		"totals": func(gs *types.GenesisState) {
+			gs.DayModelPoolWeights = append(gs.DayModelPoolWeights, gs.DayModelPoolWeights[0])
+		},
+		"bonds":  func(gs *types.GenesisState) { gs.NodeDayBonds = append(gs.NodeDayBonds, gs.NodeDayBonds[0]) },
+		"quotas": func(gs *types.GenesisState) { gs.DayNodeQuotas = append(gs.DayNodeQuotas, gs.DayNodeQuotas[0]) },
+	} {
+		changed := *gs
+		duplicate(&changed)
+		fresh := newStore(t)
+		require.ErrorContains(t, fresh.k.InitGenesis(fresh.ctx, changed), "duplicate key", name)
+	}
+}
+
+// The limits are computed with the parameters of the day.
+func TestLimitsUseTheParametersOfTheDay(t *testing.T) {
+	f := newOutlierLedger(t)
+	params := types.DefaultParams()
+	params.OutlierMinSamples, params.OutlierQuantityMultipleBps, params.ConcentrationExemptBondBps = 1, 10_000, 50
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	f.block(testGenesisDay)
+	require.Equal(t, uint64(500), f.limit(1, 100, 2_000, 1_000), "the reference quantity is 1000")
+	f.send(f.order(1, 10, 20, 5_000*to1))
+	f.send(f.order(1, 10, 21, 5_000*to1))
+	f.weigh(map[byte]uint64{20: 1, 21: 999_999_999})
+	f.block(testGenesisDay + 1)
+	require.InDelta(t, float64(1_500*to1), float64(5_000*to1-f.excluded(testGenesisDay, 10, 20)), 1_000, "half a percent of the bond is exempt")
+	require.Greater(t, f.limit(1, 100, 2_000, 1_000), uint64(900), "one sample is enough")
+	require.Less(t, f.limit(1, 100, 4_000, 1_000), uint64(600), "and the percentile counts once, not twice")
 }

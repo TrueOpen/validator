@@ -40,25 +40,25 @@ func TestModelEmissionRate(t *testing.T) {
 		want                            uint32
 	}{
 		{"unused", 0, 3, 0, 330_000},
-		{"below the first tier", 549, 3, 0, 330_000},
-		{"at a tier", 550, 3, 0, 215_000},
-		{"below the next", 999, 3, 0, 215_000},
+		{"below the first tier", 249, 3, 0, 330_000},
+		{"at a tier", 250, 3, 0, 250_000},
+		{"below the next", 999, 3, 0, 190_000},
 		{"last tier", 2_500, 3, 0, 100_000},
 		{"above everything", MaxUtilizationBps, 3, 0, 100_000},
 		{"few entities", 0, 2, 330_000, 100_000},
-		{"falls at once", 1_000, 3, 330_000, 165_000},
-		{"stays", 1_000, 3, 165_000, 165_000},
-		{"too close to rise", 999, 3, 165_000, 165_000},
-		{"the margin is part of the tier above", 910, 3, 165_000, 165_000},
-		{"rises below the margin", 909, 3, 165_000, 215_000},
-		{"rises only as far as the margin lets it", 540, 3, 100_000, 215_000},
+		{"falls at once", 1_000, 3, 330_000, 160_000},
+		{"stays", 1_000, 3, 160_000, 160_000},
+		{"too close to rise", 999, 3, 160_000, 160_000},
+		{"the margin is part of the tier above", 910, 3, 160_000, 160_000},
+		{"rises below the margin", 909, 3, 160_000, 190_000},
+		{"rises only as far as the margin lets it", 240, 3, 100_000, 250_000},
 		{"rises over several tiers", 100, 3, 100_000, 330_000},
-		{"a previous rate that is no tier any more", 999, 3, 200_000, 200_000},
+		{"a previous rate that is no tier any more", 999, 3, 170_000, 170_000},
 	} {
 		require.Equal(t, tc.want, params.ModelEmissionRate(tc.utilization, tc.entities, tc.previous), tc.name)
 	}
 	params.EmissionRateRaiseMarginBps = 0
-	require.Equal(t, uint32(215_000), params.ModelEmissionRate(999, 3, 165_000), "without a margin it rises at the tier")
+	require.Equal(t, uint32(190_000), params.ModelEmissionRate(999, 3, 160_000), "without a margin it rises at the tier")
 	params.EmissionRateMinEntities = 0
 	require.Equal(t, uint32(330_000), params.ModelEmissionRate(0, 0, 0), "zero turns the entity rule off")
 }
@@ -69,8 +69,8 @@ func TestEmissionRateRulesValidate(t *testing.T) {
 		"same tier twice": func(p *EmissionParamsV1) {
 			p.EmissionRateTiers[1].FromUtilizationBps = p.EmissionRateTiers[0].FromUtilizationBps
 		},
-		"tier out of reach": func(p *EmissionParamsV1) { p.EmissionRateTiers[4].FromUtilizationBps = 10_001 },
-		"no rate":           func(p *EmissionParamsV1) { p.EmissionRateTiers[4].EmissionRatePpm = 0 },
+		"tier out of reach": func(p *EmissionParamsV1) { p.EmissionRateTiers[5].FromUtilizationBps = 10_001 },
+		"no rate":           func(p *EmissionParamsV1) { p.EmissionRateTiers[5].EmissionRatePpm = 0 },
 		"rate does not fall": func(p *EmissionParamsV1) {
 			p.EmissionRateTiers[1].EmissionRatePpm = p.EmissionRateTiers[0].EmissionRatePpm
 		},
@@ -83,13 +83,9 @@ func TestEmissionRateRulesValidate(t *testing.T) {
 				p.EmissionRateTiers = append(p.EmissionRateTiers, EmissionRateTierV1{FromUtilizationBps: i + 1, EmissionRatePpm: 1_000 - i})
 			}
 		},
-		"unused minimum samples":   func(p *EmissionParamsV1) { p.OutlierMinSamples = 1 },
-		"unused quantity multiple": func(p *EmissionParamsV1) { p.OutlierQuantityMultipleBps = 1 },
-		"unused price multiple":    func(p *EmissionParamsV1) { p.OutlierPriceCapMultipleBps = 1 },
-		"unused exempt part":       func(p *EmissionParamsV1) { p.ConcentrationExemptBondBps = 1 },
-		"entities without tiers":   func(p *EmissionParamsV1) { *p = DefaultParams(); p.EmissionRateMinEntities = 1 },
-		"average without tiers":    func(p *EmissionParamsV1) { *p = DefaultParams(); p.EmissionRateAverageDays = 1 },
-		"margin without tiers":     func(p *EmissionParamsV1) { *p = DefaultParams(); p.EmissionRateRaiseMarginBps = 1 },
+		"entities without tiers": func(p *EmissionParamsV1) { *p = DefaultParams(); p.EmissionRateMinEntities = 1 },
+		"average without tiers":  func(p *EmissionParamsV1) { *p = DefaultParams(); p.EmissionRateAverageDays = 1 },
+		"margin without tiers":   func(p *EmissionParamsV1) { *p = DefaultParams(); p.EmissionRateRaiseMarginBps = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			params := tieredParams()
@@ -103,18 +99,4 @@ func TestEmissionRateRulesValidate(t *testing.T) {
 		params.EmissionRateTiers = append(params.EmissionRateTiers, EmissionRateTierV1{FromUtilizationBps: i + 1, EmissionRatePpm: 1_000 - i})
 	}
 	require.NoError(t, params.Validate(), "sixteen tiers are allowed")
-}
-
-func TestGenesisRefusesRowsNothingReads(t *testing.T) {
-	require.NoError(t, DefaultGenesis().Validate())
-	for name, mutate := range map[string]func(*GenesisState){
-		"shares":  func(gs *GenesisState) { gs.NodeWeightShares = []NodeWeightShare{{}} },
-		"weights": func(gs *GenesisState) { gs.DayModelPoolWeights = []DayModelPoolWeight{{}} },
-		"bonds":   func(gs *GenesisState) { gs.NodeDayBonds = []NodeDayBond{{}} },
-		"quotas":  func(gs *GenesisState) { gs.DayNodeQuotas = []DayNodeQuota{{}} },
-	} {
-		gs := DefaultGenesis()
-		mutate(gs)
-		require.ErrorContains(t, gs.Validate(), "not supported yet", name)
-	}
 }

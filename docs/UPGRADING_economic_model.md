@@ -134,9 +134,10 @@ are the `RecommendedEmissionRate*` in `x/emission/types/emission_rate.go`:
 | Utilization from | Rate |
 |---|---|
 | 0 | 0.33 (`emission_rate_ppm`) |
-| 5.5% | 0.215 |
-| 10% | 0.165 |
-| 15% | 0.145 |
+| 2.5% | 0.25 |
+| 5% | 0.19 |
+| 10% | 0.16 |
+| 15% | 0.14 |
 | 20% | 0.13 |
 | 25% | 0.10 |
 
@@ -150,3 +151,9 @@ once, and rises only when the utilization is below the tier by
 The rate of a day is fixed when the day closes and recorded in
 `DayModelFlow.emission_rate_ppm`. Rewards that wait for their mint do not change with
 later rates. Emission that is not paid stays in the bucket.
+
+The concentration limit compares a node with its part of the stake in the pool of the
+model. The bond of a node is divided evenly over the models it can be drawn for, as it
+is for the pool stake itself: every whitelisted model that any read of the pool in the
+last three days found it available for. A model it no longer serves counts until those
+days have passed. Only list models a node really serves.

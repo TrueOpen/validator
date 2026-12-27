@@ -165,8 +165,8 @@ type modelGateModel struct {
 	stake uint64
 	// members holds the addresses each counted node is known by.
 	members [][]string
-	// workers are the nodes dispatch can draw for the model.
-	workers []workerWeight
+	// workers are the counted nodes with their part of the stake.
+	workers []workerStake
 }
 
 func (k Keeper) samplePool(ctx context.Context, pool types.HubPoolKeeper, snapshot hubtypes.CandidatePoolSnapshotState, day, second uint64) error {
@@ -276,7 +276,6 @@ func addMemberToModels(ctx context.Context, pool types.HubPoolKeeper, snapshot h
 		if err != nil || weight == 0 {
 			continue
 		}
-		models[model].workers = append(models[model].workers, workerWeight{operator: member.OperatorAddress, weight: uint64(weight), bond: active})
 		minimum, err := shared.ParseAmount(profile.MinStakeSnapshot)
 		if err != nil || active < minimum {
 			continue
@@ -290,7 +289,9 @@ func addMemberToModels(ctx context.Context, pool types.HubPoolKeeper, snapshot h
 	addresses := modelGateAddresses(ctx, pool, member.OperatorAddress)
 	for _, s := range served {
 		model := &models[s.model]
-		model.stake = shared.SaturatingAddUint64(model.stake, min(part, shared.SaturatingMulUint64(s.minimum, modelGateStakeCap)))
+		stake := min(part, shared.SaturatingMulUint64(s.minimum, modelGateStakeCap))
+		model.stake = shared.SaturatingAddUint64(model.stake, stake)
+		model.workers = append(model.workers, workerStake{operator: member.OperatorAddress, stake: stake, models: uint64(len(served)), bond: active})
 		model.members = append(model.members, addresses)
 	}
 }
