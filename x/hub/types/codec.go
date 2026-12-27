@@ -45,6 +45,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgDelistModel{}, "trueopen/x/hub/MsgDelistModel"},
 	{&MsgTreasurySpend{}, "trueopen/x/hub/MsgTreasurySpend"},
 	{&MsgReplaceBuilderSet{}, "trueopen/x/hub/MsgReplaceBuilderSet"},
+	{&MsgUpdateTxPolicy{}, "trueopen/x/hub/MsgUpdateTxPolicy"},
 	{&MsgRegisterBondFunder{}, "trueopen/x/hub/MsgRegisterBondFunder"},
 }
 

@@ -9,6 +9,7 @@ import (
 	sdkmath "cosmossdk.io/math"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -35,6 +36,7 @@ type mainnetGenesis struct {
 	bank      *banktypes.GenesisState
 	slashing  *slashingtypes.GenesisState
 	gov       *govv1.GenesisState
+	auth      *authtypes.GenesisState
 }
 
 func newMainnetGenesis() mainnetGenesis {
@@ -43,7 +45,9 @@ func newMainnetGenesis() mainnetGenesis {
 		hub: hubtypes.DefaultGenesis(), task: tasktypes.DefaultGenesis(), timelock: timelocktypes.DefaultGenesis(),
 		emission: emissiontypes.DefaultGenesis(), stakebook: stakebooktypes.DefaultGenesis(), custody: custodytypes.DefaultGenesis(),
 		bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
+		auth: authtypes.DefaultGenesisState(),
 	}
+	g.hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
 	params := &g.hub.Params
 	params.Beacon.VrfRequiredFromHeight = 1
 	params.Phase0.BusinessDenom, params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
@@ -85,7 +89,7 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		timelocktypes.ModuleName: cdc.MustMarshalJSON(g.timelock), emissiontypes.ModuleName: cdc.MustMarshalJSON(g.emission),
 		stakebooktypes.ModuleName: cdc.MustMarshalJSON(g.stakebook), custodytypes.ModuleName: cdc.MustMarshalJSON(g.custody),
 		banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
-		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
+		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov), authtypes.ModuleName: cdc.MustMarshalJSON(g.auth),
 	}
 }
 
@@ -120,12 +124,23 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"native_token_enabled must be true":     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
 		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },
-		"bootstrap_pool must have":              func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Available = one },
-		"allocated or frozen":                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
-		"stake_voting_active must be false":     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
-		"slash_fraction_double_sign":            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
-		"12 cliff and 24 linear months":         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
-		"must start unreleased":                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
+		"tx_policy.params.rule_version":         func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"business_denom must be uto1":           func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },
+		"bridge.bootstrap must not be armed": func(g *mainnetGenesis) {
+			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
+		},
+		"service address of a gateway": func(g *mainnetGenesis) {
+			g.hub.Builders = []hubtypes.BuilderState{{CurrentServiceAddress: sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()}}
+		},
+		"service address of a GPU node": func(g *mainnetGenesis) {
+			g.hub.CortexNodes = []hubtypes.CortexNodeState{{CurrentServiceAddress: sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()}}
+		},
+		"bootstrap_pool must have":          func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Available = one },
+		"allocated or frozen":               func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
+		"stake_voting_active must be false": func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
+		"slash_fraction_double_sign":        func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
+		"12 cliff and 24 linear months":     func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
+		"must start unreleased":             func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
 		"whitelist entry 0": func(g *mainnetGenesis) {
 			g.emission.PendingWhitelist = []emissiontypes.WhitelistEntry{{ReferenceUnitPrice: one, ReferenceQuantity: 1}}
 		},

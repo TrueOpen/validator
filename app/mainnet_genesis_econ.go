@@ -8,6 +8,7 @@ import (
 	sdkmath "cosmossdk.io/math"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -68,6 +69,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		bank      banktypes.GenesisState
 		gov       govv1.GenesisState
 		slashing  slashingtypes.GenesisState
+		auth      authtypes.GenesisState
 	)
 	for _, section := range []struct {
 		name  string
@@ -77,10 +79,12 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		{timelocktypes.ModuleName, &timelock, func() error { return timelock.ValidateMainnetGenesis() }},
 		{tasktypes.ModuleName, &task, func() error { return checkMainnetTaskParams(task.Params) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},
+		{hubtypes.ModuleName, nil, func() error { return checkMainnetTxPolicy(hub) }},
 		{emissiontypes.ModuleName, &emission, func() error { return checkMainnetEmission(emission) }},
 		{stakebooktypes.ModuleName, &stakebook, func() error { return checkMainnetStakebook(stakebook) }},
 		{banktypes.ModuleName, &bank, nil},
 		{custodytypes.ModuleName, &custody, func() error { return checkMainnetCustody(custody, bank) }},
+		{authtypes.ModuleName, &auth, func() error { return checkMainnetSigners(auth, hub) }},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
 	} {
@@ -129,6 +133,51 @@ func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
 	}
 	if params.Service.WorkerQuotaPeriodValueBpsOfBond == 0 {
 		return fmt.Errorf("service.worker_quota_period_value_bps_of_bond must be positive, or the bond of a GPU node does not limit its orders")
+	}
+	return nil
+}
+
+// checkMainnetTxPolicy requires blocks that enforce a fee from the start, in the
+// native token, and no transaction bound to go without one.
+func checkMainnetTxPolicy(hub hubtypes.GenesisState) error {
+	if hub.TxPolicy == nil || !hub.TxPolicy.Params.Enabled() {
+		return fmt.Errorf("tx_policy.params.rule_version must be %d, or blocks take transactions without a fee", hubtypes.TxPolicyRuleVersionV1)
+	}
+	if denom := hub.Params.Phase0.BusinessDenom; denom != shared.NativeDenom {
+		return fmt.Errorf("phase0.business_denom must be %s, the denom of the fees, got %q", shared.NativeDenom, denom)
+	}
+	if hub.Bridge.Bootstrap.Mode == hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED {
+		return fmt.Errorf("bridge.bootstrap must not be armed: the native token pays the first fee")
+	}
+	return nil
+}
+
+// checkMainnetSigners requires an account for everyone whose protocol messages
+// need no fee. The chain cannot check a signature of an address that has none.
+func checkMainnetSigners(auth authtypes.GenesisState, hub hubtypes.GenesisState) error {
+	accounts, err := authtypes.UnpackAccounts(auth.Accounts)
+	if err != nil {
+		return err
+	}
+	exists := make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		exists[account.GetAddress().String()] = true
+	}
+	need := func(who, address string) error {
+		if address != "" && !exists[address] {
+			return fmt.Errorf("%s %s has no account", who, address)
+		}
+		return nil
+	}
+	for _, builder := range hub.Builders {
+		if err := need("the service address of a gateway", builder.CurrentServiceAddress); err != nil {
+			return err
+		}
+	}
+	for _, node := range hub.CortexNodes {
+		if err := need("the service address of a GPU node", node.CurrentServiceAddress); err != nil {
+			return err
+		}
 	}
 	return nil
 }

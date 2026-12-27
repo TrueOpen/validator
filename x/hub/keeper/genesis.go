@@ -378,6 +378,9 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	if err := k.initTreasurySpendGenesis(ctx, genState); err != nil {
 		return err
 	}
+	if err := k.initTxPolicyGenesis(ctx, genState); err != nil {
+		return err
+	}
 	if err := k.EnsureTreasurySpendReceiptInvariant(ctx); err != nil {
 		return fmt.Errorf("treasury spend receipt invariant: %w", err)
 	}
@@ -818,6 +821,14 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	if sequence, err := k.EconTreasurySpendSequence.Get(ctx); err == nil {
 		genesis.NextTreasurySpendSequence = sequence
 	} else if !errors.Is(err, collections.ErrNotFound) {
+		return nil, err
+	}
+	if policy, err := k.TxPolicyRecord.Get(ctx); err == nil {
+		genesis.TxPolicy = &policy
+	} else if !errors.Is(err, collections.ErrNotFound) {
+		return nil, err
+	}
+	if genesis.ProtocolQuotas, err = collectMapValues[collections.Pair[uint32, string], types.ProtocolQuotaState](ctx, k.ProtocolQuota); err != nil {
 		return nil, err
 	}
 	genesis.TreasurySpendReceipts, err = k.exportTreasurySpendReceipts(ctx)

@@ -44,6 +44,8 @@ type Keeper struct {
 	EconDelistedModelCursor   collections.Item[[]byte]
 	EconTreasurySpendRecord   collections.Map[uint64, types.TreasurySpendRecordState]
 	EconTreasurySpendYear     collections.Item[types.TreasurySpendYearState]
+	TxPolicyRecord            collections.Item[types.TxPolicyState]
+	ProtocolQuota             collections.Map[collections.Pair[uint32, string], types.ProtocolQuotaState]
 	EconTreasurySpendSequence collections.Item[uint64]
 	// EndBlockStepFailingTime is step -> (seconds it has been failing, UNIX time
 	// of its last failing block).
@@ -595,6 +597,9 @@ func NewKeeper(
 	k.EconTreasurySpendRecord = collections.NewMap(sb, types.EconTreasurySpendRecordKey, "econ_treasury_spend_record", collections.Uint64Key, codec.CollValue[types.TreasurySpendRecordState](cdc))
 	k.EconTreasurySpendYear = collections.NewItem(sb, types.EconTreasurySpendYearKey, "econ_treasury_spend_year", codec.CollValue[types.TreasurySpendYearState](cdc))
 	k.EconTreasurySpendSequence = collections.NewItem(sb, types.EconTreasurySpendSequenceKey, "econ_treasury_spend_sequence", collections.Uint64Value)
+	k.TxPolicyRecord = collections.NewItem(sb, types.TxPolicyKey, "tx_policy", codec.CollValue[types.TxPolicyState](cdc))
+	k.ProtocolQuota = collections.NewMap(sb, types.ProtocolQuotaKey, "tx_protocol_quota",
+		collections.PairKeyCodec(collections.Uint32Key, collections.StringKey), codec.CollValue[types.ProtocolQuotaState](cdc))
 	k.EndBlockStepFailingTime = collections.NewMap(sb, types.EndBlockStepFailingTimeKey, "endblock_step_failing_time", collections.StringKey,
 		collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)))
 
