@@ -52,6 +52,7 @@ func newMainnetGenesis() mainnetGenesis {
 	params.Service.WorkerQuotaPeriodValueBpsOfBond = hubtypes.RecommendedWorkerQuotaPeriodValueBpsOfBond
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
+	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
 	g.timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
@@ -115,6 +116,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"fee rule 5 is not ready":               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
 		"got 7200 and 1799":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
+		"batch_settlement_period_blocks":        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks = 0 },
 		"native_token_enabled must be true":     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
 		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },

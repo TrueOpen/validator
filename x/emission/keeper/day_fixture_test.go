@@ -37,13 +37,14 @@ const testGenesisDay = uint64(20_000)
 type ledgerBank struct {
 	key      *storetypes.KVStoreKey
 	disabled bool
+	quotaBps uint32
 	// refuse names receivers a payment to fails.
 	refuse map[string]bool
 }
 
 func (b *ledgerBank) GetModuleAddress(name string) sdk.AccAddress { return address.Module(name)[:20] }
 func (b *ledgerBank) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
-	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: !b.disabled}
+	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: !b.disabled, WorkerQuota: hubtypes.WorkerQuotaTerms{PeriodValueBpsOfBond: b.quotaBps}}
 }
 
 func (b *ledgerBank) get(ctx context.Context, name string) uint64 {

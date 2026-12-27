@@ -14,8 +14,11 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
-// weigh records the dispatch weights of the nodes of model 1 for the last day.
-func (f *ledgerFixture) weigh(weights map[byte]uint64) {
+// weigh records the dispatch weights of the nodes of model 1 for the last day. Each
+// has a bond large enough for the whole exempt amount.
+func (f *ledgerFixture) weigh(weights map[byte]uint64) { f.weighBonded(300_000*to1, weights) }
+
+func (f *ledgerFixture) weighBonded(bond uint64, weights map[byte]uint64) {
 	f.t.Helper()
 	day, _ := ledgerDay(f.last)
 	// Shares are kept only while there is some flow.
@@ -25,7 +28,7 @@ func (f *ledgerFixture) weigh(weights map[byte]uint64) {
 	var workers []workerWeight
 	for b := byte(0); b < 255; b++ {
 		if weights[b] != 0 {
-			workers = append(workers, workerWeight{operator: who(b).String(), weight: weights[b]})
+			workers = append(workers, workerWeight{operator: who(b).String(), weight: weights[b], bond: bond})
 		}
 	}
 	require.NoError(f.t, f.k.recordWorkerShares(f.last, day, modelKey(testModel(1), 1), workers))
@@ -224,10 +227,103 @@ func TestExemptAmountIsOnePerNode(t *testing.T) {
 func TestNoSharesBeforeTheFirstFlow(t *testing.T) {
 	f := newLedger(t)
 	f.block(testGenesisDay)
-	require.NoError(t, f.k.recordWorkerShares(f.last, testGenesisDay, modelKey(testModel(1), 1), []workerWeight{{who(10).String(), 1}}))
+	require.NoError(t, f.k.recordWorkerShares(f.last, testGenesisDay, modelKey(testModel(1), 1), []workerWeight{{operator: who(10).String(), weight: 1}}))
 	has, err := f.k.ShareTotals.Has(f.last, collections.Join(testGenesisDay, modelKey(testModel(1), 1)))
 	require.NoError(t, err)
 	require.False(t, has)
+}
+
+// The first order that earns emission has the pool read again, also when the pool of
+// the day was read before it.
+func TestFirstFlowReadsThePoolAgain(t *testing.T) {
+	k, ctx, host := newGateFixture(t, gateGenesis(gateEntry(1, 600, 3, 10_000)))
+	host.snapshot(1, threeNodes(300, 1))
+	require.NoError(t, k.sampleModelGates(ctx))
+	key := modelKey(gateModelID(1), 1)
+	read := func(day uint64) bool {
+		has, err := k.ShareTotals.Has(ctx, collections.Join(day, key))
+		require.NoError(t, err)
+		return has
+	}
+	require.False(t, read(gateDay))
+	flow := types.OrderFlow{ModelID: gateModelID(1), ProfileVersion: 1, Gateway: who(1), Worker: who(2), ComputeAmount: 1, InferenceFee: 1}
+	require.NoError(t, k.addDispatchFlow(ctx, gateDay, key, flow))
+	require.NoError(t, k.sampleModelGates(ctx))
+	require.True(t, read(gateDay))
+	bond, err := k.WorkerBonds.Get(ctx, collections.Join(gateDay, nodeName(1)))
+	require.NoError(t, err)
+	require.Equal(t, uint64(300), bond)
+
+	// Later orders do not.
+	reads := host.reads
+	flow.Worker = who(3)
+	require.NoError(t, k.addDispatchFlow(ctx, gateDay, key, flow))
+	require.NoError(t, k.sampleModelGates(ctx))
+	require.Equal(t, reads, host.reads)
+}
+
+// The read of the next day limits a day that ended before any read of its own.
+func TestDayWithoutAReadUsesTheNextOne(t *testing.T) {
+	f := newLedger(t)
+	f.block(testGenesisDay)
+	f.send(f.order(1, 20, 10, 900_000*to1))
+	f.last = f.at(testGenesisDay+1, 5)
+	f.weigh(map[byte]uint64{10: 1, 11: 99})
+	f.block(testGenesisDay + 1)
+	require.Equal(t, 891_000*to1, f.excluded(testGenesisDay, 20, 10))
+	f.checkExclusions(testGenesisDay)
+}
+
+// A small bond has a small exempt amount.
+func TestExemptAmountFollowsTheBond(t *testing.T) {
+	for bond, exempt := range map[uint64]uint64{0: 0, 120_000 * to1: 1_200 * to1, 300_000 * to1: 3_000 * to1, 900_000 * to1: 3_000 * to1} {
+		f := newLedger(t)
+		f.block(testGenesisDay)
+		f.weighBonded(bond, map[byte]uint64{10: 1, 11: 999_999_999})
+		f.send(f.order(1, 20, 10, 100_000*to1))
+		f.block(testGenesisDay + 1)
+		require.InDelta(t, float64(100_000*to1-exempt), float64(f.excluded(testGenesisDay, 20, 10)), 1_000, "bond %d", bond)
+	}
+}
+
+// What counts for a node on a day follows its bond, over all its gateways, and what
+// the day before left. The multiple of the concentration limit does not matter.
+func TestFlowOfANodeIsBoundedPerDay(t *testing.T) {
+	f := newLedger(t)
+	f.bank.quotaBps = 1_000
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.ConcentrationMultipleBps = 0
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	// The bond of 300,000 allows 30,000 per day.
+	day := testGenesisDay
+	for i, step := range []struct{ sent, counted uint64 }{
+		{100_000, 60_000}, {100_000, 30_000}, {20_000, 20_000}, {100_000, 40_000}, {0, 0}, {100_000, 60_000},
+	} {
+		at := day + uint64(i)
+		f.block(at)
+		// The rows of the day before are still needed.
+		require.NoError(t, f.k.BeginBlocker(f.last))
+		// The largest bond of the day is the one that counts.
+		for _, bond := range []uint64{1, 300_000 * to1, 1} {
+			f.weighBonded(bond, map[byte]uint64{10: 1})
+		}
+		if step.sent == 0 {
+			continue
+		}
+		f.send(f.order(1, 20, 10, step.sent/4*to1))
+		f.send(f.order(1, 21, 10, step.sent/4*3*to1))
+		f.block(at + 1)
+		excluded := f.excluded(at, 20, 10) + f.excluded(at, 21, 10)
+		require.InDelta(t, float64((step.sent-step.counted)*to1), float64(excluded), 2, "day %d", i)
+		f.checkExclusions(at)
+	}
+	require.NoError(t, f.k.BeginBlocker(f.last))
+	for back, want := range map[uint64]bool{1: true, 2: true, 3: false} {
+		has, err := f.k.WorkerBonds.Has(f.last, collections.Join(day+6-back, who(10).String()))
+		require.NoError(t, err)
+		require.Equal(t, want, has, "the bond of %d days before", back)
+	}
 }
 
 // An order revoked between the limit and the close leaves the day as if it had
