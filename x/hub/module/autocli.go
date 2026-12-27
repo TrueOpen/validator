@@ -247,6 +247,17 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "source_epoch"}, {ProtoField: "reward_bucket"}},
 				},
 				{
+					RpcMethod: "TxPolicy",
+					Use:       "tx-policy",
+					Short:     "Shows the fee rules blocks enforce and the denom fees are paid in",
+				},
+				{
+					RpcMethod:      "ProtocolQuota",
+					Use:            "protocol-quota [holder-address] [bucket-kind]",
+					Short:          "Shows the gas an account may still use on protocol messages without a fee",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "holder_address"}, {ProtoField: "bucket_kind"}},
+				},
+				{
 					RpcMethod: "Treasury",
 					Use:       "treasury",
 					Short:     "Shows the authoritative treasury ledger",
