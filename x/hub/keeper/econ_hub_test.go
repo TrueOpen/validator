@@ -533,7 +533,7 @@ func TestNoPartialUnbondBelowARaisedFloor(t *testing.T) {
 		require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 	}
 	operator := econNode(t, f, 0x3b, 3_000_000)
-	declareTaskLiabilitySupportForTest(t, f, operator, shared.DutyWorker, "floor-model", 1, testServiceBondMinInitial, 5)
+	declareTaskLiabilitySupportForTest(t, f, operator, "WORKER", "floor-model", 1, testServiceBondMinInitial, 5)
 	idle := econNode(t, f, 0x3c, 3_000_000)
 	setFloor(2_000_000)
 	for _, node := range []string{operator, idle} {
