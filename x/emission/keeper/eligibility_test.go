@@ -290,6 +290,9 @@ func TestDayWaitsForAReadOfThePool(t *testing.T) {
 	f.block(day)
 	f.send(f.order(1, 20, 10, 900_000*to1))
 	f.send(f.order(1, 21, 15, 900_000*to1))
+	// Neither a read of the day before nor one of another model is what it waits for.
+	require.NoError(t, f.k.ModelGateScan.Set(f.last, collections.Join3(day-1, uint64(100), shared.Hash32Key(testModel(9)))))
+	require.NoError(t, f.k.ShareTotals.Set(f.last, collections.Join(later, modelKey(testModel(2), 1)), 1))
 	for _, second := range []uint64{100, 200, 3_699} {
 		f.blockAt(later, second)
 		require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day).Status)

@@ -161,8 +161,8 @@ func (k Keeper) openDays(ctx context.Context, today uint64) error {
 	return k.LastBlockTime.Set(ctx, uint64(sdk.UnwrapSDKContext(ctx).BlockTime().Unix()))
 }
 
-// writeOpenDay freezes the parameters of the day, the order quota of the hub included, after an accepted update that
-// applies from it has taken over.
+// writeOpenDay freezes the parameters of the day, the order quota of the hub
+// included, after an accepted update that applies from it has taken over.
 func (k Keeper) writeOpenDay(ctx context.Context, day uint64, hasBlock bool) error {
 	floor := zeroAmount
 	nextMeta, err := optional(ctx, k.NextParamsMeta)
