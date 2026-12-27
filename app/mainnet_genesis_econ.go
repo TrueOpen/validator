@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	sdkmath "cosmossdk.io/math"
@@ -80,7 +81,12 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		{emissiontypes.ModuleName, &emission, func() error { return checkMainnetEmission(emission) }},
 		{stakebooktypes.ModuleName, &stakebook, func() error { return checkMainnetStakebook(stakebook) }},
 		{banktypes.ModuleName, &bank, nil},
-		{custodytypes.ModuleName, &custody, func() error { return checkMainnetCustody(custody, bank) }},
+		{custodytypes.ModuleName, &custody, func() error {
+			if err := checkMainnetCustody(chainID, custody, bank); err != nil {
+				return err
+			}
+			return checkMainnetSeats(custody, task, stakebook, emission)
+		}},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
 	} {
@@ -215,7 +221,7 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 // checkMainnetCustody requires the custody accounts to hold the liquidity and the
 // foundation's part, and their totals to say so. x/custody only reports a
 // difference, because a running chain must not stop over one.
-func checkMainnetCustody(custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
+func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
 	balances := map[string]sdkmath.Int{}
 	for _, balance := range bank.Balances {
 		balances[balance.Address] = balance.Coins.AmountOf(shared.NativeDenom)
@@ -230,6 +236,9 @@ func checkMainnetCustody(custody custodytypes.GenesisState, bank banktypes.Genes
 	}
 	held := sdkmath.ZeroInt()
 	for _, account := range custody.Custodies {
+		if err := custodytypes.PresetRules().ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
+			return fmt.Errorf("custody %d: %w", account.Id, err)
+		}
 		booked, balance := sdkmath.ZeroInt(), sdkmath.ZeroInt()
 		if amount, ok := received[account.Id]; ok {
 			units, err := shared.ParseAmount(amount)
@@ -251,6 +260,55 @@ func checkMainnetCustody(custody custodytypes.GenesisState, bank banktypes.Genes
 	}
 	if want := sdkmath.NewIntFromUint64(mainnetGenesisLiquidity + mainnetGenesisFoundation); !held.Equal(want) {
 		return fmt.Errorf("the custody accounts must hold %s%s for liquidity and the foundation, got %s", want, shared.NativeDenom, held)
+	}
+	return nil
+}
+
+// checkMainnetSeats requires a custody account, which acts only when several members
+// agree, wherever one address holds a power over other people's money: a single key
+// must not. The chain has no multisig keys, so nothing else can stand for several.
+func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
+	type kind = custodytypes.CustodyActionKind
+	type seat struct {
+		name, address string
+		needs         []kind
+	}
+	seats := []seat{
+		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority},
+		{name: "bootstrap_operator_address", address: stakebook.Params.BootstrapOperatorAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+		}},
+	}
+	for i, grant := range emission.VestingGrants {
+		if grant.PendingBeneficiaryAddress != "" {
+			return fmt.Errorf("vesting_grants[%d]: a new chain has no change of beneficiary under way", i)
+		}
+		seats = append(seats, seat{
+			name: fmt.Sprintf("vesting_grants[%d].beneficiary_address", i), address: grant.BeneficiaryAddress,
+			needs: []kind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
+		})
+	}
+	for _, payee := range emission.BuilderPayees {
+		if payee.PendingPayeeAddress != "" {
+			return fmt.Errorf("the builder payee of %s: a new chain has no change of payee under way", payee.Category)
+		}
+		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress})
+	}
+	accounts := map[string]custodytypes.Custody{}
+	for _, account := range custody.Custodies {
+		accounts[account.Address] = account
+	}
+	for _, seat := range seats {
+		account, ok := accounts[seat.address]
+		if !ok {
+			return fmt.Errorf("%s must be a custody account of this genesis, got %q", seat.name, seat.address)
+		}
+		for _, action := range seat.needs {
+			if !slices.Contains(account.AllowedActions, action) {
+				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
+			}
+		}
 	}
 	return nil
 }
