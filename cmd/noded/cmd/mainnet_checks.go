@@ -48,7 +48,7 @@ func warnMempoolConfig(serverCtx *server.Context) {
 		serverCtx.Logger.Warn("mempool.recheck = false in config.toml. A validator needs true: its mempool limits and the order of its blocks rely on it")
 	}
 	if maxTxs := serverCtx.Viper.GetInt(server.FlagMempoolMaxTxs); maxTxs >= 0 {
-		serverCtx.Logger.Warn("mempool.max-txs in app.toml is not -1. A validator needs -1: otherwise its blocks do not put protocol messages first", "max-txs", maxTxs)
+		serverCtx.Logger.Warn("mempool.max-txs in app.toml is not -1. A validator needs -1: with max-txs >= 0 the node runs a priority mempool that rejects every block carrying a beacon, so it cannot follow the chain while the transaction policy is on", "max-txs", maxTxs)
 	}
 }
 

@@ -352,7 +352,12 @@ func (b *proposalBuilder) addWithEarlier(w *waitingTx, withinShare bool) {
 		return // in a block already
 	}
 	var need txRoom
-	carried, classLeft := b.carried[signer.address], b.classLeft[w.class]
+	carried := b.carried[signer.address]
+	// perClass is what this group takes of each capped class, the message w and
+	// everything carried before it alike: a challenge carried in front of a duty
+	// still draws down the challenge share, so it cannot ride into the protocol
+	// room uncounted.
+	perClass := map[txClass]*txRoom{}
 	for sequence := b.next[signer.address]; sequence <= signer.sequence; sequence++ {
 		tx := b.bySigner[signer.address][sequence]
 		if tx == nil || !b.stillValid(tx) {
@@ -362,11 +367,26 @@ func (b *proposalBuilder) addWithEarlier(w *waitingTx, withinShare bool) {
 		if tx.class == ordinaryTx {
 			carried += tx.gas
 		}
+		if b.classLeft[tx.class] != nil {
+			r := perClass[tx.class]
+			if r == nil {
+				r = &txRoom{}
+				perClass[tx.class] = r
+			}
+			r.gas, r.bytes, r.txs = r.gas+tx.gas, r.bytes+tx.size, r.txs+1
+		}
 		if !b.left.fits(need) {
 			return
 		}
-		if withinShare && (carried > proposalCarriedGas || !b.protocolLeft.fits(need) || classLeft != nil && !classLeft.fits(need)) {
-			return
+		if withinShare {
+			if carried > proposalCarriedGas || !b.protocolLeft.fits(need) {
+				return
+			}
+			for class, r := range perClass {
+				if !b.classLeft[class].fits(*r) {
+					return
+				}
+			}
 		}
 		txs = append(txs, tx)
 	}
@@ -375,8 +395,8 @@ func (b *proposalBuilder) addWithEarlier(w *waitingTx, withinShare bool) {
 	}
 	if withinShare {
 		b.protocolLeft.take(need)
-		if classLeft != nil {
-			classLeft.take(need)
+		for class, r := range perClass {
+			b.classLeft[class].take(*r)
 		}
 		b.carried[signer.address] = carried
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 
 	sdkmath "cosmossdk.io/math"
@@ -264,6 +265,47 @@ func TestProposalLimitsWhatGoesAlong(t *testing.T) {
 	}
 	f.arrived("send", ordinaryTx, 100_000, "a", 5)
 	require.Equal(t, []string{"challenge 0", "challenge 1", "challenge 2", "challenge 3", "send", "challenge 4"}, f.propose(1<<20))
+}
+
+// TestProposalChargesCarriedChallenges is the same limit for a challenge that
+// rides in front of a duty of the same signer: a node that owes a duty cannot
+// push paid challenges into the protocol share uncounted by sending the challenge
+// just before its duty. Five signers each send a 10,000,000 gas challenge and then
+// their duty; only four challenges (40,000,000) fit the challenge share, the fifth
+// signer's pair waits until after it.
+func TestProposalChargesCarriedChallenges(t *testing.T) {
+	f := newProposalFixture(t)
+	f.ctx = f.ctx.WithConsensusParams(cmtproto.ConsensusParams{Block: &cmtproto.BlockParams{MaxGas: 200_000_000}})
+	f.limit = 200_000_000
+	for i := range 5 {
+		v := fmt.Sprintf("v%d", i)
+		f.duties.owed[f.address(v)] = true
+		f.arrived(fmt.Sprintf("challenge %d", i), challengeTx, 10_000_000, v, 5)
+		f.arrived(fmt.Sprintf("duty %d", i), nodeDutyTx, 100, v, 6)
+	}
+	f.arrived("send", ordinaryTx, 100_000, "a", 5)
+	names := f.propose(1 << 20)
+
+	// The ordinary transaction marks the end of the protocol share. Count the
+	// challenge gas that went in front of it.
+	boundary := slices.Index(names, "send")
+	require.GreaterOrEqual(t, boundary, 0, "the ordinary transaction was placed")
+	var inShare uint64
+	before, after := 0, 0
+	for i, name := range names {
+		if !strings.HasPrefix(name, "challenge") {
+			continue
+		}
+		if i < boundary {
+			inShare += 10_000_000
+			before++
+		} else {
+			after++
+		}
+	}
+	require.LessOrEqual(t, inShare, uint64(proposalChallengeGas), "carried challenges draw down the challenge share")
+	require.Equal(t, 4, before)
+	require.Equal(t, 1, after, "the fifth signer's challenge and duty wait until after the share")
 }
 
 // A block that did not become final leaves its transactions for the next proposal
