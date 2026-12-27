@@ -178,6 +178,38 @@ func TestCappedRewardIsRevokedInPart(t *testing.T) {
 	}
 }
 
+// A capped day goes on alike after an export and import: revoking an order of it and
+// claiming its reward give the same, before the mint and after it.
+func TestCappedDayAfterAnImport(t *testing.T) {
+	for _, days := range []uint64{1, 7} {
+		f := newCappedLedger(t, 500)
+		f.block(testGenesisDay)
+		f.bond(testGenesisDay, 20, 20_000)
+		bad := f.order(1, 10, 20, 25_000*to1)
+		f.send(bad)
+		f.send(f.order(1, 10, 20, 75_000*to1))
+		f.run(testGenesisDay+1, testGenesisDay+days)
+		f.block(testGenesisDay + days)
+		require.NotZero(t, f.weight(testGenesisDay, 20, inferenceRole).CappedWeight)
+
+		copied := newStore(t)
+		importInto(t, f, copied)
+		requireSameExport(t, f, copied)
+		last, err := f.k.LastBlockTime.Get(f.last)
+		require.NoError(t, err)
+		require.NoError(t, copied.k.LastBlockTime.Set(copied.last, last))
+		var claimed []uint64
+		for _, ledger := range []*ledgerFixture{f, copied} {
+			require.NoError(t, ledger.k.RevokeOrderFlow(ledger.last, bad, who(20)))
+			ledger.run(testGenesisDay+days+1, testGenesisDay+9)
+			claimed = append(claimed, units(t, ledger.claim(who(20), 9).Amount))
+			ledger.checkBooks()
+		}
+		require.Equal(t, claimed[0], claimed[1])
+		require.InDelta(t, float64(750*to1), float64(claimed[0]), 10)
+	}
+}
+
 // Every limit is far above the rewards: the day is the same as without any.
 func TestDailyRewardCapOutOfReach(t *testing.T) {
 	var records []types.DayRecord
