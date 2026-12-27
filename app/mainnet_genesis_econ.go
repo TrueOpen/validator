@@ -229,6 +229,9 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 	if pool.Allocated != none || pool.Frozen != none {
 		return fmt.Errorf("bootstrap_pool must have nothing allocated or frozen")
 	}
+	if !stakebook.Params.ValidatorVotesNeedMajority {
+		return fmt.Errorf("params.validator_votes_need_majority must be true")
+	}
 	if stakebook.StakeVotingActive || stakebook.StakeVotingSinceTime != 0 {
 		return fmt.Errorf("stake_voting_active must be false and stake_voting_since_time 0: the chain switches by itself when enough is staked")
 	}

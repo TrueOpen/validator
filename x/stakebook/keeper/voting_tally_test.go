@@ -422,3 +422,35 @@ func TestGovHooksDoNothingWithoutTheNativeToken(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, byStake)
 }
+
+// Whether validators need a majority is fixed when voting starts, and never applies
+// to a proposal that stake decides.
+func TestValidatorMajorityIsFixedWhenVotingStarts(t *testing.T) {
+	f, _ := newTallyFixture(t)
+	set := func(on bool) {
+		t.Helper()
+		params, err := f.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.ValidatorVotesNeedMajority = on
+		require.NoError(t, f.Params.Set(f.ctx, params))
+	}
+	needed := func(id uint64) bool {
+		t.Helper()
+		yes, err := f.NeedsValidatorMajority(f.ctx, id)
+		require.NoError(t, err)
+		return yes
+	}
+	require.False(t, types.DefaultParams().ValidatorVotesNeedMajority, "off unless a genesis or a vote says so")
+	f.propose(1, voteRoutine)
+	require.NoError(t, f.SnapshotProposal(f.ctx, 2, voteRoutine))
+	set(true)
+	require.NoError(t, f.StartProposalVoting(f.ctx, 2))
+	f.propose(3, voteRoutine)
+	f.activate()
+	f.propose(4, voteRoutine)
+	set(false)
+	f.propose(5, voteRoutine)
+	for id, want := range map[uint64]bool{1: false, 2: true, 3: true, 4: false, 5: false, 9: false} {
+		require.Equal(t, want, needed(id), "proposal %d", id)
+	}
+}

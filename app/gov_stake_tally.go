@@ -10,6 +10,10 @@ package app
 // 2026-12-27. The switch happens by itself, once, and is never undone; x/stakebook
 // stores it. A proposal made before the switch is still counted the old way.
 //
+// Until the switch, StakebookParamsV1.validator_votes_need_majority can ask for the
+// votes of more than half of all validators. It has nothing to do with the switch: off,
+// a proposal needs only what x/gov asks for.
+//
 // After the switch, while less than those 210 million are staked, a proposal needs both
 // the stake and a yes from more than half of the validators.
 //
@@ -116,7 +120,15 @@ func (app *App) installStakeTally() {
 			if err != nil {
 				return math.LegacyDec{}, nil, err
 			}
-			return defaultTally(ctx, equalVotes, proposal)
+			total, results, err := defaultTally(ctx, equalVotes, proposal)
+			if err != nil {
+				return total, results, err
+			}
+			needed, err := app.StakebookKeeper.NeedsValidatorMajority(ctx, proposal.Id)
+			if needed && !overHalf(results[govv1.OptionYes], validators) {
+				total = results[govv1.OptionAbstain] // x/gov always rejects this
+			}
+			return total, results, err
 		}
 		if err != nil {
 			// An error here would stop the chain. A proposal nobody can count fails.
@@ -130,6 +142,18 @@ func (app *App) installStakeTally() {
 		total, results := stakeResults(tally, bonded)
 		return total, results, nil
 	})(app.GovKeeper)
+}
+
+// overHalf reports whether yes is more than half of what all validators that can vote
+// at this moment hold together, also those that did not vote. They hold the same
+// amount each, so this is more than half of the validators. A quorum of 15% alone
+// would let two of ten decide while the others are away.
+func overHalf(yes math.LegacyDec, validators map[string]govv1.ValidatorGovInfo) bool {
+	all := math.ZeroInt()
+	for _, validator := range validators {
+		all = all.Add(validator.BondedTokens)
+	}
+	return yes.MulInt64(2).GT(math.LegacyNewDecFromInt(all))
 }
 
 // validatorAccounts are the accounts of the validators x/gov counts: all bonded ones

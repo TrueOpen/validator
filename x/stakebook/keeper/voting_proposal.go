@@ -69,7 +69,23 @@ func (k Keeper) StartProposalVoting(ctx context.Context, proposalID uint64) erro
 	if vote.TierParams, err = k.tierRule(ctx, vote.Tier); err != nil {
 		return err
 	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	vote.ValidatorMajority = params.ValidatorVotesNeedMajority && !vote.StakeVoting
 	return k.ProposalVotes.Set(ctx, proposalID, vote)
+}
+
+// NeedsValidatorMajority reports whether more than half of the validators have to
+// vote for a proposal that equal validator votes decide. It is fixed when voting
+// starts, and false for a proposal without a snapshot.
+func (k Keeper) NeedsValidatorMajority(ctx context.Context, proposalID uint64) (bool, error) {
+	vote, err := k.ProposalVotes.Get(ctx, proposalID)
+	if errors.Is(err, collections.ErrNotFound) {
+		return false, nil
+	}
+	return vote.ValidatorMajority, err
 }
 
 // votingStarted reports whether the pass rule is fixed. No valid rule has a
