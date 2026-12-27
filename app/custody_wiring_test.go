@@ -225,13 +225,22 @@ func TestTheLargestReviewFitsTheExemptGas(t *testing.T) {
 	require.NoError(t, err)
 	params.Verification.CheatReviewAuthority = custody.Address
 	require.NoError(t, app.TaskKeeper.Params.Set(ctx, params))
+	// All of them are against one node, whose history rows are as long as they get.
+	// Each penalty rewrites them.
 	var ids []uint64
+	operator := sdk.AccAddress(append(make([]byte, 19), 1))
+	worker := operator.String()
+	history, standing := tasktypes.MinerCheatHistoryState{Worker: worker}, tasktypes.V1VerifierStandingState{Verifier: worker}
 	for id := uint64(1); id <= 64; id++ {
 		ids = append(ids, id)
-		worker := sdk.AccAddress(append(make([]byte, 19), byte(id))).String()
+		history.Entries = append(history.Entries, tasktypes.CheatHistoryEntryV1{EffectId: id, Height: 60_000_000, Tier: 3})
+		standing.MissedPeriods_30D = append(standing.MissedPeriods_30D, tasktypes.V1MissedPeriodEntryV1{Period: 20_600, Height: 60_000_000, SlashedBps: 100, TrueMiss: true, PenaltyId: id})
+		standing.WrongVotes_90D = append(standing.WrongVotes_90D, tasktypes.V1WrongVoteEntryV1{Period: 20_600, JudgedHeight: 60_000_000, PenaltyId: id, Tombstone: true})
 		require.NoError(t, app.TaskKeeper.V1C2.PendingEffect.Set(ctx, id, tasktypes.PendingCheatEffectState{EffectId: id, Worker: worker}))
 		require.NoError(t, app.TaskKeeper.V1C3.Penalty.Set(ctx, id, tasktypes.V1VerifierPendingPenaltyState{PenaltyId: id, Verifier: worker}))
 	}
+	require.NoError(t, app.TaskKeeper.V1C2.CheatHistory.Set(ctx, operator, history))
+	require.NoError(t, app.TaskKeeper.V1C3.Standing.Set(ctx, operator, standing))
 	server := custodykeeper.NewMsgServerImpl(app.CustodyKeeper)
 	for _, decision := range []custodytypes.CustodyPenaltyDecision{
 		custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD, custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,

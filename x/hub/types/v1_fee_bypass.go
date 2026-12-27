@@ -90,10 +90,15 @@ const (
 	// accounts: what one signer may send per block, each transaction with one
 	// message, the gas_wanted of a transaction, and that of all of them in a block.
 	// The last is apart from max_bypass_gas_per_block, which the duties of nodes and
-	// gateways need. The largest review, of 64 penalties, has to fit.
+	// gateways need, and lets a threshold of three act in one block.
+	//
+	// With five members the largest approvals measured are 3,720,000 gas for a review
+	// of 64 penalties and 3,550,000 for a tightening that closes 49 other proposals.
+	// With 32 members a tightening may have to close 319 others, which does not fit:
+	// they are cancelled one by one first.
 	RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock = uint32(1)
-	RecommendedV1FeeBypassMaxGasPerCustodyTx             = uint64(5_000_000)
-	RecommendedV1MaxCustodyBypassGasPerBlock             = uint64(25_000_000)
+	RecommendedV1FeeBypassMaxGasPerCustodyTx             = uint64(10_000_000)
+	RecommendedV1MaxCustodyBypassGasPerBlock             = uint64(30_000_000)
 	// V1FeeBypassMaxMsgsPerTx bounds the messages of one exempt transaction.
 	V1FeeBypassMaxMsgsPerTx = 8
 )
