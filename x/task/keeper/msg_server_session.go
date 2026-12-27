@@ -52,6 +52,13 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if group, changed := types.RuntimeImmutableTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, group)
 	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.k.checkInputAttestationUpdate(ctx, current.Dispatch, req.Params.Dispatch, height); err != nil {
+		return nil, err
+	}
 	if err := m.k.checkFeeRule5Params(ctx, req.Params); err != nil {
 		return nil, err
 	}
