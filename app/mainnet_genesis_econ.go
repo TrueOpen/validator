@@ -103,9 +103,33 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 	return nil
 }
 
-func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
+func checkFeeRuleReady(params tasktypes.TaskParamsV1) error {
 	if params.Fee.FeeRuleVersion == tasktypes.TaskFeeRuleVersionV5 && !feeRule5Ready {
 		return fmt.Errorf("fee rule %d is not ready", tasktypes.TaskFeeRuleVersionV5)
+	}
+	return nil
+}
+
+// checkExportedFeeRule refuses an export with a fee rule this binary must not run.
+// No chain can have got there by itself: only an upgrade handler starts the rule.
+func checkExportedFeeRule(cdc codec.JSONCodec, chainID string, modules map[string]json.RawMessage) error {
+	raw, ok := modules[tasktypes.ModuleName]
+	if !ok {
+		return nil
+	}
+	var task tasktypes.GenesisState
+	if err := cdc.UnmarshalJSON(raw, &task); err != nil {
+		return fmt.Errorf("decode task genesis: %w", err)
+	}
+	if err := checkFeeRuleReady(task.Params); err != nil {
+		return fmt.Errorf("exported genesis of chain %q: %w", chainID, err)
+	}
+	return nil
+}
+
+func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
+	if err := checkFeeRuleReady(params); err != nil {
+		return err
 	}
 	dispatch := params.Dispatch
 	if dispatch.DispatchChallengeWindowBlocks < tasktypes.RecommendedDispatchChallengeWindowBlocks ||

@@ -127,6 +127,12 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"whitelist entry 0": func(g *mainnetGenesis) {
 			g.emission.PendingWhitelist = []emissiontypes.WhitelistEntry{{ReferenceUnitPrice: one, ReferenceQuantity: 1}}
 		},
+		"whitelist entry 1": func(g *mainnetGenesis) {
+			g.emission.Whitelist = []emissiontypes.WhitelistEntry{
+				{ReferenceUnitPrice: shared.NewAmount(1_000_000), ReferenceQuantity: emissiontypes.MinReferenceOrder},
+				{ReferenceUnitPrice: one, ReferenceQuantity: 1},
+			}
+		},
 		"CATEGORY_TEAM must add up to":      func(g *mainnetGenesis) { g.emission.VestingGrants = g.emission.VestingGrants[1:] },
 		"CATEGORY_INVESTOR must add up to":  func(g *mainnetGenesis) { g.emission.VestingGrants[2].Total = one },
 		"owes no rewards":                   func(g *mainnetGenesis) { g.emission.ValidatorCashPool.Balance = one },
@@ -185,4 +191,23 @@ func TestNewChainNeedsTheWholeMintedSupply(t *testing.T) {
 	app = newTestApp(t)
 	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.OneInt()), sdk.AccAddress(bytes.Repeat([]byte{9}, 20)).String())
 	require.NoError(t, initChain(app, state))
+}
+
+// An export is restored without the checks of a new chain, but never with a fee
+// rule this binary must not run.
+func TestCheckMainnetGenesisHoldsAnExportToItsFeeRule(t *testing.T) {
+	cdc := newTestApp(t).appCodec
+	check := func(chainID string, change func(*mainnetGenesis)) error {
+		genesis := newMainnetGenesis()
+		genesis.hub.Params.Phase0.NativeTokenEnabled = false // refused on a new chain
+		change(&genesis)
+		raw, err := json.Marshal(genesis.sections(cdc))
+		require.NoError(t, err)
+		require.True(t, chainID != "trueopen-1" || SkipsMainnetGenesisCheck(chainID, 500, raw))
+		return CheckMainnetGenesis(cdc, chainID, 500, raw)
+	}
+	rule5 := func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() }
+	require.NoError(t, check("trueopen-1", func(*mainnetGenesis) {}))
+	require.ErrorContains(t, check("trueopen-1", rule5), "fee rule 5 is not ready")
+	require.NoError(t, check("trueopen-testnet-1", rule5))
 }
