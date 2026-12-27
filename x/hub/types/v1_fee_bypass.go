@@ -48,6 +48,7 @@ var RecommendedV1FeeBypassTypeURLs = []string{
 // whoever signs for them has nothing to pay with. Strictly sorted. A network that
 // has custody accounts adds them to its genesis.
 var CustodyFeeBypassTypeURLs = []string{
+	"/custody.v1.MsgCustodyAcceptCanceller",
 	"/custody.v1.MsgCustodyAllocateBootstrap",
 	"/custody.v1.MsgCustodyApprove",
 	"/custody.v1.MsgCustodyBeneficiary",
