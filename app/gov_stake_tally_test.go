@@ -79,6 +79,8 @@ func TestStakeResultsInBondedTokens(t *testing.T) {
 func TestProposalsFollowTheStakeAfterTheSwitch(t *testing.T) {
 	const to1 = emissiontypes.UTO1PerTO1
 	app, ctx, operator, _ := doubleSignChain(t)
+	// The day the fixture opens by hand has no parameters, which no genesis takes.
+	require.NoError(t, app.EmissionKeeper.DayRecords.Remove(ctx, 20_600))
 	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
 	owner := testAccount(1)
 	authority := app.GovKeeper.GetAuthority()
@@ -222,7 +224,9 @@ func TestProposalsFollowTheStakeAfterTheSwitch(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, proposal.Status, "%s: %s", proposal.Title, proposal.FailedReason)
 	}
-	chain.block(time.Second)
+	for range 3 { // one proposal is cleared per block
+		chain.block(time.Second)
+	}
 	left := 0
 	require.NoError(t, app.GovKeeper.Votes.Walk(chain.context(), nil, func(collections.Pair[uint64, sdk.AccAddress], govv1.Vote) (bool, error) {
 		left++
