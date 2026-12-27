@@ -35,6 +35,7 @@ func TestUrgentFor(t *testing.T) {
 	require.True(t, urgent(set(f.members[0], stopHotKey)))
 	require.False(t, urgent(set(f.members[0], raise)))
 	require.False(t, urgent(set(f.members[0], func(*types.CustodyLimits) {})), "no change")
+	require.False(t, urgent(set(f.members[0], func(l *types.CustodyLimits) { stopHotKey(l); raise(l) })), "loosens one limit")
 	require.False(t, urgent(set(addressOf(0x99), stopHotKey)), "not a member")
 
 	review := &types.MsgCustodyReviewPenalties{MemberAddress: f.members[0], CustodyId: 1}
@@ -55,10 +56,19 @@ func TestUrgentFor(t *testing.T) {
 	require.True(t, urgent(approve(stopping)))
 	other := approve(stopping)
 	other.CustodyId = 2
-	require.False(t, urgent(other), "another account")
+	second := f.custody()
+	second.Id = 2
+	require.NoError(t, f.k.Custodies.Set(f.ctx, second.Id, second))
+	id, _, yes := f.k.UrgentFor(f.ctx, other)
+	require.False(t, yes, "a proposal of another account")
+	require.Zero(t, id)
 	require.False(t, urgent(&types.MsgCustodyApprove{MemberAddress: f.members[1], CustodyId: 1, ProposalId: 99}))
+	withdrawn := f.setLimits(0, stopHotKey)
+	_, err := f.cancel(f.members[0], withdrawn.Id)
+	require.NoError(t, err)
+	require.False(t, urgent(approve(withdrawn)), "cancelled")
 	require.Equal(t, executed, f.pass(stopping).Status)
-	require.False(t, urgent(approve(stopping)), "closed")
+	require.False(t, urgent(approve(stopping)), "executed")
 
 	custody := f.custody()
 	custody.AllowedActions = nil
