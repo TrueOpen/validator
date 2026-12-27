@@ -37,14 +37,13 @@ const testGenesisDay = uint64(20_000)
 type ledgerBank struct {
 	key      *storetypes.KVStoreKey
 	disabled bool
-	quotaBps uint32
 	// refuse names receivers a payment to fails.
 	refuse map[string]bool
 }
 
 func (b *ledgerBank) GetModuleAddress(name string) sdk.AccAddress { return address.Module(name)[:20] }
 func (b *ledgerBank) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
-	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: !b.disabled, WorkerQuota: hubtypes.WorkerQuotaTerms{PeriodValueBpsOfBond: b.quotaBps}}
+	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: !b.disabled}
 }
 
 func (b *ledgerBank) get(ctx context.Context, name string) uint64 {
@@ -232,6 +231,7 @@ func countAll(_ context.Context, row *types.DayModelFlow, flow uint64) (uint64, 
 
 func ledgerGenesis() *types.GenesisState {
 	gs := types.DefaultGenesis()
+	gs.Params.RewardFlowBpsOfBond = 100_000
 	gs.Bucket = types.BucketState{
 		Water: shared.NewAmount(0), SupplySideStandard: shared.NewAmount(13_440_000 * types.UTO1PerTO1),
 		BuilderSideStandard: shared.NewAmount(3_780_000 * types.UTO1PerTO1), ValidatorFloor: shared.NewAmount(300_000 * types.UTO1PerTO1),
@@ -263,7 +263,7 @@ func newStore(t testing.TB) *ledgerFixture {
 	stores.MountStoreWithDB(bankKey, storetypes.StoreTypeDB, dbm.NewMemDB())
 	require.NoError(t, stores.LoadLatestVersion())
 	ctx := sdk.NewContext(stores, cmtproto.Header{}, false, log.NewNopLogger())
-	bank := &ledgerBank{key: bankKey, quotaBps: hubtypes.MaxWorkerQuotaPeriodValueBpsOfBond, refuse: map[string]bool{}}
+	bank := &ledgerBank{key: bankKey, refuse: map[string]bool{}}
 	stakes := &ledgerStakes{bank: bank, replaceErr: map[string]bool{}, badSnapshot: map[string]bool{}}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()),
 		addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()), address.Module("gov")[:20], bank, bank, bank, stakes)

@@ -109,6 +109,9 @@ func (gs GenesisState) Validate() error {
 	if err := gs.Params.Validate(); err != nil {
 		return fmt.Errorf("params: %w", err)
 	}
+	if err := gs.validateLimitRows(); err != nil {
+		return err
+	}
 	if gs.ParamsMeta.ParamsVersion == 0 {
 		return fmt.Errorf("params_meta.params_version must be positive")
 	}

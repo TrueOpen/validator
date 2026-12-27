@@ -347,46 +347,35 @@ func TestDayWithoutAnyReadCountsTheExemptAmount(t *testing.T) {
 	}
 }
 
-// The quota of the hub binds a day as it was when the day opened. A quota of zero does
-// not take the bound away.
+// What of its bond the flow of a node may count for is a parameter of the day. A change
+// during the day waits for the next one.
 func TestDailyBoundIsFrozenWithTheDay(t *testing.T) {
 	for _, c := range []struct {
 		name            string
 		opened, closing uint32
 		counted         uint64
 	}{
-		{"lowered after the day", 1_000, 1, 60_000},
-		{"turned off after the day", 1_000, 0, 60_000},
-		{"raised after the day", 1_000, 100_000, 60_000},
-		{"off all along", 0, 0, 85_680},
+		{"lowered during the day", 1_000, 1, 30_000},
+		{"raised during the day", 1_000, 100_000, 30_000},
+		{"not set", 0, 0, 75_000},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newUnreadLedger(t)
-			f.bank.quotaBps = c.opened
+			set := func(bps uint32) {
+				params, err := f.k.Params.Get(f.ctx)
+				require.NoError(t, err)
+				params.RewardFlowBpsOfBond = bps
+				require.NoError(t, f.k.Params.Set(f.ctx, params))
+			}
+			set(c.opened)
 			f.block(testGenesisDay)
+			set(c.closing)
 			f.weigh(map[byte]uint64{10: 1})
 			f.send(f.order(1, 20, 10, 100_000*to1))
-			f.bank.quotaBps = c.closing
 			f.block(testGenesisDay + 1)
 			require.Equal(t, (100_000-c.counted)*to1, f.excluded(testGenesisDay, 20, 10))
-			require.NoError(t, f.k.BeginBlocker(f.last))
-			for back, want := range map[uint64]bool{0: true, 1: false} {
-				has, err := f.k.DayQuotaBps.Has(f.last, testGenesisDay+1-back)
-				require.NoError(t, err)
-				require.Equal(t, want, has)
-			}
+			require.Equal(t, 100_000*to1, units(t, f.model(testGenesisDay).Amount), "what was paid stays")
 		})
-	}
-
-	// A day from a genesis file takes the first value it is closed with.
-	f := newUnreadLedger(t)
-	f.bank.quotaBps = 1_000
-	require.NoError(t, f.k.DayQuotaBps.Clear(f.ctx, nil))
-	for _, live := range []uint32{1_000, 1} {
-		f.bank.quotaBps = live
-		bps, err := f.k.dayQuotaBps(f.ctx, testGenesisDay)
-		require.NoError(t, err)
-		require.Equal(t, uint32(1_000), bps)
 	}
 }
 
@@ -402,19 +391,18 @@ func TestExemptAmountFollowsTheBond(t *testing.T) {
 	}
 }
 
-// What counts for a node on a day follows its bond, over all its gateways, and what
-// the day before left. The multiple of the concentration limit does not matter.
+// What counts for a node on a day follows its bond, over all its gateways. What a day
+// leaves is not added to the next. The multiple of the concentration limit does not matter.
 func TestFlowOfANodeIsBoundedPerDay(t *testing.T) {
 	f := newUnreadLedger(t)
-	f.bank.quotaBps = 1_000
 	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(t, err)
-	params.ConcentrationMultipleBps = 0
+	params.RewardFlowBpsOfBond, params.ConcentrationMultipleBps = 1_000, 0
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	// The bond of 300,000 allows 30,000 per day.
 	day := testGenesisDay
 	for i, step := range []struct{ sent, counted uint64 }{
-		{100_000, 60_000}, {100_000, 30_000}, {20_000, 20_000}, {100_000, 40_000}, {0, 0}, {100_000, 60_000},
+		{100_000, 30_000}, {100_000, 30_000}, {20_000, 20_000}, {100_000, 30_000}, {0, 0}, {100_000, 30_000},
 	} {
 		at := day + uint64(i)
 		f.block(at)
@@ -728,4 +716,93 @@ func TestOrderSamplesSurviveGenesis(t *testing.T) {
 	require.NoError(t, imported.k.InitGenesis(imported.ctx, *gs))
 	imported.last = imported.ctx.WithBlockHeight(f.last.BlockHeight()).WithBlockTime(f.last.BlockTime())
 	require.Equal(t, want, imported.limit(1, 400, 9_000, 1_000_000))
+}
+
+// A chain started from an export limits the open day as the one it came from: the
+// shares and the bonds are in the file.
+func TestLimitsAreTheSameAfterAnImport(t *testing.T) {
+	f := newUnreadLedger(t)
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.RewardFlowBpsOfBond = 1_000
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	f.block(testGenesisDay)
+	f.send(f.order(1, 10, 20, 50_000*to1))
+	f.send(f.order(1, 10, 21, 45_000*to1))
+	f.send(f.order(1, 10, 22, 10_000*to1))
+	f.weighBonded(200_000*to1, map[byte]uint64{20: 5, 21: 45, 22: 50})
+	copied := newStore(t)
+	copied.unread = true
+	gs, err := f.k.ExportGenesis(f.last)
+	require.NoError(t, err)
+	require.NoError(t, gs.Validate())
+	require.Len(t, gs.NodeWeightShares, 3)
+	require.Len(t, gs.DayModelPoolWeights, 1)
+	require.Len(t, gs.NodeDayBonds, 3)
+	importInto(t, f, copied)
+	requireSameExport(t, f, copied)
+	last, err := f.k.LastBlockTime.Get(f.last)
+	require.NoError(t, err)
+	require.NoError(t, copied.k.LastBlockTime.Set(copied.last, last))
+	for _, ledger := range []*ledgerFixture{f, copied} {
+		ledger.block(testGenesisDay + 1)
+		ledger.checkExclusions(testGenesisDay)
+		require.Empty(t, ledger.missingShares())
+	}
+	require.NotZero(t, f.excluded(testGenesisDay, 10, 20), "the share limits this node")
+	require.NotZero(t, f.excluded(testGenesisDay, 10, 21), "and the bond this one")
+	for _, worker := range []byte{20, 21, 22} {
+		require.Equal(t, f.excluded(testGenesisDay, 10, worker), copied.excluded(testGenesisDay, 10, worker))
+	}
+	require.Equal(t, f.record(testGenesisDay).Pay, copied.record(testGenesisDay).Pay)
+
+	for name, duplicate := range map[string]func(*types.GenesisState){
+		"shares": func(gs *types.GenesisState) {
+			gs.NodeWeightShares = append(gs.NodeWeightShares, gs.NodeWeightShares[0])
+		},
+		"totals": func(gs *types.GenesisState) {
+			gs.DayModelPoolWeights = append(gs.DayModelPoolWeights, gs.DayModelPoolWeights[0])
+		},
+		"bonds": func(gs *types.GenesisState) { gs.NodeDayBonds = append(gs.NodeDayBonds, gs.NodeDayBonds[0]) },
+	} {
+		changed := *gs
+		duplicate(&changed)
+		fresh := newStore(t)
+		require.ErrorContains(t, fresh.k.InitGenesis(fresh.ctx, changed), "duplicate key", name)
+	}
+	for name, damage := range map[string]func(*types.GenesisState){
+		"share": func(gs *types.GenesisState) {
+			gs.NodeWeightShares = []types.NodeWeightShare{gs.NodeWeightShares[0]}
+			gs.NodeWeightShares[0].SharePpb = types.ShareDenominator + 1
+		},
+		"total": func(gs *types.GenesisState) {
+			gs.DayModelPoolWeights = []types.DayModelPoolWeight{gs.DayModelPoolWeights[0]}
+			gs.DayModelPoolWeights[0].TotalWeight = 0
+		},
+		"bond": func(gs *types.GenesisState) {
+			gs.NodeDayBonds = []types.NodeDayBond{gs.NodeDayBonds[0]}
+			gs.NodeDayBonds[0].WorkerAddress = "x"
+		},
+	} {
+		changed := *gs
+		damage(&changed)
+		require.Error(t, changed.Validate(), name)
+	}
+}
+
+// The limits are computed with the parameters of the day.
+func TestLimitsUseTheParametersOfTheDay(t *testing.T) {
+	f := newOutlierLedger(t)
+	params := types.DefaultParams()
+	params.OutlierMinSamples, params.OutlierQuantityMultipleBps, params.ConcentrationExemptBondBps = 1, 10_000, 50
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	f.block(testGenesisDay)
+	require.Equal(t, uint64(500), f.limit(1, 100, 2_000, 1_000), "the reference quantity is 1000")
+	f.send(f.order(1, 10, 20, 5_000*to1))
+	f.send(f.order(1, 10, 21, 5_000*to1))
+	f.weigh(map[byte]uint64{20: 1, 21: 999_999_999})
+	f.block(testGenesisDay + 1)
+	require.InDelta(t, float64(1_500*to1), float64(5_000*to1-f.excluded(testGenesisDay, 10, 20)), 1_000, "half a percent of the bond is exempt")
+	require.Greater(t, f.limit(1, 100, 2_000, 1_000), uint64(900), "one sample is enough")
+	require.Less(t, f.limit(1, 100, 4_000, 1_000), uint64(600), "and the percentile counts once, not twice")
 }

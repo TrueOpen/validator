@@ -526,6 +526,7 @@ func TestExportAndImport(t *testing.T) {
 	randomStakes(f)
 	params := types.DefaultParams()
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
+	params.OperatorDailyRewardCaps = rewardCaps(0, 100_000)
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
 	next := testGenesisDay + 20

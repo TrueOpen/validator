@@ -115,7 +115,7 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 			dispatch.DispatchChallengeWindowBlocks, dispatch.DispatchChallengeResponseBlocks)
 	}
 	if params.Verification.BatchSettlementPeriodBlocks == 0 {
-		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive, or the orders of a GPU node have no quota")
+		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive")
 	}
 	return nil
 }
@@ -127,8 +127,10 @@ func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
 	if !params.EconomicsEnabled() {
 		return fmt.Errorf("schema_version must be at least %d, with the economics group", hubtypes.HubParamsSchemaVersionV4)
 	}
-	if params.Service.WorkerQuotaPeriodValueBpsOfBond == 0 {
-		return fmt.Errorf("service.worker_quota_period_value_bps_of_bond must be positive, or the bond of a GPU node does not limit its orders")
+	// What a node may earn emission for is limited by reward_flow_bps_of_bond. Its orders
+	// are not.
+	if params.Service.WorkerQuotaPeriodValueBpsOfBond != 0 {
+		return fmt.Errorf("service.worker_quota_period_value_bps_of_bond must be 0: a GPU node takes orders without a quota")
 	}
 	return nil
 }
