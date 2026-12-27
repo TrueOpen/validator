@@ -308,6 +308,24 @@ func TestProposalChargesCarriedChallenges(t *testing.T) {
 	require.Equal(t, 1, after, "the fifth signer's challenge and duty wait until after the share")
 }
 
+// TestProposalDoesNotCarryQuotaUnderAnAnswer is the matching limit for a gateway:
+// it cannot borrow one answer to bring its earlier dispatch records into the
+// answer share in the first round. Two 20,000,000 records and the answer are
+// 60,000,000, over the quarter-block (50,000,000) answer share, so the answer
+// waits until after the share. The records still go in under their own class.
+func TestProposalDoesNotCarryQuotaUnderAnAnswer(t *testing.T) {
+	f := newProposalFixture(t)
+	f.ctx = f.ctx.WithConsensusParams(cmtproto.ConsensusParams{Block: &cmtproto.BlockParams{MaxGas: 200_000_000}})
+	f.limit = 200_000_000
+	f.arrived("record 1", gatewayTx, 20_000_000, "g", 5)
+	f.arrived("record 2", gatewayTx, 20_000_000, "g", 6)
+	f.arrived("answer", gatewayAnswerTx, 20_000_000, "g", 7)
+	f.arrived("send", ordinaryTx, 100_000, "a", 5)
+	names := f.propose(1 << 20)
+	require.Greater(t, slices.Index(names, "answer"), slices.Index(names, "send"),
+		"the answer waits until after the protocol share, it cannot carry its records in over the answer share")
+}
+
 // A block that did not become final leaves its transactions for the next proposal
 // of the same height. After the height they are gone.
 func TestProposalAfterABlockThatWasNotFinal(t *testing.T) {
