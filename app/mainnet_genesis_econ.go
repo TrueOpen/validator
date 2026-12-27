@@ -89,11 +89,16 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetTxPolicy(hub) }},
 		{emissiontypes.ModuleName, &emission, func() error { return checkMainnetEmission(emission) }},
-		{stakebooktypes.ModuleName, &stakebook, func() error { return checkMainnetStakebook(stakebook) }},
+		{stakebooktypes.ModuleName, &stakebook, func() error {
+			if err := checkMainnetStakebook(stakebook); err != nil {
+				return err
+			}
+			return checkMainnetBootstrap(cdc, modules, stakebook, hub, emission)
+		}},
 		{banktypes.ModuleName, &bank, nil},
 		{authtypes.ModuleName, &auth, func() error { return checkMainnetNodeSigners(auth, hub) }},
 		{custodytypes.ModuleName, &custody, func() error {
-			if err := checkMainnetCustody(chainID, custody, bank, stakebook.BootstrapPool.Available); err != nil {
+			if err := checkMainnetCustody(chainID, custody, bank, stakebook.BootstrapPool); err != nil {
 				return err
 			}
 			if err := checkMainnetSigners(custody, auth, hub.Params); err != nil {
@@ -277,11 +282,6 @@ func checkMainnetEmission(emission emissiontypes.GenesisState) error {
 }
 
 func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
-	none := shared.NewAmount(0)
-	pool := stakebook.BootstrapPool
-	if pool.Allocated != none || pool.Frozen != none {
-		return fmt.Errorf("bootstrap_pool must have nothing allocated or frozen")
-	}
 	if !stakebook.Params.ValidatorVotesNeedMajority {
 		return fmt.Errorf("params.validator_votes_need_majority must be true")
 	}
@@ -298,7 +298,7 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 // hold the foundation's part together, however it is split, and the totals of the
 // accounts to say so. x/custody only reports a difference, because a running chain must
 // not stop over one.
-func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState, bootstrapPool shared.Amount) error {
+func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState, bootstrapPool stakebooktypes.BootstrapPool) error {
 	if len(custody.Proposals)+len(custody.DayUsages) != 0 {
 		return fmt.Errorf("a new chain has no custody proposals and no used daily limits")
 	}
@@ -315,11 +315,14 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 		received[totals.CustodyId] = totals.Received
 	}
 	missing := map[uint64]bool{liquidityCustodyID: true, exchangeCustodyID: true, custodytypes.FoundationCustodyID: true}
-	pool, err := shared.ParseAmount(bootstrapPool)
-	if err != nil {
-		return fmt.Errorf("bootstrap_pool: %w", err)
+	held := sdkmath.ZeroInt()
+	for _, part := range []shared.Amount{bootstrapPool.Available, bootstrapPool.Allocated} {
+		units, err := shared.ParseAmount(part)
+		if err != nil {
+			return fmt.Errorf("bootstrap_pool: %w", err)
+		}
+		held = held.Add(sdkmath.NewIntFromUint64(units))
 	}
-	held := sdkmath.NewIntFromUint64(pool)
 	for _, account := range custody.Custodies {
 		if err := custodytypes.PresetRules().ValidateThreshold(chainID, account.Id, len(account.MemberAddresses), account.Threshold); err != nil {
 			return fmt.Errorf("custody %d: %w", account.Id, err)
