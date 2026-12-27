@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Every round of an order can start at the first rank of the draw.** Upgrade
+  plan `v0.6.20-task-lifecycle`; no migration, store or module version change.
+  - New Task parameter `dispatch.full_walk_height`, 0 for unset. At 0 nothing
+    changes and the parameter hash is the same.
+  - Orders with an `earliest_submit_height` at or above it are dispatched again
+    from rank 0, over the members not asked yet. A draw challenge then counts
+    every rank up to the last one asked in the last round. Voided and revoked
+    attempts count towards `max_skips` for these orders.
+  - `DispatchRecordV1.walk_rule` states the rule the Builder followed: unset or
+    1 below the height, 2 from it on. A record that states the wrong rule is
+    refused on its own; nobody is penalized for it.
+  - The chain reads the current value, not the one a session froze. The height
+    has to be set at least 28800 blocks ahead, and cannot be moved or cleared
+    within 28800 blocks of it or after it.
+  - Set the height only when every active Builder states rule 1 in its records.
+    A Builder that does not know the later rule has its records refused from the
+    height on, and owes compensation for the tickets it sent.
 - **Parameters for the submission of audit material.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,

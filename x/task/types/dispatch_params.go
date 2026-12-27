@@ -92,8 +92,8 @@ func validateDispatchParams(p DispatchParamsV1, session SessionParamsV1) error {
 			return err
 		}
 	}
-	if p.FullWalkHeight != 0 {
-		return fmt.Errorf("dispatch.full_walk_height is not supported") // no rule reads it yet
+	if p.FullWalkHeight != 0 && !shared.IsBlockHeightV1(p.FullWalkHeight) {
+		return fmt.Errorf("dispatch.full_walk_height is not a block height")
 	}
 	if p.MaxSkips > MaxCandidateUnionMembersLimit {
 		return fmt.Errorf("dispatch.max_skips exceeds %d", MaxCandidateUnionMembersLimit)

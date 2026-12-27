@@ -122,6 +122,8 @@ type dispatchDrawInputs struct {
 	roster, first, pool []dispatch.RosterMember
 	classes             dispatchClasses
 	params              types.TaskParamsV1
+	// fullWalkHeight is the current one; params are those the task froze.
+	fullWalkHeight uint64
 }
 
 func (k Keeper) dispatchChallengeDrawInputs(ctx context.Context, record types.DispatchRecordState, core types.TaskCoreState, number uint32, roster, first *types.DispatchRosterV1, params types.TaskParamsV1) (dispatchDrawInputs, error) {
@@ -147,6 +149,10 @@ func (k Keeper) dispatchChallengeDrawInputs(ctx context.Context, record types.Di
 		return in, err
 	}
 	in.params, err = k.ParamsForTask(ctx, core.TaskId)
+	if err != nil {
+		return in, err
+	}
+	in.fullWalkHeight, err = k.currentFullWalkHeight(ctx)
 	return in, err
 }
 
@@ -203,7 +209,10 @@ func dispatchDrawIsWrong(record types.DispatchRecordState, sequence uint64, numb
 		if err != nil || len(previous.Attempts) == 0 {
 			return true
 		}
-		if previous.Pass == round.Pass {
+		// Under dispatchWalkFromStart the last round accounts for every rank. An
+		// earlier round may date from before the height, so it is judged as before.
+		full := round.Pass == 0 && int(number) == len(record.Rounds)-1 && dispatchWalkRule(in.fullWalkHeight, record.EarliestSubmitHeight) == dispatchWalkFromStart
+		if previous.Pass == round.Pass && !full {
 			lower = uint64(previous.Attempts[len(previous.Attempts)-1].Rank) + 1
 		}
 	}
@@ -399,7 +408,11 @@ func (m msgServer) ChallengeDispatchDoubleDispatch(ctx context.Context, req *typ
 		if height > closeHeight {
 			return row, 0, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CHALLENGE_WINDOW_CLOSED, fmt.Errorf("double dispatch window is closed"))
 		}
-		attempts, err := signedDispatchAttempts(record)
+		fullWalkHeight, err := m.k.currentFullWalkHeight(ctx)
+		if err != nil {
+			return row, 0, err
+		}
+		attempts, err := signedDispatchAttempts(record, fullWalkHeight)
 		if err != nil {
 			return row, 0, invalidDispatchChallengeProof(err.Error())
 		}
