@@ -58,12 +58,9 @@ type txPolicyTask interface {
 
 type txPolicyCustody interface {
 	SentByOperator(ctx context.Context, msg sdk.Msg) bool
-}
-
-// urgentCustody tells the operations of a custody account that cannot wait, such
-// as tightening its limits, from the others. It returns the account and how many
-// of its members must agree.
-type urgentCustody interface {
+	// UrgentFor tells the operations of a custody account that cannot wait, such as
+	// tightening its limits, from the others. It returns the account and how many of
+	// its members must agree.
 	UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, threshold uint32, urgent bool)
 }
 
@@ -90,7 +87,7 @@ const (
 var txPolicyQuotas = func() map[string]hubtypes.ProtocolQuotaBucketKind {
 	quotas := map[string]hubtypes.ProtocolQuotaBucketKind{}
 	for kind, urls := range map[hubtypes.ProtocolQuotaBucketKind][]string{
-		gatewayQuota: hubtypes.GatewayQuotaMsgTypeURLs, challengeQuota: hubtypes.ChallengeQuotaMsgTypeURLs, custodyQuota: hubtypes.CustodyQuotaMsgTypeURLs,
+		gatewayQuota: hubtypes.GatewayQuotaMsgTypeURLs, challengeQuota: hubtypes.ChallengeQuotaMsgTypeURLs, custodyQuota: hubtypes.CustodyFeeBypassTypeURLs,
 	} {
 		for _, url := range urls {
 			quotas[url] = kind
@@ -320,13 +317,9 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 // urgentOperation returns the custody account all the messages are urgent for,
 // nil if there is no single one.
 func (d *txPolicyDecorator) urgentOperation(ctx sdk.Context, msgs []sdk.Msg) *urgentOperation {
-	custody, ok := d.custody.(urgentCustody)
-	if !ok {
-		return nil
-	}
 	var operation *urgentOperation
 	for _, msg := range msgs {
-		id, threshold, urgent := custody.UrgentFor(ctx, msg)
+		id, threshold, urgent := d.custody.UrgentFor(ctx, msg)
 		if !urgent || (operation != nil && operation.custodyID != id) {
 			return nil
 		}

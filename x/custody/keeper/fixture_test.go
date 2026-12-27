@@ -18,6 +18,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
 
@@ -63,6 +64,7 @@ func sorted(addresses ...string) []string {
 type host struct {
 	key       storetypes.StoreKey
 	enabled   bool
+	accounts  map[string]bool
 	blocked   string
 	restrict  banktypes.SendRestrictionFn
 	calls     []string
@@ -151,6 +153,22 @@ func (h *host) CancelTimelockedFor(_ context.Context, canceller string, operatio
 	return h.call("cancel %s %d %s", canceller, operation, reason)
 }
 
+func (h *host) ReviewPenaltiesFor(_ context.Context, authority string, review types.CustodyReviewPenalties) error {
+	return h.call("review %s %d %d %v %s", authority, review.PenaltyKind, review.Decision, review.PenaltyIds, review.Reason)
+}
+
+func (h *host) HasAccount(_ context.Context, address sdk.AccAddress) bool {
+	return h.accounts[address.String()]
+}
+
+func (h *host) NewAccountWithAddress(_ context.Context, address sdk.AccAddress) sdk.AccountI {
+	return authtypes.NewBaseAccountWithAddress(address)
+}
+
+func (h *host) SetAccount(_ context.Context, account sdk.AccountI) {
+	h.accounts[account.GetAddress().String()] = true
+}
+
 type fixture struct {
 	t       *testing.T
 	ctx     sdk.Context
@@ -165,7 +183,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9}
+var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {
@@ -196,10 +214,11 @@ func emptyFixture(t *testing.T) *fixture {
 	ctx := testutil.DefaultContextWithKeys(
 		map[string]*storetypes.KVStoreKey{types.StoreKey: key, "fakebank": bankKey}, nil, nil,
 	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("trueopen-test-1").WithEventManager(sdk.NewEventManager())
-	h := &host{key: bankKey, enabled: true, slot: 1_000}
+	h := &host{key: bankKey, enabled: true, accounts: map[string]bool{}, slot: 1_000}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
-		Dependencies{Bank: h, Hub: h, Emission: h, Stakebook: h, BuilderPayee: h, Timelock: h})
+		Dependencies{Account: h, Bank: h, Hub: h, Emission: h, Stakebook: h, BuilderPayee: h, Timelock: h})
 	h.restrict = k.BookTransfer
+	k.SetPenaltyReviewer(h)
 	return &fixture{
 		t: t, ctx: ctx, k: k, msg: NewMsgServerImpl(k), query: NewQueryServerImpl(k), host: h, key: key,
 		members: sorted(addressOf(1), addressOf(2), addressOf(3), addressOf(4), addressOf(5)),
@@ -230,7 +249,7 @@ func (f *fixture) transfer(member int, amount uint64) types.CustodyProposal {
 
 func (f *fixture) get(id uint64) types.CustodyProposal {
 	f.t.Helper()
-	p, err := f.k.Proposals.Get(f.ctx, id)
+	p, err := f.k.proposal(f.ctx, id)
 	require.NoError(f.t, err)
 	return p
 }

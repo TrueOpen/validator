@@ -55,6 +55,10 @@ func TestActionHashMatchesWire(t *testing.T) {
 			Category: CustodyBuilderCategory_CUSTODY_BUILDER_CATEGORY_FOUNDATION, Step: propose, NewPayeeAddress: third,
 		}}},
 		"cancel_timelocked": {Content: &CustodyAction_CancelTimelocked{CancelTimelocked: &CustodyCancelTimelocked{OperationId: 7, Reason: "wrong recipient"}}},
+		"review_penalties": {Content: &CustodyAction_ReviewPenalties{ReviewPenalties: &CustodyReviewPenalties{
+			PenaltyKind: CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, Decision: CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
+			PenaltyIds: []uint64{5, 8}, Reason: "faulty checker release",
+		}}},
 	}
 
 	var doc struct {
@@ -158,6 +162,13 @@ func TestActionValidate(t *testing.T) {
 	cancel := func(id uint64, reason string) isCustodyAction_Content {
 		return &CustodyAction_CancelTimelocked{CancelTimelocked: &CustodyCancelTimelocked{OperationId: id, Reason: reason}}
 	}
+	review := func(kind CustodyPenaltyKind, decision CustodyPenaltyDecision, reason string, ids ...uint64) isCustodyAction_Content {
+		return &CustodyAction_ReviewPenalties{ReviewPenalties: &CustodyReviewPenalties{PenaltyKind: kind, Decision: decision, PenaltyIds: ids, Reason: reason}}
+	}
+	many := make([]uint64, 65)
+	for i := range many {
+		many[i] = uint64(i) + 1
+	}
 	for name, tc := range map[string]struct {
 		content isCustodyAction_Content
 		ok      bool
@@ -193,6 +204,18 @@ func TestActionValidate(t *testing.T) {
 		"cancel with a long reason":     {cancel(1, strings.Repeat("r", 257)), false},
 		"cancel with broken text":       {cancel(1, "\xff"), false},
 		"cancel without an operation":   {cancel(0, "r"), false},
+		"review":                        {review(1, 1, "r", 1, 2), true},
+		"review of most penalties":      {review(2, 2, "r", many[:64]...), true},
+		"review of too many penalties":  {review(2, 2, "r", many...), false},
+		"review of nothing":             {review(1, 1, "r"), false},
+		"review of id zero":             {review(1, 1, "r", 0), false},
+		"review of one penalty twice":   {review(1, 1, "r", 2, 2), false},
+		"review out of order":           {review(1, 1, "r", 2, 1), false},
+		"review without a kind":         {review(0, 1, "r", 1), false},
+		"review of an unknown kind":     {review(3, 1, "r", 1), false},
+		"review without a decision":     {review(1, 0, "r", 1), false},
+		"review with an unknown answer": {review(1, 3, "r", 1), false},
+		"review without a reason":       {review(1, 1, "", 1), false},
 		"members above the bound": {&CustodyAction_SetMembers{SetMembers: &CustodySetMembers{
 			MemberAddresses: make([]string, MaxMembers+1), Threshold: 1,
 		}}, false},

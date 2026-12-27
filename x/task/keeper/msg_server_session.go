@@ -55,6 +55,9 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if err := m.k.checkFeeRule5Params(ctx, req.Params); err != nil {
 		return nil, err
 	}
+	if err := m.k.checkReviewAuthority(ctx, current, req.Params); err != nil {
+		return nil, err
+	}
 	if err := m.k.validateV1Switch(ctx, req.Params); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 	}

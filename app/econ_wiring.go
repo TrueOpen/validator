@@ -13,6 +13,8 @@ import (
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
+	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
 )
 
@@ -45,8 +47,60 @@ func (app *App) wireEconModules(stakebookHub StakebookHub) error {
 	if err := app.StakebookKeeper.CheckVotingWiring(); err != nil {
 		return err
 	}
+	app.CustodyKeeper.SetPenaltyReviewer(penaltyReviewer{taskkeeper.NewMsgServerImpl(app.TaskKeeper)})
+	if err := app.CustodyKeeper.CheckPenaltyWiring(); err != nil {
+		return err
+	}
+	app.TimelockKeeper.SetCancellerCheck(app.checkSeat(custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED))
+	if err := app.TimelockKeeper.CheckWiring(); err != nil {
+		return err
+	}
+	app.StakebookKeeper.SetBootstrapOperatorCheck(app.checkSeat(
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+	))
+	if err := app.StakebookKeeper.CheckBootstrapWiring(); err != nil {
+		return err
+	}
 	app.StakebookKeeper.SetOperatorLinks(app.StakingKeeper, app.EmissionKeeper)
 	return app.StakebookKeeper.CheckOperatorWiring()
+}
+
+// checkSeat returns what keeps a power with several people on a chain with real value,
+// also after governance changes who holds it. The holder must be able to take needs.
+func (app *App) checkSeat(needs ...custodytypes.CustodyActionKind) func(context.Context, string) error {
+	return func(ctx context.Context, address string) error {
+		return app.CustodyKeeper.CheckSeat(ctx, address, needs...)
+	}
+}
+
+// penaltyReviewer sends what the members of a custody account decided through the
+// messages of x/task, which check that the account is the cheat review authority.
+type penaltyReviewer struct{ task tasktypes.MsgServer }
+
+func (r penaltyReviewer) ReviewPenaltiesFor(ctx context.Context, authority string, review custodytypes.CustodyReviewPenalties) error {
+	var action tasktypes.PendingCheatResolutionActionV1
+	switch review.Decision {
+	case custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL:
+		action = tasktypes.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL
+	case custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD:
+		action = tasktypes.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD
+	default:
+		return custodytypes.ErrInvalidAction.Wrap(review.Decision.String())
+	}
+	switch review.PenaltyKind {
+	case custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT:
+		_, err := r.task.ResolvePendingCheatEffect(ctx, &tasktypes.MsgResolvePendingCheatEffect{
+			Authority: authority, EffectIds: review.PenaltyIds, Action: action, Reason: review.Reason,
+		})
+		return err
+	case custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER:
+		_, err := r.task.ResolveVerifierPenalty(ctx, &tasktypes.MsgResolveVerifierPenalty{
+			Authority: authority, PenaltyIds: review.PenaltyIds, Action: action, Reason: review.Reason,
+		})
+		return err
+	default:
+		return custodytypes.ErrInvalidAction.Wrap(review.PenaltyKind.String())
+	}
 }
 
 // openProposals reads the state of a proposal in x/gov.

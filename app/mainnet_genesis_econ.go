@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	sdkmath "cosmossdk.io/math"
@@ -23,16 +24,22 @@ import (
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
-// The parts of what a mainnet issues at genesis. The first two are held by custody
-// accounts, the liquidity by the one with the id liquidityCustodyID.
+// The parts of what a mainnet issues at genesis. The first three are held by custody
+// accounts: the liquidity by liquidityCustodyID, the exchange's part by
+// exchangeCustodyID, which alone may have a hot key.
 const (
-	mainnetGenesisLiquidity  = 840_000_000 * emissiontypes.UTO1PerTO1
+	mainnetGenesisLiquidity  = 630_000_000 * emissiontypes.UTO1PerTO1
+	mainnetGenesisExchange   = 210_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisFoundation = 420_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisBootstrap  = 1_050_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisTeam       = 840_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisInvestors  = 630_000_000 * emissiontypes.UTO1PerTO1
-	mainnetGenesisMint       = mainnetGenesisLiquidity + mainnetGenesisFoundation + mainnetGenesisBootstrap + mainnetGenesisTeam + mainnetGenesisInvestors
+	mainnetGenesisMint       = mainnetGenesisLiquidity + mainnetGenesisExchange + mainnetGenesisFoundation + mainnetGenesisBootstrap + mainnetGenesisTeam + mainnetGenesisInvestors
 )
+
+// mainnetMaxHotDailyLimit is the most the hot key of the exchange's account may take
+// out in a day. It is a preset value.
+const mainnetMaxHotDailyLimit = 10_500_000 * emissiontypes.UTO1PerTO1
 
 // mainnetVestingTerms is how each vesting category is released.
 var mainnetVestingTerms = map[emissiontypes.VestingCategory]struct {
@@ -66,10 +73,10 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		emission  emissiontypes.GenesisState
 		stakebook stakebooktypes.GenesisState
 		custody   custodytypes.GenesisState
+		auth      authtypes.GenesisState
 		bank      banktypes.GenesisState
 		gov       govv1.GenesisState
 		slashing  slashingtypes.GenesisState
-		auth      authtypes.GenesisState
 	)
 	for _, section := range []struct {
 		name  string
@@ -83,8 +90,16 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		{emissiontypes.ModuleName, &emission, func() error { return checkMainnetEmission(emission) }},
 		{stakebooktypes.ModuleName, &stakebook, func() error { return checkMainnetStakebook(stakebook) }},
 		{banktypes.ModuleName, &bank, nil},
-		{custodytypes.ModuleName, &custody, func() error { return checkMainnetCustody(custody, bank) }},
-		{authtypes.ModuleName, &auth, func() error { return checkMainnetSigners(auth, hub) }},
+		{authtypes.ModuleName, &auth, func() error { return checkMainnetNodeSigners(auth, hub) }},
+		{custodytypes.ModuleName, &custody, func() error {
+			if err := checkMainnetCustody(chainID, custody, bank); err != nil {
+				return err
+			}
+			if err := checkMainnetSigners(custody, auth, hub.Params); err != nil {
+				return err
+			}
+			return checkMainnetSeats(custody, timelock, task, stakebook, emission)
+		}},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
 	} {
@@ -107,9 +122,33 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 	return nil
 }
 
-func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
+func checkFeeRuleReady(params tasktypes.TaskParamsV1) error {
 	if params.Fee.FeeRuleVersion == tasktypes.TaskFeeRuleVersionV5 && !feeRule5Ready {
 		return fmt.Errorf("fee rule %d is not ready", tasktypes.TaskFeeRuleVersionV5)
+	}
+	return nil
+}
+
+// checkExportedFeeRule refuses an export with a fee rule this binary must not run.
+// No chain can have got there by itself: only an upgrade handler starts the rule.
+func checkExportedFeeRule(cdc codec.JSONCodec, chainID string, modules map[string]json.RawMessage) error {
+	raw, ok := modules[tasktypes.ModuleName]
+	if !ok {
+		return nil
+	}
+	var task tasktypes.GenesisState
+	if err := cdc.UnmarshalJSON(raw, &task); err != nil {
+		return fmt.Errorf("decode task genesis: %w", err)
+	}
+	if err := checkFeeRuleReady(task.Params); err != nil {
+		return fmt.Errorf("exported genesis of chain %q: %w", chainID, err)
+	}
+	return nil
+}
+
+func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
+	if err := checkFeeRuleReady(params); err != nil {
+		return err
 	}
 	dispatch := params.Dispatch
 	if dispatch.DispatchChallengeWindowBlocks < tasktypes.RecommendedDispatchChallengeWindowBlocks ||
@@ -152,9 +191,9 @@ func checkMainnetTxPolicy(hub hubtypes.GenesisState) error {
 	return nil
 }
 
-// checkMainnetSigners requires an account for everyone whose protocol messages
-// need no fee. The chain cannot check a signature of an address that has none.
-func checkMainnetSigners(auth authtypes.GenesisState, hub hubtypes.GenesisState) error {
+// checkMainnetNodeSigners requires an account for every gateway and GPU node, whose
+// protocol messages need no fee. The chain cannot check a signature of an address that has none.
+func checkMainnetNodeSigners(auth authtypes.GenesisState, hub hubtypes.GenesisState) error {
 	accounts, err := authtypes.UnpackAccounts(auth.Accounts)
 	if err != nil {
 		return err
@@ -240,10 +279,13 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 	return nil
 }
 
-// checkMainnetCustody requires the custody accounts to hold the liquidity and the
-// foundation's part, and their totals to say so. x/custody only reports a
+// checkMainnetCustody requires the custody accounts to hold the two parts of the
+// liquidity, each in its own account, and the foundation's part, and their totals to say so. x/custody only reports a
 // difference, because a running chain must not stop over one.
-func checkMainnetCustody(custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
+func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
+	if len(custody.Proposals)+len(custody.DayUsages) != 0 {
+		return fmt.Errorf("a new chain has no custody proposals and no used daily limits")
+	}
 	balances := map[string]sdkmath.Int{}
 	for _, balance := range bank.Balances {
 		balances[balance.Address] = balance.Coins.AmountOf(shared.NativeDenom)
@@ -256,8 +298,12 @@ func checkMainnetCustody(custody custodytypes.GenesisState, bank banktypes.Genes
 		}
 		received[totals.CustodyId] = totals.Received
 	}
+	want := map[uint64]uint64{liquidityCustodyID: mainnetGenesisLiquidity, exchangeCustodyID: mainnetGenesisExchange}
 	held := sdkmath.ZeroInt()
 	for _, account := range custody.Custodies {
+		if err := custodytypes.PresetRules().ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
+			return fmt.Errorf("custody %d: %w", account.Id, err)
+		}
 		booked, balance := sdkmath.ZeroInt(), sdkmath.ZeroInt()
 		if amount, ok := received[account.Id]; ok {
 			units, err := shared.ParseAmount(amount)
@@ -272,13 +318,148 @@ func checkMainnetCustody(custody custodytypes.GenesisState, bank banktypes.Genes
 		if !balance.Equal(booked) {
 			return fmt.Errorf("custody %d holds %s%s but its totals say %s", account.Id, balance, shared.NativeDenom, booked)
 		}
-		if account.Id == liquidityCustodyID && !balance.Equal(sdkmath.NewIntFromUint64(mainnetGenesisLiquidity)) {
-			return fmt.Errorf("custody %d must hold the liquidity of %d%s, got %s", account.Id, uint64(mainnetGenesisLiquidity), shared.NativeDenom, balance)
+		if amount, ok := want[account.Id]; ok {
+			if !balance.Equal(sdkmath.NewIntFromUint64(amount)) {
+				return fmt.Errorf("custody %d must hold %d%s of the liquidity, got %s", account.Id, amount, shared.NativeDenom, balance)
+			}
+			if account.Limits.UnlimitedDaily {
+				return fmt.Errorf("custody %d holds liquidity and must have a daily limit", account.Id)
+			}
+			delete(want, account.Id)
+		}
+		// A stolen hot key costs a day's limit every day until the members stop it.
+		if account.Id != exchangeCustodyID && account.Limits.HotOperatorAddress != "" {
+			return fmt.Errorf("custody %d must have no hot operator: only custody %d supplies the exchange", account.Id, exchangeCustodyID)
+		}
+		if err := checkMainnetHotLimit(account.Limits); err != nil {
+			return fmt.Errorf("custody %d: %w", account.Id, err)
+		}
+		// The allowed actions are fixed at genesis.
+		if balance.IsPositive() && !slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER) {
+			return fmt.Errorf("custody %d holds tokens and must be allowed to TRANSFER", account.Id)
 		}
 		held = held.Add(balance)
 	}
-	if want := sdkmath.NewIntFromUint64(mainnetGenesisLiquidity + mainnetGenesisFoundation); !held.Equal(want) {
+	if len(want) != 0 {
+		return fmt.Errorf("custody %d and %d must exist: they hold the two parts of the liquidity", liquidityCustodyID, exchangeCustodyID)
+	}
+	if want := sdkmath.NewIntFromUint64(mainnetGenesisLiquidity + mainnetGenesisExchange + mainnetGenesisFoundation); !held.Equal(want) {
 		return fmt.Errorf("the custody accounts must hold %s%s for liquidity and the foundation, got %s", want, shared.NativeDenom, held)
+	}
+	return nil
+}
+
+// checkMainnetHotLimit bounds what a stolen hot key can take in a day.
+func checkMainnetHotLimit(limits custodytypes.CustodyLimits) error {
+	if limits.HotOperatorAddress == "" {
+		return nil
+	}
+	daily, err := shared.ParseAmount(limits.HotDailyLimit)
+	if err != nil {
+		return fmt.Errorf("hot_daily_limit: %w", err)
+	}
+	if daily == 0 || daily > mainnetMaxHotDailyLimit {
+		return fmt.Errorf("hot_daily_limit must be in [1, %d]%s, got %d", uint64(mainnetMaxHotDailyLimit), shared.NativeDenom, daily)
+	}
+	return nil
+}
+
+// checkMainnetSeats requires a custody account, which acts only when several members
+// agree, wherever one address holds a power over other people's money: a single key
+// must not. The chain has no multisig keys, so nothing else can stand for several.
+func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
+	type kind = custodytypes.CustodyActionKind
+	type seat struct {
+		name, address string
+		needs         []kind
+	}
+	replaceable := []seat{
+		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		}},
+		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		}},
+		{name: "bootstrap_operator_address", address: stakebook.Params.BootstrapOperatorAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+		}},
+	}
+	seats := slices.Clone(replaceable)
+	for i, grant := range emission.VestingGrants {
+		if grant.PendingBeneficiaryAddress != "" {
+			return fmt.Errorf("vesting_grants[%d]: a new chain has no change of beneficiary under way", i)
+		}
+		seats = append(seats, seat{
+			name: fmt.Sprintf("vesting_grants[%d].beneficiary_address", i), address: grant.BeneficiaryAddress,
+			needs: []kind{
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+			},
+		})
+	}
+	for _, payee := range emission.BuilderPayees {
+		if payee.PendingPayeeAddress != "" {
+			return fmt.Errorf("the builder payee of %s: a new chain has no change of payee under way", payee.Category)
+		}
+		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+		}})
+	}
+	accounts := map[string]custodytypes.Custody{}
+	for _, account := range custody.Custodies {
+		accounts[account.Address] = account
+	}
+	for _, seat := range seats {
+		account, ok := accounts[seat.address]
+		if !ok {
+			return fmt.Errorf("%s must be a custody account of this genesis, got %q", seat.name, seat.address)
+		}
+		for _, action := range seat.needs {
+			if !slices.Contains(account.AllowedActions, action) {
+				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
+			}
+		}
+	}
+	// Governance may give these three only to another account that has the actions, and
+	// the allowed actions are fixed at genesis. With a single one, lost or stolen keys
+	// could never be replaced.
+	for _, seat := range replaceable {
+		able := 0
+		for _, account := range custody.Custodies {
+			if !slices.ContainsFunc(seat.needs, func(action kind) bool { return !slices.Contains(account.AllowedActions, action) }) {
+				able++
+			}
+		}
+		if able < 2 {
+			return fmt.Errorf("%s: at least two custody accounts must be allowed to %s, got %d", seat.name, seat.needs, able)
+		}
+	}
+	return nil
+}
+
+// checkMainnetSigners requires what the first transaction of a member needs while
+// all tokens are in accounts without a key: an account, and a message without a fee.
+func checkMainnetSigners(custody custodytypes.GenesisState, auth authtypes.GenesisState, params hubtypes.HubParamsV2) error {
+	accounts, err := authtypes.UnpackAccounts(auth.Accounts)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, account := range accounts {
+		known[account.GetAddress().String()] = true
+	}
+	for _, account := range custody.Custodies {
+		for _, signer := range append([]string{account.Limits.HotOperatorAddress}, account.MemberAddresses...) {
+			if signer != "" && !known[signer] {
+				return fmt.Errorf("custody %d: %s needs an account in the auth genesis", account.Id, signer)
+			}
+		}
+	}
+	for _, url := range hubtypes.CustodyFeeBypassTypeURLs {
+		if !slices.Contains(params.Phase0.FeeBypassTypeUrls, url) {
+			return fmt.Errorf("fee_bypass_type_urls must contain %s: the members have no tokens for a fee", url)
+		}
 	}
 	return nil
 }

@@ -115,6 +115,10 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if k.deps.Timelock == nil {
 			return types.ErrNotImplemented.Wrap("timelock cancellation")
 		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
+		if k.late.penalties == nil {
+			return types.ErrNotImplemented.Wrap("penalty review")
+		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := action.GetSetMembers()
 		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
@@ -130,6 +134,9 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		limits := action.GetSetLimits()
+		if err := k.rules.ValidateHotOperator(sdk.UnwrapSDKContext(ctx).ChainID(), custody.Id, limits.HotOperatorAddress); err != nil {
+			return types.ErrInvalidAction.Wrap(err.Error())
+		}
 		if limits.HotOperatorAddress != "" {
 			if err := signer(limits.HotOperatorAddress); err != nil {
 				return err
@@ -144,16 +151,35 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 	return nil
 }
 
+// checkOpenProposals refuses one more proposal of a member who has too many open.
+// Those that a tightening of the limits closed do not count and are cleared away.
 func (k Keeper) checkOpenProposals(ctx context.Context, custodyID uint64, member string) error {
-	open := 0
+	var open []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewSuperPrefixedTripleRange[uint64, string, uint64](custodyID, member),
-		func(activeKey) (bool, error) {
-			open++
-			return open >= types.MaxOpenProposalsPerMember, nil
+		func(key activeKey) (bool, error) {
+			open = append(open, key.K3())
+			return len(open) >= types.MaxOpenProposalsPerMember, nil
 		}); err != nil {
 		return err
 	}
-	if open >= types.MaxOpenProposalsPerMember {
+	if len(open) < types.MaxOpenProposalsPerMember {
+		return nil
+	}
+	cleared := false
+	for _, id := range open {
+		p, err := k.proposal(ctx, id)
+		if err != nil {
+			return err
+		}
+		if p.Active() {
+			continue
+		}
+		if err := k.closeSuperseded(ctx, p); err != nil {
+			return err
+		}
+		cleared = true
+	}
+	if !cleared {
 		return types.ErrTooManyProposals.Wrapf("at most %d", types.MaxOpenProposalsPerMember)
 	}
 	return nil
@@ -209,7 +235,8 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return 0, nil
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
 		step = action.GetBeneficiary().Step

@@ -30,7 +30,8 @@ const (
 	MaxOpenProposalsPerMember = 10
 	MaxHotDestinations        = 32
 
-	maxCancelReasonBytes = 256
+	maxReasonBytes = 256
+	maxPenaltyIDs  = 64
 )
 
 // Validate checks the limits of the account at self. allowed are its actions.

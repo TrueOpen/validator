@@ -27,7 +27,8 @@ func (p TimelockParamsV1) ValidateForChain(chainID string) error {
 
 // ValidateMainnetGenesis is for the check of a fresh mainnet genesis, which
 // decides whether the chain is a mainnet and the genesis a fresh one. An export
-// is exempt from the canceller rule, because governance may turn cancelling off.
+// is exempt from the canceller rule, because a chain without real value may turn
+// cancelling off.
 func (gs GenesisState) ValidateMainnetGenesis() error {
 	if gs.Params.DelaySeconds < MainnetMinDelaySeconds {
 		return fmt.Errorf("timelock delay_seconds must be at least %d", MainnetMinDelaySeconds)
