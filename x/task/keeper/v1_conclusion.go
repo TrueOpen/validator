@@ -171,9 +171,6 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
 			return err
 		}
-		if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
-			k.reportHeldCheckerFees(ctx, core, budget, meta.Worker, outcome.Fees)
-		}
 		return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0)
 	}
 	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, outcome.Fees, height); err != nil {
@@ -501,7 +498,18 @@ func (k Keeper) v1ReleaseBillingHold(ctx context.Context, taskKey types.TaskKey,
 	if err := k.v1LeaveTaskQueue(ctx, taskKey, meta, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD); err != nil {
 		return err
 	}
-	return k.v1SettleConcluded(ctx, taskKey, meta, units > 0, units, nil, height)
+	// The Verifiers are paid. Their fees count for emission only with an order that is
+	// billed; a failure to list them does not hold up the settlement.
+	var fees []V1VerifierFee
+	if units > 0 {
+		if err := k.runEconHook(ctx, "held_checker_fees", taskKey, func(ctx context.Context) (err error) {
+			fees, err = k.heldCheckerFees(ctx, taskKey)
+			return err
+		}); err != nil {
+			fees = nil
+		}
+	}
+	return k.v1SettleConcluded(ctx, taskKey, meta, units > 0, units, fees, height)
 }
 
 // v1TreasuryMaintenance is the part of a V1 plan's maintenance the Treasury

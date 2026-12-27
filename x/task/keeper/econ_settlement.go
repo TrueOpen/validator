@@ -225,12 +225,6 @@ func (k Keeper) payFeeRule5Pools(ctx context.Context, plan types.SettlementPlanV
 // the reason stays unset and the event of runEconHook says why. Payment is not
 // affected.
 func (k Keeper) reportOrderFinal(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee) (shared.Amount, types.EmissionExclusionReasonV1, uint64) {
-	return k.reportFlow(ctx, core, budget, worker, units, compute, fees, true)
-}
-
-// reportFlow is reportOrderFinal; final is false while the settlement of the task
-// still waits, and then only the Checkers are reported.
-func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee, final bool) (shared.Amount, types.EmissionExclusionReasonV1, uint64) {
 	var counted, day uint64
 	var reason types.EmissionExclusionReasonV1
 	err := k.runEconHook(ctx, "order_final", core.TaskId, func(ctx context.Context) error {
@@ -250,10 +244,8 @@ func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget
 		if err != nil {
 			return err
 		}
-		if final {
-			if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
-				return err
-			}
+		if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
+			return err
 		}
 		if flow.GatewayUnpaid, err = k.gatewayShareToSecurityFund(ctx, core.TaskId); err != nil {
 			return err
@@ -289,8 +281,8 @@ func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget
 }
 
 // checkerFeesEarn reports whether the check fees of an order count for emission. They
-// do when the order itself does. One that was not paid, or waits for its settlement,
-// has no amount to tell by: then what is known about its dispatch decides. The ledger
+// do when the order itself does. One that was not paid has no amount to tell by: then
+// what is known about its dispatch decides. The ledger
 // leaves out commercial and subsidised orders and models off the whitelist.
 func (k Keeper) checkerFeesEarn(ctx context.Context, basis types.TaskDispatchBasisState, compute, counted uint64) (bool, error) {
 	if compute != 0 {
@@ -390,10 +382,35 @@ func (k Keeper) emissionAmount(ctx context.Context, hooks EconHooks, flow types.
 	return counted, reason, nil
 }
 
-// reportHeldCheckerFees reports the Checkers paid for a task whose settlement
-// waits for a billing check. The order itself is reported when it settles.
-func (k Keeper) reportHeldCheckerFees(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, fees []V1VerifierFee) {
-	if len(fees) != 0 {
-		k.reportFlow(ctx, core, budget, worker, 0, 0, fees, false)
+// heldCheckerFees returns the check fees that were paid when the settlement of the task
+// began to wait for a billing check: one for each Verifier that had revealed. The panel
+// is there until the task settles. Whether the order earns emission is known only then,
+// so its check fees are reported with it.
+func (k Keeper) heldCheckerFees(ctx context.Context, taskKey types.TaskKey) ([]V1VerifierFee, error) {
+	budget, err := k.TaskBudget.Get(ctx, taskKey)
+	if err != nil || budget.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+		return nil, err
 	}
+	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	slot, _, err := k.v1PanelFees(ctx, panel)
+	if err != nil {
+		return nil, err
+	}
+	votes, err := k.v1PanelVotes(ctx, panel.TaskId)
+	if err != nil {
+		return nil, err
+	}
+	var fees []V1VerifierFee
+	for _, vote := range votes {
+		if vote.Revealed {
+			fees = append(fees, V1VerifierFee{Verifier: vote.Verifier, Gross: slot})
+		}
+	}
+	return fees, nil
 }
