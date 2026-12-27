@@ -132,17 +132,22 @@ func TestOnlyQualifiedOrdersCount(t *testing.T) {
 	commercial.Basis = types.DispatchBasisCommercial
 	commercial.CheckerFees = []types.CheckerFee{{Checker: who(30), Amount: 7}}
 	subsidy.Payer = who(99)
+	subsidy.CheckerFees = commercial.CheckerFees
 	for _, flow := range []types.OrderFlow{unlisted, off, commercial, subsidy} {
 		f.send(flow)
 	}
+	models, err := f.k.dayModels(f.last, testGenesisDay)
+	require.NoError(t, err)
+	require.Empty(t, models)
 	renewal := f.order(1, 10, 20, 100)
 	renewal.Basis = types.DispatchBasisRenewal
+	renewal.CheckerFees = []types.CheckerFee{{Checker: who(31), Amount: 5}}
 	f.send(renewal)
-	models, err := f.k.dayModels(f.last, testGenesisDay)
+	models, err = f.k.dayModels(f.last, testGenesisDay)
 	require.NoError(t, err)
 	require.Len(t, models, 1)
 	require.Equal(t, uint64(100), units(t, models[0].Amount))
-	require.Equal(t, uint64(98+7), models[0].GpuTotalWeight)
+	require.Equal(t, uint64(98+5), models[0].GpuTotalWeight)
 	require.Equal(t, uint64(100), models[0].GatewayTotalWeight)
 
 	wrongDay := f.order(1, 10, 20, 100)
