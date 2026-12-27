@@ -226,6 +226,12 @@ func dispatchExpectedOrder(chain string, record types.DispatchRecordState, first
 	return order, apply, nil
 }
 
+// omissionRootLeadBlocks is how far below earliest_submit_height a root newer
+// than the round's own must be to prove an omission. root_height is the height
+// at which the Builder collected the leaves. The lead covers the time until the
+// root is signed and stored, and the order admitted one block ahead.
+const omissionRootLeadBlocks = 10
+
 func (k Keeper) verifyOmissionRoot(ctx context.Context, record types.DispatchRecordState, round *types.DispatchRoundV1, evidence, bound *types.SignedHandraiseRootV1) error {
 	if evidence == nil || evidence.BuilderAddress != record.BuilderAddress {
 		return fmt.Errorf("omission root has another Builder")
@@ -249,12 +255,25 @@ func (k Keeper) verifyOmissionRoot(ctx context.Context, record types.DispatchRec
 	if bytes.Equal(digest[:], round.HandraiseRootDigest) {
 		return nil
 	}
-	// Two blocks exclude roots signed after dispatch for a one-block-ahead
-	// order. Subtract only after the upper-bound check to avoid wraparound.
-	if bound == nil || evidence.RootHeight > record.EarliestSubmitHeight || record.EarliestSubmitHeight-evidence.RootHeight < 2 || evidence.RootHeight < bound.RootHeight || evidence.RootHeight == bound.RootHeight && evidence.RootVersion <= bound.RootVersion {
+	// Subtract only after the upper-bound check to avoid wraparound.
+	if bound == nil || evidence.RootHeight > record.EarliestSubmitHeight || record.EarliestSubmitHeight-evidence.RootHeight < omissionRootLeadBlocks || evidence.RootHeight < bound.RootHeight || evidence.RootHeight == bound.RootHeight && evidence.RootVersion <= bound.RootVersion {
 		return fmt.Errorf("evidence root is not a provably newer pre-dispatch root")
 	}
 	return nil
+}
+
+// omissionRootOfRound allows a root newer than the round's own on the last round
+// only. The record holds one earliest_submit_height, that of the order as it was
+// last signed. It says nothing about when an earlier round was opened, so an
+// earlier round is judged by the root it is bound to.
+func omissionRootOfRound(record types.DispatchRecordState, round *types.DispatchRoundV1, bound, evidence *types.SignedHandraiseRootV1) error {
+	if round.DispatchRound == record.Rounds[len(record.Rounds)-1].DispatchRound {
+		return nil
+	}
+	if bound == nil || evidence.RootHeight == bound.RootHeight && evidence.RootVersion == bound.RootVersion && bytes.Equal(evidence.Root, bound.Root) {
+		return nil
+	}
+	return fmt.Errorf("a newer root is evidence on the last round only")
 }
 
 func (k Keeper) omissionVictim(ctx context.Context, record types.DispatchRecordState, root *types.SignedHandraiseRootV1, proof *types.HandraiseInclusionProofV1, core types.TaskCoreState) (*types.StandingHandraiseV1, error) {
