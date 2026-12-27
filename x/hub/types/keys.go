@@ -956,3 +956,9 @@ var (
 	RewardsEarningsBalanceKey    = MustVersionedStorePrefix("rewards_earnings_balance", CurrentStoreSchemaVersion)
 	ServiceBondCustodyBalanceKey = MustVersionedStorePrefix("service_bond_custody_balance", CurrentStoreSchemaVersion)
 )
+
+// Recent limits of each Worker, and the parameters they were computed from.
+var (
+	WorkerLimitHistoryKey = MustVersionedStorePrefix("worker_limit_history", CurrentStoreSchemaVersion)
+	WorkerLimitTermsKey   = MustVersionedStorePrefix("worker_limit_terms", CurrentStoreSchemaVersion)
+)

@@ -131,6 +131,14 @@ type ConsensusIdentityChecker interface {
 	IsConsensusIdentity(ctx context.Context, operator, service sdk.AccAddress, servicePubkey []byte) (bool, error)
 }
 
+// SettlementPeriodReader numbers the settlement periods, which the Task module owns.
+type SettlementPeriodReader interface {
+	// SettlementPeriodStarts lists, in ascending order, the periods that run in
+	// [from, to]. The first one starts at or below from. since is the height the
+	// limit history began at.
+	SettlementPeriodStarts(ctx context.Context, since, from, to uint64) ([]SettlementPeriodStart, error)
+}
+
 // WorkerSettlementView exposes the Task-owned facts the Worker bond rules
 // need: the length of a settlement period (zero when batches are off) and
 // whether an operator still has a task without a final verdict, an unsettled

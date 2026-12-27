@@ -213,6 +213,9 @@ func (p HubParamsV2) Validate() error {
 	if err := validateStepFailureLimit(p); err != nil {
 		return err
 	}
+	if err := validateWorkerLimitParams(p); err != nil {
+		return err
+	}
 	if err := validateV1C3ServiceParams(p); err != nil {
 		return err
 	}
@@ -714,7 +717,7 @@ func canonicalHubParamsValues(p HubParamsV2) []canonicalHubParamsValue {
 			hubParamsScalar(shared.Uint32BE(p.Model.MaxRepoTypeBytes)), hubParamsScalar(shared.Uint32BE(p.Model.MaxManifestUriBytes)),
 		),
 		canonicalDispatchWeightParams(p.DispatchWeight),
-	}, append(economicsCanonicalValues(p), stepFailureLimitCanonicalValues(p)...)...)
+	}, append(append(economicsCanonicalValues(p), stepFailureLimitCanonicalValues(p)...), workerLimitCanonicalValues(p)...)...)
 }
 
 func HubParamsHash(chainID string, version uint64, params HubParamsV2) ([]byte, error) {

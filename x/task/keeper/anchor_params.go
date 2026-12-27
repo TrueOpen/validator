@@ -67,7 +67,7 @@ func (k Keeper) writeParamsVersion(ctx context.Context, meta types.TaskParamsMet
 	if err := k.archiveParamsForUpdate(ctx, meta.ParamsVersion, replaced); err != nil {
 		return err
 	}
-	if err := k.Params.Set(ctx, params); err != nil {
+	if err := k.trackDispatchLimitTerms(ctx, replaced, params, func() error { return k.Params.Set(ctx, params) }); err != nil {
 		return err
 	}
 	if err := k.ParamsMeta.Set(ctx, types.TaskParamsMetaState{ParamsVersion: version, ParamsHash: hash, UpdatedHeight: height}); err != nil {

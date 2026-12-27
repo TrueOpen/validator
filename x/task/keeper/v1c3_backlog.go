@@ -27,7 +27,11 @@ func (k Keeper) v1Backlog(ctx context.Context, modelID []byte, env string) (type
 	return backlog, err
 }
 
+// v1SetBacklog is the one writer of a backlog row at run time.
 func (k Keeper) v1SetBacklog(ctx context.Context, backlog types.ModelEnvVerifyBacklogState) error {
+	if err := k.noteModelEnvPausesEnded(ctx, backlog); err != nil {
+		return err
+	}
 	return k.V1C3.Backlog.Set(ctx, v1BacklogKey(backlog.ModelId, backlog.EnvClassId), backlog)
 }
 

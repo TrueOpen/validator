@@ -122,10 +122,12 @@ func (k Keeper) bookWorkerQuota(ctx context.Context, operatorAddress string, per
 	}
 	row.ReservedValue += value
 	row.UpdatedHeight = height
-	if err := k.writeWorkerQuota(ctx, row); err != nil {
-		return err
-	}
-	return k.pruneWorkerQuota(ctx, operatorAddress, period)
+	return k.withWorkerLimits(ctx, operatorAddress, func() error {
+		if err := k.writeWorkerQuota(ctx, row); err != nil {
+			return err
+		}
+		return k.pruneWorkerQuota(ctx, operatorAddress, period)
+	})
 }
 
 // SettleWorkerQuota moves the released reservation to settled usage, capped
@@ -139,7 +141,7 @@ func (k Keeper) SettleWorkerQuota(ctx context.Context, operatorAddress string, p
 	row.ReservedValue -= released
 	row.SettledValue += min(actual, released)
 	row.UpdatedHeight = height
-	return k.writeWorkerQuota(ctx, row)
+	return k.withWorkerLimits(ctx, operatorAddress, func() error { return k.writeWorkerQuota(ctx, row) })
 }
 
 // pruneWorkerQuota deletes at most two of the operator's oldest rows that lie

@@ -621,3 +621,10 @@ var (
 	SweepFailedRetriesKey = MustVersionedStorePrefix("sweep_failed_retries", CurrentStoreSchemaVersion)
 	UnrefundedTasksKey    = MustVersionedStorePrefix("unrefunded_tasks", CurrentStoreSchemaVersion)
 )
+
+// Recent dispatch limits. The Hub parameter worker_limit_history_start_height
+// switches them on.
+var (
+	DispatchLimitTermsKey   = MustVersionedStorePrefix("dispatch_limit_terms", CurrentStoreSchemaVersion)
+	ModelEnvPauseHistoryKey = MustVersionedStorePrefix("model_env_pause_history", CurrentStoreSchemaVersion)
+)

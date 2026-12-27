@@ -64,6 +64,9 @@ func (gs GenesisState) Validate() error {
 	if err := ValidateWorkerQuotaGenesis(gs.WorkerQuotas); err != nil {
 		return err
 	}
+	if err := validateWorkerLimitGenesis(gs); err != nil {
+		return err
+	}
 	if err := validateIdentityGenesis(gs, nodes, bonds); err != nil {
 		return err
 	}

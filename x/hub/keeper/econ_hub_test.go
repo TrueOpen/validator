@@ -109,6 +109,7 @@ func econFixture(t *testing.T) (*fixture, *econHooks) {
 	f.at(1, econStart)
 	hooks := newEconHooks()
 	f.keeper.SetEconomicsHooks(hooks, hooks, hooks)
+	f.keeper.SetSettlementPeriods(fixedPeriods(0))
 	require.NoError(t, f.keeper.CheckEconomicsWiring())
 	genesis := types.DefaultGenesis()
 	genesis.Params = econTestParams()
