@@ -493,7 +493,8 @@ func TestFeeExemptionOfCustodySigners(t *testing.T) {
 	// The total of all signers is their own: it leaves that of the duties alone, and
 	// used up duties leave it alone.
 	full := f.ctx(12, "0.005")
-	f.dec.height, f.dec.gas = 12, f.hub.maxGas
+	require.NoError(t, f.run(full, zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false))
+	f.dec.gas = f.hub.maxGas
 	admitted := uint64(0)
 	for i := range byte(10) {
 		raw, address := feeExemptTestAddr(t, 0x70+i)
