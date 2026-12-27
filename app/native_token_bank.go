@@ -97,9 +97,13 @@ func (i NativeTokenIssuer) GetBalance(ctx context.Context, addr sdk.AccAddress, 
 
 func (i NativeTokenIssuer) BlockedAddr(addr sdk.AccAddress) bool { return i.bank.BlockedAddr(addr) }
 
-// liquidityCustodyID is the custody account that holds the liquidity allocation.
-// Its address follows from the id, and the genesis has to use this one.
-const liquidityCustodyID = uint64(1)
+// The custody accounts that hold the two parts of the liquidity allocation: the one
+// for the pool, and the one the token exchange is supplied from. Their addresses
+// follow from the ids, and the genesis has to use these.
+const (
+	liquidityCustodyID = uint64(1)
+	exchangeCustodyID  = uint64(2)
+)
 
 // NativeModuleBalance and LiquidityCustodyBalance serve the supply query.
 func (i NativeTokenIssuer) NativeModuleBalance(ctx context.Context, moduleName string) (uint64, error) {
@@ -107,7 +111,19 @@ func (i NativeTokenIssuer) NativeModuleBalance(ctx context.Context, moduleName s
 }
 
 func (i NativeTokenIssuer) LiquidityCustodyBalance(ctx context.Context) (uint64, error) {
-	return i.nativeBalance(ctx, custodytypes.CustodyAddress(liquidityCustodyID))
+	liquidity, err := i.nativeBalance(ctx, custodytypes.CustodyAddress(liquidityCustodyID))
+	if err != nil {
+		return 0, err
+	}
+	exchange, err := i.nativeBalance(ctx, custodytypes.CustodyAddress(exchangeCustodyID))
+	if err != nil {
+		return 0, err
+	}
+	sum, overflow := shared.CheckedAddUint64(liquidity, exchange)
+	if overflow {
+		return 0, fmt.Errorf("the %s balances of the liquidity accounts are outside uint64", shared.NativeDenom)
+	}
+	return sum, nil
 }
 
 func (i NativeTokenIssuer) nativeBalance(ctx context.Context, addr sdk.AccAddress) (uint64, error) {

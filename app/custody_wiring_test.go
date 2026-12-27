@@ -11,6 +11,8 @@ import (
 
 	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
@@ -82,4 +84,32 @@ func TestBankTransfersAreBookedForCustody(t *testing.T) {
 		MemberAddress: custody.MemberAddresses[0], CustodyId: 1, RecipientAddress: app.AuthKeeper.GetModuleAddress("stakebook").String(), Amount: shared.NewAmount(1),
 	})
 	require.ErrorIs(t, err, custodytypes.ErrRecipientForbidden)
+}
+
+// TestSupplySubtractsBothLiquidityAccounts: tokens in either account are not in
+// circulation.
+func TestSupplySubtractsBothLiquidityAccounts(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: SimAppChainID, Time: time.Unix(1_800_000_000, 0)})
+	read := func() (uint64, uint64) {
+		supply, err := emissionkeeper.NewQueryServerImpl(app.EmissionKeeper).Supply(ctx, &emissiontypes.QuerySupplyRequest{})
+		require.NoError(t, err)
+		locked, err := shared.ParseAmount(supply.LiquidityCustodyLocked)
+		require.NoError(t, err)
+		circulating, err := shared.ParseAmount(supply.Circulating)
+		require.NoError(t, err)
+		return locked, circulating
+	}
+	holder := make(sdk.AccAddress, 20)
+	holder[0] = 1
+	locked, circulating := read()
+	for id, amount := range map[uint64]int64{liquidityCustodyID: 100, exchangeCustodyID: 20, 3: 5} {
+		require.NoError(t, app.BankKeeper.SendCoins(ctx, holder, custodytypes.CustodyAddress(id), sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, amount))))
+	}
+	lockedAfter, circulatingAfter := read()
+	require.Equal(t, uint64(120), lockedAfter-locked)
+	require.Equal(t, uint64(120), circulating-circulatingAfter)
 }

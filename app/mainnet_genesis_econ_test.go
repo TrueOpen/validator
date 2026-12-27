@@ -56,7 +56,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
-		return emissiontypes.VestingGrant{Category: category, BeneficiaryAddress: custodytypes.CustodyAddress(2).String(), Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
+		return emissiontypes.VestingGrant{Category: category, BeneficiaryAddress: custodytypes.CustodyAddress(4).String(), Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
 	}
 	g.emission.VestingGrants = []emissiontypes.VestingGrant{
 		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM, 800_000_000, 12),
@@ -68,16 +68,16 @@ func newMainnetGenesis() mainnetGenesis {
 		members = append(members, sdk.AccAddress(bytes.Repeat([]byte{i + 20}, 20)).String())
 	}
 	actions := map[uint64][]custodytypes.CustodyActionKind{
-		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
+		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
 		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP},
 	}
 	g.stakebook.Params.BootstrapOperatorAddress = custodytypes.CustodyAddress(3).String()
 	g.task.Params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(3).String()
 	g.emission.BuilderPayees = []emissiontypes.BuilderPayee{{
-		Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION, PayeeAddress: custodytypes.CustodyAddress(2).String(),
+		Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION, PayeeAddress: custodytypes.CustodyAddress(4).String(),
 	}}
 	g.stakebook.BootstrapPool.Available = shared.NewAmount(1_050_000_000 * to1)
-	for id, amount := range map[uint64]uint64{1: 840_000_000 * to1, 2: 420_000_000 * to1, 3: 0} {
+	for id, amount := range map[uint64]uint64{1: 630_000_000 * to1, 2: 210_000_000 * to1, 3: 0, 4: 420_000_000 * to1} {
 		address := custodytypes.CustodyAddress(id).String()
 		g.custody.Custodies = append(g.custody.Custodies, custodytypes.Custody{
 			Id: id, Address: address, MemberAddresses: members, Threshold: 3, AllowedActions: actions[id],
@@ -150,26 +150,30 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 				{ReferenceUnitPrice: one, ReferenceQuantity: 1},
 			}
 		},
-		"CATEGORY_TEAM must add up to":             func(g *mainnetGenesis) { g.emission.VestingGrants = g.emission.VestingGrants[1:] },
-		"CATEGORY_INVESTOR must add up to":         func(g *mainnetGenesis) { g.emission.VestingGrants[2].Total = one },
-		"owes no rewards":                          func(g *mainnetGenesis) { g.emission.ValidatorCashPool.Balance = one },
-		"custody 1 holds 1uto1":                    func(g *mainnetGenesis) { setCustody(g, 1, 1, false) },
-		"custody 1 must hold the liquidity":        func(g *mainnetGenesis) { setCustody(g, 1, 1, true) },
-		"for liquidity and the foundation":         func(g *mainnetGenesis) { setCustody(g, 2, 1, true) },
-		"has paid before":                          func(g *mainnetGenesis) { g.custody.Totals[0].Paid = one },
-		"cheat_review_authority must be a custody": func(g *mainnetGenesis) { g.task.Params.Verification.CheatReviewAuthority = "" },
+		"CATEGORY_TEAM must add up to":                             func(g *mainnetGenesis) { g.emission.VestingGrants = g.emission.VestingGrants[1:] },
+		"CATEGORY_INVESTOR must add up to":                         func(g *mainnetGenesis) { g.emission.VestingGrants[2].Total = one },
+		"owes no rewards":                                          func(g *mainnetGenesis) { g.emission.ValidatorCashPool.Balance = one },
+		"custody 1 holds 1uto1":                                    func(g *mainnetGenesis) { setCustody(g, 1, 1, false) },
+		"custody 1 must hold 630000000000000uto1 of the liquidity": func(g *mainnetGenesis) { setCustody(g, 1, 1, true) },
+		"custody 2 must hold 210000000000000uto1 of the liquidity": func(g *mainnetGenesis) { setCustody(g, 2, 1, true) },
+		"custody 1 must have no hot operator":                      func(g *mainnetGenesis) { custodyOf(g, 1).Limits.HotOperatorAddress = oneKey },
+		"custody 4 must have no hot operator":                      func(g *mainnetGenesis) { custodyOf(g, 4).Limits.HotOperatorAddress = oneKey },
+		"custody 1 and 2 must exist":                               func(g *mainnetGenesis) { *custodyOf(g, 2) = *custodyOf(g, 3) },
+		"for liquidity and the foundation":                         func(g *mainnetGenesis) { setCustody(g, 4, 1, true) },
+		"has paid before":                                          func(g *mainnetGenesis) { g.custody.Totals[0].Paid = one },
+		"cheat_review_authority must be a custody":                 func(g *mainnetGenesis) { g.task.Params.Verification.CheatReviewAuthority = "" },
 		"cheat_review_authority must be a custody account of this genesis, got \"" + oneKey: func(g *mainnetGenesis) {
 			g.task.Params.Verification.CheatReviewAuthority = oneKey
 		},
 		"bootstrap_operator_address must be a custody":              func(g *mainnetGenesis) { g.stakebook.Params.BootstrapOperatorAddress = oneKey },
 		"must be allowed to CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[1:] },
 		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP":   func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:1] },
-		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":       func(g *mainnetGenesis) { custodyOf(g, 2).AllowedActions = nil },
+		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":       func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = nil },
 		"vesting_grants[1].beneficiary_address must be a custody":   func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
 		"no change of beneficiary under way":                        func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
 		"FOUNDATION must be a custody":                              func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
 		"no change of payee under way":                              func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
-		"custody 2: threshold must be at least 3 for 5 members":     func(g *mainnetGenesis) { custodyOf(g, 2).Threshold = 2 },
+		"custody 4: threshold must be at least 3 for 5 members":     func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
 		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
 			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
 		},

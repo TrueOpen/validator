@@ -23,15 +23,17 @@ import (
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
-// The parts of what a mainnet issues at genesis. The first two are held by custody
-// accounts, the liquidity by the one with the id liquidityCustodyID.
+// The parts of what a mainnet issues at genesis. The first three are held by custody
+// accounts: the liquidity by liquidityCustodyID, the exchange's part by
+// exchangeCustodyID, which alone may have a hot key.
 const (
-	mainnetGenesisLiquidity  = 840_000_000 * emissiontypes.UTO1PerTO1
+	mainnetGenesisLiquidity  = 630_000_000 * emissiontypes.UTO1PerTO1
+	mainnetGenesisExchange   = 210_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisFoundation = 420_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisBootstrap  = 1_050_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisTeam       = 840_000_000 * emissiontypes.UTO1PerTO1
 	mainnetGenesisInvestors  = 630_000_000 * emissiontypes.UTO1PerTO1
-	mainnetGenesisMint       = mainnetGenesisLiquidity + mainnetGenesisFoundation + mainnetGenesisBootstrap + mainnetGenesisTeam + mainnetGenesisInvestors
+	mainnetGenesisMint       = mainnetGenesisLiquidity + mainnetGenesisExchange + mainnetGenesisFoundation + mainnetGenesisBootstrap + mainnetGenesisTeam + mainnetGenesisInvestors
 )
 
 // mainnetVestingTerms is how each vesting category is released.
@@ -218,8 +220,8 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 	return nil
 }
 
-// checkMainnetCustody requires the custody accounts to hold the liquidity and the
-// foundation's part, and their totals to say so. x/custody only reports a
+// checkMainnetCustody requires the custody accounts to hold the two parts of the
+// liquidity, each in its own account, and the foundation's part, and their totals to say so. x/custody only reports a
 // difference, because a running chain must not stop over one.
 func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
 	balances := map[string]sdkmath.Int{}
@@ -234,6 +236,7 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 		}
 		received[totals.CustodyId] = totals.Received
 	}
+	want := map[uint64]uint64{liquidityCustodyID: mainnetGenesisLiquidity, exchangeCustodyID: mainnetGenesisExchange}
 	held := sdkmath.ZeroInt()
 	for _, account := range custody.Custodies {
 		if err := custodytypes.PresetRules().ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
@@ -253,12 +256,22 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 		if !balance.Equal(booked) {
 			return fmt.Errorf("custody %d holds %s%s but its totals say %s", account.Id, balance, shared.NativeDenom, booked)
 		}
-		if account.Id == liquidityCustodyID && !balance.Equal(sdkmath.NewIntFromUint64(mainnetGenesisLiquidity)) {
-			return fmt.Errorf("custody %d must hold the liquidity of %d%s, got %s", account.Id, uint64(mainnetGenesisLiquidity), shared.NativeDenom, balance)
+		if amount, ok := want[account.Id]; ok {
+			if !balance.Equal(sdkmath.NewIntFromUint64(amount)) {
+				return fmt.Errorf("custody %d must hold %d%s of the liquidity, got %s", account.Id, amount, shared.NativeDenom, balance)
+			}
+			delete(want, account.Id)
+		}
+		// A stolen hot key costs a day's limit every day until the members stop it.
+		if account.Id != exchangeCustodyID && account.Limits.HotOperatorAddress != "" {
+			return fmt.Errorf("custody %d must have no hot operator: only custody %d supplies the exchange", account.Id, exchangeCustodyID)
 		}
 		held = held.Add(balance)
 	}
-	if want := sdkmath.NewIntFromUint64(mainnetGenesisLiquidity + mainnetGenesisFoundation); !held.Equal(want) {
+	if len(want) != 0 {
+		return fmt.Errorf("custody %d and %d must exist: they hold the two parts of the liquidity", liquidityCustodyID, exchangeCustodyID)
+	}
+	if want := sdkmath.NewIntFromUint64(mainnetGenesisLiquidity + mainnetGenesisExchange + mainnetGenesisFoundation); !held.Equal(want) {
 		return fmt.Errorf("the custody accounts must hold %s%s for liquidity and the foundation, got %s", want, shared.NativeDenom, held)
 	}
 	return nil
