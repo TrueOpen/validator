@@ -314,6 +314,9 @@ func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccA
 	if barred {
 		return none, types.ErrBlacklisted.Wrap(old.Address)
 	}
+	if err := k.requireRegistered(ctx, holder, types.StakeRole(role)); err != nil {
+		return none, err
+	}
 	today := bootstrapDay(ctx)
 	switch {
 	case expiryDay <= today:
