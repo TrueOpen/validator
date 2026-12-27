@@ -487,6 +487,12 @@ func TestFeeRule5HeldSettlementReportsItsCheckFeesAtTheEnd(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, stub := newFeeRule5Fixture(t, v1Price, 0)
+			const pool = 1_000_000
+			f.bank.fund(types.AuditPoolModuleName, pool)
+			f.total = f.bank.total()
+			require.NoError(t, f.keeper.V1.PoolLedger.Set(f.ctx, types.AuditPoolLedgerState{
+				BalanceTotal: shared.NewAmount(pool), ArrearsTotal: shared.NewAmount(0), NextSeq: 1, HeadSeq: 1,
+			}))
 			height := f.sampleFor(t, v1TriggerBillingSlow) + 50
 			panel := types.V1PanelAssignmentState{TaskId: f.taskID, ModelId: f.modelID, Worker: f.worker}
 			require.NoError(t, f.keeper.V1C3.Panel.Set(f.ctx, f.taskKey, panel))
