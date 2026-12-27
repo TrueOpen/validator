@@ -242,7 +242,7 @@ func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1,
 	if err != nil {
 		return err
 	}
-	if outage, err := k.v1OutageAt(ctx, recorded, height); err != nil || outage {
+	if outage, err := k.v1OutageSince(ctx, recorded); err != nil || outage {
 		return err
 	}
 	record, err := k.DispatchRecord.Get(ctx, types.NewTaskKey(core.TaskId))

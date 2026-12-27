@@ -22,6 +22,13 @@ type rebuttalFaultHub struct {
 	facts []hubtypes.TaskRoleFaultFact
 }
 
+func (h *rebuttalFaultHub) SetWorkerDispatchPause(_ context.Context, _ string, reason uint32, paused bool) (uint32, bool, error) {
+	if !paused {
+		return 0, false, nil
+	}
+	return reason, true, nil
+}
+
 func (h *rebuttalFaultHub) ApplyTaskRoleFault(_ context.Context, fact hubtypes.TaskRoleFaultFact) (hubtypes.RoleFaultState, error) {
 	if h.fail {
 		return hubtypes.RoleFaultState{}, fmt.Errorf("injected Worker fault failure")

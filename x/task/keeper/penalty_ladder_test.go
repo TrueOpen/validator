@@ -37,10 +37,12 @@ func newPenaltyFixture(t *testing.T) *v1Fixture {
 	f, _ := newV1C2Fixture(t)
 	v := &f.v1Params.Verification
 	v.ObjectiveFaultLadderKinds = 3
-	v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 500, 300
 	v.WithdrawHoldMaxBlocks, v.PenaltyLockMaxBlocks = testHold, testLock
 	v.CheatReviewAuthority = v1TestAddress(0xc7)
 	require.NoError(t, f.v1Params.Validate())
+	// The parameter check refuses the timeout pause in this version.
+	v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 500, 300
+	require.ErrorContains(t, f.v1Params.Validate(), "infer_timeout_pause")
 	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
 	return f
 }
@@ -515,4 +517,22 @@ func TestPenaltyRulesOffWriteNothing(t *testing.T) {
 	var exported types.GenesisState
 	require.NoError(t, f.keeper.exportPenaltyGenesis(f.ctx, &exported))
 	require.Nil(t, exported.PenaltyRules)
+}
+
+// A timeout is not counted when an outage was in force at any time since the record.
+func TestOutageSinceSeesAnOutageBetweenTwoGoodBlocks(t *testing.T) {
+	f := newPenaltyFixture(t)
+	clock := types.OutagePauseClockState{BitmapTipHeight: 1_000}
+	v1BitmapSet(v1BitmapWords(&clock), 50) // height 950
+	require.NoError(t, f.keeper.V1.OutageClock.Set(f.ctx, clock))
+	for start, want := range map[uint64]bool{900: true, 950: true, 951: false, 1_000: false, 1_001: false, 1_001 - v1BitmapBits: true, 1_000 - v1BitmapBits: true} {
+		got, err := f.keeper.v1OutageSince(f.ctx, start)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "start %d", start)
+	}
+	clock.ManualOutageActive = true
+	require.NoError(t, f.keeper.V1.OutageClock.Set(f.ctx, clock))
+	got, err := f.keeper.v1OutageSince(f.ctx, 1_001)
+	require.NoError(t, err)
+	require.True(t, got)
 }

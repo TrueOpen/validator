@@ -2,7 +2,6 @@ package types
 
 import (
 	"fmt"
-	"slices"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -56,12 +55,10 @@ func (v VerificationParamsV1) validatePenalties() error {
 	if v.ObjectiveFaultLadderKinds&ladderInferTimeout != 0 {
 		return fmt.Errorf("verification.objective_fault_ladder_kinds: an inference timeout is not on it before deliveries are confirmed with a signature")
 	}
-	if pause := []uint64{uint64(v.InferTimeoutPauseFree), v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks}; slices.Contains(pause, 0) {
-		if slices.Max(pause) != 0 {
-			return fmt.Errorf("the verification.infer_timeout_pause fields must be all zero or all positive")
-		}
-	} else if v.InferTimeoutPauseFree > InferTimeoutPauseFreeMaximum {
-		return fmt.Errorf("verification.infer_timeout_pause_free must be <= %d", InferTimeoutPauseFreeMaximum)
+	// The pause counts the timeouts of orders whose Worker signed that it held the
+	// input. No acceptance can say so yet.
+	if v.InferTimeoutPauseFree != 0 || v.InferTimeoutPauseWindowBlocks != 0 || v.InferTimeoutPauseBlocks != 0 {
+		return fmt.Errorf("the verification.infer_timeout_pause fields must be zero before acceptances attest the input")
 	}
 	if (v.WithdrawHoldMaxBlocks == 0) != (v.PenaltyLockMaxBlocks == 0) || v.PenaltyLockMaxBlocks < v.WithdrawHoldMaxBlocks {
 		return fmt.Errorf("verification.withdraw_hold_max_blocks and verification.penalty_lock_max_blocks must be set together, the second no shorter than the first")
@@ -78,9 +75,6 @@ const (
 	RecommendedPenaltyLockMaxBlocks  = uint64(6_480_000)
 	penaltyWaitMaximumBlocks         = uint64(1) << 40
 )
-
-// InferTimeoutPauseFreeMaximum bounds the timeouts kept for one Worker.
-const InferTimeoutPauseFreeMaximum = uint32(100)
 
 // penaltyCanonicalFields frames fields 232-237 after field 231, and nothing while
 // all of them are unset. The leading field number keeps the group apart from any
