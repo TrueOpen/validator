@@ -47,6 +47,21 @@ func (k Keeper) taskSettlementToStore(state types.TaskSettlementState) (internal
 		ModelRevenueBps:                         state.ModelRevenueBps,
 		ModelRevenueAtomicUnits:                 state.ModelRevenue.AtomicUnits,
 		WorkerNetHeldForBatch:                   state.WorkerNetHeldForBatch,
+		ComputeAmountAtomicUnits:                state.ComputeAmount.AtomicUnits,
+		InQuotaAmountAtomicUnits:                state.InQuotaAmount.AtomicUnits,
+		ProtocolFeeAtomicUnits:                  state.ProtocolFee.AtomicUnits,
+		GatewayFeeAtomicUnits:                   state.GatewayFee.AtomicUnits,
+		ValidatorFeeAtomicUnits:                 state.ValidatorFee.AtomicUnits,
+		TreasuryFeeAtomicUnits:                  state.TreasuryFee.AtomicUnits,
+		VerifyPoolAmountAtomicUnits:             state.VerifyPoolAmount.AtomicUnits,
+		EmissionAmountAtomicUnits:               state.EmissionAmount.AtomicUnits,
+		FeeInQuotaBps:                           state.FeeInQuotaBps,
+		FeeOverQuotaBps:                         state.FeeOverQuotaBps,
+		GatewayFeeBps:                           state.GatewayFeeBps,
+		ValidatorFeeBps:                         state.ValidatorFeeBps,
+		VerifyShareBps:                          state.VerifyShareBps,
+		EmissionExclusionReason:                 int32(state.EmissionExclusionReason),
+		EmissionDay:                             state.EmissionDay,
 	}
 	for _, payee := range []struct {
 		name    string
@@ -55,6 +70,8 @@ func (k Keeper) taskSettlementToStore(state types.TaskSettlementState) (internal
 	}{
 		{"settlement routing fee payee", state.RoutingFeePayee, &stored.RoutingFeePayee},
 		{"settlement model revenue payee", state.ModelRevenuePayee, &stored.ModelRevenuePayee},
+		{"settlement gateway fee payee", state.GatewayFeePayee, &stored.GatewayFeePayee},
+		{"settlement channel", state.ChannelAddress, &stored.ChannelAddress},
 	} {
 		if payee.address == "" {
 			continue
@@ -130,6 +147,21 @@ func (k Keeper) ProjectTaskSettlementStore(stored internaltypes.TaskSettlementSt
 		ModelRevenueBps:              stored.ModelRevenueBps,
 		ModelRevenue:                 shared.Amount{AtomicUnits: stored.ModelRevenueAtomicUnits},
 		WorkerNetHeldForBatch:        stored.WorkerNetHeldForBatch,
+		ComputeAmount:                shared.Amount{AtomicUnits: stored.ComputeAmountAtomicUnits},
+		InQuotaAmount:                shared.Amount{AtomicUnits: stored.InQuotaAmountAtomicUnits},
+		ProtocolFee:                  shared.Amount{AtomicUnits: stored.ProtocolFeeAtomicUnits},
+		GatewayFee:                   shared.Amount{AtomicUnits: stored.GatewayFeeAtomicUnits},
+		ValidatorFee:                 shared.Amount{AtomicUnits: stored.ValidatorFeeAtomicUnits},
+		TreasuryFee:                  shared.Amount{AtomicUnits: stored.TreasuryFeeAtomicUnits},
+		VerifyPoolAmount:             shared.Amount{AtomicUnits: stored.VerifyPoolAmountAtomicUnits},
+		EmissionAmount:               shared.Amount{AtomicUnits: stored.EmissionAmountAtomicUnits},
+		FeeInQuotaBps:                stored.FeeInQuotaBps,
+		FeeOverQuotaBps:              stored.FeeOverQuotaBps,
+		GatewayFeeBps:                stored.GatewayFeeBps,
+		ValidatorFeeBps:              stored.ValidatorFeeBps,
+		VerifyShareBps:               stored.VerifyShareBps,
+		EmissionExclusionReason:      types.EmissionExclusionReasonV1(stored.EmissionExclusionReason),
+		EmissionDay:                  stored.EmissionDay,
 	}
 	for _, payee := range []struct {
 		name   string
@@ -138,6 +170,8 @@ func (k Keeper) ProjectTaskSettlementStore(stored internaltypes.TaskSettlementSt
 	}{
 		{"settlement routing fee payee", stored.RoutingFeePayee, &state.RoutingFeePayee},
 		{"settlement model revenue payee", stored.ModelRevenuePayee, &state.ModelRevenuePayee},
+		{"settlement gateway fee payee", stored.GatewayFeePayee, &state.GatewayFeePayee},
+		{"settlement channel", stored.ChannelAddress, &state.ChannelAddress},
 	} {
 		if len(payee.stored) == 0 {
 			continue

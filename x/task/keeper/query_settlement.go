@@ -278,9 +278,66 @@ func (k Keeper) reconstructSettlementPlan(ctx context.Context, settlement types.
 		RoutingFeeBps:   settlement.RoutingFeeBps, RoutingFeePayee: settlement.RoutingFeePayee, RoutingFee: settlement.RoutingFee,
 		ModelRevenueBps: settlement.ModelRevenueBps, ModelRevenuePayee: settlement.ModelRevenuePayee, ModelRevenue: settlement.ModelRevenue,
 	}
+	types.CopyFeeRule5SettlementFields(&plan, settlement)
 	hash, err := types.SettlementPlanHash(sdkContextFrom(ctx).ChainID(), plan)
 	if err != nil || !bytes.Equal(hash[:], settlement.SettlementPlanHash) {
 		return types.SettlementPlanV1{}, fmt.Errorf("settlement plan hash does not match settlement")
 	}
 	return plan, nil
+}
+
+// TaskFeeBreakdown returns the fees of one fee rule 5 task. Until the task is
+// settled the amounts are the maxima reserved at admission.
+func (q *queryServer) TaskFeeBreakdown(ctx context.Context, req *types.QueryTaskFeeBreakdownRequest) (*types.QueryTaskFeeBreakdownResponse, error) {
+	if req == nil || len(req.TaskId) != types.Hash32Len {
+		return nil, status.Error(codes.InvalidArgument, "task_id must be 32 bytes")
+	}
+	key := types.NewTaskKey(req.TaskId)
+	budget, err := q.k.TaskBudget.Get(ctx, key)
+	if errIsNotFound(err) {
+		return nil, status.Error(codes.NotFound, "task budget was not found")
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	if budget.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+		return nil, status.Errorf(codes.FailedPrecondition, "the task is under fee rule %d", budget.FeeRuleVersion)
+	}
+	basis, err := q.k.Econ.DispatchBasis.Get(ctx, key)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	rates := types.BudgetFeeRule5Rates(budget)
+	response := &types.QueryTaskFeeBreakdownResponse{
+		TaskId: req.TaskId, FeeInQuotaBps: rates.InQuotaBps, FeeOverQuotaBps: rates.OverQuotaBps,
+		GatewayFeeBps: rates.GatewayBps, ValidatorFeeBps: rates.ValidatorBps, VerifyShareBps: rates.VerifyShareBps,
+		ChannelAddress: budget.ChannelAddress, QuotaDay: budget.QuotaDay, DispatchBasis: basis.Kind,
+		RefundAmount: shared.NewAmount(0), EmissionAmount: shared.NewAmount(0),
+	}
+	compute, quota := mustAmount(budget.WorkerMax)+mustAmount(budget.VerifyMax), mustAmount(budget.QuotaReserved)
+	settlement, err := q.k.ReadTaskSettlement(ctx, key)
+	switch {
+	case err == nil:
+		response.Settled = true
+		compute, quota = mustAmount(settlement.ComputeAmount), mustAmount(settlement.InQuotaAmount)
+		response.RefundAmount, response.EmissionAmount = settlement.RefundAmount, settlement.EmissionAmount
+		response.EmissionExclusionReason = settlement.EmissionExclusionReason
+	case !errIsNotFound(err):
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	split, err := types.FeeRuleV5Split(compute, quota, rates)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	response.ComputeAmount, response.InQuotaAmount = shared.NewAmount(split.Gross), shared.NewAmount(split.InQuota)
+	response.OverQuotaAmount = shared.NewAmount(split.OverQuota)
+	response.InferenceAmount, response.VerifyAmount = shared.NewAmount(split.Inference), shared.NewAmount(split.Verify)
+	response.ValidatorFee, response.GatewayFee = shared.NewAmount(split.Validator), shared.NewAmount(split.Gateway)
+	response.ProtocolFee, response.TreasuryFee = shared.NewAmount(split.TotalFee), shared.NewAmount(split.Treasury)
+	if !response.Settled {
+		// The reservation is at the higher rate, whatever quota was held.
+		response.ProtocolFee = budget.ProtocolFeeMax
+		response.TreasuryFee = shared.NewAmount(mustAmount(budget.ProtocolFeeMax) - split.Validator - split.Gateway)
+	}
+	return response, nil
 }

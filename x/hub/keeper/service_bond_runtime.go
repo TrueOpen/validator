@@ -94,7 +94,10 @@ func (k Keeper) beginServiceUnstake(ctx context.Context, chainID, operatorAddres
 	// reservations were already relying on, and disagreed with the candidate
 	// eligibility reading of the same quantity.
 	currentEpoch := epochForHeight(height, epochLength)
-	availableBond := types.AvailableBond(bond, currentEpoch)
+	availableBond, err := k.unstakeAllowance(ctx, bond, currentEpoch)
+	if err != nil {
+		return types.ServiceBondState{}, types.UnbondingState{}, err
+	}
 	if availableBond < amount {
 		return types.ServiceBondState{}, types.UnbondingState{}, errorsmod.Wrap(types.ErrInsufficientServiceBond, "available bond is below unstake amount")
 	}
@@ -112,6 +115,11 @@ func (k Keeper) beginServiceUnstake(ctx context.Context, chainID, operatorAddres
 	matureHeight, err := checkedAdd(height, params.Service.ServiceUnbondingPeriodBlocks)
 	if err != nil {
 		return types.ServiceBondState{}, types.UnbondingState{}, fmt.Errorf("unbonding mature height overflow: %w", err)
+	}
+	var matureTime uint64
+	if params.EconomicsEnabled() && params.Economics.ServiceUnbondingSeconds != 0 {
+		// Counted in time, the wait does not shrink when blocks come faster.
+		matureHeight, matureTime = 0, blockSeconds(ctx)+params.Economics.ServiceUnbondingSeconds
 	}
 	if bond.BondVersion == math.MaxUint64 {
 		return types.ServiceBondState{}, types.UnbondingState{}, fmt.Errorf("service bond version overflow")
@@ -145,7 +153,7 @@ func (k Keeper) beginServiceUnstake(ctx context.Context, chainID, operatorAddres
 	}
 	unbonding := types.UnbondingState{
 		UnbondingId: append([]byte(nil), unbondingID...), OperatorAddress: operatorAddress, Amount: amount,
-		RequestHeight: height, MatureHeight: matureHeight, Status: types.UnbondingStatus_UNBONDING_STATUS_OPEN,
+		RequestHeight: height, MatureHeight: matureHeight, MatureTime: matureTime, Status: types.UnbondingStatus_UNBONDING_STATUS_OPEN,
 	}
 	if err := bond.Validate(); err != nil {
 		return types.ServiceBondState{}, types.UnbondingState{}, err
@@ -169,7 +177,7 @@ func (k Keeper) beginServiceUnstake(ctx context.Context, chainID, operatorAddres
 	if err := k.WriteUnbondingValue(ctx, types.NewUnbondingKey(operatorAddress, idKey), unbonding); err != nil {
 		return types.ServiceBondState{}, types.UnbondingState{}, err
 	}
-	if err := k.UnbondingMaturityIndex.Set(ctx, types.NewUnbondingMaturityIndexKey(matureHeight, operatorAddress, idKey)); err != nil {
+	if err := k.setUnbondingMaturityIndex(ctx, unbonding); err != nil {
 		return types.ServiceBondState{}, types.UnbondingState{}, err
 	}
 	if err := k.UnbondingByOperatorStatusIndex.Set(ctx, types.NewUnbondingByOperatorStatusKey(operatorAddress, unbonding.Status, matureHeight, idKey)); err != nil {
@@ -220,7 +228,7 @@ func (k Keeper) withdrawServiceUnbondedByID(ctx context.Context, chainID, operat
 	if err := k.requireServiceUnbondingWithdrawable(ctx, operatorAddress); err != nil {
 		return WithdrawServiceUnbondedResult{}, err
 	}
-	if height < unbonding.MatureHeight {
+	if !unbonding.Matured(height, blockSeconds(ctx)) {
 		return WithdrawServiceUnbondedResult{}, errorsmod.Wrap(types.ErrDeadlineNotReached, "unbonding is not mature")
 	}
 	return k.withdrawServiceUnbondingRows(ctx, chainID, operatorAddress, []types.UnbondingState{unbonding}, height)
@@ -249,13 +257,11 @@ func (k Keeper) withdrawServiceUnbondedBatch(ctx context.Context, chainID, opera
 		return WithdrawServiceUnbondedResult{}, err
 	}
 	selected := make([]types.UnbondingState, 0, maxItems)
-	var visited uint32
 	for i := range rows {
-		if visited == maxItems {
+		if uint32(len(selected)) == maxItems {
 			break
 		}
-		visited++
-		if rows[i].MatureHeight > height {
+		if !rows[i].Matured(height, blockSeconds(ctx)) {
 			continue
 		}
 		selected = append(selected, rows[i])
@@ -397,7 +403,7 @@ func (k Keeper) terminateServiceUnbonding(ctx context.Context, chainID string, r
 	if err := k.Unbonding.Remove(ctx, unbondingKey); err != nil {
 		return err
 	}
-	if err := k.removeUnbondingMaturityIndex(ctx, row.MatureHeight, row.OperatorAddress, idKey); err != nil {
+	if err := k.removeUnbondingMaturityIndex(ctx, row); err != nil {
 		return err
 	}
 	if err := k.UnbondingByOperatorStatusIndex.Remove(ctx, types.NewUnbondingByOperatorStatusKey(row.OperatorAddress, row.Status, row.MatureHeight, idKey)); err != nil && !errors.Is(err, collections.ErrNotFound) {
@@ -482,12 +488,7 @@ func (k Keeper) serviceUnbondingsForOperator(ctx context.Context, operatorAddres
 		}
 		rows = append(rows, row)
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].MatureHeight != rows[j].MatureHeight {
-			return rows[i].MatureHeight < rows[j].MatureHeight
-		}
-		return bytes.Compare(rows[i].UnbondingId, rows[j].UnbondingId) < 0
-	})
+	sort.Slice(rows, func(i, j int) bool { return types.UnbondingMaturesBefore(rows[i], rows[j]) })
 	return rows, nil
 }
 
@@ -582,12 +583,25 @@ func (k Keeper) loadServiceBond(ctx context.Context, operatorAddress string) (ty
 // The TrimSpace on unbonding_id is gone with the text key: a fixed-width Hash32
 // cannot carry surrounding whitespace. operator_address keeps its trim because it
 // is still Bech32 text.
-func (k Keeper) removeUnbondingMaturityIndex(ctx context.Context, matureHeight uint64, operatorAddress string, unbondingID shared.Hash32Key) error {
-	err := k.UnbondingMaturityIndex.Remove(ctx, types.NewUnbondingMaturityIndexKey(matureHeight, strings.TrimSpace(operatorAddress), unbondingID))
+func (k Keeper) removeUnbondingMaturityIndex(ctx context.Context, row types.UnbondingState) error {
+	operator, id := strings.TrimSpace(row.OperatorAddress), shared.Hash32Key(row.UnbondingId)
+	var err error
+	if row.MatureHeight == 0 {
+		err = k.EconUnbondingMaturityTime.Remove(ctx, collections.Join3(row.MatureTime, operator, id))
+	} else {
+		err = k.UnbondingMaturityIndex.Remove(ctx, types.NewUnbondingMaturityIndexKey(row.MatureHeight, operator, id))
+	}
 	if err != nil && !errors.Is(err, collections.ErrNotFound) {
 		return err
 	}
 	return nil
+}
+
+func (k Keeper) setUnbondingMaturityIndex(ctx context.Context, row types.UnbondingState) error {
+	if row.MatureHeight == 0 {
+		return k.EconUnbondingMaturityTime.Set(ctx, collections.Join3(row.MatureTime, row.OperatorAddress, shared.Hash32Key(row.UnbondingId)))
+	}
+	return k.UnbondingMaturityIndex.Set(ctx, types.NewUnbondingMaturityIndexKey(row.MatureHeight, row.OperatorAddress, row.UnbondingId))
 }
 
 func unwithdrawnServiceUnbondingAmount(state types.UnbondingState) (uint64, error) {
@@ -664,7 +678,7 @@ func emitServiceStakeChangedEventWithAmount(ctx context.Context, bond types.Serv
 func emitServiceUnbondingStartedEvent(ctx context.Context, state types.UnbondingState) {
 	mustEmitHubEvent(ctx, &types.EventServiceUnbondingStarted{
 		UnbondingId: append([]byte(nil), state.UnbondingId...), Operator: state.OperatorAddress,
-		Amount: shared.NewAmount(state.Amount), MatureHeight: state.MatureHeight,
+		Amount: shared.NewAmount(state.Amount), MatureHeight: state.MatureHeight, MatureTime: state.MatureTime,
 	})
 }
 

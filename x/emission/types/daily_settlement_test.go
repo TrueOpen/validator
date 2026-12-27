@@ -30,8 +30,8 @@ func presetParams() types.DailyParams {
 	}
 }
 
-func genesisState() types.BucketState {
-	return types.BucketState{SupplyQuota: firstSupplyQuota, BuilderQuota: firstBuilderQuota, ValidatorFloor: firstValidatorFloor}
+func genesisState() types.SettlementState {
+	return types.SettlementState{SupplyQuota: firstSupplyQuota, BuilderQuota: firstBuilderQuota, ValidatorFloor: firstValidatorFloor}
 }
 
 // The six worked examples of the design document, to the last uto1.
@@ -83,7 +83,7 @@ func TestSettleDayDesignExamples(t *testing.T) {
 			got, next, err := types.SettleDay(state, presetParams(), tc.flow)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
-			require.Equal(t, types.BucketState{
+			require.Equal(t, types.SettlementState{
 				Day: tc.day + 1, Water: tc.want.WaterAfter,
 				SupplyQuota: tc.want.SupplyQuota, BuilderQuota: tc.want.BuilderQuota, ValidatorFloor: tc.want.ValidatorFloor,
 			}, next)
@@ -183,7 +183,7 @@ func TestDecayedQuota(t *testing.T) {
 
 // referenceDay restates the settlement steps in unbounded integers, so that a
 // wrap or a rounding slip in SettleDay shows up as a difference.
-func referenceDay(state types.BucketState, p types.DailyParams, flow uint64) map[string]*big.Int {
+func referenceDay(state types.SettlementState, p types.DailyParams, flow uint64) map[string]*big.Int {
 	n := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
 	add := func(a, b *big.Int) *big.Int { return new(big.Int).Add(a, b) }
 	sub := func(a, b *big.Int) *big.Int { return new(big.Int).Sub(a, b) }
@@ -223,7 +223,7 @@ func referenceDay(state types.BucketState, p types.DailyParams, flow uint64) map
 	}
 }
 
-func requireMatchesReference(t *testing.T, state types.BucketState, p types.DailyParams, flow uint64, r types.DayResult) {
+func requireMatchesReference(t *testing.T, state types.SettlementState, p types.DailyParams, flow uint64, r types.DayResult) {
 	t.Helper()
 	got := map[string]uint64{
 		"quota": r.SupplyQuota, "max_out": r.MaxOut, "paid": r.Paid, "validator": r.ValidatorShare, "gateway": r.Gateway,
@@ -295,7 +295,7 @@ func TestSettleDayRandomParams(t *testing.T) {
 			DecayDen: 1 + spread(rng, math.MaxUint64-1), PeriodDays: 1 + spread(rng, 60),
 		}
 		p.DecayNum = spread(rng, p.DecayDen)
-		state := types.BucketState{
+		state := types.SettlementState{
 			Day: spread(rng, math.MaxUint64-1), Water: spread(rng, math.MaxUint64), SupplyQuota: spread(rng, math.MaxUint64),
 			BuilderQuota: spread(rng, math.MaxUint64), ValidatorFloor: spread(rng, math.MaxUint64),
 		}
@@ -324,7 +324,7 @@ func TestSettleDayExtremes(t *testing.T) {
 		BuilderTeam: 100_000, BucketCapDays: math.MaxUint64, ReliefMultiple: math.MaxUint64,
 		DecayNum: math.MaxUint64, DecayDen: math.MaxUint64, PeriodDays: 1,
 	}
-	state := types.BucketState{Day: 7, Water: math.MaxUint64 - 5, SupplyQuota: 5, BuilderQuota: math.MaxUint64, ValidatorFloor: math.MaxUint64}
+	state := types.SettlementState{Day: 7, Water: math.MaxUint64 - 5, SupplyQuota: 5, BuilderQuota: math.MaxUint64, ValidatorFloor: math.MaxUint64}
 	got, _, err := types.SettleDay(state, maxed, math.MaxUint64)
 	require.NoError(t, err)
 	require.Equal(t, uint64(math.MaxUint64), got.Paid)
@@ -335,18 +335,18 @@ func TestSettleDayExtremes(t *testing.T) {
 	require.ErrorContains(t, err, "available water overflows")
 	require.Equal(t, state, unchanged)
 
-	_, _, err = types.SettleDay(types.BucketState{Day: math.MaxUint64}, presetParams(), 0)
+	_, _, err = types.SettleDay(types.SettlementState{Day: math.MaxUint64}, presetParams(), 0)
 	require.ErrorContains(t, err, "day counter")
 
 	// Quota at zero: whatever water is left leaves through the overflow.
-	got, next, err := types.SettleDay(types.BucketState{Day: 1, Water: 1_000}, presetParams(), math.MaxUint64)
+	got, next, err := types.SettleDay(types.SettlementState{Day: 1, Water: 1_000}, presetParams(), math.MaxUint64)
 	require.NoError(t, err)
 	require.Zero(t, got.Paid)
 	require.Equal(t, uint64(1_000), got.Overflow)
 	require.Zero(t, next.Water)
 
 	// An empty bucket cannot lift the validators to the floor.
-	got, _, err = types.SettleDay(types.BucketState{SupplyQuota: 100, ValidatorFloor: 1_000}, presetParams(), 0)
+	got, _, err = types.SettleDay(types.SettlementState{SupplyQuota: 100, ValidatorFloor: 1_000}, presetParams(), 0)
 	require.NoError(t, err)
 	require.Equal(t, uint64(100), got.ValidatorTopUp)
 	require.Zero(t, got.WaterAfter)

@@ -15,14 +15,17 @@ import (
 // Zero amounts are omitted. Fee rule 2 lists worker_net and maintenance_fee
 // whole, because that rule does not split out the verify share or the unpaid
 // panel seats.
+//
+// Fee rule 5 lists the whole worker_net as the inference item, and after the
+// refund the gateway, validator and treasury parts of the protocol fee and what
+// went to the verification pool.
 func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerNetHeldForBatch bool) ([]SettlementItemV1, error) {
 	var items []SettlementItemV1
 	add := func(kind SettlementItemKindV1, beneficiary string, amount uint64, held bool) error {
 		if amount == 0 {
 			return nil
 		}
-		if beneficiary == "" && kind != SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE &&
-			kind != SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT {
+		if beneficiary == "" && !settlementItemWithoutBeneficiary(kind) {
 			return fmt.Errorf("settlement item %s has an amount but no beneficiary", kind)
 		}
 		items = append(items, SettlementItemV1{Kind: kind, Beneficiary: beneficiary, Amount: shared.NewAmount(amount), HeldForBatch: held})
@@ -81,6 +84,10 @@ func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerN
 		if model, err = amount("model_revenue", plan.ModelRevenue); err != nil {
 			return nil, err
 		}
+	case TaskFeeRuleVersionV5:
+		if err := requireFeeRule5PlanFields(plan); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, fmt.Errorf("settlement plan fee_rule_version %d is not registered", plan.FeeRuleVersion)
 	}
@@ -126,13 +133,53 @@ func SettlementItems(plan SettlementPlanV1, worker, sessionOwner string, workerN
 	if err := add(SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_REFUND, sessionOwner, refund, false); err != nil {
 		return nil, err
 	}
+	if plan.FeeRuleVersion != TaskFeeRuleVersionV5 {
+		return items, nil
+	}
+	for _, item := range []struct {
+		name        string
+		kind        SettlementItemKindV1
+		beneficiary string
+		amount      shared.Amount
+	}{
+		{"gateway_fee", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE, plan.GatewayFeePayee, plan.GatewayFee},
+		{"validator_fee", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE, "", plan.ValidatorFee},
+		{"treasury_fee", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE, "", plan.TreasuryFee},
+		{"verify_pool_amount", SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL, "", plan.VerifyPoolAmount},
+	} {
+		value, err := amount(item.name, item.amount)
+		if err != nil {
+			return nil, err
+		}
+		if err := add(item.kind, item.beneficiary, value, false); err != nil {
+			return nil, err
+		}
+	}
 	return items, nil
+}
+
+// settlementItemWithoutBeneficiary reports the kinds that go to a module pool
+// instead of an account.
+func settlementItemWithoutBeneficiary(kind SettlementItemKindV1) bool {
+	switch kind {
+	case SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE,
+		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT,
+		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE,
+		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE,
+		SettlementItemKindV1_SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL:
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidateTaskBudgetFeeRule checks TaskBudgetState fields 19-24 against the
 // budget's fee rule: zero or empty under fee rule 2, and under fee rule 3 the
 // admission snapshots, with each maximum equal to the one its rate gives.
 func ValidateTaskBudgetFeeRule(budget TaskBudgetState) error {
+	if err := requireNoFeeRule5Budget(budget); err != nil {
+		return err
+	}
 	switch budget.FeeRuleVersion {
 	case TaskFeeRuleVersionV2:
 		if budget.RoutingFeeBpsSnapshot != 0 || budget.ModelRevenueBpsSnapshot != 0 ||
@@ -142,6 +189,8 @@ func ValidateTaskBudgetFeeRule(budget TaskBudgetState) error {
 		}
 		return nil
 	case TaskFeeRuleVersionV3:
+	case TaskFeeRuleVersionV5:
+		return validateFeeRule5Budget(budget)
 	default:
 		return fmt.Errorf("task budget fee_rule_version %d is not registered", budget.FeeRuleVersion)
 	}
@@ -180,6 +229,9 @@ func ValidateTaskBudgetFeeRule(budget TaskBudgetState) error {
 // the settlement's fee rule: zero or empty under fee rule 2, canonical amounts,
 // bounded rates and both payees under fee rule 3. Field 38 is a plain flag.
 func ValidateTaskSettlementFeeRule(state TaskSettlementState) error {
+	if err := requireNoFeeRule5Settlement(state); err != nil {
+		return err
+	}
 	plan := SettlementPlanV1{
 		FeeRuleVersion: state.FeeRuleVersion, WorkerGross: state.WorkerGross, WorkerMaintenance: state.WorkerMaintenance,
 		WorkerVerifyShareGross: state.WorkerVerifyShareGross, WorkerVerifyShareMaintenance: state.WorkerVerifyShareMaintenance,
@@ -191,6 +243,8 @@ func ValidateTaskSettlementFeeRule(state TaskSettlementState) error {
 	case TaskFeeRuleVersionV2:
 		return requireFeeRule2PlanFields(plan)
 	case TaskFeeRuleVersionV3:
+	case TaskFeeRuleVersionV5:
+		return validateFeeRule5Settlement(state)
 	default:
 		return fmt.Errorf("task settlement fee_rule_version %d is not registered", state.FeeRuleVersion)
 	}

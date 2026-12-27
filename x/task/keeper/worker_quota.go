@@ -14,15 +14,15 @@ import (
 
 // workerBondRuleRefusal applies the Worker bond rules that need no state of
 // their own to a dispatch winner: a paused Worker takes no new order, and a
-// Worker whose effective bond is below the floor of the Profile's resource
-// tier is not a dispatch candidate. Both refuse the new record only; neither
+// Worker whose effective bond is below the floor it owes for the Profile's
+// resource tier (the one in force, or a lower one it joined under) is not a dispatch candidate. Both refuse the new record only; neither
 // is a fault of the Worker, whose accept may predate the pause or a raised
 // floor.
 func workerBondRuleRefusal(bond hubtypes.ServiceBondSnapshot, terms hubtypes.WorkerQuotaTerms, resourceTier uint32) error {
 	if bond.DispatchPaused {
 		return fmt.Errorf("winner dispatch is paused (reasons %d)", bond.PauseReasons)
 	}
-	if floor := terms.BondFloor(resourceTier); bond.EffectiveActiveBond < floor {
+	if floor := bond.BondFloorFor(terms, resourceTier); bond.EffectiveActiveBond < floor {
 		return fmt.Errorf("winner effective bond %d is below the tier %d floor %d", bond.EffectiveActiveBond, resourceTier, floor)
 	}
 	return nil
@@ -78,6 +78,10 @@ func settledOrderValue(plan types.SettlementPlanV1, budget types.TaskBudgetState
 	workerGross, ok := mulDivFloorRound(plan.GeneratedTokenCount, priceBid, 1_000_000)
 	if !ok {
 		return 0, fmt.Errorf("settled worker gross overflows")
+	}
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		// The verify share is inside the price.
+		return workerGross, nil
 	}
 	verify, ok := mulDivFloorRound(workerGross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
 	if !ok {

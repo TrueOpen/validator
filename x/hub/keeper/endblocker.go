@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -118,7 +117,8 @@ func (k Keeper) BeginBlocker(ctx context.Context) error {
 // MaxConsecutiveHubEndBlockStepFailures bounds how many consecutive blocks a
 // Hub EndBlock step may fail before EndBlocker stops isolating the error and
 // halts consensus loudly instead of leaving a subsystem silently frozen forever
-// (R3-node-02).
+// (R3-node-02). It applies while max_end_block_step_failure_seconds is zero;
+// see endblock_halt.go.
 const MaxConsecutiveHubEndBlockStepFailures uint64 = 100
 
 // EventTypeHubEndBlockStepError is emitted whenever an EndBlock sweep step
@@ -134,39 +134,6 @@ func (k Keeper) GetEndBlockStepConsecutiveFailures(ctx context.Context, step str
 		return 0, nil
 	}
 	return count, err
-}
-
-func (k Keeper) clearEndBlockStepFailure(ctx context.Context, step string) error {
-	has, err := k.EndBlockStepFailures.Has(ctx, step)
-	if err != nil || !has {
-		return err
-	}
-	return k.EndBlockStepFailures.Remove(ctx, step)
-}
-
-func (k Keeper) recordEndBlockStepFailure(ctx context.Context, step string, height uint64, stepErr error) error {
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	prev, err := k.GetEndBlockStepConsecutiveFailures(ctx, step)
-	if err != nil {
-		return err
-	}
-	failures := prev + 1
-	if err := k.EndBlockStepFailures.Set(ctx, step, failures); err != nil {
-		return err
-	}
-	sdkCtx.Logger().Error("hub endblock sweep failed; recording step failure",
-		"step", step, "consecutive_failures", failures, "height", height, "err", stepErr)
-	sdkCtx.EventManager().EmitEvent(sdk.NewEvent(
-		EventTypeHubEndBlockStepError,
-		sdk.NewAttribute("step", step),
-		sdk.NewAttribute("consecutive_failures", strconv.FormatUint(failures, 10)),
-		sdk.NewAttribute("height", strconv.FormatUint(height, 10)),
-		sdk.NewAttribute("error", stepErr.Error()),
-	))
-	if failures >= MaxConsecutiveHubEndBlockStepFailures {
-		return fmt.Errorf("hub endblock step %s failed for %d consecutive blocks at height %d: %w", step, failures, height, stepErr)
-	}
-	return nil
 }
 
 // EndBlocker advances bounded indexes under one shared visited-item budget and
@@ -220,7 +187,7 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 			} else {
 				remainingBytes -= chargedBytes
 			}
-			return k.recordEndBlockStepFailure(ctx, step, height, err)
+			return k.recordEndBlockStepFailure(ctx, params, step, height, err)
 		}
 		write()
 		remaining -= visited
@@ -372,6 +339,12 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	if err := run("delisted_models", params.Support.MaxModelSupportDeactivateItemsPerBlock, func(stepCtx context.Context, visitedLimit, _ uint64) (uint64, uint64, error) {
+		visited, err := k.ProcessDelistedModels(stepCtx, visitedLimit)
+		return visited, 0, err
+	}); err != nil {
+		return err
+	}
 	if err := run("model_support_deactivations", params.Support.MaxModelSupportDeactivateItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
 		return k.ProcessModelSupportDeactivations(stepCtx, height, visitedLimit, bytesLimit)
 	}); err != nil {
@@ -384,6 +357,12 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}
 	if err := run("unbonding_maturities", params.Service.MaxUnbondingMaturityItemsPerBlock, func(stepCtx context.Context, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {
 		return k.ProcessUnbondingMaturities(stepCtx, height, visitedLimit, bytesLimit)
+	}); err != nil {
+		return err
+	}
+	if err := run("unbonding_maturity_times", params.Service.MaxUnbondingMaturityItemsPerBlock, func(stepCtx context.Context, visitedLimit, _ uint64) (uint64, uint64, error) {
+		visited, err := k.ProcessUnbondingMaturityTimes(stepCtx, blockSeconds(stepCtx), visitedLimit)
+		return visited, 0, err
 	}); err != nil {
 		return err
 	}
@@ -691,6 +670,51 @@ func (k Keeper) ProcessUnbondingMaturities(ctx context.Context, currentHeight, v
 	}
 	visited, consumed := budget.result()
 	return visited, consumed, nil
+}
+
+// ProcessUnbondingMaturityTimes marks the rows that mature by block time. Like
+// the height queue it isolates each row; a row that cannot be read leaves the
+// queue. That blocks nobody: a withdrawal checks the time, not this mark.
+func (k Keeper) ProcessUnbondingMaturityTimes(ctx context.Context, now, limit uint64) (uint64, error) {
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, err
+	}
+	keys, err := dueTripleKeys(ctx, k.EconUnbondingMaturityTime, now, limit)
+	if err != nil {
+		return 0, err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	for _, key := range keys {
+		cacheCtx, write := sdkCtx.CacheContext()
+		if err := k.matureUnbondingByTime(sdk.WrapSDKContext(cacheCtx), key); err != nil {
+			sdkCtx.Logger().Error("unbonding row could not be marked mature", "operator", key.K2(), "mature_time", key.K1(), "err", err)
+		} else {
+			write()
+		}
+		if err := k.EconUnbondingMaturityTime.Remove(ctx, key); err != nil {
+			return uint64(len(keys)), err
+		}
+	}
+	return uint64(len(keys)), nil
+}
+
+func (k Keeper) matureUnbondingByTime(ctx context.Context, key types.UnbondingMaturityTimeKeyTriple) error {
+	stateKey := types.NewUnbondingKey(key.K2(), key.K3())
+	state, err := k.ReadUnbondingValue(ctx, stateKey)
+	if err != nil {
+		return err
+	}
+	if state.MatureTime != key.K1() || state.Status != types.UnbondingStatusOpen {
+		return fmt.Errorf("the row does not match its queue entry")
+	}
+	if err := k.UnbondingByOperatorStatusIndex.Remove(ctx, types.NewUnbondingByOperatorStatusKey(key.K2(), state.Status, state.MatureHeight, key.K3())); err != nil {
+		return err
+	}
+	state.Status = types.UnbondingStatusMature
+	if err := k.WriteUnbondingValue(ctx, stateKey, state); err != nil {
+		return err
+	}
+	return k.UnbondingByOperatorStatusIndex.Set(ctx, types.NewUnbondingByOperatorStatusKey(key.K2(), state.Status, state.MatureHeight, key.K3()))
 }
 
 func (k Keeper) ProcessModelSupportPrunes(ctx context.Context, currentEpoch, visitedLimit, bytesLimit uint64) (uint64, uint64, error) {

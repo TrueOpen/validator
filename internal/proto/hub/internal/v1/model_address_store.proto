@@ -22,6 +22,10 @@ message ModelStoreState {
   uint64 pending_effective_height = 14;
   string provider = 15;
   string repo_id = 16;
+  // The encoded shared.v1.Amount of the public row.
+  bytes registration_deposit = 17;
+  int32 registration_deposit_status = 18;
+  uint64 status_since_time = 19;
 }
 
 // ProfileStoreState mirrors public profile tags with a raw proposer address.

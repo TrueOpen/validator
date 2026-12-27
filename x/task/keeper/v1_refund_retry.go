@@ -48,7 +48,7 @@ func (k Keeper) v1RetryRefund(ctx context.Context, row types.DeadlineIndexKey, h
 		if err != nil {
 			return err
 		}
-		if err := k.v1SettleTask(ctx, taskKey, &meta, false, 0, height); err != nil {
+		if err := k.v1SettleTask(ctx, taskKey, &meta, false, 0, nil, height); err != nil {
 			return err
 		}
 		sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(EventTypeQuarantineRefundSettled,

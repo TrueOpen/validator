@@ -1,0 +1,81 @@
+package types
+
+import (
+	"fmt"
+	"slices"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
+)
+
+const basisPoints = 10_000
+
+// Rules are the custody rules meant to be set by governance. custody.v1 has no
+// parameters yet, so every chain runs PresetRules until it does; the keeper
+// reads them in one place.
+type Rules struct {
+	// TighteningIsImmediate lets a change that only narrows the limits take
+	// effect as soon as the threshold approves it.
+	TighteningIsImmediate bool
+	// TighteningCancelNeedsThreshold keeps one member from stopping such a change.
+	TighteningCancelNeedsThreshold bool
+	// MainnetMinThreshold and MainnetMinThresholdBps, a share of the members
+	// rounded up, bound the threshold from below on a chain with real value.
+	MainnetMinThreshold    uint32
+	MainnetMinThresholdBps uint32
+}
+
+// PresetRules are preset values that are still to be confirmed.
+func PresetRules() Rules {
+	return Rules{
+		TighteningIsImmediate:          true,
+		TighteningCancelNeedsThreshold: true,
+		MainnetMinThreshold:            2,
+		MainnetMinThresholdBps:         5_000,
+	}
+}
+
+// ValidateThreshold applies the lower bounds of a mainnet. ValidateMembers has
+// the bounds of every chain.
+func (r Rules) ValidateThreshold(chainID string, members int, threshold uint32) error {
+	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
+		return nil
+	}
+	share := (uint64(members)*uint64(r.MainnetMinThresholdBps) + basisPoints - 1) / basisPoints
+	if least := max(uint64(r.MainnetMinThreshold), share); uint64(threshold) < least {
+		return fmt.Errorf("threshold must be at least %d for %d members on chain %q", least, members, chainID)
+	}
+	return nil
+}
+
+// Tightens reports whether next only narrows what can leave the account: no
+// larger limit, no new hot destination, and the same hot operator or none. The
+// delay and the lifetime must stay, because a longer delay also holds back every
+// later correction. Whatever this does not recognise is not a tightening.
+func (l CustodyLimits) Tightens(next CustodyLimits) (bool, error) {
+	if next.DelaySeconds != l.DelaySeconds || next.ProposalLifetimeSeconds != l.ProposalLifetimeSeconds ||
+		next.HotOperatorAddress != "" && next.HotOperatorAddress != l.HotOperatorAddress ||
+		next.UnlimitedDaily && !l.UnlimitedDaily {
+		return false, nil
+	}
+	for _, destination := range next.HotDestinationAddresses {
+		if !slices.Contains(l.HotDestinationAddresses, destination) {
+			return false, nil
+		}
+	}
+	if !l.UnlimitedDaily {
+		if ok, err := atMost(next.DailyLimit, l.DailyLimit); err != nil || !ok {
+			return false, err
+		}
+	}
+	return atMost(next.HotDailyLimit, l.HotDailyLimit)
+}
+
+func atMost(amount, limit shared.Amount) (bool, error) {
+	value, err := shared.ParseAmount(amount)
+	if err != nil {
+		return false, err
+	}
+	bound, err := shared.ParseAmount(limit)
+	return value <= bound, err
+}

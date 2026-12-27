@@ -209,5 +209,6 @@ func (k Keeper) upholdDispatchChallenge(ctx context.Context, row types.DispatchC
 	if err := emitTypedEvent(ctx, event); err != nil {
 		return row, 0, err
 	}
+	k.overturnDispatchBasis(ctx, row.TaskId, row.BuilderAddress)
 	return row, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, emitDispatchChallengeResolved(ctx, row)
 }

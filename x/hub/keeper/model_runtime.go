@@ -38,7 +38,7 @@ func (k Keeper) RegisterModelProfileState(
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, fmt.Errorf("model_id does not match the derived repository identity")
 	}
 	parsedMinStake, err := modelRegistrationCoinAmount("min_stake", projection.MinStake, params.Phase0.BusinessDenom)
-	if err != nil || parsedMinStake != minStake {
+	if err != nil || parsedMinStake == 0 || parsedMinStake != minStake {
 		return types.ModelState{}, types.ProfileState{}, types.RegistrationReceipt{}, false, fmt.Errorf("min_stake does not match its canonical Coin")
 	}
 	parsedFee, err := modelRegistrationCoinAmount("registration_fee", projection.RegistrationFee, params.Phase0.BusinessDenom)
@@ -289,13 +289,7 @@ func (k Keeper) setModelStatusWithSource(ctx context.Context, modelID []byte, ne
 		// transition in flight at a time: clear it here rather than reject the
 		// governance action, which must win over a not-yet-effective threshold
 		// change.
-		if state.PendingEffectiveHeight != 0 {
-			if err := k.ModelSupportRecheckIndex.Remove(ctx, types.NewModelSupportRecheckIndexKey(state.PendingEffectiveHeight, state.ModelId)); err != nil && !errors.Is(err, collections.ErrNotFound) {
-				return types.ModelState{}, err
-			}
-			state.PendingSupportMinStake, state.PendingEffectiveHeight = 0, 0
-		}
-		if err := k.ModelSupportRecheckCursor.Remove(ctx, state.ModelId); err != nil && !errors.Is(err, collections.ErrNotFound) {
+		if err := k.clearModelSupportRecheck(ctx, &state); err != nil {
 			return types.ModelState{}, err
 		}
 		if err := k.EnqueueModelSupportDeactivation(ctx, state.ModelId); err != nil {

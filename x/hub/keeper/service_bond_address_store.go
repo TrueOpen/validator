@@ -13,6 +13,26 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+func bondFloorSnapshotsToStore(snapshots []types.BondFloorSnapshotV1) []*internaltypes.BondFloorSnapshotStoreState {
+	var stored []*internaltypes.BondFloorSnapshotStoreState
+	for _, snapshot := range snapshots {
+		stored = append(stored, &internaltypes.BondFloorSnapshotStoreState{
+			ResourceTier: snapshot.ResourceTier, MinBondAtomicUnits: snapshot.MinBond.AtomicUnits, SnapshotHeight: snapshot.SnapshotHeight,
+		})
+	}
+	return stored
+}
+
+func bondFloorSnapshotsFromStore(stored []*internaltypes.BondFloorSnapshotStoreState) []types.BondFloorSnapshotV1 {
+	var snapshots []types.BondFloorSnapshotV1
+	for _, snapshot := range stored {
+		snapshots = append(snapshots, types.BondFloorSnapshotV1{
+			ResourceTier: snapshot.ResourceTier, MinBond: shared.Amount{AtomicUnits: snapshot.MinBondAtomicUnits}, SnapshotHeight: snapshot.SnapshotHeight,
+		})
+	}
+	return snapshots
+}
+
 func (k Keeper) serviceBondToStore(state types.ServiceBondState) (internaltypes.ServiceBondStoreState, error) {
 	address, err := k.accountAddressToStore("service bond operator", state.OperatorAddress, false)
 	if err != nil {
@@ -50,6 +70,7 @@ func (k Keeper) serviceBondToStore(state types.ServiceBondState) (internaltypes.
 		NormalActionCountSinceJail: state.NormalActionCountSinceJail,
 		LastStakeHeight:            state.LastStakeHeight,
 		LastUnstakeHeight:          state.LastUnstakeHeight,
+		BondFloorSnapshots:         bondFloorSnapshotsToStore(state.BondFloorSnapshots),
 	}, nil
 }
 
@@ -90,6 +111,7 @@ func (k Keeper) ProjectServiceBondStore(stored internaltypes.ServiceBondStoreSta
 		NormalActionCountSinceJail: stored.NormalActionCountSinceJail,
 		LastStakeHeight:            stored.LastStakeHeight,
 		LastUnstakeHeight:          stored.LastUnstakeHeight,
+		BondFloorSnapshots:         bondFloorSnapshotsFromStore(stored.BondFloorSnapshots),
 	}, nil
 }
 
@@ -108,9 +130,29 @@ func (k Keeper) ReadServiceBondValue(ctx context.Context, key string) (types.Ser
 	return state, nil
 }
 
+// WriteServiceBondValue is the one writer of a bond at run time. It also records
+// the bond floors the operator meets and passes the active bond on to voting
+// power; importServiceBondValue leaves both to the state it imports.
 func (k Keeper) WriteServiceBondValue(ctx context.Context, key string, state types.ServiceBondState) error {
+	if err := k.recordBondFloors(ctx, &state); err != nil {
+		return err
+	}
+	previous, err := k.writeServiceBondRow(ctx, key, state)
+	if err != nil {
+		return err
+	}
+	return k.notifyServiceBondChanged(ctx, key, previous, state.ActiveBond)
+}
+
+func (k Keeper) importServiceBondValue(ctx context.Context, key string, state types.ServiceBondState) error {
+	_, err := k.writeServiceBondRow(ctx, key, state)
+	return err
+}
+
+// writeServiceBondRow returns the active bond it replaced.
+func (k Keeper) writeServiceBondRow(ctx context.Context, key string, state types.ServiceBondState) (uint64, error) {
 	if key != state.OperatorAddress {
-		return fmt.Errorf("service bond key/address mismatch")
+		return 0, fmt.Errorf("service bond key/address mismatch")
 	}
 	if state.PauseReasons&types.WorkerPauseReasonUnbonding != 0 && state.PendingUnbondingTotal == 0 {
 		// Single clearing point of the unbonding pause: every path that ends
@@ -119,35 +161,35 @@ func (k Keeper) WriteServiceBondValue(ctx context.Context, key string, state typ
 	}
 	stored, err := k.serviceBondToStore(state)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var previous *types.ServiceBondState
 	var prevActiveBond uint64
 	if prior, found, err := k.loadServiceBond(ctx, key); err != nil {
-		return err
+		return 0, err
 	} else if found {
 		previous = &prior
 		prevActiveBond = prior.ActiveBond
 	}
 	if err := k.adjustServiceBondCustodyBalanceIfTracked(ctx, prevActiveBond, state.ActiveBond); err != nil {
-		return err
+		return 0, err
 	}
 	if err := k.ServiceBond.Set(ctx, key, stored); err != nil {
-		return err
+		return 0, err
 	}
 	// Slot admission ranks holders and waiters by bond; this is the one place
 	// every bond change passes, so the indexes cannot drift from the bond.
 	if err := k.rekeyCandidateSlotHolder(ctx, previous, state); err != nil {
-		return err
+		return 0, err
 	}
 	params, err := k.Params.Get(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := k.syncUnstakedIdleIndex(ctx, params, state); err != nil {
-		return err
+		return 0, err
 	}
-	return k.refreshCandidateWeightInputs(ctx, state.OperatorAddress)
+	return prevActiveBond, k.refreshCandidateWeightInputs(ctx, state.OperatorAddress)
 }
 
 func (k Keeper) exportServiceBonds(ctx context.Context) ([]types.ServiceBondState, error) {
@@ -187,6 +229,7 @@ func (k Keeper) unbondingToStore(state types.UnbondingState) (internaltypes.Unbo
 		MatureHeight:       state.MatureHeight,
 		Status:             int32(state.Status),
 		SlashAppliedAmount: state.SlashAppliedAmount,
+		MatureTime:         state.MatureTime,
 	}, nil
 }
 
@@ -203,6 +246,7 @@ func (k Keeper) ProjectUnbondingStore(stored internaltypes.UnbondingStoreState) 
 		MatureHeight:       stored.MatureHeight,
 		Status:             types.UnbondingStatus(stored.Status),
 		SlashAppliedAmount: stored.SlashAppliedAmount,
+		MatureTime:         stored.MatureTime,
 	}, nil
 }
 

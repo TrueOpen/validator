@@ -315,6 +315,7 @@ var registryDescriptiveFieldAliases = map[string]string{
 	"canonical TaskGasReimbursementV1":  "gas_reimbursement",
 	"canonical SettlementPlanV1":        "settlement_plan",
 	"canonical SettlementPlanV1 rule 3": "settlement_plan",
+	"canonical SettlementPlanV1 rule 5": "settlement_plan",
 }
 
 var registryDomainFieldAliases = map[string]map[string]string{
@@ -674,7 +675,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	shared.DomainV1HeightSeedForcedV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedSingleV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1TaskDrawSeedV1:         "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
-	shared.DomainBillingAttestV2:  "V1 canonical content billing attestation digest (C6, N-11); the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestBillingAttestDigestV2GoldenVector in x/task/types",
+	shared.DomainBillingAttestV2:          "V1 canonical content billing attestation digest (C6, N-11); the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestBillingAttestDigestV2GoldenVector in x/task/types",
 	shared.DomainBeaconVRFInputV1:         "no released cross-language input vector",
 	shared.DomainBeginBridgeCutoverV1:     "Wire bridge action vectors missing",
 	shared.DomainBridgeInflightManifestV1: "Wire bridge manifest vectors missing",
@@ -710,6 +711,7 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 	"TRUEOPEN_VERIFIER_VALUE_EVIDENCE_V1":      "Wire testdata/v1/task/value_evidence_v1.json; Node uses the pinned shared digest and tests funded attribution separately",
 
 	shared.DomainBridgeDeploymentManifestV1:    "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
+	shared.DomainCustodyActionV1:               "Wire testdata/custody/v1/action_hash_v1.json; the tests of x/custody/types run the producer, ActionHash",
 	shared.DomainOrderInputTokensV1:            "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
 	"TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2": "Wire testdata/v1/task/builder_confirmation_v1.json",
 	"TRUEOPEN_OUTPUT_STREAM_HEADER_V1":         "Wire testdata/v1/task/output_stream_header_v1.json",
@@ -840,7 +842,7 @@ func TestDomainVectorCoverageWithoutFieldOrderIsFrozen(t *testing.T) {
 // H_V1, MERKLE_ROOT_V1 or MMR_ROOT_V1 framing and are therefore out of this file's scope.
 // TestDomainRegistryV1FramingCountsAreFrozen pins it against the registry so the
 // arithmetic above cannot drift.
-const domainRegistryNonHFieldsV1Count = 12
+const domainRegistryNonHFieldsV1Count = 13
 
 func TestDomainRegistryV1FramingCountsAreFrozen(t *testing.T) {
 	counts := make(map[shared.Framing]int, 4)

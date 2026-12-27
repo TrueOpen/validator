@@ -52,6 +52,15 @@ func (q queryServer) Treasury(ctx context.Context, req *types.QueryTreasuryReque
 		return nil, status.Error(codes.Internal, "treasury state does not match module account balance")
 	}
 	response := &types.QueryTreasuryResponse{Treasury: treasury}
+	if params.EconomicsEnabled() {
+		year, spent, err := q.k.treasurySpentThisYear(ctx)
+		if err != nil {
+			return nil, status.Error(codes.Internal, "treasury spend year unavailable")
+		}
+		annualCap := params.Economics.TreasuryAnnualSpendCap
+		response.SpendYear = &types.TreasurySpendYearState{SpendYear: year, SpentAmount: shared.NewAmount(spent)}
+		response.AnnualSpendCap = &annualCap
+	}
 	if response.Size() > int(params.QueryEvent.MaxQueryResponseBytes) {
 		return nil, status.Error(codes.Internal, "treasury response exceeds the configured byte cap")
 	}

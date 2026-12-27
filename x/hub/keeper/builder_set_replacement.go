@@ -47,19 +47,42 @@ func (k Keeper) ExecuteReplaceBuilderSetV1(
 	if err := k.requireAcceptedBuilderSetAction(execution, action.ProposalId); err != nil {
 		return BuilderSetReplacementResult{}, err
 	}
+	if err := k.requireTypedContentsOpen(ctx); err != nil {
+		return BuilderSetReplacementResult{}, err
+	}
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return BuilderSetReplacementResult{}, err
-	}
-	if uint64(len(action.NextBuilderSetId)) > uint64(params.Builder.MaxBuilderSetIdBytes) {
-		return BuilderSetReplacementResult{}, fmt.Errorf("next_builder_set_id exceeds the configured byte cap")
 	}
 	digest, err := types.ReplaceBuilderSetActionDigest(sdkCtx.ChainID(), action)
 	if err != nil {
 		return BuilderSetReplacementResult{}, err
 	}
-	actionDigest := digest[:]
+	return k.scheduleBuilderSetReplacement(ctx, params, height, action, digest[:])
+}
 
+// requireTypedContentsOpen closes the two typed governance contents from schema
+// version 4 on: they run in the block their proposal passes in, which would go
+// around the delay of the messages that replace them.
+func (k Keeper) requireTypedContentsOpen(ctx context.Context) error {
+	_, enabled, err := k.economicsParams(ctx)
+	if err != nil {
+		return err
+	}
+	if enabled {
+		return fmt.Errorf("from Hub schema_version %d on, use MsgTreasurySpend or MsgReplaceBuilderSet", types.HubParamsSchemaVersionV4)
+	}
+	return nil
+}
+
+// scheduleBuilderSetReplacement checks a replacement against the current list and
+// writes it as pending. A replacement by MsgReplaceBuilderSet has no proposal_id
+// and no digest, hence no replay: any pending one refuses it.
+func (k Keeper) scheduleBuilderSetReplacement(ctx context.Context, params types.HubParamsV2, height uint64, action types.ReplaceBuilderSetV1, actionDigest []byte) (BuilderSetReplacementResult, error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if uint64(len(action.NextBuilderSetId)) > uint64(params.Builder.MaxBuilderSetIdBytes) {
+		return BuilderSetReplacementResult{}, fmt.Errorf("next_builder_set_id exceeds the configured byte cap")
+	}
 	current, err := k.CurrentBuilderSet.Get(ctx)
 	if errors.Is(err, collections.ErrNotFound) {
 		return BuilderSetReplacementResult{}, fmt.Errorf("builder set replacement requires an existing current builder set")
@@ -78,8 +101,8 @@ func (k Keeper) ExecuteReplaceBuilderSetV1(
 	existing, err := k.GetPendingBuilderSetReplacement(ctx)
 	switch {
 	case err == nil:
-		if existing.ProposalId != action.ProposalId || !bytes.Equal(existing.ActionDigest, actionDigest) {
-			return BuilderSetReplacementResult{}, fmt.Errorf("builder set replacement %d is already pending", existing.ProposalId)
+		if action.ProposalId == 0 || existing.ProposalId != action.ProposalId || !bytes.Equal(existing.ActionDigest, actionDigest) {
+			return BuilderSetReplacementResult{}, fmt.Errorf("builder set replacement to version %d is already pending", existing.NextBuilderSetVersion)
 		}
 		return BuilderSetReplacementResult{Pending: existing, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP}, nil
 	case !errors.Is(err, collections.ErrNotFound):
@@ -298,8 +321,10 @@ func (k Keeper) activateBuilderSetReplacement(ctx context.Context, key types.Bui
 		EffectiveHeight:       pending.EffectiveHeight,
 		ActiveBuilders:        pending.NextActiveBuilders,
 		ActiveBuilderCount:    pending.NextActiveBuilderCount,
-		XSourceProposalId:     &types.BuilderSetState_SourceProposalId{SourceProposalId: pending.ProposalId},
 		BodyStatus:            shared.StoredBodyStatus_STORED_BODY_STATUS_ACTIVE,
+	}
+	if pending.ProposalId != 0 {
+		next.XSourceProposalId = &types.BuilderSetState_SourceProposalId{SourceProposalId: pending.ProposalId}
 	}
 	// The snapshot goes through the same validator genesis import uses, so a
 	// pending row that survived a migration cannot install a set whose stored hash
@@ -386,11 +411,14 @@ func (k Keeper) setBuilderAdmission(
 	status types.BuilderStatus,
 	builderSetVersion, proposalID, height uint64,
 ) error {
-	return k.storeBuilderAdmission(ctx, types.BuilderAdmissionState{
+	admission := types.BuilderAdmissionState{
 		BuilderAddress:           builder,
 		Status:                   status,
 		CurrentBuilderSetVersion: builderSetVersion,
-		XSourceProposalId:        &types.BuilderAdmissionState_SourceProposalId{SourceProposalId: proposalID},
 		UpdatedHeight:            height,
-	})
+	}
+	if proposalID != 0 {
+		admission.XSourceProposalId = &types.BuilderAdmissionState_SourceProposalId{SourceProposalId: proposalID}
+	}
+	return k.storeBuilderAdmission(ctx, admission)
 }

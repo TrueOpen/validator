@@ -16,18 +16,16 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
-
-	hubtypes "github.com/TrueOpen/node/x/hub/types"
 )
 
 func TestCheckMainnetGenesis(t *testing.T) {
 	cdc := bootAppMinimal(t).appCodec
 	state := func(vrfFrom uint64, extra string) json.RawMessage {
-		hub := hubtypes.DefaultGenesis()
-		hub.Params.Beacon.VrfRequiredFromHeight = vrfFrom
-		raw, err := cdc.MarshalJSON(hub)
-		require.NoError(t, err)
-		out, err := json.Marshal(map[string]json.RawMessage{hubtypes.ModuleName: raw, "other": json.RawMessage(`{"a":["` + extra + `"]}`)})
+		genesis := newMainnetGenesis()
+		genesis.hub.Params.Beacon.VrfRequiredFromHeight = vrfFrom
+		sections := genesis.sections(cdc)
+		sections["other"] = json.RawMessage(`{"a":["` + extra + `"]}`)
+		out, err := json.Marshal(sections)
 		require.NoError(t, err)
 		return out
 	}

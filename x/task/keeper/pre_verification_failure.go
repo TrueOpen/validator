@@ -260,6 +260,9 @@ func (k Keeper) applyPreVerificationFailure(
 		plan.WorkerVerifyShareGross, plan.WorkerVerifyShareMaintenance = shared.NewAmount(0), shared.NewAmount(0)
 		plan.UnpaidSeatTotal = shared.NewAmount(0)
 		setPlanFeeSnapshots(&plan, budget, 0, 0)
+	} else if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		// A full refund charges no protocol fee.
+		setPlanFeeRule5(&plan, budget, types.FeeRuleV5SplitV1{})
 	}
 	planHash, err := types.SettlementPlanHash(sdk.UnwrapSDKContext(ctx).ChainID(), plan)
 	if err != nil {
@@ -295,6 +298,10 @@ func (k Keeper) applyPreVerificationFailure(
 		GasReimbursedTotal: shared.NewAmount(gasTotal), WorkerNetHeldForBatch: batched,
 	}
 	setSettlementFeeFields(&settlement, plan)
+	if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+		settlement.EmissionAmount, settlement.EmissionExclusionReason, settlement.EmissionDay = k.reportOrderFinal(ctx, core, budget, assignment.WinnerWorker, 0, 0, nil)
+		k.closeChannelQuota(ctx, core, budget, 0)
+	}
 	if worker != "" {
 		settlement.XWorkerOperatorAddress = &types.TaskSettlementState_WorkerOperatorAddress{
 			WorkerOperatorAddress: worker,
@@ -430,6 +437,9 @@ func (k Keeper) applyPreVerificationFailure(
 	}
 	core.UpdatedHeight = currentHeight
 	if err := k.TaskCore.Set(ctx, taskKey, core); err != nil {
+		return preVerificationFailureResult{}, err
+	}
+	if err := k.closeGatewayOrder(ctx, taskKey); err != nil {
 		return preVerificationFailureResult{}, err
 	}
 	// A task that ends here earned its Worker nothing; its batch only has to

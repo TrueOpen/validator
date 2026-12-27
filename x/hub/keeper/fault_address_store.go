@@ -118,6 +118,7 @@ func (k Keeper) roleFaultToStore(state types.RoleFaultState) (internaltypes.Role
 		JailDelta:            state.JailDelta,
 		RecordedHeight:       state.RecordedHeight,
 		Status:               int32(state.Status),
+		RecordedTime:         state.RecordedTime,
 	}
 	if state.XSlashSummaryId != nil {
 		stored.XSlashSummaryId = &internaltypes.RoleFaultStoreState_SlashSummaryId{SlashSummaryId: append([]byte(nil), state.GetSlashSummaryId()...)}
@@ -141,6 +142,7 @@ func (k Keeper) ProjectRoleFaultStore(stored internaltypes.RoleFaultStoreState) 
 		JailDelta:            stored.JailDelta,
 		RecordedHeight:       stored.RecordedHeight,
 		Status:               types.RoleFaultStatus(stored.Status),
+		RecordedTime:         stored.RecordedTime,
 	}
 	if stored.XSlashSummaryId != nil {
 		state.XSlashSummaryId = &types.RoleFaultState_SlashSummaryId{SlashSummaryId: append([]byte(nil), stored.GetSlashSummaryId()...)}

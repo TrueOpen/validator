@@ -13,7 +13,11 @@ func TestBeginBlockOrderFrozen(t *testing.T) {
 	want := []string{
 		"distribution",
 		"slashing",
+		"evidence",
 		"staking",
+		// emission closes the ended UTC day before hub and task record
+		// anything of the new one.
+		"emission",
 		"hub",
 		"task",
 	}
@@ -24,7 +28,8 @@ func TestBeginBlockOrderFrozen(t *testing.T) {
 
 // TestEndBlockOrderFrozen mirrors TestBeginBlockOrderFrozen for EndBlockers.
 // Note that distribution is intentionally absent from EndBlock; the frozen
-// EndBlock chain is gov -> staking -> hub -> task.
+// EndBlock chain is
+// gov -> timelock -> staking -> hub -> task -> stakebook -> custody -> shield.
 //
 // gov leads the chain (SDK convention): its EndBlocker only tallies proposals
 // and executes the messages of passed proposals (e.g. MsgUpdateHubParams /
@@ -35,9 +40,14 @@ func TestBeginBlockOrderFrozen(t *testing.T) {
 func TestEndBlockOrderFrozen(t *testing.T) {
 	want := []string{
 		"gov",
+		// timelock executes governance messages, so it runs where gov does.
+		"timelock",
 		"staking",
 		"hub",
 		"task",
+		// Both act on what task settled in this block.
+		"stakebook",
+		"custody",
 		"shield",
 	}
 	if !reflect.DeepEqual(EndBlockOrder, want) {

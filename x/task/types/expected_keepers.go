@@ -115,6 +115,14 @@ type CortexServiceOperatorResolver interface {
 	ResolveActiveCortexServiceOperator(ctx context.Context, serviceAddress string) (operatorAddress string, role hubtypes.ServiceRoleLockV1, ok bool)
 }
 
+// TaskModelStatusKeeper is implemented by the production Hub keeper; unit-test
+// stubs without it answer with the live status of the model.
+type TaskModelStatusKeeper interface {
+	// GetModelStatusForTask is the model status that counts for one order: an
+	// order accepted before its model was delisted still sees it registered.
+	GetModelStatusForTask(ctx sdk.Context, taskID, modelID []byte) hubtypes.ModelStatus
+}
+
 // ADR0047HubKeeper exposes optional ADR-0047 capabilities implemented by the
 // production Hub keeper (homogeneous env_class_id & track/quantization ProfileVersion
 // from_height gates, staked Pool-P Prover pool lookup, 60% in-flight verify work

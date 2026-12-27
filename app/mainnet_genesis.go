@@ -152,7 +152,7 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 	if from := hub.Params.Beacon.VrfRequiredFromHeight; from != 1 {
 		return fmt.Errorf("genesis of chain %q must set hub beacon.vrf_required_from_height to 1, got %d", chainID, from)
 	}
-	return nil
+	return checkMainnetEconomicGenesis(cdc, chainID, modules, hub)
 }
 
 // isExportedGenesis reports whether a genesis continues a running chain: it starts

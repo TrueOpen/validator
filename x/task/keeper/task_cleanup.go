@@ -169,6 +169,11 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	if count, err := k.pendingDispatchCount(ctx, taskKey); err != nil || count != 0 {
 		return count != 0, err
 	}
+	// The settlement of a task whose emission still has to be revoked is the only
+	// record of what to revoke.
+	if _, owed, err := k.revocationOwed(ctx, taskKey); err != nil || owed {
+		return owed, err
+	}
 	// A task with a Verifier-panel audit keeps its rows while a panel may
 	// still have to read them, for this task or for one proven with it.
 	if height, err := currentBlockHeight(ctx); err != nil {
@@ -1065,6 +1070,7 @@ func (k Keeper) removeCompactedTaskDetails(ctx context.Context, taskKey types.Ta
 		k.TaskBuilderSelection.Remove,
 		k.TaskAssignment.Remove,
 		k.TaskBudget.Remove,
+		k.removeFeeRule5Rows,
 		k.UnpinTaskParams,
 		k.TaskCore.Remove,
 	} {

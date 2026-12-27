@@ -3,8 +3,10 @@ package app
 import (
 	"testing"
 
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -30,6 +32,13 @@ func TestTrueOpenModuleAccountsAreRegisteredAndBlocked(t *testing.T) {
 		// shield-owned accounts.
 		{name: shieldtypes.ModuleName, wantBlocked: true, wantNoPerms: true},
 		{name: shieldtypes.PoolModuleName, wantBlocked: true, wantNoPerms: true},
+		// economic model accounts; emission is the issuer.
+		{name: emissiontypes.ModuleName, wantBlocked: true},
+		{name: emissiontypes.VestingModuleName, wantBlocked: true, wantNoPerms: true},
+		{name: emissiontypes.OverflowVaultModuleName, wantBlocked: true, wantNoPerms: true},
+		{name: emissiontypes.ValidatorCashModuleName, wantBlocked: true, wantNoPerms: true},
+		{name: stakebooktypes.ModuleName, wantBlocked: true, wantNoPerms: true},
+		{name: stakebooktypes.BootstrapPoolModuleName, wantBlocked: true, wantNoPerms: true},
 	}
 
 	for _, tc := range cases {

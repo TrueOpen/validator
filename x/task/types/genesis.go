@@ -111,7 +111,10 @@ func (gs GenesisState) Validate() error {
 	if err != nil {
 		return err
 	}
-	return validateExtendedGenesisRows(gs, cores, assignments, verifierAssignments)
+	if err := validateExtendedGenesisRows(gs, cores, assignments, verifierAssignments); err != nil {
+		return err
+	}
+	return validateFeeRule5Genesis(gs)
 }
 
 func validateSessionRows(gs GenesisState) error {

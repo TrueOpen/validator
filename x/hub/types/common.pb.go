@@ -281,10 +281,11 @@ const (
 	// Never written; rejects zero-value rows.
 	// UNBONDING_STATUS_UNSPECIFIED identifies the corresponding protocol value.
 	UnbondingStatus_UNBONDING_STATUS_UNSPECIFIED UnbondingStatus = 0
-	// Created by MsgBeginServiceUnstake and still before mature_height.
+	// Created by MsgBeginServiceUnstake and still before mature_time, or before
+	// mature_height when mature_time is zero.
 	// UNBONDING_STATUS_OPEN identifies the corresponding protocol value.
 	UnbondingStatus_UNBONDING_STATUS_OPEN UnbondingStatus = 1
-	// mature_height reached; withdrawable via MsgWithdrawServiceUnbonded.
+	// Matured; withdrawable via MsgWithdrawServiceUnbonded.
 	// UNBONDING_STATUS_MATURE identifies the corresponding protocol value.
 	UnbondingStatus_UNBONDING_STATUS_MATURE UnbondingStatus = 2
 	// Fully withdrawn to the operator; row is replaced by UnbondingReceiptState.

@@ -102,6 +102,12 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.initV1Genesis(cache, genesis); err != nil {
 		return err
 	}
+	if err := k.initFeeRule5Genesis(cache, genesis); err != nil {
+		return err
+	}
+	if err := k.RebuildGatewayOrders(cache); err != nil {
+		return err
+	}
 	if err := k.QueueUnrefundedTasks(cache); err != nil {
 		return err
 	}
@@ -206,6 +212,11 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 				if _, canonical, err := k.canonicalAddress(payee.name, payee.value); err != nil || canonical != payee.value {
 					return fmt.Errorf("%s must be a canonical address of this chain", payee.name)
 				}
+			}
+		}
+		if state.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+			if err := k.validateGenesisFeeRule5Budget(state); err != nil {
+				return err
 			}
 		}
 		if err := setUnique(ctx, k.TaskBudget, key, state, "task budget"); err != nil {
@@ -1263,6 +1274,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if err := k.exportV1Genesis(ctx, genesis); err != nil {
+		return nil, err
+	}
+	if err := k.exportFeeRule5Genesis(ctx, genesis); err != nil {
 		return nil, err
 	}
 	if err := genesis.Validate(); err != nil {

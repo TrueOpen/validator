@@ -183,6 +183,7 @@ func (k Keeper) GetHubParams(ctx sdk.Context) types.HubParamsSnapshot {
 		MaxQueryResponseBytes:        params.QueryEvent.MaxQueryResponseBytes,
 		MaxEndblockVisitedItemsTotal: params.QueryEvent.MaxEndblockVisitedItemsTotal,
 		BusinessDenom:                params.Phase0.BusinessDenom,
+		NativeTokenEnabled:           params.Phase0.NativeTokenEnabled,
 		MinValidatorSeparation:       params.Service.MinValidatorSeparation,
 		WorkerQuota: types.WorkerQuotaTerms{
 			PeriodValueBpsOfBond:   params.Service.WorkerQuotaPeriodValueBpsOfBond,
@@ -208,8 +209,10 @@ func (k Keeper) GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, order
 		}
 		currentEpoch = epochForHeight(uint64(ctx.BlockHeight()), epochLength)
 	}
-	effectiveBond := types.EffectiveActiveBond(state, currentEpoch)
-	availableBond := types.AvailableBond(state, currentEpoch)
+	effectiveBond, availableBond, err := k.effectiveServiceBond(ctx, state, currentEpoch)
+	if err != nil {
+		return types.ServiceBondSnapshot{}, false
+	}
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return types.ServiceBondSnapshot{}, false
@@ -239,6 +242,7 @@ func (k Keeper) GetServiceBond(ctx sdk.Context, cortexNode sdk.AccAddress, order
 		ReservedLiability:     state.ReservedLiability, BondVersion: state.BondVersion,
 		EffectiveEpoch: state.EffectiveBondEpoch, PendingUnbonding: state.PendingUnbondingTotal,
 		DispatchPaused: state.DispatchPaused, PauseReasons: state.PauseReasons,
+		BondFloorSnapshots: state.BondFloorSnapshots,
 	}, true
 }
 
@@ -336,8 +340,15 @@ func (k Keeper) GetServiceBondFacts(ctx sdk.Context, operatorAddress string) typ
 			currentEpoch = epochForHeight(uint64(ctx.BlockHeight()), epochLength)
 		}
 	}
+	// A slash reaches the bootstrap funds, so audit rates and slash bases built
+	// on these facts count them.
+	bootstrap, err := k.bootstrapBehind(ctx, state.OperatorAddress)
+	if err != nil {
+		return types.ServiceBondFacts{}
+	}
 	return types.ServiceBondFacts{
-		ActiveBond: state.ActiveBond, EffectiveBond: types.EffectiveActiveBond(state, currentEpoch),
+		ActiveBond:       saturatingAdd(state.ActiveBond, bootstrap),
+		EffectiveBond:    saturatingAdd(types.EffectiveActiveBond(state, currentEpoch), bootstrap),
 		PendingUnbonding: state.PendingUnbondingTotal, Found: true,
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"cosmossdk.io/depinject"
 	"cosmossdk.io/log"
 	storetypes "cosmossdk.io/store/types"
+	evidencekeeper "cosmossdk.io/x/evidence/keeper"
 	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 
 	hlcorekeeper "github.com/bcp-innovations/hyperlane-cosmos/x/core/keeper"
@@ -47,9 +48,14 @@ import (
 	"github.com/TrueOpen/node/app/querysnapshot"
 	"github.com/TrueOpen/node/app/taskevents"
 	"github.com/TrueOpen/node/docs"
+	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
+	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
+	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
+	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
@@ -88,6 +94,7 @@ type App struct {
 	DistrKeeper    distrkeeper.Keeper
 	GovKeeper      *govkeeper.Keeper
 	SlashingKeeper slashingkeeper.Keeper
+	EvidenceKeeper evidencekeeper.Keeper
 	UpgradeKeeper  *upgradekeeper.Keeper
 
 	// simulation manager
@@ -95,6 +102,10 @@ type App struct {
 	HubKeeper          hubkeeper.Keeper
 	TaskKeeper         taskkeeper.Keeper
 	ShieldKeeper       shieldkeeper.Keeper
+	EmissionKeeper     emissionkeeper.Keeper
+	StakebookKeeper    stakebookkeeper.Keeper
+	TimelockKeeper     timelockkeeper.Keeper
+	CustodyKeeper      custodykeeper.Keeper
 	shieldV2UpgradeVK  []byte
 	trueopenInvariants *runtimeInvariantRegistry
 	taskEventServer    *taskevents.Server
@@ -132,7 +143,11 @@ func AppConfig() depinject.Config {
 		// The Hyperlane modules receive the guarded bank keeper rather than the
 		// raw one; see app/bridge.GuardedBankKeeper.
 		depinject.Provide(ProvideGuardedBankKeeper),
+		depinject.Provide(ProvideMintGuardedBankKeeper, ProvideNativeTokenIssuer),
+		depinject.Provide(ProvideStakebookHub),
+		depinject.Configs(StakebookHubBindings...),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
+		depinject.Provide(ProvideEvidenceStakingKeeper, ProvideEvidenceSlashingKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
 		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
@@ -144,7 +159,10 @@ func AppConfig() depinject.Config {
 		// boundary of the governance parameters. See app/gov_domain.go.
 		depinject.Configs(HyperlaneBankKeeperBindings...),
 		StakingBankKeeperBinding,
+		EvidenceStakingKeeperBinding,
+		EvidenceSlashingKeeperBinding,
 		GovernanceBankKeeperBinding,
+		depinject.Configs(EconBankKeeperBindings...),
 		depinject.Supply(
 			// supply custom module basics
 			map[string]module.AppModuleBasic{
@@ -197,6 +215,7 @@ func New(
 	app.shieldV2UpgradeVK = shieldUpgradeVK
 
 	var appModules map[string]appmodule.AppModule
+	var stakebookHub StakebookHub
 	if err := depinject.Inject(appConfig,
 		&appBuilder,
 		&appModules,
@@ -210,16 +229,25 @@ func New(
 		&app.DistrKeeper,
 		&app.GovKeeper,
 		&app.SlashingKeeper,
+		&app.EvidenceKeeper,
 		&app.UpgradeKeeper,
 		&app.HubKeeper,
 		&app.TaskKeeper,
 		&app.ShieldKeeper,
+		&app.EmissionKeeper,
+		&app.StakebookKeeper,
+		&stakebookHub,
+		&app.TimelockKeeper,
+		&app.CustodyKeeper,
 		&bridgeCore,
 		&bridgeWarp,
 	); err != nil {
 		panic(err)
 	}
 	app.TaskKeeper.SetShieldRefundHook(app.ShieldKeeper)
+	if err := app.wireEconModules(stakebookHub); err != nil {
+		panic(err)
+	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
 	app.installIsolatedOwnerBankRestriction()
 	app.bridgeUpstream = appbridge.NewUpstreamAdapter(bridgeCore, bridgeWarp)
@@ -279,7 +307,7 @@ func New(
 	}
 	app.scheduledUpgrade = scheduledUpgrade
 
-	if err := app.registerUpgrades(app.plannedUpgrades()); err != nil {
+	if err := app.registerUpgrades(append(app.plannedUpgrades(), app.econModulesUpgrade())); err != nil {
 		panic(err)
 	}
 
@@ -312,8 +340,25 @@ func New(
 		if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen cross-module genesis: %w", err)
 		}
+		if err := app.ensureNativeTokenState(ctx); err != nil {
+			return nil, fmt.Errorf("invalid native token genesis: %w", err)
+		}
+		if req.InitialHeight <= 1 {
+			if err := app.ensureFreshNativeSupply(ctx); err != nil {
+				return nil, fmt.Errorf("invalid native token genesis: %w", err)
+			}
+		}
 		if err := app.trueopenInvariants.runChecks(ctx, invariantDiagnosticChecks); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis invariants: %w", err)
+		}
+		if shieldtypes.RequiresMainnetSafeguards(req.ChainId) && req.ConsensusParams != nil {
+			unbonding, err := app.StakingKeeper.UnbondingTime(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := validateEvidenceAge(req.ConsensusParams.Evidence, unbonding); err != nil {
+				return nil, fmt.Errorf("invalid genesis evidence params: %w", err)
+			}
 		}
 		// Fresh bootstrap fixes every validator key at epoch 0. A normal state
 		// export re-import also enters InitChain, but preserves a later
@@ -332,6 +377,10 @@ func New(
 		}
 		return response, nil
 	})
+	// Refuse proposals that would run an economic message without the delay. It
+	// goes in first, so the check for mixed proposals below still answers first.
+	app.installProposalTimelockGuard()
+
 	// Reject proposals that mix builder-domain and standard-domain messages, so
 	// what a proposal does is unambiguous from what it contains. This is the
 	// only place the domain classification is enforced — the tally is x/gov's

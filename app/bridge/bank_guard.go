@@ -16,6 +16,7 @@ import (
 
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 // BankKeeper is the subset of the real bank keeper the Hyperlane modules and
@@ -128,6 +129,9 @@ func (g GuardedBankKeeper) authorize(
 		return none, noRoute, fmt.Errorf("bridge %s must move exactly one coin, got %d", direction, len(amt))
 	}
 	coin := amt[0]
+	if coin.Denom == shared.NativeDenom {
+		return none, noRoute, fmt.Errorf("the bridge may not mint or burn the native token %s", shared.NativeDenom)
+	}
 	if !coin.Amount.IsUint64() {
 		return none, noRoute, fmt.Errorf("bridge %s amount is outside uint64", direction)
 	}

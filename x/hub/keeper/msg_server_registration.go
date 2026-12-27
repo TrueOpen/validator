@@ -33,6 +33,9 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 	if err != nil {
 		return nil, err
 	}
+	if minStake == 0 {
+		return nil, errorsmod.Wrap(types.ErrInvalidModel, "min_stake amount must be positive")
+	}
 	fee, err := modelRegistrationCoinAmount("registration_fee", req.Profile.RegistrationFee, params.Phase0.BusinessDenom)
 	if err != nil {
 		return nil, err
@@ -58,7 +61,23 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 		return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
 	}
 	if replay {
-		return registrationResponse(profile, digest, true), nil
+		response := registrationResponse(profile, digest, true)
+		// The deposit the first version paid; the row keeps it after a refund.
+		if _, enabled, err := m.k.economicsParams(cache); err != nil {
+			return nil, err
+		} else if enabled {
+			response.RegistrationDepositPaid = shared.NewAmount(0)
+			if profile.ProfileVersion == 1 {
+				model, err := m.k.GetModel(cache, profile.ModelId)
+				if err != nil {
+					return nil, err
+				}
+				if model.RegistrationDeposit.AtomicUnits != "" {
+					response.RegistrationDepositPaid = model.RegistrationDeposit
+				}
+			}
+		}
+		return response, nil
 	}
 	// Checked after the replay answer, like the stake clamp: an accepted
 	// registration stays reachable whatever the parameters are today.
@@ -68,16 +87,33 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 	if err := m.requireV1MediaFreeProfile(cache, req.Profile.ModelId, req.Profile.TaskTypes); err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
 	}
-	coins := sdk.NewCoins(sdk.NewCoin(params.Phase0.BusinessDenom, sdkmath.NewIntFromUint64(fee)))
-	if err := m.k.bankKeeper.SendCoinsFromAccountToModule(cache, sdk.AccAddress(proposerBytes), types.TreasuryModuleName, coins); err != nil {
-		return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+	// A free registration moves nothing and is no treasury inflow.
+	if fee != 0 {
+		coins := sdk.NewCoins(sdk.NewCoin(params.Phase0.BusinessDenom, sdkmath.NewIntFromUint64(fee)))
+		if err := m.k.bankKeeper.SendCoinsFromAccountToModule(cache, sdk.AccAddress(proposerBytes), types.TreasuryModuleName, coins); err != nil {
+			return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+		}
+		epochLength, err := m.k.epochLengthBlocks(cache)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.k.addTreasuryInflow(cache, epochForHeight(profile.CreatedHeight, epochLength), fee, profile.CreatedHeight); err != nil {
+			return nil, err
+		}
 	}
-	epochLength, err := m.k.epochLengthBlocks(cache)
-	if err != nil {
+	// Below schema version 4 the response leaves the deposit out: its bytes are
+	// part of the block results.
+	response := registrationResponse(profile, digest, false)
+	if _, enabled, err := m.k.economicsParams(cache); err != nil {
 		return nil, err
-	}
-	if err := m.k.addTreasuryInflow(cache, epochForHeight(profile.CreatedHeight, epochLength), fee, profile.CreatedHeight); err != nil {
-		return nil, err
+	} else if enabled {
+		var deposit uint64
+		if profile.ProfileVersion == 1 {
+			if deposit, err = m.k.takeModelRegistrationDeposit(cache, profile.ModelId, proposerBytes); err != nil {
+				return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
+			}
+		}
+		response.RegistrationDepositPaid = shared.NewAmount(deposit)
 	}
 	mustEmitHubEvent(cache, &types.EventModelProfileRegistered{
 		ModelId: profile.ModelId, ProfileVersion: profile.ProfileVersion,
@@ -85,18 +121,14 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 		RegistrationFeeAmount: shared.NewAmount(fee),
 	})
 	commit()
-	return registrationResponse(profile, digest, false), nil
+	return response, nil
 }
 
 func modelRegistrationCoinAmount(name string, coin sdk.Coin, businessDenom string) (uint64, error) {
 	if !coin.IsValid() || coin.Denom != businessDenom || !coin.Amount.IsUint64() {
 		return 0, errorsmod.Wrapf(types.ErrInvalidModel, "%s must be a valid business-denom Coin with a u64 amount", name)
 	}
-	amount := coin.Amount.Uint64()
-	if amount == 0 {
-		return 0, errorsmod.Wrapf(types.ErrInvalidModel, "%s amount must be positive", name)
-	}
-	return amount, nil
+	return coin.Amount.Uint64(), nil
 }
 
 func registrationResponse(profile types.ProfileState, digest []byte, replay bool) *types.MsgRegisterModelProfileResponse {

@@ -23,4 +23,6 @@ message SlashSummaryStoreState {
   uint32 unbonding_rows_visited = 16;
   uint64 applied_height = 17;
   uint64 bond_version = 18;
+  // Empty on a row written before the public field existed.
+  string bootstrap_debit_atomic_units = 19;
 }

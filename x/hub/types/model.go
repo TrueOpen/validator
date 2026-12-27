@@ -46,9 +46,6 @@ func (s ModelState) Validate() error {
 	if strings.TrimSpace(s.ProposerAddress) != s.ProposerAddress || s.ProposerAddress == "" {
 		return fmt.Errorf("model proposer_address must be canonical and non-empty")
 	}
-	if s.RegistrationFeePaid == 0 {
-		return fmt.Errorf("model registration_fee_paid must be greater than 0")
-	}
 	if s.CreatedHeight == 0 {
 		return fmt.Errorf("model created_height must be greater than 0")
 	}
@@ -65,12 +62,19 @@ func (s ModelState) Validate() error {
 		return fmt.Errorf("pending support threshold must raise the effective threshold")
 	}
 	switch s.StatusSource {
-	case ModelStatusSourceAutoSupport, ModelStatusSourceGovernance, ModelStatusSourceEmergency:
+	case ModelStatusSourceAutoSupport, ModelStatusSourceGovernance, ModelStatusSourceEmergency, ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER:
 	default:
 		return fmt.Errorf("invalid model status_source %q", s.StatusSource)
 	}
 	if !validModelStatusSource(s.Status, s.StatusSource) {
 		return fmt.Errorf("model status %s is incompatible with status_source %s", s.Status, s.StatusSource)
+	}
+	deposit, err := OptionalAmount(s.RegistrationDeposit)
+	if err != nil {
+		return fmt.Errorf("model registration_deposit: %w", err)
+	}
+	if (deposit == 0) != (s.RegistrationDepositStatus == ModelRegistrationDepositStatus_MODEL_REGISTRATION_DEPOSIT_STATUS_UNSPECIFIED) {
+		return fmt.Errorf("model registration deposit and its status must be present together")
 	}
 	return nil
 }
@@ -159,9 +163,6 @@ func (s ProfileState) Validate() error {
 	}
 	if err := validateRequiredHash32("profile registration_digest", s.RegistrationDigest); err != nil {
 		return err
-	}
-	if s.RegistrationFeePaid == 0 {
-		return fmt.Errorf("profile registration_fee_paid must be greater than 0")
 	}
 	if s.CreatedHeight == 0 {
 		return fmt.Errorf("profile created_height must be greater than 0")
@@ -300,8 +301,10 @@ func validModelStatusSource(status ModelProfileStatus, source ModelStatusSource)
 	switch status {
 	case ModelStatusRegistered, ModelStatusActive:
 		return source == ModelStatusSourceAutoSupport
-	case ModelStatusFrozen, ModelStatusDelisted:
+	case ModelStatusFrozen:
 		return source == ModelStatusSourceGovernance
+	case ModelStatusDelisted:
+		return source == ModelStatusSourceGovernance || source == ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER
 	case ModelStatusEmergencyFrozen:
 		return source == ModelStatusSourceEmergency
 	default:

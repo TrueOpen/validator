@@ -166,6 +166,26 @@ func TestBondFloorByTierRows(t *testing.T) {
 	}
 }
 
+// A Worker keeps the floor it joined under when a raise comes later, and gets the
+// benefit of a cut.
+func TestBondFloorOfAWorkerThatJoinedEarlier(t *testing.T) {
+	joined := func(tier uint32, amount uint64) []hubtypes.BondFloorSnapshotV1 {
+		return []hubtypes.BondFloorSnapshotV1{{ResourceTier: tier, MinBond: shared.NewAmount(amount), SnapshotHeight: 1}}
+	}
+	terms := hubtypes.WorkerQuotaTerms{BondFloorByTier: []hubtypes.WorkerBondFloorV1{{ResourceTier: 1, MinBond: shared.NewAmount(5_000_000)}}}
+	bond := hubtypes.ServiceBondSnapshot{EffectiveActiveBond: 4_000_000}
+	require.Error(t, workerBondRuleRefusal(bond, terms, 1))
+	bond.BondFloorSnapshots = joined(2, 1)
+	require.Error(t, workerBondRuleRefusal(bond, terms, 1), "the floor of another tier")
+	bond.BondFloorSnapshots = joined(1, 4_000_001)
+	require.Error(t, workerBondRuleRefusal(bond, terms, 1))
+	bond.BondFloorSnapshots = joined(1, 4_000_000)
+	require.NoError(t, workerBondRuleRefusal(bond, terms, 1))
+	terms.BondFloorByTier[0].MinBond = shared.NewAmount(3_000_000)
+	bond.BondFloorSnapshots = joined(1, 9_000_000)
+	require.NoError(t, workerBondRuleRefusal(bond, terms, 1))
+}
+
 func (f *dispatchFixture) orderValue(t *testing.T, entry *types.DispatchEntryV1) uint64 {
 	t.Helper()
 	core, err := f.keeper.TaskCore.Get(f.ctx, entry.Record.TaskId)

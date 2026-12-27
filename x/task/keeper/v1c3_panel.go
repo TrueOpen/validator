@@ -667,6 +667,13 @@ func (k Keeper) v1SubstituteEligible(ctx context.Context, panel types.V1PanelAss
 	if exists && (bond.RoleLock == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER || bond.VerifierPaused || bond.VerifierAutoSuspended) {
 		return false, nil
 	}
+	params, _, err := k.v1C3TaskParams(ctx, types.NewTaskKey(panel.TaskId))
+	if err != nil {
+		return false, err
+	}
+	if v1ReferenceBondRequired(params) && !(exists && v1LiveReferenceBond(bond)) {
+		return false, nil
+	}
 	if _, ok := k.v1ServiceIdentityClear(ctx, operator); !ok {
 		return false, nil
 	}

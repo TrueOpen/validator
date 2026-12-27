@@ -465,7 +465,7 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	settled := meta
 	settleErr := blockstep.Run(ctx, func(ctx context.Context) error {
-		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, height)
+		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, nil, height)
 	})
 	refunded := settleErr == nil
 	if refunded {
@@ -481,6 +481,13 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 			sdkCtx.Logger().Error("V1 quarantined task could not be taken out of its batch",
 				"task_id", hex.EncodeToString(taskKey), "error", err.Error())
 		}
+		// The gateway has nothing left to do for the task, so its stake is not
+		// held for it; walkOpenGatewayOrders leaves the task out as well. Its
+		// channel quota needs no release: that only works on the day of the
+		// reservation, and a repair that settles the task still reads the budget.
+		_ = k.runEconHook(ctx, "close_gateway_order", taskKey, func(ctx context.Context) error {
+			return k.closeGatewayOrder(ctx, taskKey)
+		})
 		if err := k.holdUnrefundedTask(ctx, taskKey, height, settleErr); err != nil {
 			return err
 		}
