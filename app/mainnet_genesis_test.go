@@ -10,12 +10,15 @@ import (
 
 	"cosmossdk.io/log"
 	abci "github.com/cometbft/cometbft/abci/types"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 )
 
 func TestCheckMainnetGenesis(t *testing.T) {
@@ -112,5 +115,39 @@ func TestSeedFileAddressesAreDevelopmentAddresses(t *testing.T) {
 		for _, address := range found {
 			require.Contains(t, developmentAddresses, address, path)
 		}
+	}
+}
+
+func TestCheckMainnetBlockLimits(t *testing.T) {
+	const gas, size = 200_000_000, 4_000_000
+	require.GreaterOrEqual(t, uint64(mainnetMinBlockGas), hubtypes.RecommendedV1MaxBypassGasPerBlock+hubtypes.RecommendedV1MaxCustodyBypassGasPerBlock,
+		"a block has room for every exempt transaction")
+	fresh, exported := json.RawMessage(`{}`), json.RawMessage(`{"genutil":{"gen_txs":[]}}`)
+	require.NoError(t, CheckMainnetBlockLimits("trueopen-1", 1, fresh, size, gas))
+	for want, limits := range map[string][2]int64{
+		"max_gas of chain \"trueopen-1\" must be 150000000 to 250000000, got 149999999": {size, 149_999_999},
+		"got 250000001": {size, 250_000_001},
+		"got -1":        {size, -1},
+		"max_bytes of chain \"trueopen-1\" must be 4000000 to 8388608, got 3999999": {3_999_999, gas},
+		"got 22020096": {22_020_096, gas},
+	} {
+		require.ErrorContains(t, CheckMainnetBlockLimits("trueopen-1", 1, fresh, limits[0], limits[1]), want)
+		require.NoError(t, CheckMainnetBlockLimits("trueopen-testnet-1", 1, fresh, limits[0], limits[1]))
+		require.NoError(t, CheckMainnetBlockLimits("trueopen-1", 500, exported, limits[0], limits[1]), "a running chain has its own limits")
+	}
+	require.Error(t, CheckMainnetBlockLimits("trueopen-1", 500, json.RawMessage(`{"genutil":{"gen_txs":[{}]}}`), size, -1))
+}
+
+// InitChain and the validate command both ask.
+func TestInitChainChecksTheBlockLimits(t *testing.T) {
+	db := dbm.NewMemDB()
+	t.Cleanup(func() { _ = db.Close() })
+	app := New(log.NewNopLogger(), db, nil, true, smokeAppOptions(), baseapp.SetChainID(mainnetTestChainID))
+	genesis := newMainnetGenesis()
+	raw, err := json.Marshal(genesis.sections(app.appCodec))
+	require.NoError(t, err)
+	for _, params := range []*cmtproto.ConsensusParams{nil, simtestutil.DefaultConsensusParams} {
+		_, err = app.InitChain(&abci.RequestInitChain{ChainId: mainnetTestChainID, InitialHeight: 1, ConsensusParams: params, AppStateBytes: raw})
+		require.ErrorContains(t, err, "consensus block max_")
 	}
 }

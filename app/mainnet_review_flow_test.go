@@ -109,6 +109,7 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	evidence := *consensus.Evidence
 	evidence.MaxAgeDuration, evidence.MaxAgeNumBlocks = 24*time.Hour, 86_400
 	consensus.Evidence = &evidence
+	consensus.Block = &cmtproto.BlockParams{MaxBytes: mainnetMinBlockBytes, MaxGas: 200_000_000}
 	raw, err := json.Marshal(state)
 	require.NoError(t, err)
 	_, err = app.InitChain(&abci.RequestInitChain{

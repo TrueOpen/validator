@@ -159,6 +159,34 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 	return checkMainnetEconomicGenesis(cdc, chainID, modules, hub)
 }
 
+// What one block of a new mainnet may hold. In one block the exempt transactions of
+// gateways and GPU nodes ask for up to 100 million gas and those of custody members
+// for 30 million, so less gas would keep out what they owe the chain. No load test has
+// covered blocks above the upper values; without a limit a few heavy transactions hold
+// up the blocks.
+const (
+	mainnetMinBlockGas   = int64(150_000_000)
+	mainnetMaxBlockGas   = int64(250_000_000)
+	mainnetMinBlockBytes = int64(4_000_000)
+	mainnetMaxBlockBytes = int64(8 << 20)
+)
+
+// CheckMainnetBlockLimits refuses a new mainnet whose blocks are too small for the
+// messages the chain depends on, or have no limit. The limits are not in the
+// app_state. A running chain sets them by governance, so an export is not checked.
+func CheckMainnetBlockLimits(chainID string, initialHeight int64, appState json.RawMessage, maxBytes, maxGas int64) error {
+	if !shieldtypes.RequiresMainnetSafeguards(chainID) || SkipsMainnetGenesisCheck(chainID, initialHeight, appState) {
+		return nil
+	}
+	if maxGas < mainnetMinBlockGas || maxGas > mainnetMaxBlockGas {
+		return fmt.Errorf("consensus block max_gas of chain %q must be %d to %d, got %d", chainID, mainnetMinBlockGas, mainnetMaxBlockGas, maxGas)
+	}
+	if maxBytes < mainnetMinBlockBytes || maxBytes > mainnetMaxBlockBytes {
+		return fmt.Errorf("consensus block max_bytes of chain %q must be %d to %d, got %d", chainID, mainnetMinBlockBytes, mainnetMaxBlockBytes, maxBytes)
+	}
+	return nil
+}
+
 // isExportedGenesis reports whether a genesis continues a running chain: it starts
 // at a later height and carries no genesis transactions.
 func isExportedGenesis(initialHeight int64, modules map[string]json.RawMessage) (bool, error) {
