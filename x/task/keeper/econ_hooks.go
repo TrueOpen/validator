@@ -20,6 +20,7 @@ type EconHooks struct {
 	Ledger  types.OrderLedgerKeeper
 	Policy  types.EmissionPolicyKeeper
 	Gateway types.GatewayStakeKeeper
+	Review  types.ReviewAuthorityKeeper
 }
 
 type econHookSlot struct{ hooks EconHooks }
@@ -45,7 +46,7 @@ func (h EconHooks) requireWired() error {
 	for _, hook := range []struct {
 		name    string
 		missing bool
-	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}} {
+	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}, {"Review", h.Review == nil}} {
 		if hook.missing {
 			return errorsmod.Wrapf(types.ErrFeeRule5Unavailable, "the economic hook %s is not bound", hook.name)
 		}
@@ -56,6 +57,22 @@ func (h EconHooks) requireWired() error {
 // CheckEconHooks fails unless every economic hook is bound. An app that can run fee
 // rule 5 calls it while it starts and does not start on an error.
 func (k Keeper) CheckEconHooks() error { return k.econHooks().requireWired() }
+
+// checkReviewAuthority refuses a new holder of the review power that the chain does
+// not allow. An update that leaves the holder alone is not held up by it.
+func (k Keeper) checkReviewAuthority(ctx context.Context, current, next types.TaskParamsV1) error {
+	if next.Verification.CheatReviewAuthority == current.Verification.CheatReviewAuthority {
+		return nil
+	}
+	review := k.econHooks().Review
+	if review == nil {
+		return k.CheckEconHooks()
+	}
+	if err := review.CheckReviewAuthority(ctx, next.Verification.CheatReviewAuthority); err != nil {
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "verification.cheat_review_authority: %s", err)
+	}
+	return nil
+}
 
 // requireEconHooksInForce stops the first block of a binary that lacks a hook on a
 // chain that is on fee rule 5, in case the app did not call CheckEconHooks. The

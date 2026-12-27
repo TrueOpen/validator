@@ -84,23 +84,6 @@ var ChallengeQuotaMsgTypeURLs = []string{
 	"/task.v1.MsgReportDispatchRosterUnavailable",
 }
 
-// CustodyQuotaMsgTypeURLs are the operations of a custody member or a hot wallet
-// operator.
-var CustodyQuotaMsgTypeURLs = []string{
-	"/custody.v1.MsgCustodyAllocateBootstrap",
-	"/custody.v1.MsgCustodyApprove",
-	"/custody.v1.MsgCustodyBeneficiary",
-	"/custody.v1.MsgCustodyBuilderPayee",
-	"/custody.v1.MsgCustodyCancel",
-	"/custody.v1.MsgCustodyCancelTimelocked",
-	"/custody.v1.MsgCustodyClaimVested",
-	"/custody.v1.MsgCustodyHotWithdraw",
-	"/custody.v1.MsgCustodyRecallBootstrap",
-	"/custody.v1.MsgCustodySetLimits",
-	"/custody.v1.MsgCustodySetMembers",
-	"/custody.v1.MsgCustodyTransfer",
-}
-
 // RecommendedTxPolicyParams is the policy a mainnet starts with, for a business
 // denom of which 1,050 whole tokens are worth one US dollar.
 func RecommendedTxPolicyParams() TxPolicyParamsV1 {
@@ -238,7 +221,7 @@ func (p TxPolicyParamsV1) Validate() error {
 			return invalid("disabled_exempt_type_urls: %s is a duty message and never needs a fee", url)
 		}
 		if !slices.Contains(GatewayQuotaMsgTypeURLs, url) && !slices.Contains(ChallengeQuotaMsgTypeURLs, url) &&
-			!slices.Contains(CustodyQuotaMsgTypeURLs, url) {
+			!slices.Contains(CustodyFeeBypassTypeURLs, url) {
 			return invalid("disabled_exempt_type_urls: %q has no allowance", url)
 		}
 		if i > 0 && p.DisabledExemptTypeUrls[i-1] >= url {

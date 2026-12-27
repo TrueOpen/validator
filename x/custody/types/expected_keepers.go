@@ -16,6 +16,13 @@ type BankKeeper interface {
 	BlockedAddr(addr sdk.AccAddress) bool
 }
 
+// AccountKeeper opens the accounts of new signers in x/auth.
+type AccountKeeper interface {
+	HasAccount(ctx context.Context, addr sdk.AccAddress) bool
+	NewAccountWithAddress(ctx context.Context, addr sdk.AccAddress) sdk.AccountI
+	SetAccount(ctx context.Context, acc sdk.AccountI)
+}
+
 // HubKeeper is what custody reads from x/hub.
 type HubKeeper interface {
 	GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot
@@ -52,4 +59,10 @@ type BuilderPayeeKeeper interface {
 // TimelockKeeper lets a custody account act as the timelock's canceller.
 type TimelockKeeper interface {
 	CancelTimelockedFor(ctx context.Context, canceller string, operationID uint64, reason string) error
+}
+
+// PenaltyReviewer lets a custody account act as the cheat review authority of
+// x/task, which may withdraw or freeze pending penalties and nothing else.
+type PenaltyReviewer interface {
+	ReviewPenaltiesFor(ctx context.Context, authority string, review CustodyReviewPenalties) error
 }

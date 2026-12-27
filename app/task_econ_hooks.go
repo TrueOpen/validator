@@ -8,6 +8,8 @@ import (
 	"cosmossdk.io/core/address"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
@@ -32,7 +34,18 @@ func (app *App) taskEconHooks() taskkeeper.EconHooks {
 		Ledger:  taskLedger{app.EmissionKeeper},
 		Policy:  taskEmissionPolicy{emission: app.EmissionKeeper, addresses: codec},
 		Gateway: app.StakebookKeeper,
+		Review:  reviewAuthority{app.CustodyKeeper},
 	}
+}
+
+// reviewAuthority keeps the review of penalties with several people on a chain with
+// real value, also after governance changes who holds it.
+type reviewAuthority struct{ custody custodykeeper.Keeper }
+
+var _ tasktypes.ReviewAuthorityKeeper = reviewAuthority{}
+
+func (r reviewAuthority) CheckReviewAuthority(ctx context.Context, address string) error {
+	return r.custody.CheckSeat(ctx, address, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 }
 
 // taskQuota is the channel quota of x/stakebook.

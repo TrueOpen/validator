@@ -89,6 +89,12 @@ type OrderEmissionLimiter interface {
 	LimitOrderAmount(ctx context.Context, payer sdk.AccAddress, modelID []byte, profileVersion uint32, priceBid, units, amount uint64) (counted uint64, err error)
 }
 
+// ReviewAuthorityKeeper refuses an address that must not hold the power to cancel or
+// hold penalties. The chain decides which addresses those are.
+type ReviewAuthorityKeeper interface {
+	CheckReviewAuthority(ctx context.Context, address string) error
+}
+
 // GatewayStakeKeeper tells whether a gateway may record orders.
 type GatewayStakeKeeper interface {
 	GatewayMayDispatch(ctx context.Context, gateway sdk.AccAddress) (bool, error)

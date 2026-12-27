@@ -13,17 +13,17 @@
     "custody.v1, emission.v1, stakebook.v1 and timelock.v1 are generated and listed under released_packages because this repository implements them, although release/packages.json in the wire repository still withholds them from a compatibility promise until a test network has run them."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.7.1-0.20261227024530-992b17ec2fa8",
-  "release_commit": "992b17ec2fa80dc62a6942b2da77f260fe89be91",
+  "release_tag": "v0.7.1-0.20261227043149-e5c1387b06b8",
+  "release_commit": "e5c1387b06b8024ba4960df90bb59a77a938e99b",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 2122456,
-    "sha256": "6f03b1489ee2ce3d5adfd65b13960ce3c94afca79ce24f7ac68eee0afc1ac77f"
+    "bytes": 2126304,
+    "sha256": "fd59e350e1791cc43a6b8f34aa8e5b27e65f507ecf28f32e8adb51ea9729ef98"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 223180,
-    "sha256": "56853f066b9f583f4619cf0fc77ed51a17553cdc65c032bd60e3239eeb44e1d2"
+    "bytes": 223412,
+    "sha256": "21fabd3d1d4daf4ad89165357b4c0263f48b09ef65ce317591eee8b3758febdb"
   },
   "released_packages": [
     "custody.v1",

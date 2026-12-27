@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -33,10 +34,10 @@ type mainnetGenesis struct {
 	emission  *emissiontypes.GenesisState
 	stakebook *stakebooktypes.GenesisState
 	custody   *custodytypes.GenesisState
+	auth      *authtypes.GenesisState
 	bank      *banktypes.GenesisState
 	slashing  *slashingtypes.GenesisState
 	gov       *govv1.GenesisState
-	auth      *authtypes.GenesisState
 }
 
 func newMainnetGenesis() mainnetGenesis {
@@ -44,8 +45,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g := mainnetGenesis{
 		hub: hubtypes.DefaultGenesis(), task: tasktypes.DefaultGenesis(), timelock: timelocktypes.DefaultGenesis(),
 		emission: emissiontypes.DefaultGenesis(), stakebook: stakebooktypes.DefaultGenesis(), custody: custodytypes.DefaultGenesis(),
-		bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
-		auth: authtypes.DefaultGenesisState(),
+		auth: authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
 	}
 	g.hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
 	params := &g.hub.Params
@@ -57,20 +57,42 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
-	g.timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
+	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
-		return emissiontypes.VestingGrant{Category: category, Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
+		return emissiontypes.VestingGrant{Category: category, BeneficiaryAddress: custodytypes.CustodyAddress(4).String(), Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
 	}
 	g.emission.VestingGrants = []emissiontypes.VestingGrant{
 		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM, 800_000_000, 12),
 		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM, 40_000_000, 12),
 		grant(emissiontypes.VestingCategory_VESTING_CATEGORY_INVESTOR, 630_000_000, 6),
 	}
+	var members []string
+	for i := range byte(5) {
+		members = append(members, sdk.AccAddress(bytes.Repeat([]byte{i + 20}, 20)).String())
+	}
+	*params = params.WithCustodyFeeBypass()
+	setAccounts(&g, append(members, sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String())...)
+	actions := map[uint64][]custodytypes.CustodyActionKind{
+		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
+		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
+		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
+		4: {
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		},
+	}
+	g.stakebook.Params.BootstrapOperatorAddress = custodytypes.CustodyAddress(3).String()
+	g.task.Params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(3).String()
+	g.emission.BuilderPayees = []emissiontypes.BuilderPayee{{
+		Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION, PayeeAddress: custodytypes.CustodyAddress(4).String(),
+	}}
 	g.stakebook.BootstrapPool.Available = shared.NewAmount(1_050_000_000 * to1)
-	for id, amount := range map[uint64]uint64{1: 840_000_000 * to1, 2: 420_000_000 * to1, 3: 0} {
+	for id, amount := range map[uint64]uint64{1: 630_000_000 * to1, 2: 210_000_000 * to1, 3: 0, 4: 420_000_000 * to1} {
 		address := custodytypes.CustodyAddress(id).String()
-		g.custody.Custodies = append(g.custody.Custodies, custodytypes.Custody{Id: id, Address: address})
+		g.custody.Custodies = append(g.custody.Custodies, custodytypes.Custody{
+			Id: id, Address: address, MemberAddresses: members, Threshold: 3, AllowedActions: actions[id],
+		})
 		if amount != 0 {
 			g.custody.Totals = append(g.custody.Totals, custodytypes.CustodyTotals{CustodyId: id, Received: shared.NewAmount(amount), Paid: shared.NewAmount(0)})
 			g.bank.Balances = append(g.bank.Balances, banktypes.Balance{Address: address, Coins: sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(amount)))})
@@ -88,8 +110,8 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		hubtypes.ModuleName: cdc.MustMarshalJSON(g.hub), tasktypes.ModuleName: cdc.MustMarshalJSON(g.task),
 		timelocktypes.ModuleName: cdc.MustMarshalJSON(g.timelock), emissiontypes.ModuleName: cdc.MustMarshalJSON(g.emission),
 		stakebooktypes.ModuleName: cdc.MustMarshalJSON(g.stakebook), custodytypes.ModuleName: cdc.MustMarshalJSON(g.custody),
-		banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
-		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov), authtypes.ModuleName: cdc.MustMarshalJSON(g.auth),
+		authtypes.ModuleName: cdc.MustMarshalJSON(g.auth), banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
+		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
 	}
 }
 
@@ -114,8 +136,17 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		}
 	}
 	one := shared.NewAmount(1)
+	setHot := func(g *mainnetGenesis, daily uint64) {
+		limits := &custodyOf(g, 2).Limits
+		limits.HotOperatorAddress, limits.HotDailyLimit = sdk.AccAddress(bytes.Repeat([]byte{9}, 20)).String(), shared.NewAmount(daily)
+		setAccounts(g, append(slices.Clone(custodyOf(g, 2).MemberAddresses), limits.HotOperatorAddress)...)
+	}
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) { setHot(g, mainnetMaxHotDailyLimit) }))
+	oneKey := sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()
 	for want, change := range map[string]func(*mainnetGenesis){
-		"canceller_address":                     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
+		"canceller_address": func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
+		"timelock canceller_address must be a custody account":     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = oneKey },
+		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:1] },
 		"delay_seconds":                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
 		"fee rule 5 is not ready":               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
@@ -144,16 +175,77 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"whitelist entry 0": func(g *mainnetGenesis) {
 			g.emission.PendingWhitelist = []emissiontypes.WhitelistEntry{{ReferenceUnitPrice: one, ReferenceQuantity: 1}}
 		},
-		"CATEGORY_TEAM must add up to":      func(g *mainnetGenesis) { g.emission.VestingGrants = g.emission.VestingGrants[1:] },
-		"CATEGORY_INVESTOR must add up to":  func(g *mainnetGenesis) { g.emission.VestingGrants[2].Total = one },
-		"owes no rewards":                   func(g *mainnetGenesis) { g.emission.ValidatorCashPool.Balance = one },
-		"custody 1 holds 1uto1":             func(g *mainnetGenesis) { setCustody(g, 1, 1, false) },
-		"custody 1 must hold the liquidity": func(g *mainnetGenesis) { setCustody(g, 1, 1, true) },
-		"for liquidity and the foundation":  func(g *mainnetGenesis) { setCustody(g, 2, 1, true) },
-		"has paid before":                   func(g *mainnetGenesis) { g.custody.Totals[0].Paid = one },
-		"a new chain has no proposals":      func(g *mainnetGenesis) { g.gov.Proposals = []*govv1.Proposal{{Id: 1}} },
-		": min_deposit must be":             func(g *mainnetGenesis) { g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
-		"expedited_min_deposit must be a":   func(g *mainnetGenesis) { g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
+		"whitelist entry 1": func(g *mainnetGenesis) {
+			g.emission.Whitelist = []emissiontypes.WhitelistEntry{
+				{ReferenceUnitPrice: shared.NewAmount(1_000_000), ReferenceQuantity: emissiontypes.MinReferenceOrder},
+				{ReferenceUnitPrice: one, ReferenceQuantity: 1},
+			}
+		},
+		"CATEGORY_TEAM must add up to":                             func(g *mainnetGenesis) { g.emission.VestingGrants = g.emission.VestingGrants[1:] },
+		"CATEGORY_INVESTOR must add up to":                         func(g *mainnetGenesis) { g.emission.VestingGrants[2].Total = one },
+		"owes no rewards":                                          func(g *mainnetGenesis) { g.emission.ValidatorCashPool.Balance = one },
+		"custody 1 holds 1uto1":                                    func(g *mainnetGenesis) { setCustody(g, 1, 1, false) },
+		"custody 1 must hold 630000000000000uto1 of the liquidity": func(g *mainnetGenesis) { setCustody(g, 1, 1, true) },
+		"custody 2 must hold 210000000000000uto1 of the liquidity": func(g *mainnetGenesis) { setCustody(g, 2, 1, true) },
+		"custody 1 must have no hot operator":                      func(g *mainnetGenesis) { custodyOf(g, 1).Limits.HotOperatorAddress = oneKey },
+		"custody 4 must have no hot operator":                      func(g *mainnetGenesis) { custodyOf(g, 4).Limits.HotOperatorAddress = oneKey },
+		"custody 1 holds liquidity and must have a daily limit":    func(g *mainnetGenesis) { custodyOf(g, 1).Limits.UnlimitedDaily = true },
+		"custody 1 holds tokens and must be allowed to TRANSFER":   func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[1:] },
+		"custody 2 holds tokens and must be allowed to TRANSFER":   func(g *mainnetGenesis) { custodyOf(g, 2).AllowedActions = nil },
+		"beneficiary_address: custody 3 must be allowed to CUSTODY_ACTION_KIND_TRANSFER": func(g *mainnetGenesis) {
+			custodyOf(g, 3).AllowedActions = append(custodyOf(g, 3).AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED)
+			g.emission.VestingGrants[0].BeneficiaryAddress = custodytypes.CustodyAddress(3).String()
+		},
+		"FOUNDATION: custody 3 must be allowed to CUSTODY_ACTION_KIND_TRANSFER": func(g *mainnetGenesis) {
+			g.emission.BuilderPayees[0].PayeeAddress = custodytypes.CustodyAddress(3).String()
+		},
+		"custody 2: hot_daily_limit must be in [1, 10500000000000]uto1, got 0":              func(g *mainnetGenesis) { setHot(g, 0) },
+		"custody 2: hot_daily_limit must be in [1, 10500000000000]uto1, got 10500000000001": func(g *mainnetGenesis) { setHot(g, mainnetMaxHotDailyLimit+1) },
+		"custody 1 and 2 must exist":               func(g *mainnetGenesis) { *custodyOf(g, 2) = *custodyOf(g, 3) },
+		"for liquidity and the foundation":         func(g *mainnetGenesis) { setCustody(g, 4, 1, true) },
+		"has paid before":                          func(g *mainnetGenesis) { g.custody.Totals[0].Paid = one },
+		"cheat_review_authority must be a custody": func(g *mainnetGenesis) { g.task.Params.Verification.CheatReviewAuthority = "" },
+		"has no custody proposals":                 func(g *mainnetGenesis) { g.custody.Proposals = []custodytypes.CustodyProposal{{Id: 1}} },
+		"no used daily limits":                     func(g *mainnetGenesis) { g.custody.DayUsages = []custodytypes.CustodyDayUsage{{CustodyId: 1}} },
+		"cheat_review_authority must be a custody account of this genesis, got \"" + oneKey: func(g *mainnetGenesis) {
+			g.task.Params.Verification.CheatReviewAuthority = oneKey
+		},
+		"bootstrap_operator_address must be a custody":              func(g *mainnetGenesis) { g.stakebook.Params.BootstrapOperatorAddress = oneKey },
+		"must be allowed to CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[1:] },
+		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP": func(g *mainnetGenesis) {
+			custodyOf(g, 3).AllowedActions = slices.Delete(slices.Clone(custodyOf(g, 3).AllowedActions), 1, 2)
+		},
+		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:2] },
+		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":     func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:1] },
+		"vesting_grants[1].beneficiary_address must be a custody": func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
+		"no change of beneficiary under way":                      func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
+		"FOUNDATION must be a custody":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
+		"no change of payee under way":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
+		"custody 4: threshold must be at least 3 for 5 members":   func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
+		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES], got 1": func(g *mainnetGenesis) {
+			disallow(g, 4, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
+		},
+		"timelock canceller_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED], got 1": func(g *mainnetGenesis) {
+			disallow(g, 2, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
+		},
+		"bootstrap_operator_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP], got 1": func(g *mainnetGenesis) {
+			disallow(g, 4, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP)
+		},
+		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
+			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
+		},
+		"needs an account in the auth genesis": func(g *mainnetGenesis) { setAccounts(g, custodyOf(g, 1).MemberAddresses[:4]...) },
+		"custody 2: " + oneKey + " needs an account": func(g *mainnetGenesis) {
+			custodyOf(g, 2).Limits.HotOperatorAddress, custodyOf(g, 2).Limits.HotDailyLimit = oneKey, one
+			setAccounts(g, custodyOf(g, 1).MemberAddresses...)
+		},
+		"fee_bypass_type_urls must contain /custody.v1.MsgCustodyApprove": func(g *mainnetGenesis) {
+			urls := g.hub.Params.Phase0.FeeBypassTypeUrls
+			g.hub.Params.Phase0.FeeBypassTypeUrls = slices.DeleteFunc(slices.Clone(urls), func(url string) bool { return url == "/custody.v1.MsgCustodyApprove" })
+		},
+		"a new chain has no proposals":    func(g *mainnetGenesis) { g.gov.Proposals = []*govv1.Proposal{{Id: 1}} },
+		": min_deposit must be":           func(g *mainnetGenesis) { g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
+		"expedited_min_deposit must be a": func(g *mainnetGenesis) { g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
 		"turns expedited proposals off": func(g *mainnetGenesis) {
 			g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply)))
 		},
@@ -171,6 +263,23 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	} {
 		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.MintLedger) }), "and nothing else")
 	}
+}
+
+func setAccounts(g *mainnetGenesis, addresses ...string) {
+	var accounts authtypes.GenesisAccounts
+	for _, address := range addresses {
+		accounts = append(accounts, authtypes.NewBaseAccountWithAddress(sdk.MustAccAddressFromBech32(address)))
+	}
+	packed, err := authtypes.PackAccounts(accounts)
+	if err != nil {
+		panic(err)
+	}
+	g.auth.Accounts = packed
+}
+
+func custodyOf(g *mainnetGenesis, id uint64) *custodytypes.Custody {
+	i := slices.IndexFunc(g.custody.Custodies, func(c custodytypes.Custody) bool { return c.Id == id })
+	return &g.custody.Custodies[i]
 }
 
 // setCustody changes the balance of a custody account, and its totals too if booked.
@@ -202,4 +311,29 @@ func TestNewChainNeedsTheWholeMintedSupply(t *testing.T) {
 	app = newTestApp(t)
 	addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.OneInt()), sdk.AccAddress(bytes.Repeat([]byte{9}, 20)).String())
 	require.NoError(t, initChain(app, state))
+}
+
+// An export is restored without the checks of a new chain, but never with a fee
+// rule this binary must not run.
+func TestCheckMainnetGenesisHoldsAnExportToItsFeeRule(t *testing.T) {
+	cdc := newTestApp(t).appCodec
+	check := func(chainID string, change func(*mainnetGenesis)) error {
+		genesis := newMainnetGenesis()
+		genesis.hub.Params.Phase0.NativeTokenEnabled = false // refused on a new chain
+		change(&genesis)
+		raw, err := json.Marshal(genesis.sections(cdc))
+		require.NoError(t, err)
+		require.True(t, chainID != "trueopen-1" || SkipsMainnetGenesisCheck(chainID, 500, raw))
+		return CheckMainnetGenesis(cdc, chainID, 500, raw)
+	}
+	rule5 := func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() }
+	require.NoError(t, check("trueopen-1", func(*mainnetGenesis) {}))
+	require.ErrorContains(t, check("trueopen-1", rule5), "fee rule 5 is not ready")
+	require.NoError(t, check("trueopen-testnet-1", rule5))
+}
+
+// disallow takes an action away from a custody account.
+func disallow(g *mainnetGenesis, id uint64, action custodytypes.CustodyActionKind) {
+	account := custodyOf(g, id)
+	account.AllowedActions = slices.DeleteFunc(slices.Clone(account.AllowedActions), func(kind custodytypes.CustodyActionKind) bool { return kind == action })
 }

@@ -103,7 +103,7 @@ func (q *queryServer) CustodyProposals(ctx context.Context, req *types.QueryCust
 		}
 		scanned++
 		last = id
-		proposal, err := q.k.Proposals.Get(ctx, id)
+		proposal, err := q.k.proposal(ctx, id)
 		if err != nil {
 			return true, err
 		}
