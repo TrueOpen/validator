@@ -32,6 +32,7 @@ import (
 	"cosmossdk.io/log"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	cmttypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -215,11 +216,12 @@ func TestPrepareProposalHandlerShrinksMaxTxBytesBudget(t *testing.T) {
 	require.NoError(t, err)
 	require.Less(t, innerSeenMaxTxBytes, origMax,
 		"inner handler must see a reduced MaxTxBytes so producer cannot exceed the cap by size(sentinel)")
-	// The reduction must be exactly the sentinel size.
-	// We recompute what the sentinel would be to check.
+	// The reduction must be exactly the sentinel's block-encoded size, i.e.
+	// the same protobuf accounting the block data budget uses downstream, not
+	// the raw byte length.
 	sentinel, err := buildBeaconSentinel(testCtx(), keeper, staking, signer, &abci.RequestPrepareProposal{Height: 7, ProposerAddress: proposer})
 	require.NoError(t, err)
-	require.Equal(t, origMax-int64(len(sentinel)), innerSeenMaxTxBytes)
+	require.Equal(t, origMax-cmttypes.ComputeProtoSizeForTxs([]cmttypes.Tx{cmttypes.Tx(sentinel)}), innerSeenMaxTxBytes)
 }
 
 func TestPrepareProposalHandlerNilSignerFallsThrough(t *testing.T) {
