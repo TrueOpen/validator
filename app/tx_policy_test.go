@@ -13,6 +13,7 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
 
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -233,4 +234,49 @@ func TestTxPolicyReturnsTheUnusedAllowance(t *testing.T) {
 	require.Len(t, hub.refunds, 1)
 	hub.fail = errors.New("store")
 	after(charged, false, true)
+}
+
+// urgentAbove treats the proposals above a number as urgent, each for the custody
+// account of its last digit.
+type urgentAbove uint64
+
+func (urgentAbove) SentByOperator(context.Context, sdk.Msg) bool { return true }
+
+func (u urgentAbove) UrgentFor(_ context.Context, msg sdk.Msg) (uint64, uint32, bool) {
+	approve, ok := msg.(*custodytypes.MsgCustodyApprove)
+	return approve.GetProposalId() % 10, 2, ok && approve.ProposalId > uint64(u)
+}
+
+func TestUrgentCustodyOperationsHaveTheirOwnAllowance(t *testing.T) {
+	member, other := newFeeExemptKey(0x51), newFeeExemptKey(0x52)
+	application := feeExemptApp(t, member, other, newFeeExemptKey(0x53), newFeeExemptKey(0x54))
+	ctx := application.NewContextLegacy(false, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
+	params := hubtypes.RecommendedTestnetTxPolicyParams()
+	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: params}))
+	application.txPolicy.custody = urgentAbove(100)
+	send := func(key feeExemptKey, proposals ...uint64) error {
+		var msgs []sdk.Msg
+		for _, id := range proposals {
+			msgs = append(msgs, &custodytypes.MsgCustodyApprove{MemberAddress: key.addr.String(), ProposalId: id})
+		}
+		cacheCtx, write := ctx.CacheContext()
+		_, err := application.AnteHandler()(cacheCtx, signFeeExemptTx(t, application, cacheCtx, key, nil, params.MaxCustodyTxGas, msgs...), false)
+		if err == nil {
+			write()
+		}
+		return err
+	}
+	full := int(params.CustodyQuotaGas / params.MaxCustodyTxGas)
+	for range full {
+		require.NoError(t, send(member, 1))
+	}
+	require.ErrorIs(t, send(member, 1), sdkerrors.ErrInsufficientFee)
+	require.ErrorIs(t, send(member, 101, 1), sdkerrors.ErrInsufficientFee, "not all urgent")
+	require.ErrorIs(t, send(member, 101, 102), sdkerrors.ErrInsufficientFee, "of two accounts")
+	require.NoError(t, send(member, 101, 111))
+	for range full - 1 {
+		require.NoError(t, send(member, 101))
+	}
+	require.ErrorIs(t, send(member, 101), sdkerrors.ErrInsufficientFee)
+	require.NoError(t, send(other, 101), "another member has an allowance too")
 }

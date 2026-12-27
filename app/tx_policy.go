@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/core/address"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkaddress "github.com/cosmos/cosmos-sdk/types/address"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 
@@ -59,6 +60,13 @@ type txPolicyCustody interface {
 	SentByOperator(ctx context.Context, msg sdk.Msg) bool
 }
 
+// urgentCustody tells the operations of a custody account that cannot wait, such
+// as tightening its limits, from the others. It returns the account and how many
+// of its members must agree.
+type urgentCustody interface {
+	UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, threshold uint32, urgent bool)
+}
+
 type txPolicyDecorator struct {
 	hub     txPolicyHub
 	task    txPolicyTask
@@ -103,10 +111,18 @@ type txStanding struct {
 	// holds the role.
 	quota  hubtypes.ProtocolQuotaBucketKind
 	holder string
+	// urgent is set for the urgent operations of one custody account. They have an
+	// allowance of their own, under a holder derived from the member.
+	urgent *urgentOperation
 	// maxGas is the limit that comes with the duty or the role.
 	maxGas uint64
 	// disabled: the policy makes these messages pay.
 	disabled bool
+}
+
+type urgentOperation struct {
+	custodyID uint64
+	threshold uint32
 }
 
 // quotaCharge is what a transaction took from an allowance. It travels in the
@@ -270,6 +286,7 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 		}
 	}
 	var holder string
+	var urgent *urgentOperation
 	switch quota {
 	case gatewayQuota:
 		holder, ok = d.task.GatewayOf(at, signer)
@@ -279,6 +296,11 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 		holder, ok = signer, true
 		for _, msg := range msgs {
 			ok = ok && d.custody.SentByOperator(at, msg)
+		}
+		if ok {
+			if urgent = d.urgentOperation(at, msgs); urgent != nil {
+				holder, ok = d.urgentHolder(signer)
+			}
 		}
 	default:
 		ok = false
@@ -290,7 +312,36 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 		return slices.Contains(params.DisabledExemptTypeUrls, sdk.MsgTypeURL(msg))
 	})
 	_, _, maxGas := params.Quota(quota)
-	return txStanding{quota: quota, holder: holder, maxGas: maxGas, disabled: disabled}
+	return txStanding{quota: quota, holder: holder, urgent: urgent, maxGas: maxGas, disabled: disabled}
+}
+
+// urgentOperation returns the custody account all the messages are urgent for,
+// nil if there is no single one.
+func (d *txPolicyDecorator) urgentOperation(ctx sdk.Context, msgs []sdk.Msg) *urgentOperation {
+	custody, ok := d.custody.(urgentCustody)
+	if !ok {
+		return nil
+	}
+	var operation *urgentOperation
+	for _, msg := range msgs {
+		id, threshold, urgent := custody.UrgentFor(ctx, msg)
+		if !urgent || (operation != nil && operation.custodyID != id) {
+			return nil
+		}
+		operation = &urgentOperation{custodyID: id, threshold: threshold}
+	}
+	return operation
+}
+
+// urgentHolder names the allowance of a member's urgent operations: what else the
+// member sends cannot use it up, and no other member can.
+func (d *txPolicyDecorator) urgentHolder(member string) (string, bool) {
+	raw, err := d.codec.StringToBytes(member)
+	if err != nil {
+		return "", false
+	}
+	holder, err := d.codec.BytesToString(sdkaddress.Module("tx-policy", []byte("urgent-custody"), raw)[:len(raw)])
+	return holder, err == nil
 }
 
 func (d *txPolicyDecorator) onlySigner(tx sdk.Tx) (string, bool) {
