@@ -295,13 +295,16 @@ func (f *fixture) committedBond(t *testing.T, operator string) uint64 {
 
 func TestCommittedBondOfANodeWithBootstrapFundsOnly(t *testing.T) {
 	f, hooks := econFixture(t)
-	funded := econNode(t, f, 0x36, 0)
+	funded := econNode(t, f, 0x36, 1_000_000)
+	_, _, err := f.keeper.BeginServiceUnstake(f.ctx, funded, 1_000_000, 2)
+	require.NoError(t, err)
+	f.at(2, econStart+econUnbonding)
 	hooks.set(funded, 400_000)
 	require.Equal(t, uint64(400_000), f.committedBond(t, funded), "bootstrap funds alone")
 	hooks.usable[funded] = 0
 	require.Zero(t, f.committedBond(t, funded), "a slot that is taken back")
 
-	_, err := f.keeper.CommittedServiceBond(f.ctx, hubIdentity(t, 0x38).Address)
+	_, err = f.keeper.CommittedServiceBond(f.ctx, hubIdentity(t, 0x38).Address)
 	require.Error(t, err)
 }
 
