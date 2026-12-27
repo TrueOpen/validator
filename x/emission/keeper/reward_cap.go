@@ -22,17 +22,17 @@ type operatorDay struct {
 }
 
 // capDailyRewards bounds the INFERENCE and CHECKER reward of each operator over all
-// models. It takes the weight above the limit out of the rows and the models, lowers the
+// models by a part of its bond. It takes the weight above the limit out of the rows and the models, lowers the
 // amounts of the models in proportion, so that nobody else's part changes, and returns
 // what is left over. Order fees are not affected. The caller stores the models.
 func (k Keeper) capDailyRewards(ctx context.Context, record types.DayRecord, models []types.DayModelFlow) (uint64, error) {
-	caps, err := record.Params.DailyRewardCaps()
-	if err != nil || len(caps) == 0 {
-		return 0, err
+	if record.Params.OperatorDailyRewardBpsOfBond == 0 {
+		return 0, nil
 	}
 	byKey := make(map[string]*types.DayModelFlow, len(models))
 	amounts, held := make([]uint64, len(models)), uint64(0)
 	for i := range models {
+		var err error
 		if amounts[i], err = shared.ParseAmount(models[i].GpuAmount); err != nil {
 			return 0, err
 		}
@@ -70,18 +70,15 @@ func (k Keeper) capDailyRewards(ctx context.Context, record types.DayRecord, mod
 		return 0, err
 	}
 
-	capped := 0
+	capped, windows := 0, map[string]*shareWindow{}
 	for _, address := range order {
 		operator := operators[address]
-		if operator.reward <= caps.For(0) {
-			continue
-		}
-		bond, err := k.bondOfDay(ctx, record.Day, address, operator.keys)
+		bond, known, err := k.bondOfDay(ctx, record.Day, address, operator.keys, windows)
 		if err != nil {
 			return 0, err
 		}
-		limit := caps.For(bond)
-		if operator.reward <= limit {
+		limit := record.Params.DailyRewardLimit(bond)
+		if !known || operator.reward <= limit {
 			continue
 		}
 		capped++
@@ -120,21 +117,26 @@ func (k Keeper) capDailyRewards(ctx context.Context, record types.DayRecord, mod
 }
 
 // bondOfDay is the bond the daily reward limit of an operator goes by: the largest one
-// the reads of its models have. Without any it is zero, which has the lowest limit.
-func (k Keeper) bondOfDay(ctx context.Context, day uint64, operator string, rows []payeeRowKey) (bond uint64, err error) {
+// the reads of its models have. An operator without any has no such limit, as in
+// workerLimits. windows keeps the window of each model.
+func (k Keeper) bondOfDay(ctx context.Context, day uint64, operator string, rows []payeeRowKey, windows map[string]*shareWindow) (bond uint64, known bool, err error) {
 	for _, row := range rows {
-		window, err := k.shareWindowOf(ctx, day, row.K2())
-		if err != nil {
-			return 0, err
+		name := modelMapKey(row.K2().K1(), row.K2().K2())
+		window, cached := windows[name]
+		if !cached {
+			if window, err = k.shareWindowOf(ctx, day, row.K2()); err != nil {
+				return 0, false, err
+			}
+			windows[name] = window
 		}
 		if window == nil {
 			continue
 		}
-		found, _, err := k.largestBond(ctx, *window, operator)
+		found, has, err := k.largestBond(ctx, *window, operator)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		bond = max(bond, found)
+		bond, known = max(bond, found), known || has
 	}
-	return bond, nil
+	return bond, known, nil
 }

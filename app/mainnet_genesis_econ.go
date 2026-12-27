@@ -326,6 +326,9 @@ func checkMainnetEmission(emission emissiontypes.GenesisState) error {
 	if want := (emissiontypes.MintTotals{Genesis: mainnetGenesisMint}); totals != want {
 		return fmt.Errorf("the chain must mint %d%s at genesis and nothing else, the ledger says %+v", want.Genesis, shared.NativeDenom, totals)
 	}
+	if limit := emission.Params.OperatorDailyRewardBpsOfBond; limit != emissiontypes.RecommendedOperatorDailyRewardBpsOfBond {
+		return fmt.Errorf("operator_daily_reward_bps_of_bond must be %d, got %d", emissiontypes.RecommendedOperatorDailyRewardBpsOfBond, limit)
+	}
 	for i, entry := range append(emission.Whitelist[:len(emission.Whitelist):len(emission.Whitelist)], emission.PendingWhitelist...) {
 		if err := entry.ValidateReference(); err != nil {
 			return fmt.Errorf("whitelist entry %d: %w", i, err)
