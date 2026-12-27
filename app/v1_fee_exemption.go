@@ -100,6 +100,7 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/custody.v1.MsgCustodyBuilderPayee":      v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyCancel":            v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyCancelTimelocked":  v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyExpediteUpgrade":   v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyClaimVested":       v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyHotWithdraw":       v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyRecallBootstrap":   v1FeeRoleCustody,

@@ -78,8 +78,8 @@ func newMainnetGenesis() mainnetGenesis {
 	*params = params.WithCustodyFeeBypass()
 	setAccounts(&g, append(members, sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String())...)
 	actions := map[uint64][]custodytypes.CustodyActionKind{
-		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
-		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
+		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE},
+		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE},
 		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
 		4: {
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
@@ -160,6 +160,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	for want, change := range map[string]func(*mainnetGenesis){
 		"canceller_address": func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
 		"timelock canceller_address must be a custody account":     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = oneKey },
+		"must be allowed to CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE":  func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:2] },
 		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:1] },
 		"delay_seconds":                                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
 		"fee rule 5 is not ready":                               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
@@ -237,7 +238,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES], got 1": func(g *mainnetGenesis) {
 			disallow(g, 4, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 		},
-		"timelock canceller_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED], got 1": func(g *mainnetGenesis) {
+		"timelock canceller_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE], got 1": func(g *mainnetGenesis) {
 			disallow(g, 2, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
 		},
 		"bootstrap_operator_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP], got 1": func(g *mainnetGenesis) {

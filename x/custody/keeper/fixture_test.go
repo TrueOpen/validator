@@ -153,6 +153,10 @@ func (h *host) CancelTimelockedFor(_ context.Context, canceller string, operatio
 	return h.call("cancel %s %d %s", canceller, operation, reason)
 }
 
+func (h *host) ExpediteUpgradeFor(_ context.Context, canceller string, operation uint64, reason string) error {
+	return h.call("expedite %s %d %s", canceller, operation, reason)
+}
+
 func (h *host) ReviewPenaltiesFor(_ context.Context, authority string, review types.CustodyReviewPenalties) error {
 	return h.call("review %s %d %d %v %s", authority, review.PenaltyKind, review.Decision, review.PenaltyIds, review.Reason)
 }

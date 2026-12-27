@@ -54,6 +54,7 @@ var CustodyFeeBypassTypeURLs = []string{
 	"/custody.v1.MsgCustodyCancel",
 	"/custody.v1.MsgCustodyCancelTimelocked",
 	"/custody.v1.MsgCustodyClaimVested",
+	"/custody.v1.MsgCustodyExpediteUpgrade",
 	"/custody.v1.MsgCustodyHotWithdraw",
 	"/custody.v1.MsgCustodyRecallBootstrap",
 	"/custody.v1.MsgCustodyReviewPenalties",

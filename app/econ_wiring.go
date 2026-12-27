@@ -51,7 +51,9 @@ func (app *App) wireEconModules(stakebookHub StakebookHub) error {
 	if err := app.CustodyKeeper.CheckPenaltyWiring(); err != nil {
 		return err
 	}
-	app.TimelockKeeper.SetCancellerCheck(app.checkSeat(custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED))
+	app.TimelockKeeper.SetCancellerCheck(app.checkSeat(
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
+	))
 	if err := app.TimelockKeeper.CheckWiring(); err != nil {
 		return err
 	}

@@ -101,7 +101,7 @@ func TestEconModulesUpgradeEndsProposalsThatSkipTheTimelock(t *testing.T) {
 	propose(12, false, &stakebooktypes.MsgUpdateStakebookParams{})
 	propose(13, true, content)
 	propose(14, true, &timelocktypes.MsgQueueTimelocked{Messages: mustPack(t, params)})
-	propose(15, false, &upgradetypes.MsgSoftwareUpgrade{})
+	propose(15, false, &upgradetypes.MsgCancelUpgrade{})
 
 	require.NoError(t, app.econModulesUpgrade().afterMigrations(ctx))
 	failed := map[string]string{}

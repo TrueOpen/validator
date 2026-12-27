@@ -5,13 +5,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 const (
-	// maxCancelReasonBytes is the longest reason a canceller may give.
+	// maxCancelReasonBytes is the longest reason a canceller may give, also to expedite.
 	maxCancelReasonBytes = 256
 	// maxFailureReasonBytes bounds the stored text of a failed message.
 	maxFailureReasonBytes = 512
@@ -37,9 +38,15 @@ func FailureReason(text string) string {
 	return text
 }
 
+// IsSoftwareUpgrade reports whether the operation is one MsgSoftwareUpgrade and
+// nothing else.
+func (o QueuedOperation) IsSoftwareUpgrade() bool {
+	return len(o.Messages) == 1 && o.Messages[0].GetTypeUrl() == sdk.MsgTypeURL(&upgradetypes.MsgSoftwareUpgrade{})
+}
+
 // Validate checks that the fields of a stored operation agree with its status.
 func (o QueuedOperation) Validate() error {
-	if o.ExecutableTime <= o.QueuedTime {
+	if o.ExecutableTime < o.QueuedTime || (o.ExecutableTime == o.QueuedTime && o.ExpeditedHeight == 0) {
 		return fmt.Errorf("executable_time must be after queued_time")
 	}
 	queued := o.Status == OperationStatus_OPERATION_STATUS_QUEUED
@@ -73,6 +80,24 @@ func (o QueuedOperation) Validate() error {
 		}
 	} else if o.CancelledByAddress != "" || o.CancelReason != "" {
 		return fmt.Errorf("cancel fields do not match the status")
+	}
+	if o.ExpeditedHeight == 0 {
+		if o.ExpeditedByAddress != "" || o.ExpediteReason != "" {
+			return fmt.Errorf("expedite fields need expedited_height")
+		}
+	} else {
+		if o.ExpeditedHeight < o.QueuedHeight {
+			return fmt.Errorf("expedited_height is before queued_height")
+		}
+		if _, err := shared.CanonicalBech32Address("expedited_by_address", o.ExpeditedByAddress); err != nil {
+			return err
+		}
+		if err := ValidateCancelReason(o.ExpediteReason); err != nil {
+			return err
+		}
+		if len(o.Messages) != 0 && !o.IsSoftwareUpgrade() {
+			return fmt.Errorf("only a software upgrade can be expedited")
+		}
 	}
 	if o.NotCancellable && (cancelled || (len(o.Messages) != 0 &&
 		(len(o.Messages) != 1 || o.Messages[0].TypeUrl != sdk.MsgTypeURL(&MsgUpdateTimelockParams{})))) {

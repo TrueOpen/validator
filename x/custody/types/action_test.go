@@ -55,6 +55,7 @@ func TestActionHashMatchesWire(t *testing.T) {
 			Category: CustodyBuilderCategory_CUSTODY_BUILDER_CATEGORY_FOUNDATION, Step: propose, NewPayeeAddress: third,
 		}}},
 		"cancel_timelocked": {Content: &CustodyAction_CancelTimelocked{CancelTimelocked: &CustodyCancelTimelocked{OperationId: 7, Reason: "wrong recipient"}}},
+		"expedite_upgrade":  {Content: &CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &CustodyExpediteUpgrade{OperationId: 7, Reason: "stops a running fault"}}},
 		"review_penalties": {Content: &CustodyAction_ReviewPenalties{ReviewPenalties: &CustodyReviewPenalties{
 			PenaltyKind: CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, Decision: CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
 			PenaltyIds: []uint64{5, 8}, Reason: "faulty checker release",
@@ -162,6 +163,9 @@ func TestActionValidate(t *testing.T) {
 	cancel := func(id uint64, reason string) isCustodyAction_Content {
 		return &CustodyAction_CancelTimelocked{CancelTimelocked: &CustodyCancelTimelocked{OperationId: id, Reason: reason}}
 	}
+	expedite := func(id uint64, reason string) isCustodyAction_Content {
+		return &CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &CustodyExpediteUpgrade{OperationId: id, Reason: reason}}
+	}
 	review := func(kind CustodyPenaltyKind, decision CustodyPenaltyDecision, reason string, ids ...uint64) isCustodyAction_Content {
 		return &CustodyAction_ReviewPenalties{ReviewPenalties: &CustodyReviewPenalties{PenaltyKind: kind, Decision: decision, PenaltyIds: ids, Reason: reason}}
 	}
@@ -204,6 +208,9 @@ func TestActionValidate(t *testing.T) {
 		"cancel with a long reason":     {cancel(1, strings.Repeat("r", 257)), false},
 		"cancel with broken text":       {cancel(1, "\xff"), false},
 		"cancel without an operation":   {cancel(0, "r"), false},
+		"expedite":                      {expedite(1, "r"), true},
+		"expedite without a reason":     {expedite(1, ""), false},
+		"expedite without an operation": {expedite(0, "r"), false},
 		"review":                        {review(1, 1, "r", 1, 2), true},
 		"review of most penalties":      {review(2, 2, "r", many[:64]...), true},
 		"review of too many penalties":  {review(2, 2, "r", many...), false},

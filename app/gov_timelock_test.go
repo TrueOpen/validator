@@ -11,6 +11,7 @@ import (
 
 	msgv1 "cosmossdk.io/api/cosmos/msg/v1"
 	"cosmossdk.io/log"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -21,6 +22,7 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	govv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	gogoproto "github.com/cosmos/gogoproto/proto"
 	"github.com/stretchr/testify/require"
 	protov2 "google.golang.org/protobuf/proto"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/TrueOpen/node/internal/testutil/sessionfixture"
 	"github.com/TrueOpen/node/internal/testutil/wirefixture"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
@@ -45,11 +48,8 @@ var directGovernanceMsgTypeURLs = []string{
 	"/cosmos.consensus.v1.MsgUpdateParams",
 	"/cosmos.distribution.v1beta1.MsgUpdateParams",
 	"/cosmos.gov.v1.MsgExecLegacyContent",
-	"/cosmos.gov.v1.MsgUpdateParams",
 	"/cosmos.slashing.v1beta1.MsgUpdateParams",
-	"/cosmos.staking.v1beta1.MsgUpdateParams",
 	"/cosmos.upgrade.v1beta1.MsgCancelUpgrade",
-	"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade",
 	"/hub.v1.MsgSetModelAuditConfig",
 	"/hub.v1.MsgSetModelStatus",
 	"/hub.v1.MsgSetProfileStatus",
@@ -138,6 +138,11 @@ func TestProposalTimelockDecorator(t *testing.T) {
 		"unwrapped spend":            {submission(t, direct, &hubtypes.MsgTreasurySpend{}), "must be wrapped", "must be wrapped"},
 		"unwrapped stakebook params": {submission(t, &stakebooktypes.MsgUpdateStakebookParams{}), "must be wrapped", "must be wrapped"},
 		"unwrapped delay change":     {submission(t, &timelocktypes.MsgUpdateTimelockParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped upgrade":          {submission(t, &upgradetypes.MsgSoftwareUpgrade{}), "must be wrapped", "must be wrapped"},
+		"unwrapped voting rules":     {submission(t, &govv1.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped validator limit":  {submission(t, &stakingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"wrapped upgrade":            {submission(t, queue(&upgradetypes.MsgSoftwareUpgrade{}, &govv1.MsgUpdateParams{})), "", ""},
+		"withdrawn upgrade":          {submission(t, &upgradetypes.MsgCancelUpgrade{}), "", ""},
 		"nested queue":               {submission(t, queue(queue(hub))), "cannot queue another one", "cannot queue another one"},
 		"proposal in a proposal":     {submission(t, submission(t, hub)), "must be wrapped", "must be wrapped"},
 		"proposal in a queue":        {submission(t, queue(submission(t, submission(t, hub)))), "must be wrapped", "must be wrapped"},
@@ -322,6 +327,127 @@ func TestTimelockedProposalsRunOnTheRealChain(t *testing.T) {
 			chain.block(time.Second)
 		})
 	}
+}
+
+// Upgrades and voting rules wait like the economic rules do. Three of the five
+// members of the canceller's account let one upgrade run early, once, and nothing else.
+func TestTheCancellerExpeditesOnlyAPassedUpgrade(t *testing.T) {
+	app, voter := bootAppForGovTally(t)
+	chain := &timelockChain{t: t, app: app, now: time.Unix(1_800_000_000, 0).UTC()}
+	chain.block(0)
+	authority := app.GovKeeper.GetAuthority()
+
+	ctx := chain.context()
+	custody := custodytypes.Custody{
+		Id: 1, Address: custodytypes.CustodyAddress(1).String(), Name: "canceller", Threshold: 3, MemberVersion: 1,
+		AllowedActions: []custodytypes.CustodyActionKind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
+		},
+		Limits: custodytypes.CustodyLimits{DailyLimit: shared.NewAmount(1), HotDailyLimit: shared.NewAmount(0), DelaySeconds: 172_800, ProposalLifetimeSeconds: 604_800},
+	}
+	for i := range byte(5) {
+		custody.MemberAddresses = append(custody.MemberAddresses, testAccount(0x51+i).String())
+	}
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 1, custody))
+	require.NoError(t, app.CustodyKeeper.CustodyByAddress.Set(ctx, custodytypes.CustodyAddress(1), 1))
+	params, err := app.TimelockKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.CancellerAddress = custody.Address
+	require.NoError(t, app.TimelockKeeper.Params.Set(ctx, params))
+
+	rules, err := app.GovKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	changed := rules
+	changed.Quorum = "0.4"
+	height := app.LastBlockHeight()
+	upgrade := func(name string, at int64) sdk.Msg {
+		return &upgradetypes.MsgSoftwareUpgrade{Authority: authority, Plan: upgradetypes.Plan{Name: name, Height: at}}
+	}
+	newRules := &govv1.MsgUpdateParams{Authority: authority, Params: changed}
+	for _, messages := range [][]sdk.Msg{
+		{upgrade("urgent", height+1_000)}, {newRules}, {upgrade("mixed", height+1_000), newRules}, {upgrade("late", height+4)},
+	} {
+		queue := &timelocktypes.MsgQueueTimelocked{Authority: authority, Messages: mustPack(t, messages...)}
+		proposal, err := app.GovKeeper.SubmitProposal(ctx, []sdk.Msg{queue}, "", "upgrade", "upgrade", voter, false)
+		require.NoError(t, err)
+		require.NoError(t, app.GovKeeper.ActivateVotingPeriod(ctx, proposal))
+		castVote(t, app, ctx, proposal.Id, voter, govv1.OptionYes)
+	}
+	proposals := uint64(0)
+	expedite := func(id uint64, approvals int) custodytypes.CustodyProposal {
+		t.Helper()
+		ctx := chain.context()
+		deliver := func(msg sdk.Msg) {
+			t.Helper()
+			_, err := app.MsgServiceRouter().Handler(msg)(ctx, msg)
+			require.NoError(t, err)
+		}
+		deliver(&custodytypes.MsgCustodyExpediteUpgrade{MemberAddress: custody.MemberAddresses[0], CustodyId: 1, OperationId: id, Reason: "stops a fault"})
+		proposals++
+		for _, member := range custody.MemberAddresses[1:approvals] {
+			proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
+			require.NoError(t, err)
+			deliver(&custodytypes.MsgCustodyApprove{MemberAddress: member, CustodyId: 1, ProposalId: proposals, ActionHash: proposal.ActionHash})
+		}
+		proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
+		require.NoError(t, err)
+		return proposal
+	}
+	const (
+		opened = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN
+		done   = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED
+		failed = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_FAILED
+	)
+	plan := func() string {
+		plan, err := app.UpgradeKeeper.GetUpgradePlan(chain.context())
+		if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
+			return ""
+		}
+		require.NoError(t, err)
+		return plan.Name
+	}
+	quorum := func() string {
+		params, err := app.GovKeeper.Params.Get(chain.context())
+		require.NoError(t, err)
+		return params.Quorum
+	}
+
+	require.Equal(t, failed, expedite(1, 3).Status, "no proposal has passed")
+	chain.block(*rules.VotingPeriod + time.Second)
+	for id := uint64(1); id <= 4; id++ {
+		require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_QUEUED, chain.operation(id).Status)
+	}
+	require.Equal(t, opened, expedite(1, 2).Status, "two members are not enough")
+	chain.block(time.Second)
+	require.Empty(t, plan())
+	require.Equal(t, rules.Quorum, quorum())
+
+	require.Equal(t, failed, expedite(2, 3).Status, "voting rules always wait")
+	require.Equal(t, failed, expedite(3, 3).Status, "also when an upgrade is beside them")
+	require.Equal(t, done, expedite(1, 3).Status)
+	require.Equal(t, failed, expedite(1, 3).Status, "due already")
+	require.Empty(t, plan(), "it runs at the end of the block")
+	now := uint64(chain.now.Unix())
+	response := chain.block(0)
+	require.Equal(t, 1, countEvents(response, "timelock.v1.EventOperationExecuted"))
+	require.Equal(t, "urgent", plan())
+	operation := chain.operation(1)
+	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_EXECUTED, operation.Status)
+	require.Equal(t, now, operation.ExecutableTime)
+	require.Equal(t, custody.Address, operation.ExpeditedByAddress)
+	require.Equal(t, "stops a fault", operation.ExpediteReason)
+	require.Equal(t, operation.FinishedHeight, operation.ExpeditedHeight)
+	require.NoError(t, operation.Validate())
+	require.Equal(t, failed, expedite(1, 3).Status, "an approval works once")
+	_, err = app.ExportAppStateAndValidators(false, nil, nil)
+	require.NoError(t, err)
+
+	chain.block(48*time.Hour - 3*time.Second)
+	require.Equal(t, rules.Quorum, quorum())
+	chain.block(3 * time.Second)
+	require.Equal(t, "0.4", quorum())
+	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_FAILED, chain.operation(4).Status)
+	require.Contains(t, chain.operation(4).FailureReason, "in the past", "the height of an upgrade has to leave room for the wait")
 }
 
 // TestCancelTimelockedMatchesPinnedWire checks the wallet signing bytes against

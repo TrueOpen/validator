@@ -111,9 +111,9 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if next := action.GetBuilderPayee().NewPayeeAddress; next != "" {
 			return payable(next)
 		}
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
 		if k.deps.Timelock == nil {
-			return types.ErrNotImplemented.Wrap("timelock cancellation")
+			return types.ErrNotImplemented.Wrap("the timelock")
 		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		if k.late.penalties == nil {
@@ -236,6 +236,7 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return 0, nil
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:

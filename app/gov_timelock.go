@@ -4,8 +4,8 @@ package app
 // timelock.
 //
 // x/gov executes the messages of a proposal in the block the proposal passes in.
-// A message that changes the economic rules, or pays from a protocol fund, has to
-// wait in x/timelock first, so a proposal must carry it inside
+// A message that changes the economic rules or how votes are counted, pays from a
+// protocol fund, or replaces the software, has to wait in x/timelock first, so a proposal must carry it inside
 // MsgQueueTimelocked. This decorator refuses the proposal that does not.
 //
 // It is an ante decorator for the reasons given in gov_proposal_ante.go. The one
@@ -38,20 +38,29 @@ import (
 // protocol fund, the subsidy lists, and the gateway list. MsgUpdateTimelockParams
 // is one of them, because a proposal could otherwise shorten the delay at once.
 //
+// The software and the voting rules are on the list since 2026-12-27 (item 12 of the
+// owner's decisions of that day): a proposal could otherwise lower what a vote needs
+// and let the next one replace the program at once. x/staking's max_validators says
+// who can vote. The canceller's custody account can let a queued upgrade, and nothing
+// else, run without the rest of the wait. Withdrawing an upgrade does not wait.
+//
 // TestEveryGovernanceMessageIsClassified fails when a governance message is
 // added without deciding whether it belongs here.
 var timelockedMsgTypeURLs = map[string]bool{
-	"/emission.v1.MsgUpdateEmissionParams":   true,
-	"/emission.v1.MsgSetWhitelistEntry":      true,
-	"/emission.v1.MsgSetSubsidyPayer":        true,
-	"/emission.v1.MsgSpendOverflowVault":     true,
-	"/stakebook.v1.MsgUpdateStakebookParams": true,
-	"/stakebook.v1.MsgRemoveBlacklistEntry":  true,
-	"/timelock.v1.MsgUpdateTimelockParams":   true,
-	"/hub.v1.MsgUpdateHubParams":             true,
-	"/hub.v1.MsgTreasurySpend":               true,
-	"/hub.v1.MsgReplaceBuilderSet":           true,
-	"/task.v1.MsgUpdateTaskParams":           true,
+	"/emission.v1.MsgUpdateEmissionParams":       true,
+	"/emission.v1.MsgSetWhitelistEntry":          true,
+	"/emission.v1.MsgSetSubsidyPayer":            true,
+	"/emission.v1.MsgSpendOverflowVault":         true,
+	"/stakebook.v1.MsgUpdateStakebookParams":     true,
+	"/stakebook.v1.MsgRemoveBlacklistEntry":      true,
+	"/timelock.v1.MsgUpdateTimelockParams":       true,
+	"/hub.v1.MsgUpdateHubParams":                 true,
+	"/hub.v1.MsgTreasurySpend":                   true,
+	"/hub.v1.MsgReplaceBuilderSet":               true,
+	"/task.v1.MsgUpdateTaskParams":               true,
+	"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade": true,
+	"/cosmos.gov.v1.MsgUpdateParams":             true,
+	"/cosmos.staking.v1beta1.MsgUpdateParams":    true,
 	// The community pool collects a share of the transaction fees.
 	"/cosmos.distribution.v1beta1.MsgCommunityPoolSpend": true,
 }

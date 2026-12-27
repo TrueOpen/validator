@@ -27,6 +27,13 @@ func TestOperationValidate(t *testing.T) {
 			}
 		}
 	}
+	expedited := func(more func(*QueuedOperation)) func(*QueuedOperation) {
+		return func(o *QueuedOperation) {
+			o.Messages[0].TypeUrl = "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade"
+			o.ExpeditedByAddress, o.ExpediteReason, o.ExpeditedHeight = canceller, "fault", 6
+			more(o)
+		}
+	}
 	failed, executed, cancelled := OperationStatus_OPERATION_STATUS_FAILED, OperationStatus_OPERATION_STATUS_EXECUTED, OperationStatus_OPERATION_STATUS_CANCELLED
 	for name, tc := range map[string]struct {
 		change func(*QueuedOperation)
@@ -44,6 +51,17 @@ func TestOperationValidate(t *testing.T) {
 		"protected": {func(o *QueuedOperation) {
 			o.NotCancellable, o.Messages[0].TypeUrl = true, "/timelock.v1.MsgUpdateTimelockParams"
 		}, ""},
+		"expedited in the block it was queued": {expedited(func(o *QueuedOperation) { o.ExecutableTime = 10 }), ""},
+		"expedited and cancelled": {finish(cancelled, expedited(func(o *QueuedOperation) {
+			o.CancelledByAddress, o.CancelReason = canceller, "wrong"
+		})), ""},
+		"expedited before it began":       {expedited(func(o *QueuedOperation) { o.ExecutableTime = 9 }), "executable_time"},
+		"expedited before it was queued":  {expedited(func(o *QueuedOperation) { o.ExpeditedHeight = 4 }), "expedited_height"},
+		"expedited by nobody":             {expedited(func(o *QueuedOperation) { o.ExpeditedByAddress = "" }), "expedited_by_address"},
+		"expedited without a reason":      {expedited(func(o *QueuedOperation) { o.ExpediteReason = "" }), "reason"},
+		"expedited without a height":      {expedited(func(o *QueuedOperation) { o.ExpeditedHeight = 0 }), "expedited_height"},
+		"expedited ordinary message":      {expedited(func(o *QueuedOperation) { o.Messages[0].TypeUrl = "/bank.Msg" }), "software upgrade"},
+		"expedited with a second message": {expedited(func(o *QueuedOperation) { o.Messages = append(o.Messages, o.Messages[0]) }), "software upgrade"},
 
 		"no delay":                   {func(o *QueuedOperation) { o.ExecutableTime = 10 }, "executable_time"},
 		"no status":                  {func(o *QueuedOperation) { o.Status = 0 }, "status"},

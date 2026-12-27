@@ -14,4 +14,5 @@ var (
 	ErrInvalidReason         = errorsmod.Register(ModuleName, 15, "invalid cancel reason")
 	ErrParamsVersionMismatch = errorsmod.Register(ModuleName, 16, "timelock params version mismatch")
 	ErrInvariantBroken       = errorsmod.Register(ModuleName, 17, "timelock invariant broken")
+	ErrNotExpeditable        = errorsmod.Register(ModuleName, 18, "timelocked operation cannot skip its wait")
 )

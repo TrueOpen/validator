@@ -29,6 +29,8 @@ func (a CustodyAction) Kind() CustodyActionKind {
 		return CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE
 	case *CustodyAction_CancelTimelocked:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED
+	case *CustodyAction_ExpediteUpgrade:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE
 	case *CustodyAction_ReviewPenalties:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
 	default:
@@ -51,10 +53,11 @@ func ListableActionKind(kind CustodyActionKind) bool {
 
 // CancelNeedsThreshold reports whether one member is never enough to cancel
 // this kind. One member must neither protect its seat nor disable the timelock's
-// brake or the review of a penalty. The keeper adds the changes that tighten the limits.
+// brake, its way for an emergency or the review of a penalty. The keeper adds the changes that tighten the limits.
 func CancelNeedsThreshold(kind CustodyActionKind) bool {
 	return kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS ||
 		kind == CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED ||
+		kind == CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE ||
 		kind == CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
 }
 
@@ -133,6 +136,12 @@ func (a CustodyAction) Validate(custody Custody) error {
 		return a.GetSetLimits().Validate(self, custody.AllowedActions)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
 		content := a.GetCancelTimelocked()
+		if err := requireID("operation_id", content.OperationId); err != nil {
+			return err
+		}
+		return validateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
+		content := a.GetExpediteUpgrade()
 		if err := requireID("operation_id", content.OperationId); err != nil {
 			return err
 		}
@@ -243,6 +252,10 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		h.optionalAddress(content.NewPayeeAddress)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
 		content := action.GetCancelTimelocked()
+		h.uint64(content.OperationId)
+		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
+		content := action.GetExpediteUpgrade()
 		h.uint64(content.OperationId)
 		h.builder.Raw([]byte(content.Reason))
 	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
