@@ -36,12 +36,12 @@ func TestChannelStakeLifecycle(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrInsufficientStake)
 	require.Equal(t, types.QueueTier_QUEUE_TIER_P3, f.slot(owner).QueueTier)
 
-	// A new deposit and a shorter period leave the running entries alone.
+	// A new deposit and a longer period leave the running entries alone.
 	_, err = f.deposit(owner, "", 300)
 	require.NoError(t, err)
 	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(t, err)
-	params.ChannelUnbondDays = 1
+	params.ChannelUnbondDays = 21
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	require.Equal(t, first.MatureTime, f.slot(owner).Stake.Unbonding[0].MatureTime)
 
@@ -61,7 +61,7 @@ func TestChannelStakeLifecycle(t *testing.T) {
 	_, err = f.unbond(owner, 300)
 	require.NoError(t, err)
 	f.requireRoundTrip()
-	f.at(testDay+16, 0)
+	f.at(testDay+36, 0)
 	paid = f.withdraw(owner)
 	require.Equal(t, uint32(2), paid.Entries)
 	require.Equal(t, uint64(3_000), f.balance(owner))
