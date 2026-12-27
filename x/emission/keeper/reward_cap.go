@@ -340,10 +340,11 @@ func (k Keeper) bondOfDay(ctx context.Context, day uint64, operator string, rows
 	return bond, known, nil
 }
 
-// recordOwnBond keeps the largest bond of its own a Checker had on the day. A Checker
-// that takes no orders is in no read of the pool. The bond row of an operator is never
-// removed: one that cannot be read leaves the bond unknown.
-func (k Keeper) recordOwnBond(ctx context.Context, day uint64, checker sdk.AccAddress) error {
+// recordCheckerBond keeps the largest bond a Checker had on the day, with its bootstrap
+// funds and what it is still unbonding. A Checker that takes no orders is in no read of
+// the pool. The bond row of an operator is never removed: one that cannot be read leaves
+// the bond unknown.
+func (k Keeper) recordCheckerBond(ctx context.Context, day uint64, checker sdk.AccAddress) error {
 	hub, ok := k.hubKeeper.(types.HubBondKeeper)
 	if !ok {
 		return nil
@@ -352,12 +353,12 @@ func (k Keeper) recordOwnBond(ctx context.Context, day uint64, checker sdk.AccAd
 	if err != nil {
 		return err
 	}
-	state, err := hub.GetServiceBondState(ctx, operator)
+	bond, err := hub.CommittedServiceBond(ctx, operator)
 	if err != nil {
 		sdk.UnwrapSDKContext(ctx).Logger().Error("the bond of a checker cannot be read", "module", types.ModuleName, "operator", operator, "err", err)
 		return nil
 	}
-	return k.keepLargestBond(ctx, day, operator, state.ActiveBond)
+	return k.keepLargestBond(ctx, day, operator, bond)
 }
 
 // keepLargestBond records bond unless the operator had a larger one on the day.

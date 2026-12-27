@@ -73,6 +73,9 @@ const (
 // HubBondKeeper reads the bond of an operator from x/hub.
 type HubBondKeeper interface {
 	GetServiceBondState(ctx context.Context, operatorAddress string) (hubtypes.ServiceBondState, error)
+	// CommittedServiceBond is the bond of an operator with what it is unbonding and its
+	// bootstrap funds.
+	CommittedServiceBond(ctx context.Context, operatorAddress string) (uint64, error)
 }
 
 // HubPoolKeeper is what the model gate reads from x/hub.

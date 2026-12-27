@@ -112,7 +112,8 @@ one refuses an order, stops a node or changes what it is paid for its orders:
   of the node's bond. Zero means 2,500 basis points.
 - `operator_daily_reward_bps_of_bond`: the largest INFERENCE and CHECKER reward of one
   operator over all models, as a part of its bond. What is above it stays in the bucket.
-  An operator that takes no orders is held to its own bond, without bootstrap funds.
+  The bond of an operator that takes no orders is read when its check fees are recorded:
+  its own bond, what it is unbonding until that can be withdrawn, and its bootstrap funds.
   Zero sets no limit. A mainnet genesis must set it and starts with 500, which is 5%.
 
 Both take effect from the next day after a change.

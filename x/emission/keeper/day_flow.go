@@ -61,7 +61,7 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 		if err := k.addPayeeWeight(ctx, &model, fee.Checker, types.RewardRole_REWARD_ROLE_CHECKER, fee.Amount); err != nil {
 			return err
 		}
-		if err := k.recordOwnBond(ctx, record.Day, fee.Checker); err != nil {
+		if err := k.recordCheckerBond(ctx, record.Day, fee.Checker); err != nil {
 			return err
 		}
 	}
