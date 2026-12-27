@@ -109,6 +109,9 @@ func (a CustodyAction) Validate(custody Custody) error {
 		if content.ExpiryDay == 0 {
 			return fmt.Errorf("expiry_day must be positive")
 		}
+		if content.VerifiedCards != 0 && content.Role != CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU {
+			return fmt.Errorf("only a GPU node has verified_cards")
+		}
 		// A zero amount only extends the slot.
 		_, err := bootstrap(content.Address, content.Role, content.Amount)
 		return err
@@ -220,6 +223,7 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		h.enum(int32(content.Role))
 		h.amount(content.Amount)
 		h.uint64(content.ExpiryDay)
+		h.builder.Raw(shared.Uint32BE(content.VerifiedCards))
 	case CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP:
 		content := action.GetRecallBootstrap()
 		h.address(content.Address)

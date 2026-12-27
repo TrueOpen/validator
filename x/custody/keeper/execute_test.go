@@ -30,7 +30,7 @@ func actionCases(f *fixture) map[string]actionCase {
 	)
 	return map[string]actionCase{
 		"allocate": {types.CustodyAction{Content: &types.CustodyAction_AllocateBootstrap{AllocateBootstrap: &types.CustodyAllocateBootstrap{
-			Address: f.to, Role: gpu, Amount: shared.NewAmount(30), ExpiryDay: 21_000}}}, fmt.Sprintf("allocate %s %s 1 30 21000", f.self, f.to), false, 30},
+			Address: f.to, Role: gpu, Amount: shared.NewAmount(30), ExpiryDay: 21_000, VerifiedCards: 4}}}, fmt.Sprintf("allocate %s %s 1 30 21000 4", f.self, f.to), false, 30},
 		"recall": {types.CustodyAction{Content: &types.CustodyAction_RecallBootstrap{RecallBootstrap: &types.CustodyRecallBootstrap{
 			Address: f.to, Role: gpu, Amount: shared.NewAmount(30)}}}, fmt.Sprintf("recall %s %s 1 30", f.self, f.to), false, 30},
 		"claim": {types.CustodyAction{Content: &types.CustodyAction_ClaimVested{ClaimVested: &types.CustodyClaimVested{GrantId: 4}}},
@@ -63,7 +63,7 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 	switch content := action.Content.(type) {
 	case *types.CustodyAction_AllocateBootstrap:
 		c := content.AllocateBootstrap
-		_, err = f.msg.CustodyAllocateBootstrap(f.ctx, &types.MsgCustodyAllocateBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount, ExpiryDay: c.ExpiryDay})
+		_, err = f.msg.CustodyAllocateBootstrap(f.ctx, &types.MsgCustodyAllocateBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount, ExpiryDay: c.ExpiryDay, VerifiedCards: c.VerifiedCards})
 	case *types.CustodyAction_RecallBootstrap:
 		c := content.RecallBootstrap
 		_, err = f.msg.CustodyRecallBootstrap(f.ctx, &types.MsgCustodyRecallBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount})

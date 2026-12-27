@@ -29,7 +29,7 @@ func (m *msgServer) CustodyTransfer(ctx context.Context, msg *types.MsgCustodyTr
 
 func (m *msgServer) CustodyAllocateBootstrap(ctx context.Context, msg *types.MsgCustodyAllocateBootstrap) (*types.MsgCustodyAllocateBootstrapResponse, error) {
 	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_AllocateBootstrap{
-		AllocateBootstrap: &types.CustodyAllocateBootstrap{Address: msg.Address, Role: msg.Role, Amount: msg.Amount, ExpiryDay: msg.ExpiryDay},
+		AllocateBootstrap: &types.CustodyAllocateBootstrap{Address: msg.Address, Role: msg.Role, Amount: msg.Amount, ExpiryDay: msg.ExpiryDay, VerifiedCards: msg.VerifiedCards},
 	}})
 	if err != nil {
 		return nil, err
