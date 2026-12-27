@@ -19,6 +19,11 @@ func (app *App) installBridgeAnteHandler() error {
 	if app.v1FeeExemption == nil {
 		app.v1FeeExemption = newV1FeeExemptionDecorator(app.HubKeeper, app.TaskKeeper, app.AuthKeeper.AddressCodec(), recommendedV1FeeExemptionLimits())
 	}
+	bootstrap := appbridge.NewBootstrapFeeExemption(app.HubKeeper)
+	app.txPolicy = &txPolicyDecorator{
+		hub: app.HubKeeper, task: app.TaskKeeper, custody: app.CustodyKeeper, codec: app.AuthKeeper.AddressCodec(),
+		bridgeBootstrap: bootstrap.IsExempt, whileOff: app.v1FeeExemption,
+	}
 	stockSignatureChecks := ante.NewSigVerificationDecorator(app.AuthKeeper, app.txConfig.SignModeHandler())
 	pathGate := newSignaturePathDecorator()
 	strictVerifier := newSignatureVerificationDecorator(
@@ -31,10 +36,11 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewTxTimeoutHeightDecorator(),
 		ante.NewValidateMemoDecorator(app.AuthKeeper),
 		ante.NewConsumeGasForTxSizeDecorator(app.AuthKeeper),
-		// V1 protocol fee exemption: clears this node's minimum-gas-price floor
-		// for an exempt CheckTx, right before the fee decorator reads it. It
-		// runs under the transaction's gas meter, after ValidateBasic.
-		app.v1FeeExemption,
+		// The transaction policy decides whether the transaction pays, right
+		// before the fee is deducted. While it is off, the V1 protocol fee
+		// exemption clears this node's minimum gas price for an exempt CheckTx.
+		// Both run under the transaction's gas meter, after ValidateBasic.
+		app.txPolicy,
 		ante.NewDeductFeeDecorator(app.AuthKeeper, app.BankKeeper, nil, nil),
 		ante.NewSetPubKeyDecorator(app.AuthKeeper),
 		ante.NewValidateSigCountDecorator(app.AuthKeeper),
@@ -45,7 +51,6 @@ func (app *App) installBridgeAnteHandler() error {
 		// store lookups remain accounted in transaction and block gas.
 		newIsolatedOwnerAnteGuard(app.TaskKeeper),
 	)
-	bootstrap := appbridge.NewBootstrapFeeExemption(app.HubKeeper)
 	stakingGuard := appbridge.NewStakingExitGuard(app.StakingKeeper)
 	decorator := appbridge.NewBridgeDecorator(app.HubKeeper)
 	terminal := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil }

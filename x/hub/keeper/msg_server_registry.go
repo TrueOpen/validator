@@ -249,6 +249,7 @@ func (m msgServer) BatchConfirmModelSupport(ctx context.Context, req *types.MsgB
 		return nil, err
 	}
 	commit()
+	shared.NoteTxMutation(ctx, result.Status)
 	return &types.MsgBatchConfirmModelSupportResponse{
 		AcceptedConfirmations: result.AcceptedConfirmations, RefreshedModelCount: result.RefreshedModels,
 		BatchDigest: result.BatchDigest, Status: result.Status,
