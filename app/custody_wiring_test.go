@@ -7,7 +7,9 @@ import (
 
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	"github.com/stretchr/testify/require"
 
 	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
@@ -15,6 +17,7 @@ import (
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -202,4 +205,48 @@ func TestPenaltyReviewerNeverApplies(t *testing.T) {
 	task := &recordingTask{}
 	require.Error(t, penaltyReviewer{task}.ReviewPenaltiesFor(t.Context(), "a", custodytypes.CustodyReviewPenalties{PenaltyKind: 1}))
 	require.Nil(t, task.cheat)
+}
+
+// Governance may move the review of penalties, but on a chain with real value never
+// to an address that one person, or two of the members, can sign for.
+func TestGovernanceKeepsTheReviewOfPenaltiesWithSeveralPeople(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	custody, err := app.CustodyKeeper.Custodies.Get(app.NewContext(true), 1)
+	require.NoError(t, err)
+	account := custody.Address
+	member := func(i byte) string { return sdk.AccAddress(append(make([]byte, 19), i)).String() }
+	update := func(chainID string, members int, threshold uint32, change func(*tasktypes.TaskParamsV1)) error {
+		ctx, _ := app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: chainID, Time: time.Unix(1_800_000_000, 0)}).CacheContext()
+		custody.MemberAddresses, custody.Threshold = nil, threshold
+		for i := range members {
+			custody.MemberAddresses = append(custody.MemberAddresses, member(byte(i+1)))
+		}
+		require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 1, custody))
+		params, err := app.TaskKeeper.Params.Get(ctx)
+		require.NoError(t, err)
+		meta, err := app.TaskKeeper.GetTaskParamsMeta(ctx)
+		require.NoError(t, err)
+		params.Verification.CheatReviewAuthority = member(9)
+		require.NoError(t, app.TaskKeeper.Params.Set(ctx, params))
+		change(&params)
+		_, err = taskkeeper.NewMsgServerImpl(app.TaskKeeper).UpdateTaskParams(ctx, &tasktypes.MsgUpdateTaskParams{
+			Authority: authtypes.NewModuleAddress(govtypes.ModuleName).String(), ExpectedVersion: meta.ParamsVersion, Params: params,
+		})
+		return err
+	}
+	to := func(address string) func(*tasktypes.TaskParamsV1) {
+		return func(p *tasktypes.TaskParamsV1) { p.Verification.CheatReviewAuthority = address }
+	}
+	require.ErrorContains(t, update("trueopen-1", 5, 3, to(account)), "custody 1 may not CUSTODY_ACTION_KIND_REVIEW_PENALTIES")
+	custody.AllowedActions = []custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES}
+	require.NoError(t, update("trueopen-1", 5, 3, to(account)))
+	require.ErrorContains(t, update("trueopen-1", 5, 3, to(member(1))), "is not a custody account")
+	require.ErrorContains(t, update("trueopen-1", 5, 3, to("")), "is not a custody account")
+	require.ErrorContains(t, update("trueopen-1", 5, 2, to(account)), "threshold must be at least 3")
+	require.ErrorContains(t, update("trueopen-1", 4, 3, to(account)), "at least 5 members")
+	require.NoError(t, update("trueopen-1", 4, 3, func(*tasktypes.TaskParamsV1) {}), "an update that leaves the holder alone")
+	require.NoError(t, update(SimAppChainID, 1, 1, to(member(1))), "a chain without real value may do as it likes")
 }

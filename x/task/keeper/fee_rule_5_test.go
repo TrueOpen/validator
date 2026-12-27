@@ -128,7 +128,13 @@ func (s *econStub) GatewayMayDispatch(context.Context, sdk.AccAddress) (bool, er
 
 func newEconStub() *econStub { return &econStub{in: 600, over: 2_100, fail: map[string]string{}} }
 
-func (s *econStub) hooks() EconHooks { return EconHooks{Quota: s, Ledger: s, Policy: s, Gateway: s} }
+func (s *econStub) hooks() EconHooks {
+	return EconHooks{Quota: s, Ledger: s, Policy: s, Gateway: s, Review: s}
+}
+
+func (s *econStub) CheckReviewAuthority(_ context.Context, address string) error {
+	return s.call("CheckReviewAuthority " + address)
+}
 
 const (
 	econDaySeconds = int64(86_400)
