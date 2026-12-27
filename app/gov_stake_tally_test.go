@@ -11,6 +11,7 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
@@ -56,9 +57,8 @@ func TestVoteTier(t *testing.T) {
 	} {
 		require.Equal(t, tc.want, voteTier(mustPack(t, tc.messages...)), name)
 	}
-	packed := mustPack(t, &banktypes.MsgSetSendEnabled{})
-	packed[0].ClearCachedValue()
-	require.Equal(t, high, voteTier(packed), "what cannot be read is not routine")
+	unread := &codectypes.Any{TypeUrl: sdk.MsgTypeURL(&banktypes.MsgSetSendEnabled{})}
+	require.Equal(t, high, voteTier([]*codectypes.Any{unread}), "what cannot be read is not routine")
 }
 
 func TestStakeResultsInBondedTokens(t *testing.T) {
