@@ -64,7 +64,6 @@ func validateEconomicsParams(p HubParamsV2) error {
 	}{
 		{"service_unbonding_seconds", e.ServiceUnbondingSeconds},
 		{"role_fault_retention_seconds", e.RoleFaultRetentionSeconds},
-		{"model_deposit_hold_seconds", e.ModelDepositHoldSeconds},
 	} {
 		if field.value > economicsSecondsMaximum {
 			return fmt.Errorf("economics.%s must be at most %d", field.name, economicsSecondsMaximum)
@@ -73,8 +72,10 @@ func validateEconomicsParams(p HubParamsV2) error {
 	if e.RoleFaultRetentionSeconds < e.ServiceUnbondingSeconds {
 		return fmt.Errorf("economics.role_fault_retention_seconds must be at least service_unbonding_seconds")
 	}
-	if deposit != 0 && e.ModelDepositHoldSeconds == 0 {
-		return fmt.Errorf("economics.model_deposit_hold_seconds must be positive with a registration deposit")
+	// Registering a model costs treasury.model_profile_registration_fee, which is not
+	// paid back. The two fields of a refundable deposit are not in use.
+	if deposit != 0 || e.ModelDepositHoldSeconds != 0 {
+		return fmt.Errorf("economics.model_registration_deposit and model_deposit_hold_seconds must be zero")
 	}
 	return nil
 }

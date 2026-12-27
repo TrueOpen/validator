@@ -52,6 +52,7 @@ func newMainnetGenesis() mainnetGenesis {
 	params.Phase0.BusinessDenom, params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
 	economics := proposedEconomics()
 	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
+	params.Treasury.ModelProfileRegistrationFee = shared.NewAmount(1_000 * to1)
 	params.Service.WorkerQuotaPeriodValueBpsOfBond = hubtypes.RecommendedWorkerQuotaPeriodValueBpsOfBond
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
@@ -151,20 +152,21 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"canceller_address": func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
 		"timelock canceller_address must be a custody account":     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = oneKey },
 		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:1] },
-		"delay_seconds":                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
-		"fee rule 5 is not ready":               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
-		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
-		"got 7200 and 1799":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
-		"batch_settlement_period_blocks":        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks = 0 },
-		"native_token_enabled must be true":     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
-		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
-		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },
-		"bootstrap_pool must have":              func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Available = one },
-		"allocated or frozen":                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
-		"stake_voting_active must be false":     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
-		"slash_fraction_double_sign":            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
-		"12 cliff and 24 linear months":         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
-		"must start unreleased":                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
+		"delay_seconds":                                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"fee rule 5 is not ready":                               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
+		"got 7199 and 1800":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
+		"got 7200 and 1799":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
+		"batch_settlement_period_blocks":                        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks = 0 },
+		"native_token_enabled must be true":                     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
+		"with the economics group":                              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
+		"model_profile_registration_fee must be 1000000000uto1": func(g *mainnetGenesis) { g.hub.Params.Treasury.ModelProfileRegistrationFee = one },
+		"worker_quota_period_value_bps_of_bond":                 func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },
+		"bootstrap_pool must have":                              func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Available = one },
+		"allocated or frozen":                                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
+		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
+		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
+		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
+		"must start unreleased":                                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
 		"whitelist entry 0": func(g *mainnetGenesis) {
 			g.emission.PendingWhitelist = []emissiontypes.WhitelistEntry{{ReferenceUnitPrice: one, ReferenceQuantity: 1}}
 		},

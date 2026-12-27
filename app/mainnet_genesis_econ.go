@@ -169,6 +169,9 @@ func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
 	if !params.EconomicsEnabled() {
 		return fmt.Errorf("schema_version must be at least %d, with the economics group", hubtypes.HubParamsSchemaVersionV4)
 	}
+	if want := shared.NewAmount(modelRegistrationFee); params.Treasury.ModelProfileRegistrationFee != want {
+		return fmt.Errorf("treasury.model_profile_registration_fee must be %s%s, got %s", want.AtomicUnits, shared.NativeDenom, params.Treasury.ModelProfileRegistrationFee.AtomicUnits)
+	}
 	if params.Service.WorkerQuotaPeriodValueBpsOfBond == 0 {
 		return fmt.Errorf("service.worker_quota_period_value_bps_of_bond must be positive, or the bond of a GPU node does not limit its orders")
 	}

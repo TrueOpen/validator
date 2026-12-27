@@ -61,23 +61,7 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 		return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
 	}
 	if replay {
-		response := registrationResponse(profile, digest, true)
-		// The deposit the first version paid; the row keeps it after a refund.
-		if _, enabled, err := m.k.economicsParams(cache); err != nil {
-			return nil, err
-		} else if enabled {
-			response.RegistrationDepositPaid = shared.NewAmount(0)
-			if profile.ProfileVersion == 1 {
-				model, err := m.k.GetModel(cache, profile.ModelId)
-				if err != nil {
-					return nil, err
-				}
-				if model.RegistrationDeposit.AtomicUnits != "" {
-					response.RegistrationDepositPaid = model.RegistrationDeposit
-				}
-			}
-		}
-		return response, nil
+		return registrationResponse(profile, digest, true), nil
 	}
 	// Checked after the replay answer, like the stake clamp: an accepted
 	// registration stays reachable whatever the parameters are today.
@@ -101,27 +85,13 @@ func (m msgServer) RegisterModelProfile(ctx context.Context, req *types.MsgRegis
 			return nil, err
 		}
 	}
-	// Below schema version 4 the response leaves the deposit out: its bytes are
-	// part of the block results.
-	response := registrationResponse(profile, digest, false)
-	if _, enabled, err := m.k.economicsParams(cache); err != nil {
-		return nil, err
-	} else if enabled {
-		var deposit uint64
-		if profile.ProfileVersion == 1 {
-			if deposit, err = m.k.takeModelRegistrationDeposit(cache, profile.ModelId, proposerBytes); err != nil {
-				return nil, errorsmod.Wrap(types.ErrInvalidModel, err.Error())
-			}
-		}
-		response.RegistrationDepositPaid = shared.NewAmount(deposit)
-	}
 	mustEmitHubEvent(cache, &types.EventModelProfileRegistered{
 		ModelId: profile.ModelId, ProfileVersion: profile.ProfileVersion,
 		ManifestHash: append([]byte(nil), profile.ManifestHash...), Proposer: proposer,
 		RegistrationFeeAmount: shared.NewAmount(fee),
 	})
 	commit()
-	return response, nil
+	return registrationResponse(profile, digest, false), nil
 }
 
 func modelRegistrationCoinAmount(name string, coin sdk.Coin, businessDenom string) (uint64, error) {

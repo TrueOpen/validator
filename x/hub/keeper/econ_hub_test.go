@@ -26,7 +26,6 @@ const (
 	econGenesisDay = uint64(20_000)
 	econUnbonding  = uint64(14 * 86_400)
 	econRetention  = uint64(21 * 86_400)
-	econHold       = uint64(30 * 86_400)
 	econStart      = econGenesisDay*86_400 + 3_600
 )
 
@@ -93,9 +92,9 @@ func econTestParams() types.HubParamsV2 {
 	params := types.DefaultHubParams().WithV1C3Recommended()
 	params.SchemaVersion = types.HubParamsSchemaVersionV4
 	params.Economics = &types.EconomicsParamsV1{
-		ServiceUnbondingSeconds: econUnbonding, ModelRegistrationDeposit: shared.NewAmount(500),
+		ServiceUnbondingSeconds: econUnbonding, ModelRegistrationDeposit: shared.NewAmount(0),
 		TreasuryAnnualSpendCap: shared.NewAmount(1_000), TreasuryLargeSpendAmount: shared.NewAmount(100),
-		RoleFaultRetentionSeconds: econRetention, ModelDepositHoldSeconds: econHold,
+		RoleFaultRetentionSeconds: econRetention,
 	}
 	return params
 }
@@ -180,7 +179,7 @@ func TestEconParamsHashFramesTheGroupOnlyFromSchemaV4(t *testing.T) {
 	require.NoError(t, four.Validate())
 	before, err := types.HubParamsHash("c", 1, four)
 	require.NoError(t, err)
-	four.Economics.ModelDepositHoldSeconds++
+	four.Economics.RoleFaultRetentionSeconds++
 	after, err := types.HubParamsHash("c", 1, four)
 	require.NoError(t, err)
 	require.NotEqual(t, before, after)
@@ -200,9 +199,14 @@ func TestEconParamsHashFramesTheGroupOnlyFromSchemaV4(t *testing.T) {
 	short := econTestParams()
 	short.Economics.RoleFaultRetentionSeconds = econUnbonding - 1
 	require.ErrorContains(t, short.Validate(), "role_fault_retention_seconds")
-	unheld := econTestParams()
-	unheld.Economics.ModelDepositHoldSeconds = 0
-	require.ErrorContains(t, unheld.Validate(), "model_deposit_hold_seconds")
+	for _, change := range []func(*types.EconomicsParamsV1){
+		func(e *types.EconomicsParamsV1) { e.ModelRegistrationDeposit = shared.NewAmount(1) },
+		func(e *types.EconomicsParamsV1) { e.ModelDepositHoldSeconds = 1 },
+	} {
+		deposit := econTestParams()
+		change(deposit.Economics)
+		require.ErrorContains(t, deposit.Validate(), "must be zero")
+	}
 }
 
 // The upgrade refuses a chain that admits nodes without a bond, by name and
@@ -215,7 +219,7 @@ func TestEconomicsRefuseStakelessAdmission(t *testing.T) {
 	require.NoError(t, err)
 	params.DispatchWeight.WeightRuleVersion, params.DispatchWeight.StakelessAdmission = types.WeightRuleVersionV2, true
 	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
-	err = f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics)
+	err = f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics, shared.NewAmount(7))
 	require.ErrorContains(t, err, "economics upgrade refused: dispatch_weight.stakeless_admission is true")
 	after, err := f.keeper.Params.Get(f.ctx)
 	require.NoError(t, err)
@@ -575,51 +579,36 @@ func econModel(t *testing.T, f *fixture, label string) (types.MsgServer, hubTest
 	return server, registrant, request, response
 }
 
-func TestModelRegistrationDeposit(t *testing.T) {
+// A registration costs the governed fee once. It goes to the treasury, whatever
+// happens to the model, and nothing of it comes back.
+func TestModelRegistrationFeeStaysInTheTreasury(t *testing.T) {
 	f, _ := econFixture(t)
-	server, registrant, request, response := econModel(t, f, "deposit")
-	require.Equal(t, shared.NewAmount(500), response.RegistrationDepositPaid)
-	require.Equal(t, uint64(500), f.bank.moduleBalance(types.ModuleName))
-	require.NoError(t, f.keeper.EnsureModelDepositInvariant(f.ctx))
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	fee, err := shared.ParseAmount(params.Treasury.ModelProfileRegistrationFee)
+	require.NoError(t, err)
+	require.NotZero(t, fee)
+	server, registrant, request, response := econModel(t, f, "fee")
+	require.Equal(t, shared.NewAmount(fee), response.RegistrationFeePaid)
+	require.Empty(t, response.RegistrationDepositPaid.AtomicUnits)
+	require.Equal(t, 100_000_000-fee, f.bank.accountBalance(registrant.Address))
 	replay, err := server.RegisterModelProfile(f.ctx, request)
 	require.NoError(t, err)
-	require.Equal(t, response.RegistrationDepositPaid, replay.RegistrationDepositPaid)
-	require.Equal(t, uint64(500), f.bank.moduleBalance(types.ModuleName), "a replay pays nothing")
+	require.True(t, replay.IdempotentReplay)
+
+	_, err = server.DelistModel(f.ctx, &types.MsgDelistModel{ProposerAddress: registrant.Address, ModelId: request.Profile.ModelId})
+	require.NoError(t, err)
+	f.at(9, econStart+400*86_400)
+	_, err = server.RefundModelRegistrationDeposit(f.ctx, &types.MsgRefundModelRegistrationDeposit{ProposerAddress: registrant.Address, ModelId: request.Profile.ModelId})
+	require.ErrorIs(t, err, types.ErrModelDepositNotRefundable)
+	require.Equal(t, fee, f.bank.moduleBalance(types.TreasuryModuleName))
+	require.Equal(t, 100_000_000-fee, f.bank.accountBalance(registrant.Address))
 	requireGenesisRoundTrip(t, f)
 
-	modelID := request.Profile.ModelId
-	refund := &types.MsgRefundModelRegistrationDeposit{ProposerAddress: registrant.Address, ModelId: modelID}
-	_, err = server.RefundModelRegistrationDeposit(f.ctx, refund)
-	require.ErrorIs(t, err, types.ErrModelDepositNotRefundable, "REGISTERED does not count")
-
-	require.NoError(t, f.keeper.PutModelStatusForTest(f.ctx, modelID, types.ModelStatusActive, types.ModelStatusSourceAutoSupport))
-	model, err := f.keeper.GetModel(f.ctx, modelID)
+	exported, err := f.keeper.ExportGenesis(f.ctx)
 	require.NoError(t, err)
-	require.Equal(t, econStart, model.StatusSinceTime)
-
-	// A freeze starts the wait again.
-	f.at(6, econStart+econHold-1)
-	_, err = server.RefundModelRegistrationDeposit(f.ctx, refund)
-	require.ErrorIs(t, err, types.ErrModelDepositNotRefundable)
-	require.NoError(t, f.keeper.PutModelStatusForTest(f.ctx, modelID, types.ModelStatusFrozen, types.ModelStatusSourceGovernance))
-	require.NoError(t, f.keeper.PutModelStatusForTest(f.ctx, modelID, types.ModelStatusActive, types.ModelStatusSourceAutoSupport))
-	restarted := econStart + econHold - 1
-	f.at(7, restarted+econHold-1)
-	_, err = server.RefundModelRegistrationDeposit(f.ctx, refund)
-	require.ErrorIs(t, err, types.ErrModelDepositNotRefundable)
-
-	f.at(8, restarted+econHold)
-	_, err = server.RefundModelRegistrationDeposit(f.ctx, &types.MsgRefundModelRegistrationDeposit{ProposerAddress: hubAddress(t, 8), ModelId: modelID})
-	require.ErrorIs(t, err, types.ErrInvalidSigner)
-	before := f.bank.accountBalance(registrant.Address)
-	paid, err := server.RefundModelRegistrationDeposit(f.ctx, refund)
-	require.NoError(t, err)
-	require.Equal(t, shared.NewAmount(500), paid.Amount)
-	require.Equal(t, before+500, f.bank.accountBalance(registrant.Address))
-	require.Zero(t, f.bank.moduleBalance(types.ModuleName))
-	_, err = server.RefundModelRegistrationDeposit(f.ctx, refund)
-	require.ErrorIs(t, err, types.ErrModelDepositNotRefundable, "once")
-	requireGenesisRoundTrip(t, f)
+	exported.Models[0].RegistrationDeposit = shared.NewAmount(1)
+	require.ErrorContains(t, exported.Validate(), "no registration deposit")
 }
 
 func TestDelistModelRules(t *testing.T) {
@@ -638,20 +627,12 @@ func TestDelistModelRules(t *testing.T) {
 	f.at(9, econStart+100)
 	response, err := server.DelistModel(f.ctx, delist)
 	require.NoError(t, err)
-	require.Equal(t, econStart+100+econHold, response.DepositRefundableTime)
+	require.Zero(t, response.DepositRefundableTime)
 	require.Equal(t, types.ModelStatusDelisted, f.keeper.GetModelStatus(sdk.UnwrapSDKContext(f.ctx), delist.ModelId))
 	require.Len(t, hubEventsOfType(t, sdk.UnwrapSDKContext(f.ctx), &types.EventModelStateChanged{}), 1)
 	_, err = server.DelistModel(f.ctx, delist)
 	require.ErrorIs(t, err, types.ErrModelNotDelistable)
 	requireGenesisRoundTrip(t, f)
-
-	refund := &types.MsgRefundModelRegistrationDeposit{ProposerAddress: registrant.Address, ModelId: delist.ModelId}
-	f.at(10, response.DepositRefundableTime-1)
-	_, err = server.RefundModelRegistrationDeposit(f.ctx, refund)
-	require.ErrorIs(t, err, types.ErrModelDepositNotRefundable)
-	f.at(11, response.DepositRefundableTime)
-	_, err = server.RefundModelRegistrationDeposit(f.ctx, refund)
-	require.NoError(t, err)
 }
 
 // An order accepted before the delisting is still checked; support goes only
@@ -668,7 +649,10 @@ func TestDelistingLeavesAcceptedOrdersAlone(t *testing.T) {
 			require.NoError(t, err)
 			params.SchemaVersion = types.HubParamsSchemaVersionV3
 			require.NoError(t, f.keeper.Params.Set(f.ctx, params))
-			require.NoError(t, f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics))
+			require.NoError(t, f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics, shared.NewAmount(7)))
+			migrated, err := f.keeper.Params.Get(f.ctx)
+			require.NoError(t, err)
+			require.Equal(t, shared.NewAmount(7), migrated.Treasury.ModelProfileRegistrationFee)
 			unattributed, err := f.keeper.EconUnattributedOrder.Has(f.ctx, request.TaskID)
 			require.NoError(t, err)
 			require.True(t, unattributed)

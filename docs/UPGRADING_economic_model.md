@@ -37,7 +37,7 @@ economic model, not from the branch that contains it.
 - State: no new table is written. Existing rows keep their bytes.
 - Hub gas: the new checks read the parameters without charging gas, so `gas_used`
   of a transaction is what it was.
-- Hub responses: `registration_deposit_paid` stays unset.
+- Hub responses: `registration_deposit_paid` stays unset, as it does from version 4 on.
 
 The Hub unit tests of the previous code were run against both versions and their
 gas compared; that is evidence, not proof for every transaction.

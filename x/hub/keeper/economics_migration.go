@@ -9,13 +9,13 @@ import (
 )
 
 // MigrateHubEconomics moves a running chain to Hub parameter schema version 4
-// with the given group. The upgrade handler calls it after the native token and
+// with the given group and the given fee for registering a model. The upgrade handler calls it after the native token and
 // the stakebook are on, since every bond is reported to them here:
 //   - every model starts its current status at the time of the upgrade;
 //   - every operator gets the bond floors it meets now as the ones it joined
 //     under, so a later raise does not take work away from it;
 //   - orders already accepted hold back the cleanup of a delisted model.
-func (k Keeper) MigrateHubEconomics(ctx context.Context, economics types.EconomicsParamsV1) error {
+func (k Keeper) MigrateHubEconomics(ctx context.Context, economics types.EconomicsParamsV1, registrationFee shared.Amount) error {
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return err
@@ -24,6 +24,7 @@ func (k Keeper) MigrateHubEconomics(ctx context.Context, economics types.Economi
 		return nil
 	}
 	params.SchemaVersion, params.Economics = types.HubParamsSchemaVersionV4, &economics
+	params.Treasury.ModelProfileRegistrationFee = registrationFee
 	// Named first and on its own: it is the one refusal no other parameter value
 	// can lift, and it must come before anything is written.
 	if err := params.CheckStakelessAdmissionOff(); err != nil {

@@ -47,7 +47,6 @@ const (
 	InvariantBuilderCompensation       = "builder_compensation"
 	InvariantBuilderCompensationLedger = "builder_compensation_ledger"
 	InvariantDispatchFaultPrune        = "dispatch_fault_prune"
-	InvariantModelDeposits             = "model_deposits"
 )
 
 type InvariantCheck struct {
@@ -75,7 +74,6 @@ type candidateSlotBindingKey struct {
 
 func (k Keeper) InvariantChecks() []InvariantCheck {
 	return []InvariantCheck{
-		{InvariantModelDeposits, "the Hub account covers every held model registration deposit", k.EnsureModelDepositInvariant},
 		{InvariantServiceKeyRotations, "pending service key indexes match their primaries", k.EnsureServiceKeyRotationInvariant},
 		{InvariantBuilderCompensationLedger, "compensation aggregate matches all account balances", k.EnsureBuilderCompensationLedgerInvariant},
 		{InvariantDispatchFaultPrune, "dispatch faults and prune schedules agree in both directions", k.EnsureDispatchFaultPruneInvariant},
