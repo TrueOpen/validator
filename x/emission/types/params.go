@@ -121,8 +121,8 @@ func (p EmissionParamsV1) Validate() error {
 	if p.RewardFlowBpsOfBond > maxRewardFlowBpsOfBond {
 		return fmt.Errorf("reward_flow_bps_of_bond must be at most %d", maxRewardFlowBpsOfBond)
 	}
-	if _, err := p.DailyRewardCaps(); err != nil {
-		return err
+	if p.OperatorDailyRewardBpsOfBond > maxBasisPoints {
+		return fmt.Errorf("operator_daily_reward_bps_of_bond must be at most %d", maxBasisPoints)
 	}
 	if p.ValidatorEqualShareBps > maxBasisPoints {
 		return fmt.Errorf("validator_equal_share_bps must be at most %d", maxBasisPoints)

@@ -54,6 +54,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
 	g.timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
+	g.emission.Params.OperatorDailyRewardBpsOfBond = emissiontypes.RecommendedOperatorDailyRewardBpsOfBond
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
 		return emissiontypes.VestingGrant{Category: category, Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
@@ -120,6 +121,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"native_token_enabled must be true":     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
 		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
+		"operator_daily_reward_bps_of_bond":     func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond = 0 },
 		"bootstrap_pool must have":              func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Available = one },
 		"allocated or frozen":                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
 		"stake_voting_active must be false":     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },

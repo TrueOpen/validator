@@ -526,9 +526,18 @@ func TestExportAndImport(t *testing.T) {
 	randomStakes(f)
 	params := types.DefaultParams()
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
-	params.OperatorDailyRewardCaps = rewardCaps(0, 100_000)
+	params.OperatorDailyRewardBpsOfBond = 500
+	f.nodeBond = 300_000 * to1
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	randomDays(f, rand.New(rand.NewSource(9)), testGenesisDay, 20)
+	capped := 0
+	require.NoError(t, f.k.DayModelFlows.Walk(f.last, nil, func(_ collections.Pair[uint64, ModelKey], row types.DayModelFlow) (bool, error) {
+		if row.CappedGpuWeight != 0 {
+			capped++
+		}
+		return false, nil
+	}))
+	require.NotZero(t, capped)
 	next := testGenesisDay + 20
 	message := &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params}
 	message.Params.ClaimExpiryDays = 30
@@ -538,6 +547,7 @@ func TestExportAndImport(t *testing.T) {
 	require.NoError(t, err)
 
 	copied := newStore(t)
+	copied.nodeBond = f.nodeBond
 	importInto(t, f, copied)
 	requireSameExport(t, f, copied)
 	// The first block after an import counts as one after a halt, which lengthens

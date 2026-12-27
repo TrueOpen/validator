@@ -110,10 +110,9 @@ one refuses an order, stops a node or changes what it is paid for its orders:
 
 - `reward_flow_bps_of_bond` of the emission parameters: how much flow counts, as a part
   of the node's bond. Zero means 2,500 basis points.
-- `operator_daily_reward_caps`: the largest INFERENCE and CHECKER reward of one operator
-  over all models, by the size of its bond. What is above it stays in the bucket.
-  **Empty sets no limit.** The values are not decided yet. Set them before fee rule 5
-  is turned on. A machine that runs several GPUs needs one operator for each of them.
+- `operator_daily_reward_bps_of_bond`: the largest INFERENCE and CHECKER reward of one
+  operator over all models, as a part of its bond. What is above it stays in the bucket.
+  Zero sets no limit. A mainnet genesis must set it and starts with 500, which is 5%.
 
 Both take effect from the next day after a change.
 
