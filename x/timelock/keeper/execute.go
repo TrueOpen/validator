@@ -18,9 +18,9 @@ import (
 
 // EndBlocker moves the emergency upgrade on and executes the operations that are due,
 // oldest first, at most max_executions_per_block of them. The emergency upgrade is
-// looked at again afterwards, because an operation can change the upgrade plan. It never returns an error: a failed
-// operation is recorded as failed, and an internal fault leaves the operation
-// queued for the next block.
+// looked at again afterwards, because an operation can change the upgrade plan. It
+// never returns an error: a failed operation is recorded as failed, and an internal
+// fault leaves the operation queued for the next block.
 func (k Keeper) EndBlocker(ctx context.Context) error {
 	var (
 		params types.TimelockParamsV1

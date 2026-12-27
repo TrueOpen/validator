@@ -233,6 +233,13 @@ func (k Keeper) openEmergency(ctx context.Context, id uint64, statuses ...types.
 	return lane, nil
 }
 
+// CheckEmergencyOpen fails unless id is the emergency upgrade that is open. x/custody
+// asks before its members start to approve.
+func (k Keeper) CheckEmergencyOpen(ctx context.Context, id uint64) error {
+	_, err := k.openEmergency(ctx, id, types.EmergencyStatus_EMERGENCY_STATUS_SIGNING, types.EmergencyStatus_EMERGENCY_STATUS_PLANNED)
+	return err
+}
+
 // signEmergency records or takes back the consent of one validator, and reports whether
 // that changed anything. The end of the block counts.
 func (k Keeper) signEmergency(ctx context.Context, msg *types.MsgSignEmergencyUpgrade) (bool, error) {

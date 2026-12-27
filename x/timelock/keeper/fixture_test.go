@@ -8,6 +8,7 @@ import (
 	"time"
 
 	storetypes "cosmossdk.io/store/types"
+	upgradekeeper "cosmossdk.io/x/upgrade/keeper"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -46,7 +47,8 @@ var errStoreFault = errors.New("read failed")
 // in a store of its own, and the coin denom selects how the message behaves.
 type effects struct {
 	banktypes.UnimplementedMsgServer
-	key storetypes.StoreKey
+	key      storetypes.StoreKey
+	upgrades *upgradekeeper.Keeper
 }
 
 func (e *effects) Send(ctx context.Context, msg *banktypes.MsgSend) (*banktypes.MsgSendResponse, error) {
@@ -73,14 +75,17 @@ func (e *effects) Send(ctx context.Context, msg *banktypes.MsgSend) (*banktypes.
 	return &banktypes.MsgSendResponse{}, nil
 }
 
-// SoftwareUpgrade records the height of the plan as its effect.
+// SoftwareUpgrade records the height of the plan as its effect, and writes the plan.
 func (e *effects) SoftwareUpgrade(ctx context.Context, msg *upgradetypes.MsgSoftwareUpgrade) (*upgradetypes.MsgSoftwareUpgradeResponse, error) {
 	_, err := e.Send(ctx, &banktypes.MsgSend{Amount: sdk.Coins{sdk.NewInt64Coin("plan", msg.Plan.Height)}})
+	if err == nil {
+		err = e.upgrades.ScheduleUpgrade(ctx, msg.Plan)
+	}
 	return &upgradetypes.MsgSoftwareUpgradeResponse{}, err
 }
 
-func (e *effects) CancelUpgrade(context.Context, *upgradetypes.MsgCancelUpgrade) (*upgradetypes.MsgCancelUpgradeResponse, error) {
-	return nil, errors.New("not used")
+func (e *effects) CancelUpgrade(ctx context.Context, _ *upgradetypes.MsgCancelUpgrade) (*upgradetypes.MsgCancelUpgradeResponse, error) {
+	return &upgradetypes.MsgCancelUpgradeResponse{}, e.upgrades.ClearUpgradePlan(ctx)
 }
 
 type fixture struct {
@@ -93,6 +98,8 @@ type fixture struct {
 	cdc      codec.Codec
 	storeKey storetypes.StoreKey
 	effects  storetypes.StoreKey
+	upgrades *upgradekeeper.Keeper
+	lane     *laneHost
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -109,7 +116,7 @@ func newFixtureFrom(t *testing.T, genesis types.GenesisState) *fixture {
 
 func newFixtureOn(t *testing.T, chainID string, genesis types.GenesisState) *fixture {
 	t.Helper()
-	keys := storetypes.NewKVStoreKeys(types.StoreKey, "effects")
+	keys := storetypes.NewKVStoreKeys(types.StoreKey, "effects", upgradetypes.StoreKey)
 	ctx := testutil.DefaultContextWithKeys(keys, nil, nil).WithChainID(chainID).WithBlockHeight(10).WithBlockTime(genesisTime)
 	registry := codectestutil.CodecOptions{AccAddressPrefix: "trueopen", ValAddressPrefix: "trueopenvaloper"}.NewInterfaceRegistry()
 	types.RegisterInterfaces(registry)
@@ -122,14 +129,17 @@ func newFixtureOn(t *testing.T, chainID string, genesis types.GenesisState) *fix
 	router.SetInterfaceRegistry(registry)
 	k := NewKeeper(runtime.NewKVStoreService(keys[types.StoreKey]), cdc, addresscodec.NewBech32Codec("trueopen"), govAddress, router)
 	k.SetCancellerCheck(func(context.Context, string) error { return nil })
+	upgrades := upgradekeeper.NewKeeper(nil, runtime.NewKVStoreService(keys[upgradetypes.StoreKey]), cdc, t.TempDir(), nil, govAddress.String())
+	lane := &laneHost{}
+	k.SetEmergencyDeps(EmergencyDeps{Upgrades: upgrades, Seats: lane, Validators: lane})
 	server := NewMsgServerImpl(k)
 	types.RegisterMsgServer(router, server)
-	banktypes.RegisterMsgServer(router, &effects{key: keys["effects"]})
-	upgradetypes.RegisterMsgServer(router, &effects{key: keys["effects"]})
+	banktypes.RegisterMsgServer(router, &effects{key: keys["effects"], upgrades: upgrades})
+	upgradetypes.RegisterMsgServer(router, &effects{key: keys["effects"], upgrades: upgrades})
 	require.NoError(t, k.InitGenesis(ctx, genesis))
 	return &fixture{
 		t: t, k: k, ctx: ctx, server: server, query: NewQueryServerImpl(k), registry: registry, cdc: cdc,
-		storeKey: keys[types.StoreKey], effects: keys["effects"],
+		storeKey: keys[types.StoreKey], effects: keys["effects"], upgrades: upgrades, lane: lane,
 	}
 }
 

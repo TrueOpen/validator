@@ -523,7 +523,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		}},
 		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
-			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
 		}},
 		{name: "bootstrap_operator_address", address: stakebook.Params.BootstrapOperatorAddress, needs: []kind{
@@ -571,6 +571,16 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 			if !slices.Contains(account.AllowedActions, action) {
 				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
 			}
+		}
+	}
+	// The number of the foundation's account is a constant of the emergency lane, and the
+	// allowed actions are fixed at genesis.
+	foundation := accounts[custodytypes.CustodyAddress(timelocktypes.EmergencyFoundationCustodyID).String()]
+	for _, action := range []kind{
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+	} {
+		if !slices.Contains(foundation.AllowedActions, action) {
+			return fmt.Errorf("emergency upgrades: custody %d must exist and be allowed to %s", timelocktypes.EmergencyFoundationCustodyID, action)
 		}
 	}
 	// Governance may give these three only to another account that has the actions, and

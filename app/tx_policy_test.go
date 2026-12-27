@@ -19,6 +19,7 @@ import (
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 func TestTxPolicyKnowsItsMessages(t *testing.T) {
@@ -27,7 +28,7 @@ func TestTxPolicyKnowsItsMessages(t *testing.T) {
 		_, err := application.InterfaceRegistry().Resolve(url)
 		require.NoError(t, err, url)
 	}
-	for _, url := range append(append([]string{}, hubtypes.NodeDutyMsgTypeURLs...), hubtypes.GatewayDutyMsgTypeURLs...) {
+	for _, url := range slices.Concat(hubtypes.NodeDutyMsgTypeURLs, hubtypes.GatewayDutyMsgTypeURLs, hubtypes.ValidatorDutyMsgTypeURLs) {
 		_, err := application.InterfaceRegistry().Resolve(url)
 		require.NoError(t, err, url)
 	}
@@ -35,6 +36,36 @@ func TestTxPolicyKnowsItsMessages(t *testing.T) {
 	for url := range v1FeeExemptRoles {
 		require.True(t, isDutyMsg(url) || txPolicyQuotas[url] != 0, url)
 	}
+}
+
+// A validator has no tokens that are free when an emergency comes, so its consent needs
+// no fee, once.
+func TestAConsentToAnEmergencyUpgradeNeedsNoFee(t *testing.T) {
+	validator, other := newFeeExemptKey(0x51), newFeeExemptKey(0x53)
+	application := feeExemptApp(t, validator, newFeeExemptKey(0x52), other, newFeeExemptKey(0x54))
+	ctx := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
+	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTestnetTxPolicyParams()}))
+	hash := strings.Repeat("ab", 32)
+	set := func(signed bool) {
+		signer := timelocktypes.EmergencySignerV1{ValidatorAddress: validator.addr.String(), Signed: signed}
+		if signed {
+			signer.TimesSigned = 1
+		}
+		require.NoError(t, application.TimelockKeeper.Emergency.Set(ctx, timelocktypes.EmergencyLaneState{NextId: 2, Latest: &timelocktypes.EmergencyUpgrade{
+			Id: 1, ContentHash: hash, Status: timelocktypes.EmergencyStatus_EMERGENCY_STATUS_SIGNING, Signers: []timelocktypes.EmergencySignerV1{signer},
+		}}))
+	}
+	send := func(key feeExemptKey) error {
+		cacheCtx, _ := ctx.CacheContext()
+		msg := &timelocktypes.MsgSignEmergencyUpgrade{ValidatorAddress: key.addr.String(), EmergencyId: 1, ContentHash: hash}
+		_, err := application.AnteHandler()(cacheCtx, signFeeExemptTx(t, application, cacheCtx, key, nil, 300_000, msg), false)
+		return err
+	}
+	set(false)
+	require.NoError(t, send(validator))
+	require.ErrorIs(t, send(other), sdkerrors.ErrInsufficientFee)
+	set(true)
+	require.ErrorIs(t, send(validator), sdkerrors.ErrInsufficientFee, "it agreed already")
 }
 
 func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
