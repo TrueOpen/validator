@@ -105,6 +105,17 @@ handler that calls `MigrateFeeRuleV5` can start it on a running chain. Set
 `feeRule5Ready` to true only when the limits on concentrated orders are in force
 and every other point of the release checklist is done.
 
+From fee rule 5 on a reference Verifier needs a bond of its own of at least the floor of
+the resource tier of the model's profile, or the lower one it joined under. Bootstrap
+funds do not count. Before turning it on, check `active_bond` of every active reference
+Verifier for every model and environment class it covers. When none of them reaches the
+floor, new orders of that model and environment class are paused.
+
+**Such a pause does not end when the bond is topped up.** After the top-up, a governance
+message has to lift it: set the list again with `MsgSetReferenceVerifiers`, or send
+`MsgResumeModelEnvDispatch` for the model and the environment class. The event
+`EventModelEnvDispatchResumed` confirms it. Alert on paused model and environment classes.
+
 Two limits decide how much of what a GPU node does earns emission on a UTC day. Neither
 one refuses an order, stops a node or changes what it is paid for its orders:
 
