@@ -101,7 +101,7 @@ func (i NativeTokenIssuer) BlockedAddr(addr sdk.AccAddress) bool { return i.bank
 // for the pool, and the one the token exchange is supplied from. Their addresses
 // follow from the ids, and the genesis has to use these.
 const (
-	liquidityCustodyID = uint64(1)
+	liquidityCustodyID = custodytypes.LiquidityCustodyID
 	exchangeCustodyID  = uint64(2)
 )
 

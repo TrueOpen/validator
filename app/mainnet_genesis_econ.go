@@ -36,6 +36,10 @@ const (
 	mainnetGenesisMint       = mainnetGenesisLiquidity + mainnetGenesisExchange + mainnetGenesisFoundation + mainnetGenesisBootstrap + mainnetGenesisTeam + mainnetGenesisInvestors
 )
 
+// mainnetMaxHotDailyLimit is the most the hot key of the exchange's account may take
+// out in a day. It is a preset value.
+const mainnetMaxHotDailyLimit = 10_500_000 * emissiontypes.UTO1PerTO1
+
 // mainnetVestingTerms is how each vesting category is released.
 var mainnetVestingTerms = map[emissiontypes.VestingCategory]struct {
 	total         uint64
@@ -266,11 +270,21 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 			if !balance.Equal(sdkmath.NewIntFromUint64(amount)) {
 				return fmt.Errorf("custody %d must hold %d%s of the liquidity, got %s", account.Id, amount, shared.NativeDenom, balance)
 			}
+			if account.Limits.UnlimitedDaily {
+				return fmt.Errorf("custody %d holds liquidity and must have a daily limit", account.Id)
+			}
 			delete(want, account.Id)
 		}
 		// A stolen hot key costs a day's limit every day until the members stop it.
 		if account.Id != exchangeCustodyID && account.Limits.HotOperatorAddress != "" {
 			return fmt.Errorf("custody %d must have no hot operator: only custody %d supplies the exchange", account.Id, exchangeCustodyID)
+		}
+		if err := checkMainnetHotLimit(account.Limits); err != nil {
+			return fmt.Errorf("custody %d: %w", account.Id, err)
+		}
+		// The allowed actions are fixed at genesis.
+		if balance.IsPositive() && !slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER) {
+			return fmt.Errorf("custody %d holds tokens and must be allowed to TRANSFER", account.Id)
 		}
 		held = held.Add(balance)
 	}
@@ -279,6 +293,21 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 	}
 	if want := sdkmath.NewIntFromUint64(mainnetGenesisLiquidity + mainnetGenesisExchange + mainnetGenesisFoundation); !held.Equal(want) {
 		return fmt.Errorf("the custody accounts must hold %s%s for liquidity and the foundation, got %s", want, shared.NativeDenom, held)
+	}
+	return nil
+}
+
+// checkMainnetHotLimit bounds what a stolen hot key can take in a day.
+func checkMainnetHotLimit(limits custodytypes.CustodyLimits) error {
+	if limits.HotOperatorAddress == "" {
+		return nil
+	}
+	daily, err := shared.ParseAmount(limits.HotDailyLimit)
+	if err != nil {
+		return fmt.Errorf("hot_daily_limit: %w", err)
+	}
+	if daily == 0 || daily > mainnetMaxHotDailyLimit {
+		return fmt.Errorf("hot_daily_limit must be in [1, %d]%s, got %d", uint64(mainnetMaxHotDailyLimit), shared.NativeDenom, daily)
 	}
 	return nil
 }
@@ -308,14 +337,19 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		}
 		seats = append(seats, seat{
 			name: fmt.Sprintf("vesting_grants[%d].beneficiary_address", i), address: grant.BeneficiaryAddress,
-			needs: []kind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
+			needs: []kind{
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+			},
 		})
 	}
 	for _, payee := range emission.BuilderPayees {
 		if payee.PendingPayeeAddress != "" {
 			return fmt.Errorf("the builder payee of %s: a new chain has no change of payee under way", payee.Category)
 		}
-		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress})
+		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+		}})
 	}
 	accounts := map[string]custodytypes.Custody{}
 	for _, account := range custody.Custodies {
