@@ -225,7 +225,7 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 		return fmt.Errorf("bootstrap_pool must have nothing allocated or frozen")
 	}
 	if stakebook.StakeVotingActive {
-		return fmt.Errorf("stake_voting_active must be false: proposals are not counted by stake yet")
+		return fmt.Errorf("stake_voting_active must be false: the chain switches by itself when enough is staked")
 	}
 	return nil
 }
