@@ -37,15 +37,11 @@ func (q *queryServer) validatorView(ctx context.Context, book *validatorBook, pa
 	if err != nil {
 		return types.ValidatorView{}, err
 	}
-	self, err := book.self()
-	if err != nil {
-		return types.ValidatorView{}, err
-	}
 	meets, err := q.k.validatorMeets(ctx, book)
 	if err != nil {
 		return types.ValidatorView{}, err
 	}
-	limit := delegationCap(params, self)
+	limit := book.delegationCap(params)
 	remaining := uint64(0)
 	if limit > book.delegated && !book.row.Exited {
 		remaining = limit - book.delegated

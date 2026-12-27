@@ -723,10 +723,10 @@ func TestUnbondingEntryLimit(t *testing.T) {
 
 func TestDelegationCapBoundary(t *testing.T) {
 	f := newOperatorFixture(t)
-	f.validator(1, 60)
+	f.validator(1, 100)
 	f.lend(1, 40)
 	require.NoError(t, f.delegate(2, 1, 999))
-	require.NoError(t, f.delegate(3, 1, 1), "exactly ten times the own stake")
+	require.NoError(t, f.delegate(3, 1, 1), "exactly ten times the real stake, bootstrap funds left out")
 	cached := f.ctx
 	cacheCtx, _ := f.ctx.CacheContext()
 	f.ctx = cacheCtx
@@ -741,7 +741,7 @@ func TestDelegationCapBoundary(t *testing.T) {
 	require.NoError(t, err)
 	weighted, err := f.k.ValidatorWeightedStake(f.ctx, opAddr(1))
 	require.NoError(t, err)
-	require.Equal(t, uint64(40+400), weighted)
+	require.Equal(t, uint64(80+400), weighted, "the bootstrap funds earn, but bring no delegation")
 	capacity, err := f.q.DelegationCapacity(f.ctx, &types.QueryDelegationCapacityRequest{ValidatorAddress: f.user(1)})
 	require.NoError(t, err)
 	require.Equal(t, shared.NewAmount(0), capacity.Remaining)

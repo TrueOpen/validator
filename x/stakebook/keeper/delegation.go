@@ -199,15 +199,11 @@ func (k Keeper) addDelegation(ctx context.Context, book *validatorBook, delegato
 	if err != nil {
 		return nil, err
 	}
-	self, err := book.self()
-	if err != nil {
-		return nil, err
-	}
 	total, err := sumUnits(book.delegated, amount)
 	if err != nil {
 		return nil, err
 	}
-	if limit := delegationCap(params, self); total > limit {
+	if limit := book.delegationCap(params); total > limit {
 		return nil, types.ErrDelegationCap.Wrapf("%s would hold %d uto1 of at most %d", book.row.ValidatorAddress, total, limit)
 	}
 	issued, err := sharesForDeposit(amount, book.delegated, book.shares)
