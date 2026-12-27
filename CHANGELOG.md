@@ -16,8 +16,6 @@
   - Under mode 1 the chain accepts `DispatchTicketV1.issue_height` and
     `answer_by_ms` and `DispatchAcceptV1.input_held`, and stores them with the
     task. An order under mode 0 with one of these fields is refused.
-  - The gas of `MsgUpdateTaskParams` differs from earlier versions, so all
-    validators change versions at the upgrade height.
 - **Parameters for the submission of audit material.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,

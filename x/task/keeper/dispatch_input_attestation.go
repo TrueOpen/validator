@@ -53,6 +53,9 @@ func recordInputAttestation(params types.DispatchParamsV1, order types.TaskOrder
 // Worker that read the list before the update has then read it again before an
 // order of the new row can be recorded.
 func (k Keeper) checkInputAttestationUpdate(ctx context.Context, current, next types.DispatchParamsV1, height uint64) error {
+	if len(current.InputAttestationSchedule) == 0 && len(next.InputAttestationSchedule) == 0 {
+		return nil
+	}
 	notice, overflow := shared.CheckedHeightAddV1(k.epochLengthBlocks(ctx), max(current.RecordDeadlineBlocks, next.RecordDeadlineBlocks))
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "input attestation notice overflows")
