@@ -3,7 +3,6 @@ package types
 import (
 	"encoding/hex"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -99,7 +98,7 @@ func (c EmergencyUpgradeContentV1) Validate() error {
 		}
 		return nil
 	}
-	if c.ReplacesHeight == 0 || c.ReplacesHeight > math.MaxInt64 {
+	if c.ReplacesHeight == 0 || !shared.IsBlockHeightV1(c.ReplacesHeight) {
 		return fmt.Errorf("replaces_height is not a height")
 	}
 	if !utf8.ValidString(c.ReplacesName) || !utf8.ValidString(c.ReplacesInfo) {
@@ -300,7 +299,7 @@ func (e EmergencyUpgrade) validate() error {
 		return fmt.Errorf("the agreed fields must be set together")
 	}
 	planned := e.PlannedHeight != 0
-	if e.PlannedHeight > math.MaxInt64 || (planned && !waiting) ||
+	if !shared.IsBlockHeightV1(e.PlannedHeight) || (planned && !waiting) ||
 		(e.Status == EmergencyStatus_EMERGENCY_STATUS_SIGNING && planned) ||
 		((e.Status == EmergencyStatus_EMERGENCY_STATUS_PLANNED || e.Status == EmergencyStatus_EMERGENCY_STATUS_EXECUTED) && !planned) {
 		return fmt.Errorf("planned_height does not match the status")
