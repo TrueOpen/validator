@@ -43,6 +43,12 @@ func (k Keeper) V1HubParams(ctx context.Context) (types.HubParamsV2, error) {
 	return k.Params.Get(ctx)
 }
 
+// V1LatestProfileVersion returns the version of the newest profile of the model.
+func (k Keeper) V1LatestProfileVersion(ctx context.Context, modelID []byte) (uint32, error) {
+	model, err := k.Model.Get(ctx, modelID)
+	return model.LatestProfileVersion, err
+}
+
 // SuspendV1Verifier takes the Verifier out of the panel draw until untilHeight
 // (or a later suspension already in force). The suspension is effective at
 // once; the Verifier returns with MsgReactivateVerifier once it has ended.

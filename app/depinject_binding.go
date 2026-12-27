@@ -7,6 +7,7 @@ import (
 	"cosmossdk.io/depinject"
 
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
+	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -15,6 +16,9 @@ import (
 // concrete Hub keeper bound to that interface must keep providing it, or the
 // assertion silently stops matching.
 var _ tasktypes.BeaconVRFRequirement = hubkeeper.Keeper{}
+
+// The task keeper looks for this interface when a panel is drawn.
+var _ taskkeeper.V1PanelHubKeeper = hubkeeper.Keeper{}
 
 // depinject.BindInterface takes the two type names as strings, and the name it
 // compares against is depinject's own unexported fullyQualifiedTypeName:

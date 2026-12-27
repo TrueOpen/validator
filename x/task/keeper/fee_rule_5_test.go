@@ -423,6 +423,14 @@ func TestFeeRule5EmissionExclusions(t *testing.T) {
 			row.Kind = types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL
 			require.NoError(t, f.keeper.Econ.DispatchBasis.Set(f.ctx, f.taskKey, row))
 		}, 0},
+		"COMMERCIAL by its anchor": {func(f *v1Fixture, _ *econStub) {
+			require.NoError(t, f.keeper.Econ.DispatchBasis.Set(f.ctx, types.NewTaskKey(bytes32(0x99)), types.TaskDispatchBasisState{
+				TaskId: bytes32(0x99), Kind: types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL,
+			}))
+			require.NoError(t, f.keeper.Econ.DispatchBasis.Set(f.ctx, f.taskKey, types.TaskDispatchBasisState{
+				TaskId: f.taskID, Kind: types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL, AnchorTaskIdOrZero32: bytes32(0x99),
+			}))
+		}, 0},
 		"RENEWAL_LIMIT": {func(f *v1Fixture, _ *econStub) {
 			require.NoError(t, f.keeper.Econ.DispatchBasis.Set(f.ctx, f.taskKey, types.TaskDispatchBasisState{
 				TaskId: f.taskID, Kind: types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL, AnchorTaskIdOrZero32: bytes32(0x99), RenewalOverLimit: true,
@@ -438,6 +446,27 @@ func TestFeeRule5EmissionExclusions(t *testing.T) {
 			require.Len(t, stub.flows, 1, "the order is reported whatever excludes it")
 			require.Equal(t, tc.amount, stub.flows[0].ComputeAmount)
 			f.requireConserved(t)
+
+			// The check fees of an order count only when the order does. While its amount
+			// is not known, only a renewal that is over its limit or lost its anchor is left
+			// out here.
+			core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
+			require.NoError(t, err)
+			budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
+			require.NoError(t, err)
+			fees := []V1VerifierFee{{Verifier: v1TestAddress(0xe7), Gross: 40}}
+			_, _, day := f.keeper.reportOrderFinal(f.ctx, core, budget, f.worker, 10, v1Gross, fees)
+			require.NotZero(t, day)
+			require.Len(t, stub.flows, 2)
+			require.Equal(t, tc.amount != 0, len(stub.flows[1].CheckerFees) == 1)
+			stub.flows = nil
+			f.keeper.reportHeldCheckerFees(f.ctx, core, budget, f.worker, fees)
+			if name == "RENEWAL_LIMIT" || name == "COMMERCIAL by its anchor" {
+				require.Empty(t, stub.flows)
+			} else {
+				require.Len(t, stub.flows, 1)
+				require.Len(t, stub.flows[0].CheckerFees, 1)
+			}
 		})
 	}
 }

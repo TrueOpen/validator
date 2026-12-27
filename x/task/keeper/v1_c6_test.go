@@ -105,6 +105,10 @@ func (h *tc601RealSettlementHub) LiftV1VerifierSuspension(context.Context, strin
 func (h *tc601RealSettlementHub) ApplyV1VerifierPenalty(context.Context, string, []byte, []byte, uint64, uint64) (uint64, bool, error) {
 	return 0, false, nil
 }
+func (h *tc601RealSettlementHub) V1LatestProfileVersion(context.Context, []byte) (uint32, error) {
+	return 1, nil
+}
+
 func (h *tc601RealSettlementHub) V1BondSlashBase(context.Context, string) (uint64, error) {
 	return 0, nil
 }
