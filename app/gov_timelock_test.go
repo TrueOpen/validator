@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"sort"
 	"slices"
+	"sort"
 	"testing"
 	"time"
 
