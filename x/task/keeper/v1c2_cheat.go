@@ -155,25 +155,35 @@ func (k Keeper) v1RecordMaterialExpired(ctx context.Context, params types.TaskPa
 		}
 		kept = append(kept, entry)
 	}
-	count := uint32(len(kept)) + 1
+	count := uint32(1)
+	for _, entry := range kept {
+		if !entry.Uncounted {
+			count++
+		}
+	}
 	effect := types.PendingCheatEffectState{
 		Worker: meta.Worker, ModelId: append([]byte(nil), modelID...), TriggerPeriod: meta.DispatchPeriod,
 		TriggerTaskId: append([]byte(nil), meta.TaskId...), ConfirmedHeight: height,
 		EffectKind: types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED, Tier: count,
 	}
-	if count >= 2 {
-		effect.SlashBps, effect.Tombstone = types.BasisPointsMaximum, true
-	} else {
-		effect.SlashBps, effect.JailBlocks = v.LateUnsubmittedSlashTier1Bps, v.TransitionCheatJailTier1Blocks
-	}
-	id, err := k.v1CreatePendingEffect(ctx, params, workerKey, &effect, height)
-	if err != nil {
-		return err
+	consequence := v.LateUnsubmittedConsequenceOf(count)
+	effect.SlashBps, effect.Tombstone, effect.JailBlocks, effect.KeepBatch =
+		consequence.SlashBps, consequence.Tombstone, consequence.JailBlocks, consequence.KeepBatch
+	// With nothing to execute there is no pending effect, no hold and no pause:
+	// the ledger entry (effect id 0, which no effect has) only counts.
+	id := uint64(0)
+	if !consequence.None() {
+		if id, err = k.v1CreatePendingEffect(ctx, params, workerKey, &effect, height); err != nil {
+			return err
+		}
 	}
 	if len(kept) >= types.V1LateLedgerEntriesMax {
 		kept = kept[1:]
 	}
-	ledger.Unsubmitted = append(kept, types.V1UnsubmittedEntryV1{EffectId: id, Height: height, TaskId: append([]byte(nil), meta.TaskId...)})
+	ledger.Unsubmitted = append(kept, types.V1UnsubmittedEntryV1{
+		EffectId: id, Height: height, TaskId: append([]byte(nil), meta.TaskId...),
+		Uncounted: v.LateUnsubmittedOff(),
+	})
 	if err := k.V1C2.LateLedger.Set(ctx, workerKey, ledger); err != nil {
 		return err
 	}
@@ -216,7 +226,7 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 			}
 		}
 		execute = max(execute, publicationEnd)
-		if !workerBatchEnded(batch.Status) {
+		if !effect.KeepBatch && !workerBatchEnded(batch.Status) {
 			if batch.PendingCheatHoldCount < ^uint32(0) {
 				batch.PendingCheatHoldCount++
 			}
@@ -485,7 +495,7 @@ func (k Keeper) v1DueEffect(ctx context.Context, key collections.Pair[uint64, ui
 //
 //	D0 = active bond + bond still unbonding, read first;
 //	1. the trigger batch: an unpaid one is forfeited into the security fund,
-//	   a paid one is taken back from the bond into it;
+//	   a paid one is taken back from the bond into it (not with keep_batch);
 //	2. floor(D0 * slash_bps / 10000) is slashed and paid out: the unpaid
 //	   routing fee of the trigger task, the audit pool's unreimbursed subsidy
 //	   of the period, the rest to the security fund;
@@ -513,9 +523,11 @@ func (k Keeper) v1ExecuteEffect(ctx context.Context, effect types.PendingCheatEf
 		triggerTask = v1PenaltySourceID(chainID, effect.EffectId, 0)
 	}
 	// Step 1: the trigger batch.
-	forfeited, clawed, err := k.v1ForfeitTriggerBatch(ctx, hub, effect, workerKey, triggerTask, height)
-	if err != nil {
-		return err
+	forfeited, clawed := uint64(0), uint64(0)
+	if !effect.KeepBatch {
+		if forfeited, clawed, err = k.v1ForfeitTriggerBatch(ctx, hub, effect, workerKey, triggerTask, height); err != nil {
+			return err
+		}
 	}
 	// Step 2: the proportional slash.
 	result := hubtypes.V1WorkerPenaltyResult{}

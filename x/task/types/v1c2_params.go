@@ -233,12 +233,15 @@ func (v VerificationParamsV1) v1GrayProbeOrdersFloor() uint32 {
 // the ranges apply once the switch is on.
 func (p TaskParamsV1) validateV1C2Params() error {
 	if p.SchemaVersion < TaskParamsSchemaVersionV3 {
-		if !p.v1C2FieldsUnset() {
+		if !p.v1C2FieldsUnset() || !p.Verification.lateUnsubmittedFieldsUnset() {
 			return fmt.Errorf("V1 protocol parameters require schema_version %d", TaskParamsSchemaVersionV3)
 		}
 		return nil
 	}
 	v := p.Verification
+	if err := v.validateLateUnsubmitted(); err != nil {
+		return err
+	}
 	if v.CheatReviewAuthority != "" {
 		if _, err := shared.CanonicalBech32Address("verification.cheat_review_authority", v.CheatReviewAuthority); err != nil {
 			return err
@@ -288,7 +291,7 @@ func (p TaskParamsV1) validateV1C2Params() error {
 		inRange64("verification.escalation_supplement_blocks", v.EscalationSupplementBlocks, v1ShortWindowMinimum, v1PhaseBlocksMaximum),
 		inRange32("verification.sporadic_hit_cheat_threshold", v.SporadicHitCheatThreshold, v1SporadicThresholdMinimum, v1SporadicThresholdMaximum),
 		inRange64("verification.cheat_rolling_window_blocks", v.CheatRollingWindowBlocks, period, v1YearBlocks),
-		inRange32("verification.late_unsubmitted_slash_tier1_bps", v.LateUnsubmittedSlashTier1Bps, 1, BasisPointsMaximum),
+		inRange32("verification.late_unsubmitted_slash_tier1_bps", v.LateUnsubmittedSlashTier1Bps, v.lateUnsubmittedSlashTier1Minimum(), BasisPointsMaximum),
 		inRange64("verification.late_unsubmitted_window_blocks", v.LateUnsubmittedWindowBlocks, period, v1YearBlocks),
 		inRange64("verification.batch_publication_window_blocks", v.BatchPublicationWindowBlocks, v1ShortWindowMinimum, v1PhaseBlocksMaximum),
 		inRange64("verification.probe_root_cadence_blocks", v.ProbeRootCadenceBlocks, 1, v1ProbeRootCadenceMaximum),
