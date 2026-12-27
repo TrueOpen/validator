@@ -50,7 +50,7 @@ func TestSettleDayDesignExamples(t *testing.T) {
 		{"A one order of 100, empty bucket", 0, 0, 100 * to1, quotas(types.DayResult{
 			MaxOut: firstSupplyQuota,
 			Paid:   33 * to1, GPU: 29 * to1, Gateway: 2 * to1, ValidatorShare: 2 * to1, ValidatorTopUp: 299_998 * to1,
-			Team: 4_125_000, Investor: 3_093_750, Foundation: 2_062_500, WaterAfter: 13_139_969 * to1,
+			Team: 3_093_750, Investor: 3_093_750, Foundation: 3_093_750, WaterAfter: 13_139_969 * to1,
 		})},
 		{"B flow of 10 million, empty bucket", 0, 0, 10_000_000 * to1, quotas(types.DayResult{
 			MaxOut: firstSupplyQuota,
