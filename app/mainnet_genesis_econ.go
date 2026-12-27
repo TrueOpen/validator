@@ -292,7 +292,7 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 		return fmt.Errorf("custody %d, %d and %d must exist: they hold the liquidity, what supplies the exchange and the rest of the foundation's part", liquidityCustodyID, exchangeCustodyID, custodytypes.FoundationCustodyID)
 	}
 	if want := sdkmath.NewIntFromUint64(mainnetGenesisFoundation); !held.Equal(want) {
-		return fmt.Errorf("the custody accounts and the bootstrap pool must hold %s%s, the foundation's part, got %s", want, shared.NativeDenom, held)
+		return fmt.Errorf("the custody accounts and the bootstrap pool must hold %s%s, the foundation's part, got %s%s", want, shared.NativeDenom, held, shared.NativeDenom)
 	}
 	return nil
 }
