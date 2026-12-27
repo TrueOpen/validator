@@ -291,7 +291,7 @@ func TestStakeVotingSwitchesByItselfOnce(t *testing.T) {
 	f.stake(whale, srcChannel, threshold)
 	require.NoError(t, f.EndBlocker(f.ctx))
 	require.False(t, active(), "the stake has to stay")
-	f.ctx = f.ctx.WithBlockTime(time.Unix(14*86_400, 0))
+	f.ctx = f.ctx.WithBlockTime(f.ctx.BlockTime().Add(14 * 24 * time.Hour))
 	require.False(t, active(), "at the end of the block")
 	require.NoError(t, f.EndBlocker(f.ctx))
 	require.True(t, active())
