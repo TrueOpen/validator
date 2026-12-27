@@ -7,11 +7,14 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	msgv1 "cosmossdk.io/api/cosmos/msg/v1"
+	"cosmossdk.io/core/header"
 	"cosmossdk.io/log"
+	sdkmath "cosmossdk.io/math"
 	upgradetypes "cosmossdk.io/x/upgrade/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -333,129 +336,193 @@ func TestTimelockedProposalsRunOnTheRealChain(t *testing.T) {
 	}
 }
 
-// Upgrades and voting rules wait like the economic rules do. Three of the five
-// members of the canceller's account let one upgrade run early, once, and nothing else.
-func TestTheCancellerExpeditesOnlyAPassedUpgrade(t *testing.T) {
-	app, ctx, _, _ := doubleSignChain(t)
-	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
-	chain.block(0)
-	authority := app.GovKeeper.GetAuthority()
+// The foundation proposes, the validators agree and nobody refuses: the emergency
+// upgrade gets its plan through the real x/custody, x/staking and x/upgrade.
+// anyCustody is an account that may take every seat.
+type anyCustody custodytypes.Custody
 
-	ctx = chain.context()
-	delegations, err := app.StakingKeeper.GetAllDelegations(ctx)
-	require.NoError(t, err)
-	require.Len(t, delegations, 1)
-	voter := sdk.MustAccAddressFromBech32(delegations[0].DelegatorAddress)
-	custody := custodytypes.Custody{
-		Id: 2, Address: custodytypes.CustodyAddress(2).String(), Name: "canceller", Threshold: 3, MemberVersion: 1,
-		AllowedActions: []custodytypes.CustodyActionKind{
-			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
-		},
-		Limits: custodytypes.CustodyLimits{DailyLimit: shared.NewAmount(1), HotDailyLimit: shared.NewAmount(0), DelaySeconds: 172_800, ProposalLifetimeSeconds: 604_800},
+func (c anyCustody) SeatAccount(context.Context, string, ...custodytypes.CustodyActionKind) (custodytypes.Custody, error) {
+	return custodytypes.Custody(c), nil
+}
+
+func TestAnEmergencyUpgradeOnTheRealModules(t *testing.T) {
+	app, ctx, _, _ := doubleSignChain(t)
+	ctx = ctx.WithBlockTime(time.Unix(1_800_000_000, 0).UTC())
+	move := func(seconds, blocks uint64) {
+		height, now := ctx.BlockHeight()+int64(blocks), ctx.BlockTime().Add(time.Duration(seconds)*time.Second)
+		ctx = ctx.WithBlockHeight(height).WithBlockTime(now).WithHeaderInfo(header.Info{Height: height, Time: now, ChainID: ctx.ChainID()})
 	}
-	for i := range byte(5) {
-		custody.MemberAddresses = append(custody.MemberAddresses, testAccount(0x51+i).String())
+	move(0, 0)
+	const (
+		propose  = custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY
+		withdraw = custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY
+		veto     = custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY
+		done     = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED
+		failed   = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_FAILED
+	)
+	accounts := map[uint64]custodytypes.Custody{}
+	for id, actions := range map[uint64][]custodytypes.CustodyActionKind{2: {propose, withdraw, veto}, 3: {propose, withdraw, veto}} {
+		custody := custodytypes.Custody{
+			Id: id, Address: custodytypes.CustodyAddress(id).String(), Name: "members", Threshold: 3, MemberVersion: 1, AllowedActions: actions,
+			Limits: custodytypes.CustodyLimits{DailyLimit: shared.NewAmount(1), HotDailyLimit: shared.NewAmount(0), DelaySeconds: 172_800, ProposalLifetimeSeconds: 604_800},
+		}
+		for i := range byte(5) {
+			custody.MemberAddresses = append(custody.MemberAddresses, testAccount(byte(id)*16+i).String())
+		}
+		require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, id, custody))
+		require.NoError(t, app.CustodyKeeper.CustodyByAddress.Set(ctx, custodytypes.CustodyAddress(id), id))
+		accounts[id] = custody
 	}
-	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, custody.Id, custody))
-	require.NoError(t, app.CustodyKeeper.CustodyByAddress.Set(ctx, custodytypes.CustodyAddress(custody.Id), custody.Id))
 	params, err := app.TimelockKeeper.Params.Get(ctx)
 	require.NoError(t, err)
-	params.CancellerAddress = custody.Address
+	params.CancellerAddress, params.EmergencyLaneEnabled = accounts[2].Address, true
 	require.NoError(t, app.TimelockKeeper.Params.Set(ctx, params))
 
-	rules, err := app.GovKeeper.Params.Get(ctx)
+	// One validator is there already.
+	first, err := app.StakingKeeper.GetAllValidators(ctx)
 	require.NoError(t, err)
-	changed := rules
-	changed.Quorum = "0.4"
-	height := app.LastBlockHeight()
-	upgrade := func(name string, at int64) sdk.Msg {
-		return &upgradetypes.MsgSoftwareUpgrade{Authority: authority, Plan: upgradetypes.Plan{Name: name, Height: at}}
+	require.Len(t, first, 1)
+	firstOperator, err := sdk.ValAddressFromBech32(first[0].OperatorAddress)
+	require.NoError(t, err)
+	power, err := app.StakingKeeper.GetLastValidatorPower(ctx, firstOperator)
+	require.NoError(t, err)
+	add := func(seed byte, change func(*stakingtypes.Validator)) sdk.AccAddress {
+		validator := first[0]
+		operator := testAccount(seed)
+		validator.OperatorAddress = sdk.ValAddress(operator).String()
+		change(&validator)
+		require.NoError(t, app.StakingKeeper.SetValidator(ctx, validator))
+		if validator.IsBonded() {
+			require.NoError(t, app.StakingKeeper.SetLastValidatorPower(ctx, sdk.ValAddress(operator), power))
+		}
+		return operator
 	}
-	newRules := &govv1.MsgUpdateParams{Authority: authority, Params: changed}
-	for _, messages := range [][]sdk.Msg{
-		{upgrade("urgent", height+1_000)}, {newRules}, {upgrade("mixed", height+1_000), newRules}, {upgrade("late", height+4)},
-	} {
-		queue := &timelocktypes.MsgQueueTimelocked{Authority: authority, Messages: mustPack(t, messages...)}
-		proposal, err := app.GovKeeper.SubmitProposal(ctx, []sdk.Msg{queue}, "", "upgrade", "upgrade", voter, false)
-		require.NoError(t, err)
-		require.NoError(t, app.GovKeeper.ActivateVotingPeriod(ctx, proposal))
-		castVote(t, app, ctx, proposal.Id, voter, govv1.OptionYes)
+	operators := []sdk.AccAddress{sdk.AccAddress(firstOperator)}
+	for seed := range byte(3) {
+		operators = append(operators, add(0x90+seed, func(*stakingtypes.Validator) {}))
 	}
+	add(0xa0, func(v *stakingtypes.Validator) { v.Status = stakingtypes.Unbonded })
+	add(0xa1, func(v *stakingtypes.Validator) {
+		v.Status, v.Jailed, v.DelegatorShares = stakingtypes.Unbonded, true, sdkmath.LegacyZeroDec()
+	})
+
 	proposals := uint64(0)
-	expedite := func(id uint64, approvals int) custodytypes.CustodyProposal {
+	act := func(id uint64, status custodytypes.CustodyProposalStatus, message func(member string) sdk.Msg) {
 		t.Helper()
-		ctx := chain.context()
 		deliver := func(msg sdk.Msg) {
 			t.Helper()
 			_, err := app.MsgServiceRouter().Handler(msg)(ctx, msg)
 			require.NoError(t, err)
 		}
-		deliver(&custodytypes.MsgCustodyExpediteUpgrade{MemberAddress: custody.MemberAddresses[0], CustodyId: custody.Id, OperationId: id, Reason: "stops a fault"})
+		members := accounts[id].MemberAddresses
+		deliver(message(members[0]))
 		proposals++
-		for _, member := range custody.MemberAddresses[1:approvals] {
+		for _, member := range members[1:3] {
 			proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
 			require.NoError(t, err)
-			deliver(&custodytypes.MsgCustodyApprove{MemberAddress: member, CustodyId: custody.Id, ProposalId: proposals, ActionHash: proposal.ActionHash})
+			require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN, proposal.Status)
+			deliver(&custodytypes.MsgCustodyApprove{MemberAddress: member, CustodyId: id, ProposalId: proposals, ActionHash: proposal.ActionHash})
 		}
 		proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
 		require.NoError(t, err)
-		return proposal
+		require.Equal(t, status, proposal.Status, proposal.FailureReason)
 	}
-	const (
-		opened = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN
-		done   = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED
-		failed = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_FAILED
-	)
-	plan := func() string {
-		plan, err := app.UpgradeKeeper.GetUpgradePlan(chain.context())
-		if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
-			return ""
-		}
-		require.NoError(t, err)
-		return plan.Name
+	proposeAs := func(id uint64, status custodytypes.CustodyProposalStatus, name string) {
+		t.Helper()
+		act(id, status, func(member string) sdk.Msg {
+			return &custodytypes.MsgCustodyProposeEmergency{MemberAddress: member, CustodyId: id, Name: name, Binaries: []string{"linux/amd64:" + strings.Repeat("ab", 32)}, Reference: "TO-1"}
+		})
 	}
-	quorum := func() string {
-		params, err := app.GovKeeper.Params.Get(chain.context())
+	latest := func() timelocktypes.EmergencyUpgrade {
+		t.Helper()
+		lane, err := app.TimelockKeeper.Emergency.Get(ctx)
 		require.NoError(t, err)
-		return params.Quorum
+		return *lane.Latest
+	}
+	sign := func(operator sdk.AccAddress) error {
+		msg := &timelocktypes.MsgSignEmergencyUpgrade{ValidatorAddress: operator.String(), EmergencyId: latest().Id, ContentHash: latest().ContentHash}
+		_, err := app.MsgServiceRouter().Handler(msg)(ctx, msg)
+		return err
+	}
+	jail := func(operator sdk.AccAddress, jailed bool) {
+		validator, err := app.StakingKeeper.GetValidator(ctx, sdk.ValAddress(operator))
+		require.NoError(t, err)
+		validator.Jailed = jailed
+		require.NoError(t, app.StakingKeeper.SetValidator(ctx, validator))
+	}
+	wait := func() {
+		t.Helper()
+		move(1, 1)
+		require.NoError(t, app.TimelockKeeper.EndBlocker(ctx))
+		require.NotZero(t, latest().AgreedHeight)
+		move(timelocktypes.EmergencyWaitSeconds, timelocktypes.EmergencyWaitBlocks)
+		require.NoError(t, app.TimelockKeeper.EndBlocker(ctx))
 	}
 
-	require.Equal(t, failed, expedite(1, 3).Status, "no proposal has passed")
-	chain.block(*rules.VotingPeriod + time.Second)
-	for id := uint64(1); id <= 4; id++ {
-		require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_QUEUED, chain.operation(id).Status)
+	proposeAs(2, failed, "fix")
+	proposeAs(3, failed, "v0.6.21-tx-policy") // this binary has the handler
+	proposeAs(3, done, "fix")
+	require.Equal(t, uint32(4), latest().ValidatorCount, "neither the one that is not bonded nor the one that left")
+	require.False(t, latest().SameGroup)
+	require.ErrorIs(t, sign(testAccount(0xa0)), timelocktypes.ErrEmergencySigner)
+	for _, operator := range operators[:3] {
+		require.NoError(t, sign(operator))
 	}
-	require.Equal(t, opened, expedite(1, 2).Status, "two members are not enough")
-	chain.block(time.Second)
-	require.Empty(t, plan())
-	require.Equal(t, rules.Quorum, quorum())
-
-	require.Equal(t, failed, expedite(2, 3).Status, "voting rules always wait")
-	require.Equal(t, failed, expedite(3, 3).Status, "also when an upgrade is beside them")
-	require.Equal(t, done, expedite(1, 3).Status)
-	require.Equal(t, failed, expedite(1, 3).Status, "due already")
-	require.Empty(t, plan(), "it runs at the end of the block")
-	now := uint64(chain.now.Unix())
-	response := chain.block(0)
-	require.Equal(t, 1, countEvents(response, "timelock.v1.EventOperationExecuted"))
-	require.Equal(t, "urgent", plan())
-	operation := chain.operation(1)
-	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_EXECUTED, operation.Status)
-	require.Equal(t, now, operation.ExecutableTime)
-	require.Equal(t, custody.Address, operation.ExpeditedByAddress)
-	require.Equal(t, "stops a fault", operation.ExpediteReason)
-	require.Equal(t, operation.FinishedHeight, operation.ExpeditedHeight)
-	require.NoError(t, operation.Validate())
-	require.Equal(t, failed, expedite(1, 3).Status, "an approval works once")
-	_, err = app.ExportAppStateAndValidators(false, nil, nil)
+	jail(operators[0], true)
+	move(1, 1)
+	require.NoError(t, app.TimelockKeeper.EndBlocker(ctx))
+	require.Zero(t, latest().AgreedHeight, "a jailed validator does not count")
+	jail(operators[0], false)
+	wait()
+	plan, err := app.UpgradeKeeper.GetUpgradePlan(ctx)
 	require.NoError(t, err)
+	require.Equal(t, "fix", plan.Name)
+	require.Equal(t, ctx.BlockHeight()+int64(timelocktypes.EmergencyPreparationBlocks), plan.Height)
 
-	chain.block(48*time.Hour - 3*time.Second)
-	require.Equal(t, rules.Quorum, quorum())
-	chain.block(3 * time.Second)
-	require.Equal(t, "0.4", quorum())
-	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_FAILED, chain.operation(4).Status)
-	require.Contains(t, chain.operation(4).FailureReason, "in the past", "the height of an upgrade has to leave room for the wait")
+	act(2, done, func(member string) sdk.Msg {
+		return &custodytypes.MsgCustodyVetoEmergency{MemberAddress: member, CustodyId: 2, EmergencyId: 1, Reason: "not agreed"}
+	})
+	_, err = app.UpgradeKeeper.GetUpgradePlan(ctx)
+	require.ErrorIs(t, err, upgradetypes.ErrNoUpgradePlanFound)
+	require.Equal(t, timelocktypes.EmergencyStatus_EMERGENCY_STATUS_VETOED, latest().Status)
+
+	move(timelocktypes.EmergencyCooldownSeconds, 1)
+	proposeAs(3, done, "fix2")
+	act(3, done, func(member string) sdk.Msg {
+		return &custodytypes.MsgCustodyWithdrawEmergency{MemberAddress: member, CustodyId: 3, EmergencyId: 2, Reason: "wrong digest"}
+	})
+	require.Equal(t, timelocktypes.EmergencyStatus_EMERGENCY_STATUS_WITHDRAWN, latest().Status)
+
+	// On a mainnet the foundation needs three of five, also if x/custody should ask for
+	// less one day.
+	for size, enough := range map[[2]int]bool{{5, 3}: true, {4, 3}: false, {5, 2}: false} {
+		lenient := emergencySeats{anyCustody{MemberAddresses: accounts[3].MemberAddresses[:size[0]], Threshold: uint32(size[1])}}
+		_, err := lenient.EmergencyFoundation(ctx.WithChainID("trueopen-1"))
+		require.Equal(t, enough, err == nil, size)
+		_, err = lenient.EmergencyFoundation(ctx)
+		require.NoError(t, err)
+	}
+	seats := emergencySeats{app.CustodyKeeper}
+	mainnet := ctx.WithChainID("trueopen-1")
+	_, err = seats.EmergencyFoundation(mainnet)
+	require.NoError(t, err)
+	small := accounts[3]
+	small.MemberAddresses = small.MemberAddresses[:4]
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 3, small))
+	_, err = seats.EmergencyFoundation(mainnet)
+	require.Error(t, err)
+	small = accounts[3]
+	small.AllowedActions = []custodytypes.CustodyActionKind{veto}
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 3, small))
+	_, err = seats.EmergencyFoundation(ctx)
+	require.ErrorIs(t, err, custodytypes.ErrActionNotAllowed)
+	_, err = seats.EmergencyCanceller(ctx, testAccount(1).String())
+	require.ErrorIs(t, err, custodytypes.ErrNotFound)
+
+	// The old way past the wait is shut.
+	expedite := &custodytypes.MsgCustodyExpediteUpgrade{MemberAddress: accounts[2].MemberAddresses[0], CustodyId: 2, OperationId: 1, Reason: "fault"}
+	_, err = app.MsgServiceRouter().Handler(expedite)(ctx, expedite)
+	require.Error(t, err)
 }
 
 // While parameters of the node wait, nothing about them changes and the members of the

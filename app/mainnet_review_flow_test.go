@@ -46,7 +46,10 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	genesis := newMainnetGenesis()
 	genesis.task.Params.Evidence.MaxEvidenceRetentionBlocks = 10_000
 	reviewer, period := genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks
-	genesis.task.Params = genesis.task.Params.WithV1Recommended(1)
+	genesis.task.Params = genesis.task.Params.WithV1Recommended(1).WithRecommendedMaterialLock()
+	genesis.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
+	genesis.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
+	genesis.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
 	genesis.task.Params.Verification.V1ProtocolEnabled = false
 	genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks = reviewer, period
 	var staking stakingtypes.GenesisState
@@ -74,7 +77,7 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 		genesis.emission.VestingGrants[i].Id, genesis.emission.VestingGrants[i].StartTime = uint64(i+1), 1_800_000_000
 	}
 	genesis.emission.BuilderPayees = nil
-	for i, id := range []uint64{5, 4, 4} {
+	for i, id := range []uint64{5, 4, 3} {
 		genesis.emission.BuilderPayees = append(genesis.emission.BuilderPayees, emissiontypes.BuilderPayee{
 			Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM + emissiontypes.BuilderCategory(i), PayeeAddress: custodytypes.CustodyAddress(id).String(),
 		})

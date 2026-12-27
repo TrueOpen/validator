@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
-	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -227,71 +226,6 @@ func TestCancel(t *testing.T) {
 	broken := f.queue(spend("fail", 1))
 	f.block(48 * hour)
 	require.ErrorIs(t, f.cancel(brake, broken), types.ErrOperationNotQueued)
-}
-
-// The canceller can let one passed software upgrade run at the end of the block, and
-// nothing else.
-func TestExpediteUpgrade(t *testing.T) {
-	f := newFixture(t)
-	upgrade := func(height int64) sdk.Msg {
-		return &upgradetypes.MsgSoftwareUpgrade{Authority: govAddress.String(), Plan: upgradetypes.Plan{Name: "fix", Height: height}}
-	}
-	expedite := func(who string, id uint64, reason string) error {
-		return f.k.ExpediteUpgradeFor(f.ctx, who, id, reason)
-	}
-	urgent, later := f.queue(upgrade(100)), f.queue(upgrade(200))
-	other, mixed := f.queue(spend("good", 1)), f.queue(upgrade(300), spend("good", 2))
-	stopped := f.queue(upgrade(400))
-	require.NoError(t, f.cancel(brake, stopped))
-	f.block(hour)
-	planned := f.operation(urgent).ExecutableTime
-	for _, who := range []string{somebody.String(), govAddress.String(), ""} {
-		require.ErrorIs(t, expedite(who, urgent, "fault"), types.ErrInvalidCanceller)
-	}
-	for _, reason := range []string{"", strings.Repeat("a", 257)} {
-		require.ErrorIs(t, expedite(brake.String(), urgent, reason), types.ErrInvalidReason)
-	}
-	require.ErrorIs(t, expedite(brake.String(), 99, "fault"), types.ErrOperationNotFound)
-	require.ErrorIs(t, expedite(brake.String(), stopped, "fault"), types.ErrOperationNotQueued)
-	require.ErrorIs(t, expedite(brake.String(), other, "fault"), types.ErrNotExpeditable)
-	require.ErrorIs(t, expedite(brake.String(), mixed, "fault"), types.ErrNotExpeditable)
-	f.block(hour)
-	require.Empty(t, f.ran())
-
-	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
-	require.NoError(t, expedite(brake.String(), urgent, "fault"))
-	require.Equal(t, []string{"timelock.v1.EventOperationExpedited"}, f.eventTypes())
-	require.ErrorIs(t, expedite(brake.String(), urgent, "again"), types.ErrNotExpeditable, "due already")
-	require.Empty(t, f.ran(), "not inside the message")
-	require.Len(t, f.queueKeys(), 4)
-	require.NoError(t, f.k.EndBlocker(f.ctx))
-	require.Equal(t, []uint64{100}, f.ran())
-	operation := f.operation(urgent)
-	require.Equal(t, executed, operation.Status)
-	require.Equal(t, uint64(f.ctx.BlockTime().Unix()), operation.ExecutableTime)
-	require.Less(t, operation.ExecutableTime, planned)
-	require.Equal(t, brake.String(), operation.ExpeditedByAddress)
-	require.Equal(t, "fault", operation.ExpediteReason)
-	require.Equal(t, operation.FinishedHeight, operation.ExpeditedHeight)
-	require.ErrorIs(t, expedite(brake.String(), urgent, "again"), types.ErrOperationNotQueued)
-
-	exported, err := f.k.ExportGenesis(f.ctx)
-	require.NoError(t, err)
-	require.NoError(t, exported.Validate())
-	copied := newFixtureFrom(t, *exported)
-	require.Equal(t, operation, copied.operation(urgent))
-	require.Equal(t, f.queueKeys(), copied.queueKeys())
-
-	f.block(46*hour - 1)
-	require.Equal(t, []uint64{100}, f.ran(), "the others wait as before")
-	require.Equal(t, queued, f.status(later))
-	f.block(1)
-	require.Equal(t, []uint64{100, 200, 1, 300, 2}, f.ran())
-	require.Empty(t, f.queueKeys())
-
-	off := newFixtureFrom(t, *types.DefaultGenesis())
-	id := off.queue(upgrade(100))
-	require.ErrorIs(t, off.k.ExpediteUpgradeFor(off.ctx, brake.String(), id, "fault"), types.ErrInvalidCanceller)
 }
 
 func TestCancellingCanBeTurnedOff(t *testing.T) {

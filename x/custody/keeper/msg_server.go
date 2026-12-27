@@ -87,6 +87,7 @@ func (m *msgServer) CustodyCancelTimelocked(ctx context.Context, msg *types.MsgC
 	return &types.MsgCustodyCancelTimelockedResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
+// CustodyExpediteUpgrade is always refused: an emergency upgrade replaced it.
 func (m *msgServer) CustodyExpediteUpgrade(ctx context.Context, msg *types.MsgCustodyExpediteUpgrade) (*types.MsgCustodyExpediteUpgradeResponse, error) {
 	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ExpediteUpgrade{
 		ExpediteUpgrade: &types.CustodyExpediteUpgrade{OperationId: msg.OperationId, Reason: msg.Reason},
@@ -105,6 +106,39 @@ func (m *msgServer) CustodyAcceptCanceller(ctx context.Context, msg *types.MsgCu
 		return nil, err
 	}
 	return &types.MsgCustodyAcceptCancellerResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyProposeEmergency(ctx context.Context, msg *types.MsgCustodyProposeEmergency) (*types.MsgCustodyProposeEmergencyResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ProposeEmergency{
+		ProposeEmergency: &types.CustodyProposeEmergency{
+			Name: msg.Name, Binaries: msg.Binaries, Reference: msg.Reference,
+			ReplacesName: msg.ReplacesName, ReplacesHeight: msg.ReplacesHeight, ReplacesInfo: msg.ReplacesInfo,
+		},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyProposeEmergencyResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyWithdrawEmergency(ctx context.Context, msg *types.MsgCustodyWithdrawEmergency) (*types.MsgCustodyWithdrawEmergencyResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_WithdrawEmergency{
+		WithdrawEmergency: &types.CustodyWithdrawEmergency{EmergencyId: msg.EmergencyId, Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyWithdrawEmergencyResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyVetoEmergency(ctx context.Context, msg *types.MsgCustodyVetoEmergency) (*types.MsgCustodyVetoEmergencyResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_VetoEmergency{
+		VetoEmergency: &types.CustodyVetoEmergency{EmergencyId: msg.EmergencyId, Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyVetoEmergencyResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
 func (m *msgServer) CustodyReviewPenalties(ctx context.Context, msg *types.MsgCustodyReviewPenalties) (*types.MsgCustodyReviewPenaltiesResponse, error) {

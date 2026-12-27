@@ -121,7 +121,7 @@ func TestMainnetGenesisMayListTheFirstSeats(t *testing.T) {
 		"the sum of the seats": func(g *mainnetGenesis) {
 			g.stakebook.BootstrapPool.Allocated = shared.NewAmount(7*mainnetSeatAmount - 1)
 		},
-		"needs its genesis_day":                         func(g *mainnetGenesis) { g.emission.Bucket.GenesisDay = 0 },
+		"genesis_day set and day one below it":          func(g *mainnetGenesis) { g.emission.Bucket.GenesisDay = 0 },
 		"only a gateway or a validator may have a seat": func(g *mainnetGenesis) { slot(g, 0).Role = stakebooktypes.StakeRole_STAKE_ROLE_GPU },
 		"a seat has exactly 30000000000000uto1":         func(g *mainnetGenesis) { slot(g, 6).Amount = shared.NewAmount(mainnetSeatAmount + 1) },
 		"has a seat already":                            func(g *mainnetGenesis) { slot(g, 1).Address = slot(g, 0).Address },

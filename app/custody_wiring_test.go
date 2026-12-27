@@ -308,11 +308,11 @@ func TestGovernanceKeepsTheReviewOfPenaltiesWithSeveralPeople(t *testing.T) {
 	}
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to(account)), "custody 1 may not CUSTODY_ACTION_KIND_REVIEW_PENALTIES")
 	custody.AllowedActions = []custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES}
-	require.NoError(t, update("trueopen-1", 3, 2, to(account)))
+	require.NoError(t, update("trueopen-1", 5, 3, to(account)))
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to(member(1))), "is not a custody account")
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to("")), "is not a custody account")
-	require.ErrorContains(t, update("trueopen-1", 3, 1, to(account)), "threshold must be at least 2")
-	require.ErrorContains(t, update("trueopen-1", 2, 2, to(account)), "at least 3 members")
+	require.ErrorContains(t, update("trueopen-1", 5, 2, to(account)), "threshold must be at least 3")
+	require.ErrorContains(t, update("trueopen-1", 4, 3, to(account)), "at least 5 members")
 	require.NoError(t, update("trueopen-1", 2, 2, func(*tasktypes.TaskParamsV1) {}), "an update that leaves the holder alone")
 	require.NoError(t, update(SimAppChainID, 1, 1, to(member(1))), "a chain without real value may do as it likes")
 }
@@ -334,7 +334,7 @@ func TestGovernanceKeepsTheOtherSeatsWithSeveralPeople(t *testing.T) {
 		update func(ctx sdk.Context, to *string) error
 	}{
 		"canceller_address": {
-			[]custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER},
+			[]custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER},
 			func(ctx sdk.Context, to *string) error {
 				params, err := app.TimelockKeeper.Params.Get(ctx)
 				require.NoError(t, err)
@@ -383,7 +383,7 @@ func TestGovernanceKeepsTheOtherSeatsWithSeveralPeople(t *testing.T) {
 				return seat.update(ctx, to)
 			}
 			several, oneKey, nobody := custody.Address, member(1), ""
-			require.NoError(t, update("trueopen-1", 3, 2, seat.needs, &several))
+			require.NoError(t, update("trueopen-1", 5, 3, seat.needs, &several))
 			for _, to := range []*string{&oneKey, &nobody} {
 				require.ErrorContains(t, update("trueopen-1", 5, 3, seat.needs, to), name+": \""+*to+"\" is not a custody account")
 				require.NoError(t, update(SimAppChainID, 1, 1, nil, to), "a chain without real value may do as it likes")
@@ -392,8 +392,8 @@ func TestGovernanceKeepsTheOtherSeatsWithSeveralPeople(t *testing.T) {
 				without := append(append([]custodytypes.CustodyActionKind{}, seat.needs[:i]...), seat.needs[i+1:]...)
 				require.ErrorContains(t, update("trueopen-1", 5, 3, without, &several), "custody 1 may not "+action.String())
 			}
-			require.ErrorContains(t, update("trueopen-1", 3, 1, seat.needs, &several), "threshold must be at least 2")
-			require.ErrorContains(t, update("trueopen-1", 2, 2, seat.needs, &several), "at least 3 members")
+			require.ErrorContains(t, update("trueopen-1", 5, 2, seat.needs, &several), "threshold must be at least 3")
+			require.ErrorContains(t, update("trueopen-1", 4, 3, seat.needs, &several), "at least 5 members")
 			require.NoError(t, update("trueopen-1", 2, 2, nil, nil), "an update that leaves the holder alone")
 		})
 	}

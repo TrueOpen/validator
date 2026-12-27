@@ -209,54 +209,6 @@ func (k Keeper) queuedOperation(ctx context.Context, id uint64) (types.QueuedOpe
 	return operation, nil
 }
 
-// ExpediteUpgradeFor makes a queued software upgrade due now, in the name of
-// canceller, which has to be the canceller_address in force. Every operation here
-// comes from a proposal that passed, so this shortens a wait and replaces no vote.
-// The operation then runs at the end of this block, which is why it works only
-// once. x/custody is the only caller, so several people must have agreed; the caller
-// must have authenticated the address.
-func (k Keeper) ExpediteUpgradeFor(ctx context.Context, canceller string, operationID uint64, reason string) error {
-	canceller, err := k.checkCanceller(ctx, canceller)
-	if err != nil {
-		return err
-	}
-	if err := types.ValidateCancelReason(reason); err != nil {
-		return types.ErrInvalidReason.Wrap(err.Error())
-	}
-	operation, err := k.queuedOperation(ctx, operationID)
-	if err != nil {
-		return err
-	}
-	if !operation.IsSoftwareUpgrade() {
-		return types.ErrNotExpeditable.Wrapf("%d is not one software upgrade", operationID)
-	}
-	now, err := blockUnix(ctx)
-	if err != nil {
-		return err
-	}
-	if operation.ExecutableTime <= now {
-		return types.ErrNotExpeditable.Wrapf("%d is already due", operationID)
-	}
-	if err := k.Queue.Remove(ctx, queueKeyOf(operation)); err != nil {
-		return err
-	}
-	before := operation.ExecutableTime
-	operation.ExecutableTime = now
-	operation.ExpeditedByAddress, operation.ExpediteReason = canceller, reason
-	if operation.ExpeditedHeight, err = blockHeight(ctx); err != nil {
-		return err
-	}
-	if err := k.Operations.Set(ctx, operationID, operation); err != nil {
-		return err
-	}
-	if err := k.Queue.Set(ctx, queueKeyOf(operation)); err != nil {
-		return err
-	}
-	return emitTypedEvent(ctx, &types.EventOperationExpedited{
-		OperationId: operationID, ExpeditedByAddress: canceller, Reason: reason, PreviousExecutableTime: before,
-	})
-}
-
 // CancelTimelockedFor cancels a queued operation in the name of canceller, which
 // has to be the canceller_address in force. x/custody calls it when the canceller
 // is a custody account; the caller must have authenticated the address. Nothing

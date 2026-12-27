@@ -14,6 +14,15 @@ var (
 	ErrInvalidReason         = errorsmod.Register(ModuleName, 15, "invalid cancel reason")
 	ErrParamsVersionMismatch = errorsmod.Register(ModuleName, 16, "timelock params version mismatch")
 	ErrInvariantBroken       = errorsmod.Register(ModuleName, 17, "timelock invariant broken")
-	ErrNotExpeditable        = errorsmod.Register(ModuleName, 18, "timelocked operation cannot skip its wait")
-	ErrNotPendingCanceller   = errorsmod.Register(ModuleName, 19, "governance has not named the signer as the canceller")
+	// 18 was the release of an upgrade from its wait, which the emergency lane replaced.
+	ErrNotPendingCanceller = errorsmod.Register(ModuleName, 19, "governance has not named the signer as the canceller")
+
+	ErrEmergencyClosed   = errorsmod.Register(ModuleName, 30, "the emergency lane is closed on this chain")
+	ErrEmergencySeat     = errorsmod.Register(ModuleName, 31, "the account has no such part in the emergency lane")
+	ErrInvalidEmergency  = errorsmod.Register(ModuleName, 32, "invalid emergency upgrade")
+	ErrEmergencyBusy     = errorsmod.Register(ModuleName, 33, "no new emergency upgrade yet")
+	ErrEmergencyRefused  = errorsmod.Register(ModuleName, 34, "the canceller refused these binaries")
+	ErrEmergencyNotOpen  = errorsmod.Register(ModuleName, 35, "the emergency upgrade is not open for this")
+	ErrEmergencySigner   = errorsmod.Register(ModuleName, 36, "the signer cannot agree to this emergency upgrade")
+	ErrEmergencyMismatch = errorsmod.Register(ModuleName, 37, "the content_hash is not that of the emergency upgrade")
 )
