@@ -41,6 +41,17 @@ func checkStartVrfKey(serverCtx *server.Context) error {
 	return app.CheckVrfKeyForStart(chainID, serverCtx.Config.RootDir, cfg.VrfKeyRequired)
 }
 
+// warnMempoolConfig names the settings under which a validator's blocks do not put
+// the protocol messages first while the transaction policy is on.
+func warnMempoolConfig(serverCtx *server.Context) {
+	if !serverCtx.Config.Mempool.Recheck {
+		serverCtx.Logger.Warn("mempool.recheck = false in config.toml. A validator needs true: its mempool limits and the order of its blocks rely on it")
+	}
+	if maxTxs := serverCtx.Viper.GetInt(server.FlagMempoolMaxTxs); maxTxs >= 0 {
+		serverCtx.Logger.Warn("mempool.max-txs in app.toml is not -1. A validator needs -1: with max-txs >= 0 the node runs a priority mempool and votes against every block that carries a beacon; once such nodes hold more than a third of the voting power the chain stops", "max-txs", maxTxs)
+	}
+}
+
 // addMainnetGenesisCheck makes `genesis validate` also run CheckGenesisChainName
 // and CheckMainnetGenesis,
 // so an operator finds a development leftover before the chain is started.

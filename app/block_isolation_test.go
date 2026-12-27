@@ -20,6 +20,7 @@ func TestPanicsAreCaughtInOnePlace(t *testing.T) {
 		"internal/blockstep/blockstep.go":             true,
 		"x/timelock/keeper/execute.go":                true, // only out of gas
 		"x/task/keeper/dispatch_challenge_runtime.go": true, // only out of gas
+		"app/tx_policy_proposal.go":                   true, // a proposal keeps the order of arrival
 	}
 	for _, root := range []string{"../app", "../internal", "../x"} {
 		require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

@@ -61,6 +61,7 @@ func (f *startAppFactory) addStartFlags(startCmd *cobra.Command) {
 			return err
 		}
 		f.applicationDB = cfg
+		warnMempoolConfig(server.GetServerContextFromCmd(cmd))
 		return checkStartVrfKey(server.GetServerContextFromCmd(cmd))
 	}
 }

@@ -41,12 +41,13 @@ func (app *App) wireBeaconHooks(logger log.Logger, nodeHome string) {
 
 	// The default SDK proposal handler selects the tx set for the block.
 	// We wrap it so the beacon sentinel is prepended (proposer side) and
-	// then validated (all validators side). Business transaction ordering is
-	// left to the SDK proposal handler; order_value priority is not part of V1.
+	// then validated (all validators side). Between the two the transaction
+	// policy, while it is on, puts the protocol messages first; the others keep
+	// the order of CometBFT. order_value priority is not part of V1.
 	txDecoder := app.txConfig.TxDecoder()
 	inner := baseapp.NewDefaultProposalHandler(app.App.BaseApp.Mempool(), app.App.BaseApp)
 	app.App.BaseApp.SetPrepareProposal(
-		NewPrepareProposalHandler(app.HubKeeper, stakingLookup, signer, txDecoder, inner.PrepareProposalHandler()),
+		NewPrepareProposalHandler(app.HubKeeper, stakingLookup, signer, txDecoder, app.txPolicy.proposal(txDecoder, inner.PrepareProposalHandler())),
 	)
 	app.App.BaseApp.SetProcessProposal(
 		NewProcessProposalHandler(app.HubKeeper, stakingLookup, verifier, txDecoder, inner.ProcessProposalHandler()),

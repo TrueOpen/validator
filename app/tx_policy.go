@@ -184,6 +184,7 @@ func (d *txPolicyDecorator) enforce(ctx sdk.Context, tx sdk.Tx, simulate bool, p
 			if err == nil && standing.duty != "" && d.pool != nil && ctx.ExecMode() == sdk.ExecModeFinalize {
 				d.pool.dutyStarted(ctx, standing.duty)
 			}
+			noteClass(ctx, tx, standing)
 			return newCtx.WithMinGasPrices(localPrice), err
 		}
 	}
@@ -215,7 +216,16 @@ func (d *txPolicyDecorator) enforce(ctx sdk.Context, tx sdk.Tx, simulate bool, p
 	if d.pool != nil && ctx.ExecMode() == sdk.ExecModeFinalize && errors.Is(err, sdkerrors.ErrInsufficientFunds) {
 		d.pool.feeUnpaid(ctx, feeTx.FeePayer(), d.isGatewayAt(ctx))
 	}
+	noteClass(ctx, tx, standing)
 	return newCtx, err
+}
+
+// noteClass leaves the class for the end of the whole ante handler, which keeps
+// the transaction for this node's proposals if nothing refused it.
+func noteClass(ctx sdk.Context, tx sdk.Tx, standing txStanding) {
+	if booked, ok := ctx.Value(txPoolUndoKey{}).(*txPoolUndo); ok {
+		booked.policed, booked.class = true, standing.class(tx)
+	}
 }
 
 // bookFree books a transaction that needs no fee in this node's mempool. The
