@@ -662,11 +662,7 @@ func paramsOptionalFieldUnset(descriptor protoreflect.MessageDescriptor, message
 			continue
 		}
 		return !slices.ContainsFunc(group, func(name protoreflect.Name) bool {
-			field := descriptor.Fields().ByName(name)
-			if field.Kind() == protoreflect.MessageKind { // an Amount, which gogoproto always writes
-				return message.Get(field).Message().Get(field.Message().Fields().ByNumber(1)).String() != ""
-			}
-			return message.Has(field)
+			return message.Has(descriptor.Fields().ByName(name))
 		})
 	}
 	return false

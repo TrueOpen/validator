@@ -9160,6 +9160,11 @@
     "task.v1.DispatchCompensationClaimState": {
       "description": "DispatchCompensationClaimState is keyed by (session_id, order_sequence).\nA derived ticket index serves replay, rebuttal and Query. Replacing a\nDISMISSED claim atomically removes the old ticket and prune indexes.",
       "properties": {
+        "accept_height": {
+          "description": "accept_height of the Worker's signed acceptance; zero when it had none.\nWritten only while objective_fault_ladder_kinds has DISPATCH_CONTRADICTION.",
+          "format": "uint64",
+          "type": "string"
+        },
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -10413,6 +10418,19 @@
       ],
       "type": "string"
     },
+    "task.v1.PenaltyHoldCountState": {
+      "description": "PenaltyHoldCountState counts the holds an account set that nobody decided in\ntime (key authority_address).",
+      "properties": {
+        "authority_address": {
+          "type": "string"
+        },
+        "expired_total": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.PendingSessionKeyChangeV1": {
       "description": "PendingSessionKeyChangeV1 defines the canonical PendingSessionKeyChangeV1 fields.",
       "properties": {
@@ -10782,6 +10800,15 @@
       "properties": {
         "sequence": {
           "$ref": "#/definitions/task.v1.OrderSequenceState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryPenaltyHoldCountResponse": {
+      "description": "QueryPenaltyHoldCountResponse has a zero count for an account without a row.",
+      "properties": {
+        "count": {
+          "$ref": "#/definitions/task.v1.PenaltyHoldCountState"
         }
       },
       "type": "object"
@@ -19728,6 +19755,37 @@
           }
         },
         "summary": "Params returns Task parameters.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/penalty_hold_count/{authority_address}": {
+      "get": {
+        "operationId": "Query_PenaltyHoldCount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "authority_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryPenaltyHoldCountResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PenaltyHoldCount returns how many holds of an account ran out undecided.",
         "tags": [
           "Query"
         ]

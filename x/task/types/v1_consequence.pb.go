@@ -1604,7 +1604,7 @@ type PendingCheatEffectState struct {
 	// forfeited (MATERIAL_EXPIRED under late_unsubmitted_rule 1 only).
 	KeepBatch bool `protobuf:"varint,24,opt,name=keep_batch,json=keepBatch,proto3" json:"keep_batch,omitempty"`
 	// Fields 26-32 are written only while withdraw_hold_max_blocks is positive.
-	// Slash and clawback fixed at confirmation.
+	// Slash fixed at confirmation. Taking back a paid trigger batch comes on top.
 	FixedAmount *types.Amount `protobuf:"bytes,26,opt,name=fixed_amount,json=fixedAmount,proto3" json:"fixed_amount,omitempty"`
 	// Height the hold, freeze or failed execution began, and who set a hold.
 	WaitingSinceHeight uint64 `protobuf:"varint,27,opt,name=waiting_since_height,json=waitingSinceHeight,proto3" json:"waiting_since_height,omitempty"`
