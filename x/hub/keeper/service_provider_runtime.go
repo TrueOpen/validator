@@ -56,7 +56,7 @@ func (k Keeper) prepareRegisterService(
 		return StakeServiceResult{}, err
 	}
 	stakeless := params.DispatchWeight.StakelessAdmission
-	bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+	inForce, bootstrap, err := k.replaceBootstrapByDeposit(ctx, operatorAddress, amount)
 	if err != nil {
 		return StakeServiceResult{}, err
 	}
@@ -148,7 +148,7 @@ func (k Keeper) prepareRegisterService(
 		return StakeServiceResult{}, fmt.Errorf("service bond version overflow")
 	}
 	bond.ActiveBond = amount
-	bond.EffectiveActiveBond = 0
+	bond.EffectiveActiveBond = inForce
 	bond.BondVersion++
 	bond.EffectiveBondEpoch = effectiveEpoch
 	// Re-registration reuses the existing row, so jail_count and its recovery
@@ -215,7 +215,14 @@ func (k Keeper) prepareTopUpService(ctx context.Context, operatorAddress string,
 	if bond.Status == types.ServiceBondStatus_SERVICE_BOND_STATUS_TOMBSTONED {
 		return StakeServiceResult{}, fmt.Errorf("service bond is tombstoned")
 	}
-	effectiveBond := types.EffectiveActiveBond(bond, currentEpoch)
+	inForce, bootstrap, err := k.replaceBootstrapByDeposit(ctx, operatorAddress, amount)
+	if err != nil {
+		return StakeServiceResult{}, err
+	}
+	effectiveBond, err := checkedAdd(types.EffectiveActiveBond(bond, currentEpoch), inForce)
+	if err != nil {
+		return StakeServiceResult{}, fmt.Errorf("effective service bond amount overflow: %w", err)
+	}
 	bond.ActiveBond, err = checkedAdd(bond.ActiveBond, amount)
 	if err != nil {
 		return StakeServiceResult{}, fmt.Errorf("service bond amount overflow: %w", err)
@@ -243,10 +250,6 @@ func (k Keeper) prepareTopUpService(ctx context.Context, operatorAddress string,
 		minInitial, err := shared.ParseAmount(params.Service.ServiceBondMinInitial)
 		if err != nil {
 			return StakeServiceResult{}, fmt.Errorf("invalid service_bond_min_initial: %w", err)
-		}
-		bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
-		if err != nil {
-			return StakeServiceResult{}, err
 		}
 		if backing, err := checkedAdd(bond.ActiveBond, bootstrap); err != nil || backing < minInitial {
 			return StakeServiceResult{}, fmt.Errorf("returning service bond must be at least %d", minInitial)

@@ -104,6 +104,31 @@ func (k Keeper) usableBootstrap(ctx context.Context, operator string) (uint64, e
 	return k.readBootstrap(ctx, operator, true)
 }
 
+// replaceBootstrapByDeposit gives back bootstrap funds for amount of the operator's
+// own coins, one for one, before the deposit is booked. inForce is the part of the
+// deposit that is in force at once, because it stands in for bootstrap funds that
+// were. usable is what is left of them to back new work.
+func (k Keeper) replaceBootstrapByDeposit(ctx context.Context, operator string, amount uint64) (inForce, usable uint64, err error) {
+	before, err := k.usableBootstrap(ctx, operator)
+	if err != nil || amount == 0 || k.economics.bootstrap == nil {
+		return 0, before, err
+	}
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, before, err
+	}
+	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
+	if err != nil {
+		return 0, 0, err
+	}
+	replaced, err := k.economics.bootstrap.ReplaceBootstrapByDeposit(ctx, raw, types.BootstrapRoleGPU, amount)
+	if err != nil {
+		return 0, 0, err
+	}
+	// An expired slot backs nothing, so what replaces it waits like any deposit.
+	inForce = min(replaced, before)
+	return inForce, before - inForce, nil
+}
+
 // effectiveServiceBond is the bond admission and dispatch count: the real bond
 // in force in the epoch plus the usable bootstrap funds, and what is left of the
 // sum after open reservations.

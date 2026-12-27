@@ -71,6 +71,17 @@ func (h *econHooks) SlashBootstrap(_ context.Context, holder sdk.AccAddress, _ u
 	return applied, nil
 }
 
+func (h *econHooks) ReplaceBootstrapByDeposit(_ context.Context, holder sdk.AccAddress, role uint32, deposited uint64) (uint64, error) {
+	if role != types.BootstrapRoleGPU {
+		return 0, fmt.Errorf("role %d", role)
+	}
+	operator := holder.String()
+	replaced := min(deposited, h.funds[operator])
+	h.funds[operator] -= replaced
+	h.usable[operator] = min(h.usable[operator], h.funds[operator])
+	return replaced, nil
+}
+
 func (h *econHooks) OnServiceBondChanged(_ context.Context, operator sdk.AccAddress, activeBond uint64) error {
 	h.bonds[operator.String()] = activeBond
 	return nil
@@ -370,6 +381,76 @@ func TestBootstrapBacksWorkAndCreditKeepsTheTotal(t *testing.T) {
 	// The holder cannot take bootstrap funds out through an unstake.
 	_, _, err := f.keeper.BeginServiceUnstake(f.ctx, operator, 1_150_001, 2)
 	require.ErrorIs(t, err, types.ErrInsufficientServiceBond)
+}
+
+// A deposit of the node's own coins returns bootstrap funds one for one. What stands
+// in for them is in force at once, the rest from the next epoch on as before.
+func TestDepositReplacesBootstrapFunds(t *testing.T) {
+	f, hooks := econFixture(t)
+	operator := econNode(t, f, 0x38, 1_000_000)
+	account := sdk.MustAccAddressFromBech32(operator)
+	hooks.set(operator, 400_000)
+	server := keeper.NewMsgServerImpl(f.keeper)
+	f.bank.seedAccount(operator, 1_000_000)
+	epochLength := econTestParams().Epoch.EpochLengthBlocks
+	view := func(epoch uint64) types.ServiceBondSnapshot {
+		snapshot, ok := f.keeper.GetServiceBond(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(epoch*epochLength+1)), account, 1, false)
+		require.True(t, ok)
+		return snapshot
+	}
+	deposit := func(amount uint64) {
+		_, err := server.StakeService(f.ctx, &types.MsgStakeService{OperatorAddress: operator, Action: topUpServiceAction(amount)})
+		require.NoError(t, err)
+	}
+	now, later := uint64(0), uint64(5)
+	require.Equal(t, uint64(1_400_000), view(now).EffectiveActiveBond)
+	for _, step := range []struct{ amount, funds, now, later, active uint64 }{
+		{150_000, 250_000, 1_400_000, 1_400_000, 1_150_000},
+		{300_000, 0, 1_400_000, 1_450_000, 1_450_000},
+		{10_000, 0, 1_400_000, 1_460_000, 1_460_000},
+	} {
+		deposit(step.amount)
+		require.Equal(t, step.funds, hooks.funds[operator])
+		require.Equal(t, step.now, view(now).EffectiveActiveBond)
+		require.Equal(t, step.later, view(later).EffectiveActiveBond)
+		require.Equal(t, step.active, hooks.bonds[operator])
+	}
+
+	// Expired funds back nothing, so what replaces them is not in force at once.
+	hooks.funds[operator] = 100_000
+	deposit(60_000)
+	require.Equal(t, uint64(40_000), hooks.funds[operator])
+	require.Equal(t, uint64(1_400_000), view(now).EffectiveActiveBond)
+	require.Equal(t, uint64(1_520_000), view(later).EffectiveActiveBond)
+}
+
+// The lowest first bond is met by what stands behind the node after the exchange:
+// the same amount does not count as a deposit and as bootstrap funds.
+func TestBootstrapFundsAreNotCountedBesideTheDepositThatReplacesThem(t *testing.T) {
+	least := testServiceBondMinInitial
+	for _, tc := range []struct {
+		funds, amount uint64
+		ok            bool
+	}{{least, 0, true}, {least, 1, true}, {least / 2, least / 2, false}, {least / 2, least - 1, false}, {least / 2, least, true}} {
+		f, hooks := econFixture(t)
+		identity := hubIdentity(t, 0x39)
+		hooks.set(identity.Address, tc.funds)
+		f.bank.seedAccount(identity.Address, tc.amount)
+		proof := serviceRegistrationProofBytes(
+			fixtureRegistrationChainID, shared.ParticipantType_PARTICIPANT_TYPE_CORTEX, identity.Address, identity.PubKey,
+		)
+		_, err := keeper.NewMsgServerImpl(f.keeper).StakeService(
+			sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithChainID(fixtureRegistrationChainID)),
+			&types.MsgStakeService{OperatorAddress: identity.Address, Action: registerServiceAction(identity.PubKey, hubSign(t, identity, proof), tc.amount)},
+		)
+		require.Equal(t, tc.ok, err == nil, "%d with %d lent: %v", tc.amount, tc.funds, err)
+		if tc.ok {
+			require.Equal(t, tc.funds-min(tc.funds, tc.amount), hooks.funds[identity.Address])
+			stored, err := f.keeper.GetServiceBondState(f.ctx, identity.Address)
+			require.NoError(t, err)
+			require.Equal(t, min(tc.funds, tc.amount), stored.EffectiveActiveBond, "what stood in for the funds is in force at once")
+		}
+	}
 }
 
 func TestNodeOnBootstrapFundsAloneLeavesWithThem(t *testing.T) {
