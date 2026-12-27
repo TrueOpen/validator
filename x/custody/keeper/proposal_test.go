@@ -609,20 +609,27 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 	require.NoError(t, target.k.InitGenesis(target.ctx.WithChainID("trueopen-1"), *gs))
 }
 
-func TestTheLiquidityNeverGetsAHotKeyOnAMainnet(t *testing.T) {
-	limits := func(chainID string, id uint64, operator string) error {
+func TestOnlyTheExchangeGetsAHotKeyOnAMainnet(t *testing.T) {
+	const most = uint64(50_000_000_000_000)
+	limits := func(chainID string, id uint64, operator string, daily uint64) error {
 		f := newFixture(t)
 		custody := f.custody()
 		custody.Id = id
 		return f.k.checkAction(f.ctx.WithChainID(chainID), custody, types.CustodyAction{Content: &types.CustodyAction_SetLimits{
-			SetLimits: &types.CustodyLimits{HotOperatorAddress: operator},
+			SetLimits: &types.CustodyLimits{HotOperatorAddress: operator, HotDailyLimit: shared.NewAmount(daily), UnlimitedDaily: true},
 		}})
 	}
 	hot := addressOf(0x72)
-	require.ErrorContains(t, limits("trueopen-1", types.LiquidityCustodyID, hot), "may have no hot operator")
-	require.NoError(t, limits("trueopen-1", types.LiquidityCustodyID, ""))
-	require.NoError(t, limits("trueopen-1", 2, hot))
-	require.NoError(t, limits("trueopen-testnet-1", types.LiquidityCustodyID, hot))
+	for _, id := range []uint64{types.LiquidityCustodyID, types.FoundationCustodyID, types.InvestorCustodyID, 5} {
+		require.ErrorContains(t, limits("trueopen-1", id, hot, 1), "must have no hot operator")
+		require.NoError(t, limits("trueopen-1", id, "", 0))
+		require.NoError(t, limits("trueopen-testnet-1", id, hot, most+1))
+	}
+	require.NoError(t, limits("trueopen-1", types.ExchangeCustodyID, hot, most))
+	require.NoError(t, limits("trueopen-1", types.ExchangeCustodyID, "", 0))
+	for _, daily := range []uint64{0, most + 1} {
+		require.ErrorContains(t, limits("trueopen-1", types.ExchangeCustodyID, hot, daily), "hot_daily_limit must be in [1, 50000000000000]")
+	}
 }
 
 // A tightening has to go through whatever else is open: with the most members, each

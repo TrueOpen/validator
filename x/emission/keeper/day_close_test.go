@@ -30,8 +30,8 @@ func TestFirstDayMatchesTheModel(t *testing.T) {
 	for name, pair := range map[string][2]uint64{
 		"pay": {33 * to1, units(t, record.Pay)}, "gpu": {29 * to1, units(t, record.GpuAmount)},
 		"validator": {2 * to1, units(t, record.ValidatorAmount)}, "gateway": {2 * to1, units(t, record.GatewayAmount)},
-		"top up": {299_998 * to1, units(t, record.ValidatorTopUp)}, "team": {4_125_000, units(t, record.TeamAmount)},
-		"investor": {3_093_750, units(t, record.InvestorAmount)}, "foundation": {2_062_500, units(t, record.FoundationAmount)},
+		"top up": {299_998 * to1, units(t, record.ValidatorTopUp)}, "team": {3_093_750, units(t, record.TeamAmount)},
+		"investor": {3_093_750, units(t, record.InvestorAmount)}, "foundation": {3_093_750, units(t, record.FoundationAmount)},
 		"water": {13_139_969 * to1, units(t, record.WaterAfter)},
 	} {
 		require.Equal(t, pair[0], pair[1], name)

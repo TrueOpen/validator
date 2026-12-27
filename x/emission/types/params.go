@@ -17,9 +17,9 @@ const (
 
 // Rates that fix the total supply. They are not parameters on purpose.
 const (
-	builderTeamRate       = uint64(12_500)
+	builderTeamRate       = uint64(9_375)
 	builderInvestorRate   = uint64(9_375)
-	builderFoundationRate = uint64(6_250)
+	builderFoundationRate = uint64(9_375)
 	decayNumerator        = uint64(97)
 	decayDenominator      = uint64(100)
 	decayPeriodDays       = uint64(30)
