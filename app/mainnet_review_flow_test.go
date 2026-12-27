@@ -176,3 +176,80 @@ func TestThreeOfFiveReviewPenaltiesOnAMainnet(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, penalty.ManualHold)
 }
+
+// The approval that stops a hot key passes every check of a transaction within the
+// gas that is free, with as many members and open proposals as an account can have.
+func TestStoppingAHotKeyFitsTheExemptGas(t *testing.T) {
+	var members []feeExemptKey
+	for seed := range byte(5) {
+		members = append(members, newFeeExemptKey(0x61+seed))
+	}
+	app := newMainnetTestApp(t, members)
+	ctx := app.NewContextLegacy(false, cmtproto.Header{Height: 2, ChainID: mainnetTestChainID, Time: time.Unix(1_800_000_000, 0)}).
+		WithMinGasPrices(sdk.NewDecCoins(sdk.NewDecCoinFromDec(shared.NativeDenom, sdkmath.LegacyMustNewDecFromStr("0.005"))))
+
+	const id = uint64(2)
+	custody, err := app.CustodyKeeper.Custodies.Get(ctx, id)
+	require.NoError(t, err)
+	custody.Threshold = custodytypes.MaxMembers/2 + 1
+	other := func(b byte) string { return sdk.AccAddress(bytes.Repeat([]byte{b}, 20)).String() }
+	for b := byte(1); len(custody.MemberAddresses) < custodytypes.MaxMembers; b++ {
+		custody.MemberAddresses = append(custody.MemberAddresses, other(b))
+	}
+	slices.Sort(custody.MemberAddresses)
+	custody.Limits.HotOperatorAddress, custody.Limits.HotDailyLimit = other(0xf0), shared.NewAmount(1)
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, id, custody))
+
+	deliver := func(ctx sdk.Context, msg sdk.Msg) {
+		t.Helper()
+		_, err := app.MsgServiceRouter().Handler(msg)(ctx, msg)
+		require.NoError(t, err)
+	}
+	limits := func(member, operator string, daily shared.Amount) *custodytypes.MsgCustodySetLimits {
+		return &custodytypes.MsgCustodySetLimits{
+			MemberAddress: member, CustodyId: id, DailyLimit: daily, DelaySeconds: custody.Limits.DelaySeconds,
+			ProposalLifetimeSeconds: custody.Limits.ProposalLifetimeSeconds, HotOperatorAddress: operator, HotDailyLimit: custody.Limits.HotDailyLimit,
+		}
+	}
+	last := members[0].addr.String()
+	open := 0
+	for _, member := range custody.MemberAddresses {
+		for range custodytypes.MaxOpenProposalsPerMember {
+			if open++; open < custodytypes.MaxMembers*custodytypes.MaxOpenProposalsPerMember {
+				deliver(ctx, limits(member, other(0xf1), custody.Limits.DailyLimit))
+			}
+		}
+	}
+	stop, err := app.CustodyKeeper.NextProposalID.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(320), stop, "319 are open")
+	deliver(ctx, limits(custody.MemberAddresses[custodytypes.MaxMembers-1], "", custody.Limits.DailyLimit))
+	proposal, err := app.CustodyKeeper.Proposals.Get(ctx, stop)
+	require.NoError(t, err)
+	approve := func(member string) *custodytypes.MsgCustodyApprove {
+		return &custodytypes.MsgCustodyApprove{MemberAddress: member, ProposalId: stop, CustodyId: id, ActionHash: proposal.ActionHash}
+	}
+	approvals := uint32(1)
+	for _, member := range custody.MemberAddresses[:custodytypes.MaxMembers-1] {
+		if member != last && approvals < custody.Threshold-1 {
+			deliver(ctx, approve(member))
+			approvals++
+		}
+	}
+
+	ctx = ctx.WithIsCheckTx(true)
+	tx := signFeeExemptTx(t, app, ctx, members[0], nil, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx, approve(last))
+	raw, err := app.TxConfig().TxEncoder()(tx)
+	require.NoError(t, err)
+	after, err := app.AnteHandler()(ctx.WithTxBytes(raw), tx, false)
+	require.NoError(t, err)
+	require.NotNil(t, app.v1FeeExemption.custodyUse[id], "counted as urgent for the account")
+	require.Nil(t, app.v1FeeExemption.custodyUse[0])
+	deliver(after, approve(last))
+	proposal, err = app.CustodyKeeper.Proposals.Get(ctx, stop)
+	require.NoError(t, err)
+	require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED, proposal.Status)
+	used := after.GasMeter().GasConsumed()
+	t.Logf("%d gas in all", used)
+	require.Less(t, used, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx/4)
+}

@@ -108,18 +108,22 @@ func (m *msgServer) CustodySetMembers(ctx context.Context, msg *types.MsgCustody
 }
 
 func (m *msgServer) CustodySetLimits(ctx context.Context, msg *types.MsgCustodySetLimits) (*types.MsgCustodySetLimitsResponse, error) {
-	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_SetLimits{
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, limitsAction(msg))
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodySetLimitsResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func limitsAction(msg *types.MsgCustodySetLimits) types.CustodyAction {
+	return types.CustodyAction{Content: &types.CustodyAction_SetLimits{
 		SetLimits: &types.CustodyLimits{
 			DailyLimit: zeroIfOmitted(msg.DailyLimit), UnlimitedDaily: msg.UnlimitedDaily,
 			DelaySeconds: msg.DelaySeconds, ProposalLifetimeSeconds: msg.ProposalLifetimeSeconds,
 			HotOperatorAddress: msg.HotOperatorAddress, HotDailyLimit: zeroIfOmitted(msg.HotDailyLimit),
 			HotDestinationAddresses: msg.HotDestinationAddresses,
 		},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &types.MsgCustodySetLimitsResponse{ProposalId: p.Id, Status: p.Status}, nil
+	}}
 }
 
 // zeroIfOmitted stores the canonical zero, because MsgCustodySetLimits sets an
