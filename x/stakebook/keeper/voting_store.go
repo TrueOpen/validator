@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/core/address"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -42,9 +43,10 @@ type VotingStore struct {
 	// OpenProposals is keyed by snapshot height and proposal, so its first row
 	// is the oldest snapshot still in use.
 	OpenProposals collections.KeySet[collections.Pair[uint64, uint64]]
-	// ProposalVoters marks the delegators whose power was already taken from
-	// their validators, by proposal and delegator.
-	ProposalVoters collections.KeySet[collections.Pair[uint64, string]]
+	// ProposalVoters holds, by proposal and voter, who voted and how. What a voter
+	// delegated is then already taken from its validators. x/gov has the same votes,
+	// but only the newest of each voter once it calls its hook.
+	ProposalVoters collections.Map[collections.Pair[uint64, string], govv1.Vote]
 	// EndedProposals still have ProposalVoters or ProposalValidatorVotes rows
 	// to delete.
 	EndedProposals collections.KeySet[uint64]
@@ -64,7 +66,7 @@ func newVotingStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec
 			collections.PairKeyCodec(collections.Uint64Key, addressKey), codec.CollValue[types.ProposalValidatorVoteState](cdc)),
 		VotingPruneQueue: collections.NewKeySet(sb, votingPruneQueuePrefix, "voting_prune_queue", collections.PairKeyCodec(collections.Uint64Key, checkpointKey)),
 		OpenProposals:    collections.NewKeySet(sb, openProposalsPrefix, "open_proposals", collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)),
-		ProposalVoters:   collections.NewKeySet(sb, proposalVotersPrefix, "proposal_voters", collections.PairKeyCodec(collections.Uint64Key, addressKey)),
+		ProposalVoters:   collections.NewMap(sb, proposalVotersPrefix, "proposal_voters", collections.PairKeyCodec(collections.Uint64Key, addressKey), codec.CollValue[govv1.Vote](cdc)),
 		EndedProposals:   collections.NewKeySet(sb, endedProposalsPrefix, "ended_proposals", collections.Uint64Key),
 		votingWiring:     &votingWiring{},
 	}

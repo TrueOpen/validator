@@ -7,28 +7,21 @@ package app
 // selected by a proposer-supplied flag, a builder-domain action could be
 // labelled "standard" and thereby bypass the gate.
 //
-// The domain does NOT select an electorate. Phase 0 has exactly one electorate
-// and one tally: Cosmos SDK x/gov's default, weighted by bonded `ubond`. The
-// protocol forbids a custom tally outright —
+// The domain does NOT select an electorate or a tally. It keeps builder-domain
+// actions in their own proposal (app/gov_proposal_ante.go) and does nothing else.
 //
-//	"the tally is Cosmos SDK v0.53.6 x/gov's, used unchanged; no custom
-//	 tally is added"
-//	"and the SDK default tally is retained"
-//	"executed by the x/gov tally; hub and task do not re-count votes
-//	 [hard boundary]"
-//	"initialise the x/gov and x/slashing params and verify the default
-//	 tally"
+// The tally is Cosmos SDK x/gov's default, weighted by bonded `ubond`, with one
+// permitted exception: once the real stake on the chain has reached 210 million TO1,
+// proposals are decided by stake in TO1 instead, automatically and for good. Basis:
+// item 11 of the owner's decisions of 2026-12-27, which replaced the earlier rule
+// that no custom tally may exist. The exception is that wide and no wider: before the
+// switch, and for every proposal made before it, the SDK's own function runs. See
+// app/gov_stake_tally.go.
 //
-// — so this file classifies and nothing else. The classification exists because
-// app/gov_proposal_ante.go uses it to keep builder-domain actions in their own
-// proposal, and because Phase 1 will need the rule already written down and
-// auditable before it can define a builder weight.
-//
-// An earlier revision installed a CalculateVoteResultsAndVotingPowerFn that
-// re-implemented x/gov's unexported tally by hand. It was removed: besides being
-// forbidden outright, a hand-copy of an unexported SDK function drifts silently
-// on an SDK upgrade, which is the concrete harm the rule prevents. The SDK
-// tally's own boundaries are pinned instead by app/gov_tally_test.go.
+// An earlier revision re-implemented x/gov's unexported tally by hand. It was
+// removed, because a hand copy drifts silently on an SDK upgrade. The present code
+// calls the SDK instead of copying it, and app/gov_tally_test.go pins the boundaries
+// of the SDK's tally.
 
 import (
 	"strings"

@@ -381,6 +381,10 @@ to; the premise is gone.
 
 ### 12.3 Even the phase gate went: the protocol forbids a custom tally
 
+> Superseded in part on 2026-12-27: a proposal made after the real stake on the chain
+> has reached 210 million TO1 is decided by staked TO1. Everything before that still
+> uses the SDK's own tally. See `app/gov_stake_tally.go`.
+
 Round one kept a phase gate (reading hub `Phase0ParamsV1.native_token_enabled`
 to give builder-domain proposals zero weight in Phase 1). It was deleted because
 **a custom tally is itself forbidden** and the gate can only live inside a tally

@@ -18,7 +18,7 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 		{Name: "expire bootstrap", Run: k.expireBootstrap},
 		{Name: "prune channel usage", Run: k.pruneChannelUsage},
 		{Name: "prune voting checkpoints", Run: k.pruneVotingCheckpoints},
-	}, k.operatorSteps()...), func(ctx context.Context, step string, err error) {
+	}, append(k.operatorSteps(), modulekit.Step{Name: "activate stake voting", Run: k.activateStakeVoting})...), func(ctx context.Context, step string, err error) {
 		sdk.UnwrapSDKContext(ctx).Logger().Error("block step failed", "module", types.ModuleName, "step", step, "err", err)
 	})
 	return nil

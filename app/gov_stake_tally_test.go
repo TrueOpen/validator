@@ -1,0 +1,231 @@
+package app
+
+import (
+	"testing"
+	"time"
+
+	"cosmossdk.io/collections"
+	"cosmossdk.io/log"
+	"cosmossdk.io/math"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
+	abci "github.com/cometbft/cometbft/abci/types"
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/baseapp"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	govv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
+	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
+	"github.com/stretchr/testify/require"
+
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
+	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
+)
+
+func TestVoteTier(t *testing.T) {
+	queue := func(messages ...sdk.Msg) sdk.Msg {
+		return &timelocktypes.MsgQueueTimelocked{Messages: mustPack(t, messages...)}
+	}
+	legacy := func(content govv1beta1.Content) sdk.Msg {
+		msg, err := govv1.NewLegacyContent(content, "")
+		require.NoError(t, err)
+		return msg
+	}
+	routine, high := stakebooktypes.VoteTier_VOTE_TIER_ROUTINE, stakebooktypes.VoteTier_VOTE_TIER_HIGH
+	for name, tc := range map[string]struct {
+		messages []sdk.Msg
+		want     stakebooktypes.VoteTier
+	}{
+		"text":                         {nil, routine},
+		"bank switch":                  {[]sdk.Msg{&banktypes.MsgSetSendEnabled{}}, routine},
+		"treasury payment":             {[]sdk.Msg{queue(&hubtypes.MsgTreasurySpend{})}, routine},
+		"treasury payment and vault":   {[]sdk.Msg{queue(&hubtypes.MsgTreasurySpend{}, &emissiontypes.MsgSpendOverflowVault{})}, high},
+		"rules in the queue":           {[]sdk.Msg{queue(&stakebooktypes.MsgUpdateStakebookParams{})}, high},
+		"upgrade in the queue":         {[]sdk.Msg{&banktypes.MsgSetSendEnabled{}, queue(&upgradetypes.MsgSoftwareUpgrade{})}, high},
+		"rules that are not queued":    {[]sdk.Msg{&hubtypes.MsgUpdateHubParams{}}, high},
+		"punishment of the validators": {[]sdk.Msg{&slashingtypes.MsgUpdateParams{}}, high},
+		"a new validator":              {[]sdk.Msg{legacy(&hubtypes.MintBondV1{})}, high},
+		"a validator less":             {[]sdk.Msg{legacy(&hubtypes.BurnBondV1{})}, high},
+		"legacy text":                  {[]sdk.Msg{legacy(govv1beta1.NewTextProposal("t", "d"))}, routine},
+	} {
+		require.Equal(t, tc.want, voteTier(mustPack(t, tc.messages...)), name)
+	}
+	packed := mustPack(t, &banktypes.MsgSetSendEnabled{})
+	packed[0].ClearCachedValue()
+	require.Equal(t, high, voteTier(packed), "what cannot be read is not routine")
+}
+
+func TestStakeResultsInBondedTokens(t *testing.T) {
+	total, results := stakeResults(stakebookkeeper.StakeTally{Yes: 300, Abstain: 50, No: 40, Veto: 10, Total: 1_000, Passes: true}, math.NewInt(7_000))
+	require.Equal(t, "2800.000000000000000000", total.String())
+	require.Equal(t, "2100", results[govv1.OptionYes].TruncateInt().String())
+	require.Equal(t, "350", results[govv1.OptionAbstain].TruncateInt().String())
+	require.Equal(t, "280", results[govv1.OptionNo].TruncateInt().String())
+	require.Equal(t, "70", results[govv1.OptionNoWithVeto].TruncateInt().String())
+	total, _ = stakeResults(stakebookkeeper.StakeTally{Yes: 300, Abstain: 50, Total: 1_000}, math.NewInt(7_000))
+	require.Equal(t, "350.000000000000000000", total.String(), "only what abstained, so x/gov rejects")
+	total, _ = stakeResults(stakebookkeeper.StakeTally{}, math.NewInt(7_000))
+	require.True(t, total.IsZero())
+}
+
+// The whole way on a chain: validators vote equally until 210 million TO1 are staked,
+// a proposal from before that keeps the old count, later ones follow the stake.
+func TestProposalsFollowTheStakeAfterTheSwitch(t *testing.T) {
+	const to1 = emissiontypes.UTO1PerTO1
+	app, ctx, operator, _ := doubleSignChain(t)
+	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
+	owner := testAccount(1)
+	authority := app.GovKeeper.GetAuthority()
+	delegations, err := app.StakingKeeper.GetAllDelegations(ctx)
+	require.NoError(t, err)
+	require.Len(t, delegations, 1)
+	bonded := sdk.MustAccAddressFromBech32(delegations[0].DelegatorAddress)
+	require.NotEqual(t, owner, bonded)
+
+	deliver := func(app *App, ctx sdk.Context, msg sdk.Msg) error {
+		cached, write := ctx.CacheContext()
+		_, err := app.MsgServiceRouter().Handler(msg)(cached, msg)
+		if err == nil {
+			write()
+		}
+		return err
+	}
+	send := func(msg sdk.Msg) error { t.Helper(); return deliver(app, chain.context(), msg) }
+	deposit := func(from sdk.AccAddress, role stakebooktypes.StakeRole, amount uint64) {
+		t.Helper()
+		require.NoError(t, send(&stakebooktypes.MsgDepositRealStake{DepositorAddress: from.String(), Role: role, Amount: shared.NewAmount(amount)}))
+	}
+	params, err := app.GovKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 100))
+	params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 200))
+	require.NoError(t, app.GovKeeper.Params.Set(ctx, params))
+	propose := func(denom string, expedited bool) (uint64, error) {
+		t.Helper()
+		id, err := app.GovKeeper.ProposalID.Peek(chain.context())
+		require.NoError(t, err)
+		msg := &govv1.MsgSubmitProposal{
+			Messages:       mustPack(t, banktypes.NewMsgSetSendEnabled(authority, []*banktypes.SendEnabled{{Denom: denom, Enabled: false}}, nil)),
+			InitialDeposit: sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 200)), Proposer: owner.String(), Title: denom, Summary: denom, Expedited: expedited,
+		}
+		return id, send(msg)
+	}
+	vote := func(id uint64, voter sdk.AccAddress, option govv1.VoteOption) error {
+		return send(&govv1.MsgVote{ProposalId: id, Voter: voter.String(), Option: option})
+	}
+	active := func() bool {
+		t.Helper()
+		yes, err := app.StakebookKeeper.StakeVotingActive.Get(chain.context())
+		require.NoError(t, err)
+		return yes
+	}
+
+	require.NoError(t, send(banktypes.NewMsgSend(owner, operator, sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 150_000_000*int64(to1))))))
+	deposit(operator, stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR, 150_000_000*to1)
+	deposit(owner, stakebooktypes.StakeRole_STAKE_ROLE_CHANNEL, 60_000_000*to1-22) // the genesis has 21
+	require.Zero(t, countEvents(chain.block(time.Second), "stakebook.v1.EventStakeVotingActivated"))
+	require.False(t, active())
+	old, err := propose("old", false)
+	require.NoError(t, err)
+	deposit(owner, stakebooktypes.StakeRole_STAKE_ROLE_CHANNEL, 1)
+	require.Equal(t, 1, countEvents(chain.block(time.Second), "stakebook.v1.EventStakeVotingActivated"))
+	require.True(t, active())
+
+	_, err = propose("fast", true)
+	require.ErrorIs(t, err, stakebooktypes.ErrProposalSnapshot)
+	yes, err := propose("yes", false)
+	require.NoError(t, err)
+	no, err := propose("no", false)
+	require.NoError(t, err)
+	quiet, err := propose("quiet", false)
+	require.NoError(t, err)
+
+	// The ubond decide the old proposal and nothing else.
+	require.NoError(t, vote(old, bonded, govv1.OptionYes))
+	require.NoError(t, vote(old, owner, govv1.OptionNoWithVeto))
+	for _, id := range []uint64{yes, no, quiet} {
+		require.ErrorIs(t, vote(id, bonded, govv1.OptionYes), stakebooktypes.ErrVotePowerTooLow)
+	}
+	require.NoError(t, vote(yes, operator, govv1.OptionYes))
+	require.NoError(t, vote(yes, owner, govv1.OptionNo))
+	require.NoError(t, vote(no, operator, govv1.OptionNo))
+	require.NoError(t, vote(no, owner, govv1.OptionYes))
+	chain.block(time.Second)
+
+	tally := func(app *App, ctx sdk.Context, id uint64) (bool, govv1.TallyResult) {
+		t.Helper()
+		proposal, err := app.GovKeeper.Proposals.Get(ctx, id)
+		require.NoError(t, err)
+		passes, burn, result, err := app.GovKeeper.Tally(ctx, proposal)
+		require.NoError(t, err)
+		require.False(t, burn)
+		return passes, result
+	}
+	// Jailing the validator takes its votes out and turns both results round.
+	jailed, _ := chain.context().CacheContext()
+	validator, err := app.StakingKeeper.GetValidator(jailed, sdk.ValAddress(operator))
+	require.NoError(t, err)
+	validator.Jailed = true
+	require.NoError(t, app.StakingKeeper.SetValidator(jailed, validator))
+	for id, want := range map[uint64]bool{yes: false, no: true} {
+		passes, _ := tally(app, jailed, id)
+		require.Equal(t, want, passes)
+	}
+	validator.Jailed, validator.Status = false, stakingtypes.Unbonding
+	require.NoError(t, app.StakingKeeper.SetValidator(jailed, validator))
+	passed, _ := tally(app, jailed, no)
+	require.True(t, passed, "a validator that left does not count either")
+
+	// Everybody leaves. It stays stake voting, and the snapshot counts.
+	require.NoError(t, send(&stakebooktypes.MsgRequestUnbond{OwnerAddress: owner.String(), Role: stakebooktypes.StakeRole_STAKE_ROLE_CHANNEL, Amount: shared.NewAmount(60_000_000*to1 - 21)}))
+	chain.block(time.Second)
+	require.True(t, active())
+
+	// An export knows the votes: a changed vote replaces the old one.
+	exported, err := app.ExportAppStateAndValidators(false, nil, nil)
+	require.NoError(t, err)
+	db := dbm.NewMemDB()
+	t.Cleanup(func() { _ = db.Close() })
+	copied := &timelockChain{t: t, now: chain.now, app: New(log.NewNopLogger(), db, nil, true, smokeAppOptions(), baseapp.SetChainID(SimAppChainID))}
+	_, err = copied.app.InitChain(&abci.RequestInitChain{
+		ChainId: SimAppChainID, Validators: []abci.ValidatorUpdate{}, InitialHeight: exported.Height, Time: chain.now,
+		ConsensusParams: simtestutil.DefaultConsensusParams, AppStateBytes: exported.AppState,
+	})
+	require.NoError(t, err)
+	_, err = copied.app.FinalizeBlock(&abci.RequestFinalizeBlock{Height: exported.Height, Time: copied.now, Hash: testFinalizeBlockHash(exported.Height)})
+	require.NoError(t, err)
+	_, err = copied.app.Commit()
+	require.NoError(t, err)
+	var results []govv1.TallyResult
+	for _, chain := range []*timelockChain{chain, copied} {
+		ctx, _ := chain.context().CacheContext()
+		require.NoError(t, deliver(chain.app, ctx, &govv1.MsgVote{ProposalId: no, Voter: operator.String(), Option: govv1.OptionYes}))
+		passes, result := tally(chain.app, ctx, no)
+		require.True(t, passes)
+		require.Equal(t, "0", result.NoCount)
+		results = append(results, result)
+	}
+	require.Equal(t, results[0], results[1])
+
+	chain.block(*params.VotingPeriod)
+	for id, want := range map[uint64]govv1.ProposalStatus{
+		old: govv1.StatusPassed, yes: govv1.StatusPassed, no: govv1.StatusRejected, quiet: govv1.StatusRejected,
+	} {
+		proposal, err := app.GovKeeper.Proposals.Get(chain.context(), id)
+		require.NoError(t, err)
+		require.Equal(t, want, proposal.Status, "%s: %s", proposal.Title, proposal.FailedReason)
+	}
+	chain.block(time.Second)
+	left := 0
+	require.NoError(t, app.GovKeeper.Votes.Walk(chain.context(), nil, func(collections.Pair[uint64, sdk.AccAddress], govv1.Vote) (bool, error) {
+		left++
+		return false, nil
+	}))
+	require.Zero(t, left)
+}

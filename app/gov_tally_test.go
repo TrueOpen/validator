@@ -2,8 +2,8 @@ package app
 
 // x/gov tally boundary tests.
 //
-// The chain must use Cosmos SDK x/gov's default tally unchanged. These tests
-// cover the abstain, jailed and unbond boundaries, and must not write quorum,
+// Before the switch to stake voting (gov_stake_tally.go) the chain counts with the
+// Cosmos SDK's own tally. These tests cover the abstain, jailed and unbond boundaries, and must not write quorum,
 // veto and the pass threshold against one shared denominator.
 //
 // The three denominators in x/gov/keeper/tally.go v0.53.6 are genuinely
@@ -13,8 +13,8 @@ package app
 //	veto      = NoWithVeto / totalVotingPower              (:189)  abstain INCLUDED
 //	threshold = Yes / (totalVotingPower - Abstain)         (:204)  abstain EXCLUDED
 //
-// This app supplies no CalculateVoteResultsAndVotingPowerFn, so these run
-// against the SDK implementation itself. They are therefore an upgrade tripwire:
+// The app calls the SDK's function and copies none of it, so these run against the
+// SDK implementation itself. They are therefore an upgrade tripwire:
 // if an SDK bump changes any denominator, they fail here rather than silently in
 // production. Domain classification is a separate concern; see gov_domain_test.go.
 

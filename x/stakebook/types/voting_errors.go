@@ -17,4 +17,6 @@ var (
 	// ErrStakeVotingThreshold is returned while too little real stake exists
 	// for stake voting.
 	ErrStakeVotingThreshold = errorsmod.Register(ModuleName, 54, "real stake is below the stake voting threshold")
+	// ErrVotePowerTooLow refuses a vote that counts for less than min_vote_power.
+	ErrVotePowerTooLow = errorsmod.Register(ModuleName, 55, "not enough voting power")
 )

@@ -20,6 +20,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/address"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -514,7 +515,7 @@ func TestVotingOverrideTakesFromTheValidatorOnce(t *testing.T) {
 	f.pool(v2, 0, "0")
 	f.pool(v1, 1, "1000")
 
-	require.Equal(t, VoterPower{Own: 50, Delegated: 900}, f.voter(1, v1))
+	require.Equal(t, VoterPower{Own: 50, Self: 50, Delegated: 900}, f.voter(1, v1))
 	taken, err := f.OverrideValidators(f.ctx, 1, a)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []DelegationPower{{f.str(v1), 450}, {f.str(v2), 100}}, taken)
@@ -526,7 +527,7 @@ func TestVotingOverrideTakesFromTheValidatorOnce(t *testing.T) {
 	require.Empty(t, taken)
 
 	require.Equal(t, uint64(553), f.voter(1, a).Total())
-	require.Equal(t, VoterPower{Own: 50, Delegated: 900, Overridden: 450}, f.voter(1, v1))
+	require.Equal(t, VoterPower{Own: 50, Self: 50, Delegated: 900, Overridden: 450}, f.voter(1, v1))
 	require.Equal(t, uint64(500), f.voter(1, v1).Total())
 	require.Zero(t, f.voter(1, v2).Total())
 	require.Equal(t, uint64(950), f.voter(2, v1).Total(), "another proposal is untouched")
@@ -546,7 +547,7 @@ func TestVotingOverrideTakesFromTheValidatorOnce(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrProposalSnapshot)
 	_, err = f.ProposalVoterPower(f.ctx, 1, b)
 	require.ErrorIs(t, err, types.ErrProposalSnapshot)
-	require.ErrorIs(t, f.RestoreProposalVoter(f.ctx, 1, b), types.ErrProposalSnapshot)
+	require.ErrorIs(t, f.RestoreProposalVoter(f.ctx, 1, b, nil), types.ErrProposalSnapshot)
 }
 
 func TestVotingSelfDelegationCountsOnce(t *testing.T) {
@@ -575,7 +576,7 @@ func TestVotingOverrideIsOffWhileValidatorsVoteEqually(t *testing.T) {
 	taken, err := f.OverrideValidators(f.ctx, 1, a)
 	require.NoError(t, err)
 	require.Empty(t, taken)
-	require.NoError(t, f.RestoreProposalVoter(f.ctx, 1, a))
+	require.NoError(t, f.RestoreProposalVoter(f.ctx, 1, a, nil))
 	require.Zero(t, f.writes.sets)
 }
 
@@ -702,7 +703,7 @@ func TestVotingPruneIsBounded(t *testing.T) {
 		require.Zero(t, f.power(voterAddr(10)), "half pruned reads the same")
 	}
 	voters := 0
-	require.NoError(t, f.ProposalVoters.Walk(f.ctx, nil, func(votingVoterKey) (bool, error) { voters++; return false, nil }))
+	require.NoError(t, f.ProposalVoters.Walk(f.ctx, nil, func(votingVoterKey, govv1.Vote) (bool, error) { voters++; return false, nil }))
 	require.Zero(t, voters)
 
 	// Many ended proposals: a bounded number of lookups in one block.
@@ -799,7 +800,7 @@ func TestVotingGenesisRoundTrip(t *testing.T) {
 	require.Equal(t, f.queue(), imported.queue())
 
 	// Without the marker the same delegator would take its power twice.
-	require.NoError(t, imported.RestoreProposalVoter(imported.ctx, 20, voterAddr(10)))
+	require.NoError(t, imported.RestoreProposalVoter(imported.ctx, 20, voterAddr(10), nil))
 	taken, err := imported.OverrideValidators(imported.ctx, 20, voterAddr(10))
 	require.NoError(t, err)
 	require.Empty(t, taken)

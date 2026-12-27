@@ -28,7 +28,7 @@ func (k Keeper) pruneVotingCheckpoints(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	due, err := votingKeyBatch(ctx, k.VotingPruneQueue, new(collections.Range[collections.Pair[uint64, votingKey]]).
+	due, err := votingKeyBatch(ctx, k.VotingPruneQueue.Iterate, new(collections.Range[collections.Pair[uint64, votingKey]]).
 		EndExclusive(collections.PairPrefix[uint64, votingKey](floor+1)))
 	if err != nil {
 		return err
@@ -98,18 +98,32 @@ func (k Keeper) releaseEndedProposals(ctx context.Context) error {
 	return nil
 }
 
+// removeVote also removes the vote from x/gov, whose own tally did not run.
+func (k Keeper) removeVote(ctx context.Context, key collections.Pair[uint64, string]) error {
+	if k.votingWiring.source != nil {
+		voter, err := k.addressCodec.StringToBytes(key.K2())
+		if err != nil {
+			return err
+		}
+		if err := k.votingWiring.source.RemoveVote(ctx, key.K1(), voter); err != nil {
+			return err
+		}
+	}
+	return k.ProposalVoters.Remove(ctx, key)
+}
+
 // clearEndedProposals deletes who voted on the oldest ended proposal.
 func (k Keeper) clearEndedProposals(ctx context.Context) error {
 	proposalID, found, err := firstVotingKey(ctx, k.EndedProposals, nil)
 	if err != nil || !found {
 		return err
 	}
-	voters, err := votingKeyBatch(ctx, k.ProposalVoters, collections.NewPrefixedPairRange[uint64, string](proposalID))
+	voters, err := votingKeyBatch(ctx, k.ProposalVoters.Iterate, collections.NewPrefixedPairRange[uint64, string](proposalID))
 	if err != nil {
 		return err
 	}
 	for _, voter := range voters {
-		if err := k.ProposalVoters.Remove(ctx, voter); err != nil {
+		if err := k.removeVote(ctx, voter); err != nil {
 			return err
 		}
 	}
@@ -123,10 +137,18 @@ func (k Keeper) clearEndedProposals(ctx context.Context) error {
 	return k.EndedProposals.Remove(ctx, proposalID)
 }
 
+// votingRows is an iterator over a map or a key set.
+type votingRows[K any] interface {
+	Valid() bool
+	Next()
+	Key() (K, error)
+	Close() error
+}
+
 // votingKeyBatch returns up to maxVotingPrunePerBlock keys. The iterator is closed
 // before the caller deletes them.
-func votingKeyBatch[K any](ctx context.Context, keys collections.KeySet[K], ranger collections.Ranger[K]) ([]K, error) {
-	rows, err := keys.Iterate(ctx, ranger)
+func votingKeyBatch[K any, I votingRows[K]](ctx context.Context, iterate func(context.Context, collections.Ranger[K]) (I, error), ranger collections.Ranger[K]) ([]K, error) {
+	rows, err := iterate(ctx, ranger)
 	if err != nil {
 		return nil, err
 	}

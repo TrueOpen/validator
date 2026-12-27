@@ -30,6 +30,7 @@ type ProposalReader interface {
 type votingWiring struct {
 	custody   CustodyReader
 	proposals ProposalReader
+	source    ProposalSource
 }
 
 // SetVotingReaders is called once while the app is built.
