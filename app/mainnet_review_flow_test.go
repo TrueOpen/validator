@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"cosmossdk.io/collections"
 	"cosmossdk.io/log"
 	sdkmath "cosmossdk.io/math"
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -243,8 +244,7 @@ func TestStoppingAHotKeyFitsTheExemptGas(t *testing.T) {
 	require.NoError(t, err)
 	after, err := app.AnteHandler()(ctx.WithTxBytes(raw), tx, false)
 	require.NoError(t, err)
-	require.NotNil(t, app.v1FeeExemption.custodyUse[id], "counted as urgent for the account")
-	require.Nil(t, app.v1FeeExemption.custodyUse[0])
+	require.Equal(t, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx, urgentGasUsed(t, app, after, last), "not from the allowance of what can wait")
 	deliver(after, approve(last))
 	proposal, err = app.CustodyKeeper.Proposals.Get(ctx, stop)
 	require.NoError(t, err)
@@ -252,4 +252,15 @@ func TestStoppingAHotKeyFitsTheExemptGas(t *testing.T) {
 	used := after.GasMeter().GasConsumed()
 	t.Logf("%d gas in all", used)
 	require.Less(t, used, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx/4)
+}
+
+// urgentGasUsed is what a member of a custody account used of the allowance for its
+// urgent operations.
+func urgentGasUsed(t *testing.T, app *App, ctx sdk.Context, member string) uint64 {
+	t.Helper()
+	holder, ok := app.txPolicy.urgentHolder(member)
+	require.True(t, ok)
+	row, err := app.HubKeeper.ProtocolQuota.Get(ctx, collections.Join(uint32(custodyQuota), holder))
+	require.NoError(t, err)
+	return row.UsedGas
 }

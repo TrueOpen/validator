@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	sdkmath "cosmossdk.io/math"
@@ -250,7 +252,7 @@ func (u urgentAbove) UrgentFor(_ context.Context, msg sdk.Msg) (uint64, uint32, 
 func TestUrgentCustodyOperationsHaveTheirOwnAllowance(t *testing.T) {
 	member, other := newFeeExemptKey(0x51), newFeeExemptKey(0x52)
 	application := feeExemptApp(t, member, other, newFeeExemptKey(0x53), newFeeExemptKey(0x54))
-	ctx := application.NewContextLegacy(false, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
+	ctx := application.NewUncachedContext(false, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID}).WithExecMode(sdk.ExecModeFinalize)
 	params := hubtypes.RecommendedTestnetTxPolicyParams()
 	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: params}))
 	application.txPolicy.custody = urgentAbove(100)
@@ -279,4 +281,22 @@ func TestUrgentCustodyOperationsHaveTheirOwnAllowance(t *testing.T) {
 	}
 	require.ErrorIs(t, send(member, 101), sdkerrors.ErrInsufficientFee)
 	require.NoError(t, send(other, 101), "another member has an allowance too")
+}
+
+// The messages of a custody member are listed once. One that is missing there would
+// need a fee from an account that may hold nothing.
+func TestEveryCustodyMessageIsSentWithoutAFee(t *testing.T) {
+	application := newTestApp(t)
+	var messages []string
+	for _, url := range application.InterfaceRegistry().ListImplementations(sdk.MsgInterfaceProtoName) {
+		if strings.HasPrefix(url, "/custody.v1.") {
+			messages = append(messages, url)
+		}
+	}
+	slices.Sort(messages)
+	require.Equal(t, messages, hubtypes.CustodyFeeBypassTypeURLs)
+	for _, url := range messages {
+		require.Equal(t, custodyQuota, txPolicyQuotas[url], url)
+		require.Equal(t, v1FeeRoleCustody, v1FeeExemptRoles[url], url)
+	}
 }
