@@ -30,15 +30,18 @@ import (
 const (
 	poolPaidPerSigner        = 1
 	poolPaidPerGatewaySigner = 64
-	poolPaidGas              = 1_000_000_000
-	poolPaidBytes            = 20 << 20
-	poolPaidTxs              = 3_000
-	poolPerDuty              = 2
-	poolPerGateway           = 64
-	poolPerChallenger        = 2
-	poolPerCustodyMember     = 2
-	poolChallengeGas         = 40_000_000
-	poolCustodyGas           = 40_000_000
+	// One full block (200,000,000 gas, 4 MB) of ordinary transactions waits at
+	// most: blocks are filled in the order of arrival, so a duty message waits
+	// behind them, and GPU nodes send some of theirs only a few blocks early.
+	poolPaidGas          = 200_000_000
+	poolPaidBytes        = 4 << 20
+	poolPaidTxs          = 3_000
+	poolPerDuty          = 2
+	poolPerGateway       = 64
+	poolPerChallenger    = 2
+	poolPerCustodyMember = 2
+	poolChallengeGas     = 40_000_000
+	poolCustodyGas       = 40_000_000
 	// Each member of a custody account has one urgent operation waiting, and an
 	// account as many as its members must send together. Neither the other custody
 	// messages nor a single member can keep them out.
