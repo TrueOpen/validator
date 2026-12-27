@@ -34,10 +34,13 @@ func TestUrgentFor(t *testing.T) {
 	raise := func(l *types.CustodyLimits) { l.DailyLimit = shared.NewAmount(dailyLimit * 2) }
 	require.True(t, urgent(set(f.members[0], stopHotKey)))
 	require.False(t, urgent(set(f.members[0], raise)))
+	require.False(t, urgent(set(f.members[0], func(*types.CustodyLimits) {})), "no change")
 	require.False(t, urgent(set(addressOf(0x99), stopHotKey)), "not a member")
 
 	review := &types.MsgCustodyReviewPenalties{MemberAddress: f.members[0], CustodyId: 1}
 	require.True(t, urgent(review))
+	veto := &types.MsgCustodyCancelTimelocked{MemberAddress: f.members[0], CustodyId: 1}
+	require.True(t, urgent(veto))
 	require.False(t, urgent(&types.MsgCustodyReviewPenalties{MemberAddress: addressOf(0x99), CustodyId: 1}), "not a member")
 	require.False(t, urgent(&types.MsgCustodyReviewPenalties{MemberAddress: f.members[0], CustodyId: 2}), "no such account")
 	require.False(t, urgent(&types.MsgCustodyTransfer{MemberAddress: f.members[0], CustodyId: 1}))
@@ -59,4 +62,5 @@ func TestUrgentFor(t *testing.T) {
 	custody.AllowedActions = nil
 	require.NoError(t, f.k.Custodies.Set(f.ctx, 1, custody))
 	require.False(t, urgent(review), "an account that may not review")
+	require.False(t, urgent(veto), "an account that may not cancel")
 }

@@ -12,8 +12,8 @@ import (
 // UrgentFor tells whether msg cannot wait behind the other messages of custody
 // accounts, and for which account, whose threshold it returns. Urgent are a
 // tightening of the limits, which is how members stop a stolen hot key, a review of
-// penalties, and the approvals of both. Only a member can send them, and a proposal
-// only if it is still open. It reads at most the account, the proposal and one id.
+// penalties, the cancellation of a timelocked operation, and the approvals of the
+// three. Only a member can send them, and an approval only while the proposal is open. It reads at most the account, the proposal and one id.
 func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, threshold uint32, urgent bool) {
 	var member string
 	var action types.CustodyAction
@@ -23,6 +23,9 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 	case *types.MsgCustodyReviewPenalties:
 		member, custodyID = m.MemberAddress, m.CustodyId
 		action.Content = &types.CustodyAction_ReviewPenalties{ReviewPenalties: &types.CustodyReviewPenalties{}}
+	case *types.MsgCustodyCancelTimelocked:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{}}
 	case *types.MsgCustodyApprove:
 		proposal, err := k.proposal(ctx, m.ProposalId)
 		if err != nil || proposal.CustodyId != m.CustodyId || proposal.Status != types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN {
@@ -38,9 +41,15 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 	}
 	switch action.Kind() {
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
-		urgent, err = custody.Limits.Tightens(*action.GetSetLimits())
-		urgent = urgent && err == nil
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
+		next := *action.GetSetLimits()
+		tightens, err := custody.Limits.Tightens(next)
+		if err != nil || !tightens {
+			return 0, 0, false
+		}
+		// Limits equal to those in force tighten nothing.
+		same, err := next.Tightens(custody.Limits)
+		urgent = err == nil && !same
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES, types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
 		urgent = slices.Contains(custody.AllowedActions, action.Kind())
 	}
 	if !urgent {

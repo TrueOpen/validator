@@ -547,6 +547,7 @@ func TestUrgentCustodyMessagesKeepTheirOwnQuota(t *testing.T) {
 		require.ErrorIs(t, f.run(ctx, review(4, 4), false), sdkerrors.ErrInsufficientFee, "the total of account 4 is used up")
 		require.NoError(t, f.run(ctx, review(0, 3), false), "a message that could wait does not count")
 		require.ErrorIs(t, f.run(ctx, review(0, 3), false), sdkerrors.ErrInsufficientFee, "one per signer")
+		require.ErrorIs(t, f.run(ctx, review(0, 5), false), sdkerrors.ErrInsufficientFee, "one per signer for all accounts")
 		require.NoError(t, f.run(ctx, review(1, 3), false))
 		require.NoError(t, f.run(ctx, review(2, 3), false))
 		require.Zero(t, f.dec.gas)

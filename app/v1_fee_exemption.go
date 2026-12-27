@@ -180,6 +180,9 @@ type v1FeeExemptionDecorator struct {
 	// custodyUse has the counters of custody messages by the account they are urgent
 	// for, and at 0 those of all that can wait.
 	custodyUse map[uint64]*v1FeeCustodyUse
+	// urgentPerSigner counts the urgent messages of a signer for all accounts, so
+	// that a few keys of many accounts cannot fill a block.
+	urgentPerSigner map[string]uint32
 }
 
 type v1FeeCustodyUse struct {
@@ -188,7 +191,7 @@ type v1FeeCustodyUse struct {
 }
 
 func newV1FeeExemptionDecorator(hub v1FeeExemptionState, builder v1BuilderServiceState, custody custodySignerState, codec address.Codec, limits v1FeeExemptionLimits) *v1FeeExemptionDecorator {
-	return &v1FeeExemptionDecorator{hub: hub, builder: builder, custody: custody, codec: codec, limits: limits, perSigner: map[string]uint32{}, custodyUse: map[uint64]*v1FeeCustodyUse{}}
+	return &v1FeeExemptionDecorator{hub: hub, builder: builder, custody: custody, codec: codec, limits: limits, perSigner: map[string]uint32{}, custodyUse: map[uint64]*v1FeeCustodyUse{}, urgentPerSigner: map[string]uint32{}}
 }
 
 // v1FeeExemptCandidate is a transaction whose messages are all exemptable and
@@ -334,6 +337,9 @@ func (d *v1FeeExemptionDecorator) counters(c v1FeeExemptCandidate) (map[string]u
 		use := d.custodyUse[c.urgentFor]
 		if use == nil {
 			use = &v1FeeCustodyUse{perSigner: map[string]uint32{}}
+			if c.urgentFor != 0 {
+				use.perSigner = d.urgentPerSigner
+			}
 			d.custodyUse[c.urgentFor] = use
 		}
 		return use.perSigner, &use.gas
@@ -347,7 +353,7 @@ func (d *v1FeeExemptionDecorator) reserve(ctx sdk.Context, c v1FeeExemptCandidat
 	defer d.mu.Unlock()
 	if height := ctx.BlockHeight(); height != d.height {
 		d.height, d.perSigner, d.gas = height, map[string]uint32{}, 0
-		d.custodyUse = map[uint64]*v1FeeCustodyUse{}
+		d.custodyUse, d.urgentPerSigner = map[uint64]*v1FeeCustodyUse{}, map[string]uint32{}
 	}
 	limit := d.limits.maxTxsPerCortexSigner
 	if c.builder {
