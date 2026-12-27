@@ -182,7 +182,7 @@ func TestTaskPenaltiesReachTheDayLedger(t *testing.T) {
 
 func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
 	flow := tasktypes.OrderFlow{
-		TaskID: []byte{9}, Day: 1, ModelID: bytes.Repeat([]byte{2}, 32), ProfileVersion: 3,
+		TaskID: []byte{9}, Day: 5, RecordDay: 4, ModelID: bytes.Repeat([]byte{2}, 32), ProfileVersion: 3,
 		Payer: sdk.AccAddress{4}, Gateway: sdk.AccAddress{5}, Worker: sdk.AccAddress{6}, ComputeAmount: 8, InferenceFee: 7,
 		CheckerFees: []tasktypes.OrderCheckerFee{{Checker: sdk.AccAddress{10}, Amount: 11}, {Checker: sdk.AccAddress{12}, Amount: 13}},
 	}
@@ -193,7 +193,7 @@ func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
 	} {
 		flow.Basis = kind
 		want := emissiontypes.OrderFlow{
-			Day: 1, ModelID: flow.ModelID, ProfileVersion: 3, Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
+			Day: 5, RecordDay: 4, ModelID: flow.ModelID, ProfileVersion: 3, Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
 			ComputeAmount: 8, InferenceFee: 7, Basis: basis,
 			CheckerFees: []emissiontypes.CheckerFee{{Checker: sdk.AccAddress{10}, Amount: 11}, {Checker: sdk.AccAddress{12}, Amount: 13}},
 		}

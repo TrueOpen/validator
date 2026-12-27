@@ -306,6 +306,53 @@ func TestSlashReachesBootstrapFundsLast(t *testing.T) {
 	requireGenesisRoundTrip(t, f)
 }
 
+func (f *fixture) committedBond(t *testing.T, operator string) uint64 {
+	t.Helper()
+	bond, err := f.keeper.CommittedServiceBond(f.ctx, operator)
+	require.NoError(t, err)
+	return bond
+}
+
+func TestCommittedBondOfANodeWithBootstrapFundsOnly(t *testing.T) {
+	f, hooks := econFixture(t)
+	funded := econNode(t, f, 0x36, 0)
+	hooks.set(funded, 400_000)
+	require.Equal(t, uint64(400_000), f.committedBond(t, funded), "bootstrap funds alone")
+	hooks.usable[funded] = 0
+	require.Zero(t, f.committedBond(t, funded), "a slot that is taken back")
+
+	_, err := f.keeper.CommittedServiceBond(f.ctx, hubIdentity(t, 0x38).Address)
+	require.Error(t, err)
+}
+
+// What an operator is unbonding stays at stake until it can be withdrawn.
+func TestCommittedBondWhileUnbonding(t *testing.T) {
+	f, hooks := econFixture(t)
+	operator := econNode(t, f, 0x37, 1_000_000)
+	hooks.set(operator, 50_000)
+	f.at(2, econStart+10)
+	_, _, err := f.keeper.BeginServiceUnstake(f.ctx, operator, 300_000, 2)
+	require.NoError(t, err)
+	f.at(3, econStart+20)
+	_, _, err = f.keeper.BeginServiceUnstake(f.ctx, operator, 700_000, 3)
+	require.NoError(t, err)
+	bond, err := f.keeper.GetServiceBondState(f.ctx, operator)
+	require.NoError(t, err)
+	require.Zero(t, bond.ActiveBond)
+	require.Equal(t, uint64(1_050_000), f.committedBond(t, operator))
+
+	_, result := slashForFault(t, f, operator, "unbonding", 100_000, 3)
+	require.Equal(t, uint64(100_000), result.Applied)
+	require.Equal(t, uint64(950_000), f.committedBond(t, operator), "a slash reaches what is unbonding")
+
+	f.at(4, econStart+10+econUnbonding-1)
+	require.Equal(t, uint64(950_000), f.committedBond(t, operator))
+	f.at(5, econStart+10+econUnbonding)
+	require.Equal(t, uint64(750_000), f.committedBond(t, operator), "the first part can be withdrawn")
+	f.at(6, econStart+20+econUnbonding)
+	require.Equal(t, uint64(50_000), f.committedBond(t, operator))
+}
+
 func TestFailedBootstrapSlashChangesNothing(t *testing.T) {
 	f, hooks := econFixture(t)
 	operator := econNode(t, f, 0x33, 1_000_000)

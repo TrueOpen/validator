@@ -18,7 +18,7 @@ import (
 const checkerRole = types.RewardRole_REWARD_ROLE_CHECKER
 
 // newCappedLedger limits the reward of a day to bps of the bond.
-func newCappedLedger(t *testing.T, bps uint32) *ledgerFixture {
+func newCappedLedger(t testing.TB, bps uint32) *ledgerFixture {
 	f := newLedger(t)
 	f.addValidator(100, 500_000*to1, 0, 0)
 	params, err := f.k.Params.Get(f.ctx)
@@ -288,22 +288,26 @@ func TestDailyRewardCapJustBelowTheReward(t *testing.T) {
 	}
 }
 
-// bondedHub answers with the bonds operators have of their own.
+// bondedHub answers with the bonds of the operators.
 type bondedHub struct {
 	*ledgerBank
 	bonds map[string]uint64
 }
 
-func (h *bondedHub) GetServiceBondState(_ context.Context, operator string) (hubtypes.ServiceBondState, error) {
-	bond, found := h.bonds[operator]
-	if !found {
-		return hubtypes.ServiceBondState{}, errors.New("no bond")
-	}
-	return hubtypes.ServiceBondState{OperatorAddress: operator, ActiveBond: bond, EffectiveActiveBond: bond + 500_000*to1}, nil
+func (h *bondedHub) GetServiceBondState(context.Context, string) (hubtypes.ServiceBondState, error) {
+	return hubtypes.ServiceBondState{}, errors.New("not what the limit reads")
 }
 
-// An operator that only checks is in no read of the pool. Its limit goes by its own
-// bond, the largest one it had when its fees of the last days were recorded.
+func (h *bondedHub) CommittedServiceBond(_ context.Context, operator string) (uint64, error) {
+	bond, found := h.bonds[operator]
+	if !found {
+		return 0, errors.New("no bond")
+	}
+	return bond, nil
+}
+
+// An operator that only checks is in no read of the pool. Its limit goes by the
+// largest bond it had when its fees of the last days were recorded.
 func TestDailyRewardCapOfAChecker(t *testing.T) {
 	f := newCappedLedger(t, 500)
 	hub := &bondedHub{ledgerBank: f.bank, bonds: map[string]uint64{who(30).String(): 20_000 * to1, who(31).String(): 3_000_000 * to1, who(32).String(): 0}}

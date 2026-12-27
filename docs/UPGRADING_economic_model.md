@@ -123,8 +123,19 @@ one refuses an order, stops a node or changes what it is paid for its orders:
   of the node's bond. Zero means 2,500 basis points.
 - `operator_daily_reward_bps_of_bond`: the largest INFERENCE and CHECKER reward of one
   operator over all models, as a part of its bond. What is above it stays in the bucket.
-  An operator that takes no orders is held to its own bond, without bootstrap funds.
+  The bond of an operator that takes no orders is read when its check fees are recorded:
+  its own bond, what it is unbonding until that can be withdrawn, and its bootstrap funds.
   Zero sets no limit. A mainnet genesis must set it and starts with 500, which is 5%.
+
+Both belong to the day an order was recorded for dispatch, not to the day it became
+final: the orders of one record day share its limits, whatever days they became final on,
+and what a record day leaves is not added to another. The emission itself is that of the
+day the order became final on. An order whose record day is not known, or more than 14
+days ago, counts for the day it became final on. The chain keeps the rows this needs for
+14 days after the day they belong to, and the bonds for 17 days.
+
+The part of a node's flow that is above its daily limit takes the same part of the check
+fees of its orders out of the emission. The Verifiers are paid those fees in full.
 
 Both take effect from the next day after a change.
 

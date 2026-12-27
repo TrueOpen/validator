@@ -67,7 +67,7 @@ func (f *ledgerFixture) excluded(day uint64, gateway, worker byte) uint64 {
 func (f *ledgerFixture) checkExclusions(day uint64) {
 	f.t.Helper()
 	model := f.model(day)
-	excluded, gpu, gateway := uint64(0), uint64(0), uint64(0)
+	excluded, gpu, gateway, fees := uint64(0), uint64(0), uint64(0), uint64(0)
 	require.NoError(f.t, f.k.DayDispatchFlows.Walk(f.last, collections.NewPrefixedQuadRange[uint64, string, ModelKey, string](day), func(_ dispatchFlowKey, row types.DayDispatchFlow) (bool, error) {
 		excluded += units(f.t, row.ExcludedAmount)
 		return false, nil
@@ -82,8 +82,8 @@ func (f *ledgerFixture) checkExclusions(day uint64) {
 		case types.RewardRole_REWARD_ROLE_GATEWAY:
 			gateway += row.Weight - row.ExcludedWeight
 		case types.RewardRole_REWARD_ROLE_CHECKER:
-			require.Zero(f.t, row.ExcludedWeight)
-			gpu += row.Weight
+			fees += row.ExcludedWeight
+			gpu += row.Weight - row.ExcludedWeight
 		default:
 			gpu += row.Weight - row.ExcludedWeight
 		}
@@ -91,6 +91,13 @@ func (f *ledgerFixture) checkExclusions(day uint64) {
 	}))
 	require.Equal(f.t, gpu, model.GpuTotalWeight)
 	require.Equal(f.t, gateway, model.GatewayTotalWeight)
+	require.NoError(f.t, f.k.DayCheckFees.Walk(f.last, nil, func(key checkFeeKey, row types.DayCheckFee) (bool, error) {
+		if key.K1() == day {
+			fees -= row.ExcludedWeight
+		}
+		return false, nil
+	}))
+	require.Zero(f.t, fees)
 }
 
 const (
@@ -424,7 +431,7 @@ func TestFlowOfANodeIsBoundedPerDay(t *testing.T) {
 		f.checkExclusions(at)
 	}
 	require.NoError(t, f.k.BeginBlocker(f.last))
-	for back, want := range map[uint64]bool{1: true, 2: true, 3: false} {
+	for back, want := range map[uint64]bool{1: true, 2: true, 3: true} {
 		has, err := f.k.WorkerBonds.Has(f.last, collections.Join(day+6-back, who(10).String()))
 		require.NoError(t, err)
 		require.Equal(t, want, has, "the bond of %d days before", back)

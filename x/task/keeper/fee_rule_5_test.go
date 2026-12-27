@@ -253,6 +253,7 @@ func TestFeeRule5SettlesTheDocumentExamples(t *testing.T) {
 			require.Equal(t, 100*unit, flow.ComputeAmount)
 			require.Equal(t, 98*unit, flow.InferenceFee)
 			require.Equal(t, econTestDay, flow.Day)
+			require.Equal(t, econTestDay, flow.RecordDay)
 			require.Equal(t, shared.NewAmount(100*unit), settlement.EmissionAmount)
 
 			response, err := (&queryServer{k: f.keeper}).Settlement(f.ctx, &types.QuerySettlementRequest{TaskId: f.taskID})

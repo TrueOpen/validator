@@ -32,7 +32,10 @@ type CheckerFee struct {
 // by CreditValidatorCash, which must succeed or fail with the payment.
 type OrderFlow struct {
 	// Day is the UTC day the order became final on, which is the current one.
-	Day            uint64
+	Day uint64
+	// RecordDay is the UTC day the order was recorded for dispatch, which the daily
+	// limits belong to. Zero means that it is not known.
+	RecordDay      uint64
 	ModelID        []byte
 	ProfileVersion uint32
 	Payer          sdk.AccAddress
@@ -49,6 +52,15 @@ type OrderFlow struct {
 	// of an order that was not paid, or not settled yet, count without its amount.
 	CheckerFees []CheckerFee
 	Basis       DispatchBasis
+}
+
+// LimitDay is the day whose limits the order counts for: its record day, or the day it
+// became final on when the record day is not known, later, or over RecordLagDays ago.
+func (f OrderFlow) LimitDay() uint64 {
+	if f.RecordDay == 0 || f.RecordDay > f.Day || f.Day-f.RecordDay > RecordLagDays {
+		return f.Day
+	}
+	return f.RecordDay
 }
 
 // Validate checks what does not need the store.
