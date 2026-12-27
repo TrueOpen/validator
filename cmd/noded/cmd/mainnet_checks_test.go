@@ -9,6 +9,7 @@ import (
 	clienthelpers "cosmossdk.io/client/v2/helpers"
 	"cosmossdk.io/log"
 	abci "github.com/cometbft/cometbft/abci/types"
+	cmttypes "github.com/cometbft/cometbft/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/server"
@@ -22,12 +23,17 @@ import (
 )
 
 // runGenesisValidate runs the command as built by NewRootCmd.
-func runGenesisValidate(t *testing.T, chainID string, height int64) (string, error) {
+func runGenesisValidate(t *testing.T, chainID string, height int64, block ...cmttypes.BlockParams) (string, error) {
 	t.Helper()
 	state, err := json.Marshal(startTestApp(t, chainID).DefaultGenesis())
 	require.NoError(t, err)
 	genesis := genutiltypes.NewAppGenesisWithVersion(chainID, state)
 	genesis.InitialHeight = height
+	if len(block) > 0 {
+		params := cmttypes.DefaultConsensusParams()
+		params.Block = block[0]
+		genesis.Consensus = &genutiltypes.ConsensusGenesis{Params: params}
+	}
 	path := filepath.Join(t.TempDir(), "genesis.json")
 	require.NoError(t, genesis.SaveAs(path))
 
@@ -54,6 +60,12 @@ func startTestApp(t *testing.T, chainID string) *nodeapp.App {
 
 func TestGenesisValidateRunsTheMainnetChecks(t *testing.T) {
 	_, err := runGenesisValidate(t, "trueopen-1", 1)
+	require.ErrorContains(t, err, "consensus block max_gas", "the defaults have no limit")
+	limits := cmttypes.BlockParams{MaxBytes: 4_000_000, MaxGas: 99_999_999}
+	_, err = runGenesisValidate(t, "trueopen-1", 1, limits)
+	require.ErrorContains(t, err, "got 99999999")
+	limits.MaxGas = 200_000_000
+	_, err = runGenesisValidate(t, "trueopen-1", 1, limits)
 	require.ErrorContains(t, err, "must set hub beacon.vrf_required_from_height to 1")
 
 	output, _ := runGenesisValidate(t, "trueopen-1", 500)

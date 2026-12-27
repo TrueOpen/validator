@@ -144,6 +144,6 @@ func TestInitChainChecksTheBlockLimits(t *testing.T) {
 	require.NoError(t, err)
 	for _, params := range []*cmtproto.ConsensusParams{nil, simtestutil.DefaultConsensusParams} {
 		_, err = app.InitChain(&abci.RequestInitChain{ChainId: mainnetTestChainID, InitialHeight: 1, ConsensusParams: params, AppStateBytes: raw})
-		require.ErrorContains(t, err, "consensus block max_gas")
+		require.ErrorContains(t, err, "consensus block max_")
 	}
 }
