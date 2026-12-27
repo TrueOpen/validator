@@ -888,13 +888,10 @@
           "format": "int64",
           "type": "integer"
         },
-        "operator_daily_reward_caps": {
-          "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nby the size of its bond. The last entry whose from_bond the bond reaches applies,\nand the first one below that. What is above it stays in the bucket; the pay for\norders is not affected. Empty sets no limit. Ascending by from_bond, each value\nonce, with max_reward never lower than in the entry before; at most 16 entries.",
-          "items": {
-            "$ref": "#/definitions/emission.v1.OperatorDailyRewardCapV1",
-            "type": "object"
-          },
-          "type": "array"
+        "operator_daily_reward_bps_of_bond": {
+          "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nas a part of its whole bond in basis points. What is above it stays in the\nbucket; the pay for orders is not affected. Zero sets no limit. At most 10000.",
+          "format": "int64",
+          "type": "integer"
         },
         "outlier_bucket_width_bps": {
           "description": "Relative width of one histogram bucket, in basis points.",
@@ -978,19 +975,6 @@
         "MODEL_DAY_OUTCOME_FEW_ENTITIES"
       ],
       "type": "string"
-    },
-    "emission.v1.OperatorDailyRewardCapV1": {
-      "description": "OperatorDailyRewardCapV1 is the daily reward limit from a size of the bond on.",
-      "properties": {
-        "from_bond": {
-          "$ref": "#/definitions/shared.v1.Amount"
-        },
-        "max_reward": {
-          "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Positive."
-        }
-      },
-      "type": "object"
     },
     "emission.v1.OverflowVaultState": {
       "description": "OverflowVaultState is the sealed vault that receives overflow, forfeited and\nexpired rewards.",
@@ -9713,6 +9697,59 @@
       },
       "type": "object"
     },
+    "task.v1.GatewayLapseReasonV1": {
+      "default": "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
+      "description": "GatewayLapseReasonV1 is why a gateway lost its standing. When several apply\nat once the lowest number is recorded.\n\n - GATEWAY_LAPSE_REASON_V1_UNSPECIFIED: Never written.\n - GATEWAY_LAPSE_REASON_V1_NOT_IN_SET: It is not in the BuilderSet in force, or its admission was revoked.\n - GATEWAY_LAPSE_REASON_V1_SERVICE_KEY: Its service key is not active.\n - GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE: Its compensation account is below builder_compensation_account_min_balance.",
+      "enum": [
+        "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
+        "GATEWAY_LAPSE_REASON_V1_NOT_IN_SET",
+        "GATEWAY_LAPSE_REASON_V1_SERVICE_KEY",
+        "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE"
+      ],
+      "type": "string"
+    },
+    "task.v1.GatewayLapseV1": {
+      "description": "GatewayLapseV1 is one span of heights in which a gateway had no standing.",
+      "properties": {
+        "from_height": {
+          "description": "First block at whose end the standing was missing.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/definitions/task.v1.GatewayLapseReasonV1",
+          "description": "Reason at from_height."
+        },
+        "until_height": {
+          "description": "First block at whose end it was back; zero while the lapse is open.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.GatewayStandingState": {
+      "description": "GatewayStandingState records the heights at which a gateway could not record\norders (key builder_address). It is kept at the end of each block, for the\nmembers of the BuilderSet and for the gateways that already have a row. That\nstarts when worker_record_window_blocks is first set and does not stop when it\nis cleared: a Session keeps the value it was created with. The balance is\ncompared with the parameters in force. An order recorded with\nMsgRecordOwnDispatch needs an accept_height in no lapse, that is outside\nfrom_height \u003c= accept_height \u003c until_height, and not below since_height.",
+      "properties": {
+        "builder_address": {
+          "type": "string"
+        },
+        "lapses": {
+          "description": "Ascending and disjoint; only the last can be open. A lapse that no order\ncan still refer to is dropped, and so is the oldest above the limit of 16.",
+          "items": {
+            "$ref": "#/definitions/task.v1.GatewayLapseV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "since_height": {
+          "description": "First height this row covers.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.GenerationLimitParamsV1": {
       "description": "GenerationLimitParamsV1 bounds GenerationParamsV1 wire collections.",
       "properties": {
@@ -10501,6 +10538,15 @@
       "properties": {
         "cleanup": {
           "$ref": "#/definitions/task.v1.TaskCleanupProgressViewV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryGatewayStandingResponse": {
+      "description": "QueryGatewayStandingResponse returns its row.",
+      "properties": {
+        "standing": {
+          "$ref": "#/definitions/task.v1.GatewayStandingState"
         }
       },
       "type": "object"
@@ -19232,6 +19278,37 @@
           }
         },
         "summary": "EpochTaskSummary returns the retained immutable receipt. Epoch zero is\ninvalid, an in-progress fold fails precondition, and a missing or pruned\nreceipt is not found. Partial cursor state is never returned.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/gateway_standing/{builder_address}": {
+      "get": {
+        "operationId": "Query_GatewayStanding",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "builder_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryGatewayStandingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "GatewayStanding returns the heights at which a gateway could not record\norders. NotFound when the chain keeps no row for it.",
         "tags": [
           "Query"
         ]
