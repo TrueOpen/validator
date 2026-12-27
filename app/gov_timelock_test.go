@@ -11,6 +11,7 @@ import (
 
 	msgv1 "cosmossdk.io/api/cosmos/msg/v1"
 	"cosmossdk.io/log"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
@@ -18,9 +19,13 @@ import (
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	govv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
+	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	gogoproto "github.com/cosmos/gogoproto/proto"
 	"github.com/stretchr/testify/require"
 	protov2 "google.golang.org/protobuf/proto"
@@ -28,6 +33,7 @@ import (
 
 	"github.com/TrueOpen/node/internal/testutil/sessionfixture"
 	"github.com/TrueOpen/node/internal/testutil/wirefixture"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
@@ -39,17 +45,11 @@ import (
 // without the timelock: none of them sets a parameter of the economic model or
 // pays from a protocol fund.
 var directGovernanceMsgTypeURLs = []string{
-	"/cosmos.auth.v1beta1.MsgUpdateParams",
 	"/cosmos.bank.v1beta1.MsgSetSendEnabled",
 	"/cosmos.bank.v1beta1.MsgUpdateParams",
-	"/cosmos.consensus.v1.MsgUpdateParams",
 	"/cosmos.distribution.v1beta1.MsgUpdateParams",
 	"/cosmos.gov.v1.MsgExecLegacyContent",
-	"/cosmos.gov.v1.MsgUpdateParams",
-	"/cosmos.slashing.v1beta1.MsgUpdateParams",
-	"/cosmos.staking.v1beta1.MsgUpdateParams",
 	"/cosmos.upgrade.v1beta1.MsgCancelUpgrade",
-	"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade",
 	"/hub.v1.MsgSetModelAuditConfig",
 	"/hub.v1.MsgSetModelStatus",
 	"/hub.v1.MsgSetProfileStatus",
@@ -138,6 +138,14 @@ func TestProposalTimelockDecorator(t *testing.T) {
 		"unwrapped spend":            {submission(t, direct, &hubtypes.MsgTreasurySpend{}), "must be wrapped", "must be wrapped"},
 		"unwrapped stakebook params": {submission(t, &stakebooktypes.MsgUpdateStakebookParams{}), "must be wrapped", "must be wrapped"},
 		"unwrapped delay change":     {submission(t, &timelocktypes.MsgUpdateTimelockParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped upgrade":          {submission(t, &upgradetypes.MsgSoftwareUpgrade{}), "must be wrapped", "must be wrapped"},
+		"unwrapped voting rules":     {submission(t, &govv1.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped validator limit":  {submission(t, &stakingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped block limits":     {submission(t, &consensustypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped account rules":    {submission(t, &authtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped jailing rules":    {submission(t, &slashingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"wrapped upgrade":            {submission(t, queue(&upgradetypes.MsgSoftwareUpgrade{}, &govv1.MsgUpdateParams{})), "", ""},
+		"withdrawn upgrade":          {submission(t, &upgradetypes.MsgCancelUpgrade{}), "", ""},
 		"nested queue":               {submission(t, queue(queue(hub))), "cannot queue another one", "cannot queue another one"},
 		"proposal in a proposal":     {submission(t, submission(t, hub)), "must be wrapped", "must be wrapped"},
 		"proposal in a queue":        {submission(t, queue(submission(t, submission(t, hub)))), "must be wrapped", "must be wrapped"},
@@ -218,11 +226,11 @@ func (c *timelockChain) context() sdk.Context {
 	return c.app.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: c.app.LastBlockHeight() + 1, Time: c.now})
 }
 
-func (c *timelockChain) block(after time.Duration) *abci.ResponseFinalizeBlock {
+func (c *timelockChain) block(after time.Duration, txs ...[]byte) *abci.ResponseFinalizeBlock {
 	c.t.Helper()
 	c.now = c.now.Add(after)
 	height := c.app.LastBlockHeight() + 1
-	response, err := c.app.FinalizeBlock(&abci.RequestFinalizeBlock{Height: height, Time: c.now, Hash: testFinalizeBlockHash(height)})
+	response, err := c.app.FinalizeBlock(&abci.RequestFinalizeBlock{Height: height, Time: c.now, Hash: testFinalizeBlockHash(height), Txs: txs})
 	require.NoError(c.t, err)
 	_, err = c.app.Commit()
 	require.NoError(c.t, err)
@@ -322,6 +330,220 @@ func TestTimelockedProposalsRunOnTheRealChain(t *testing.T) {
 			chain.block(time.Second)
 		})
 	}
+}
+
+// Upgrades and voting rules wait like the economic rules do. Three of the five
+// members of the canceller's account let one upgrade run early, once, and nothing else.
+func TestTheCancellerExpeditesOnlyAPassedUpgrade(t *testing.T) {
+	app, ctx, _, _ := doubleSignChain(t)
+	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
+	chain.block(0)
+	authority := app.GovKeeper.GetAuthority()
+
+	ctx = chain.context()
+	delegations, err := app.StakingKeeper.GetAllDelegations(ctx)
+	require.NoError(t, err)
+	require.Len(t, delegations, 1)
+	voter := sdk.MustAccAddressFromBech32(delegations[0].DelegatorAddress)
+	custody := custodytypes.Custody{
+		Id: 2, Address: custodytypes.CustodyAddress(2).String(), Name: "canceller", Threshold: 3, MemberVersion: 1,
+		AllowedActions: []custodytypes.CustodyActionKind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
+		},
+		Limits: custodytypes.CustodyLimits{DailyLimit: shared.NewAmount(1), HotDailyLimit: shared.NewAmount(0), DelaySeconds: 172_800, ProposalLifetimeSeconds: 604_800},
+	}
+	for i := range byte(5) {
+		custody.MemberAddresses = append(custody.MemberAddresses, testAccount(0x51+i).String())
+	}
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, custody.Id, custody))
+	require.NoError(t, app.CustodyKeeper.CustodyByAddress.Set(ctx, custodytypes.CustodyAddress(custody.Id), custody.Id))
+	params, err := app.TimelockKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.CancellerAddress = custody.Address
+	require.NoError(t, app.TimelockKeeper.Params.Set(ctx, params))
+
+	rules, err := app.GovKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	changed := rules
+	changed.Quorum = "0.4"
+	height := app.LastBlockHeight()
+	upgrade := func(name string, at int64) sdk.Msg {
+		return &upgradetypes.MsgSoftwareUpgrade{Authority: authority, Plan: upgradetypes.Plan{Name: name, Height: at}}
+	}
+	newRules := &govv1.MsgUpdateParams{Authority: authority, Params: changed}
+	for _, messages := range [][]sdk.Msg{
+		{upgrade("urgent", height+1_000)}, {newRules}, {upgrade("mixed", height+1_000), newRules}, {upgrade("late", height+4)},
+	} {
+		queue := &timelocktypes.MsgQueueTimelocked{Authority: authority, Messages: mustPack(t, messages...)}
+		proposal, err := app.GovKeeper.SubmitProposal(ctx, []sdk.Msg{queue}, "", "upgrade", "upgrade", voter, false)
+		require.NoError(t, err)
+		require.NoError(t, app.GovKeeper.ActivateVotingPeriod(ctx, proposal))
+		castVote(t, app, ctx, proposal.Id, voter, govv1.OptionYes)
+	}
+	proposals := uint64(0)
+	expedite := func(id uint64, approvals int) custodytypes.CustodyProposal {
+		t.Helper()
+		ctx := chain.context()
+		deliver := func(msg sdk.Msg) {
+			t.Helper()
+			_, err := app.MsgServiceRouter().Handler(msg)(ctx, msg)
+			require.NoError(t, err)
+		}
+		deliver(&custodytypes.MsgCustodyExpediteUpgrade{MemberAddress: custody.MemberAddresses[0], CustodyId: custody.Id, OperationId: id, Reason: "stops a fault"})
+		proposals++
+		for _, member := range custody.MemberAddresses[1:approvals] {
+			proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
+			require.NoError(t, err)
+			deliver(&custodytypes.MsgCustodyApprove{MemberAddress: member, CustodyId: custody.Id, ProposalId: proposals, ActionHash: proposal.ActionHash})
+		}
+		proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposals)
+		require.NoError(t, err)
+		return proposal
+	}
+	const (
+		opened = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN
+		done   = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED
+		failed = custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_FAILED
+	)
+	plan := func() string {
+		plan, err := app.UpgradeKeeper.GetUpgradePlan(chain.context())
+		if errors.Is(err, upgradetypes.ErrNoUpgradePlanFound) {
+			return ""
+		}
+		require.NoError(t, err)
+		return plan.Name
+	}
+	quorum := func() string {
+		params, err := app.GovKeeper.Params.Get(chain.context())
+		require.NoError(t, err)
+		return params.Quorum
+	}
+
+	require.Equal(t, failed, expedite(1, 3).Status, "no proposal has passed")
+	chain.block(*rules.VotingPeriod + time.Second)
+	for id := uint64(1); id <= 4; id++ {
+		require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_QUEUED, chain.operation(id).Status)
+	}
+	require.Equal(t, opened, expedite(1, 2).Status, "two members are not enough")
+	chain.block(time.Second)
+	require.Empty(t, plan())
+	require.Equal(t, rules.Quorum, quorum())
+
+	require.Equal(t, failed, expedite(2, 3).Status, "voting rules always wait")
+	require.Equal(t, failed, expedite(3, 3).Status, "also when an upgrade is beside them")
+	require.Equal(t, done, expedite(1, 3).Status)
+	require.Equal(t, failed, expedite(1, 3).Status, "due already")
+	require.Empty(t, plan(), "it runs at the end of the block")
+	now := uint64(chain.now.Unix())
+	response := chain.block(0)
+	require.Equal(t, 1, countEvents(response, "timelock.v1.EventOperationExecuted"))
+	require.Equal(t, "urgent", plan())
+	operation := chain.operation(1)
+	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_EXECUTED, operation.Status)
+	require.Equal(t, now, operation.ExecutableTime)
+	require.Equal(t, custody.Address, operation.ExpeditedByAddress)
+	require.Equal(t, "stops a fault", operation.ExpediteReason)
+	require.Equal(t, operation.FinishedHeight, operation.ExpeditedHeight)
+	require.NoError(t, operation.Validate())
+	require.Equal(t, failed, expedite(1, 3).Status, "an approval works once")
+	_, err = app.ExportAppStateAndValidators(false, nil, nil)
+	require.NoError(t, err)
+
+	chain.block(48*time.Hour - 3*time.Second)
+	require.Equal(t, rules.Quorum, quorum())
+	chain.block(3 * time.Second)
+	require.Equal(t, "0.4", quorum())
+	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_FAILED, chain.operation(4).Status)
+	require.Contains(t, chain.operation(4).FailureReason, "in the past", "the height of an upgrade has to leave room for the wait")
+}
+
+// While parameters of the node wait, nothing about them changes and the members of the
+// canceller's account can still send their transactions.
+func TestQueuedNodeParametersCanBeCancelled(t *testing.T) {
+	app, ctx, _, _ := doubleSignChain(t)
+	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
+	chain.block(0)
+	authority := app.GovKeeper.GetAuthority()
+
+	ctx = chain.context()
+	delegations, err := app.StakingKeeper.GetAllDelegations(ctx)
+	require.NoError(t, err)
+	voter := sdk.MustAccAddressFromBech32(delegations[0].DelegatorAddress)
+	custody := custodytypes.Custody{
+		Id: 2, Address: custodytypes.CustodyAddress(2).String(), Name: "canceller", Threshold: 2, MemberVersion: 1,
+		AllowedActions: []custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
+		Limits:         custodytypes.CustodyLimits{DailyLimit: shared.NewAmount(1), HotDailyLimit: shared.NewAmount(0), DelaySeconds: 172_800, ProposalLifetimeSeconds: 604_800},
+	}
+	members := []feeExemptKey{newFeeExemptKey(0x61), newFeeExemptKey(0x62), newFeeExemptKey(0x63)}
+	for _, member := range members {
+		custody.MemberAddresses = append(custody.MemberAddresses, member.addr.String())
+		app.AuthKeeper.SetAccount(ctx, app.AuthKeeper.NewAccountWithAddress(ctx, member.addr))
+	}
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, custody.Id, custody))
+	require.NoError(t, app.CustodyKeeper.CustodyByAddress.Set(ctx, custodytypes.CustodyAddress(custody.Id), custody.Id))
+	timelock, err := app.TimelockKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	timelock.CancellerAddress = custody.Address
+	require.NoError(t, app.TimelockKeeper.Params.Set(ctx, timelock))
+
+	accounts := app.AuthKeeper.GetParams(ctx)
+	accounts.TxSizeCostPerByte++
+	jailing, err := app.SlashingKeeper.GetParams(ctx)
+	require.NoError(t, err)
+	jailing.SignedBlocksWindow++
+	blocks := *simtestutil.DefaultConsensusParams
+	limits := *blocks.Block
+	limits.MaxGas = 50_000_000
+	newLimits := &consensustypes.MsgUpdateParams{Authority: authority, Block: &limits, Evidence: blocks.Evidence, Validator: blocks.Validator}
+	newRules := []sdk.Msg{&authtypes.MsgUpdateParams{Authority: authority, Params: accounts}, &slashingtypes.MsgUpdateParams{Authority: authority, Params: jailing}}
+	for _, messages := range [][]sdk.Msg{append([]sdk.Msg{newLimits}, newRules...), {newLimits}} {
+		queue := &timelocktypes.MsgQueueTimelocked{Authority: authority, Messages: mustPack(t, messages...)}
+		proposal, err := app.GovKeeper.SubmitProposal(ctx, []sdk.Msg{queue}, "", "node", "node", voter, false)
+		require.NoError(t, err)
+		require.NoError(t, app.GovKeeper.ActivateVotingPeriod(ctx, proposal))
+		castVote(t, app, ctx, proposal.Id, voter, govv1.OptionYes)
+	}
+	rules, err := app.GovKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	inForce := func() (int64, uint64, int64) {
+		limits := app.App.BaseApp.GetConsensusParams(chain.context())
+		jailing, err := app.SlashingKeeper.GetParams(chain.context())
+		require.NoError(t, err)
+		return limits.Block.MaxGas, app.AuthKeeper.GetParams(chain.context()).TxSizeCostPerByte, jailing.SignedBlocksWindow
+	}
+	gas, size, window := inForce()
+	require.NotEqual(t, limits.MaxGas, gas)
+	unchanged := func() {
+		t.Helper()
+		nowGas, nowSize, nowWindow := inForce()
+		require.Equal(t, []any{gas, size, window}, []any{nowGas, nowSize, nowWindow})
+	}
+
+	chain.block(*rules.VotingPeriod + time.Second)
+	for id := uint64(1); id <= 2; id++ {
+		require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_QUEUED, chain.operation(id).Status)
+	}
+	unchanged()
+	send := func(member feeExemptKey, message sdk.Msg) {
+		t.Helper()
+		ctx := chain.context()
+		raw, err := app.TxConfig().TxEncoder()(signFeeExemptTx(t, app, ctx, member, nil, 1_000_000, message))
+		require.NoError(t, err)
+		response := chain.block(time.Second, raw)
+		require.Len(t, response.TxResults, 1)
+		require.Zero(t, response.TxResults[0].Code, response.TxResults[0].Log)
+	}
+	send(members[0], &custodytypes.MsgCustodyCancelTimelocked{MemberAddress: custody.MemberAddresses[0], CustodyId: custody.Id, OperationId: 1, Reason: "not agreed"})
+	proposal, err := app.CustodyKeeper.Proposals.Get(chain.context(), 1)
+	require.NoError(t, err)
+	send(members[1], &custodytypes.MsgCustodyApprove{MemberAddress: custody.MemberAddresses[1], CustodyId: custody.Id, ProposalId: 1, ActionHash: proposal.ActionHash})
+	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_CANCELLED, chain.operation(1).Status)
+	unchanged()
+
+	chain.block(48 * time.Hour)
+	require.Equal(t, timelocktypes.OperationStatus_OPERATION_STATUS_EXECUTED, chain.operation(2).Status, chain.operation(2).FailureReason)
+	nowGas, nowSize, nowWindow := inForce()
+	require.Equal(t, []any{limits.MaxGas, size, window}, []any{nowGas, nowSize, nowWindow}, "only what nobody cancelled")
 }
 
 // TestCancelTimelockedMatchesPinnedWire checks the wallet signing bytes against

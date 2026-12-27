@@ -169,42 +169,109 @@ func (k Keeper) queueOperation(ctx context.Context, packed []*codectypes.Any) (t
 	})
 }
 
+// checkCanceller refuses an address that is not the canceller_address in force. The
+// caller must have authenticated it.
+func (k Keeper) checkCanceller(ctx context.Context, address string) (string, error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return "", err
+	}
+	if params.CancellerAddress == "" {
+		return "", types.ErrInvalidCanceller.Wrap("there is no canceller")
+	}
+	want, err := k.addressCodec.StringToBytes(params.CancellerAddress)
+	if err != nil {
+		return "", types.ErrInvariantBroken.Wrapf("canceller_address: %s", err)
+	}
+	got, err := k.addressCodec.StringToBytes(address)
+	if err != nil || !bytes.Equal(got, want) {
+		return "", types.ErrInvalidCanceller.Wrapf("%q", address)
+	}
+	return params.CancellerAddress, nil
+}
+
+// queuedOperation returns an operation that still waits.
+func (k Keeper) queuedOperation(ctx context.Context, id uint64) (types.QueuedOperation, error) {
+	found, err := k.Operations.Has(ctx, id)
+	if err != nil {
+		return types.QueuedOperation{}, err
+	}
+	if !found {
+		return types.QueuedOperation{}, types.ErrOperationNotFound.Wrapf("%d", id)
+	}
+	operation, err := k.Operations.Get(ctx, id)
+	if err != nil {
+		return operation, err
+	}
+	if operation.Status != types.OperationStatus_OPERATION_STATUS_QUEUED {
+		return operation, types.ErrOperationNotQueued.Wrapf("%d is %s", id, operation.Status)
+	}
+	return operation, nil
+}
+
+// ExpediteUpgradeFor makes a queued software upgrade due now, in the name of
+// canceller, which has to be the canceller_address in force. Every operation here
+// comes from a proposal that passed, so this shortens a wait and replaces no vote.
+// The operation then runs at the end of this block, which is why it works only
+// once. x/custody is the only caller, so several people must have agreed; the caller
+// must have authenticated the address.
+func (k Keeper) ExpediteUpgradeFor(ctx context.Context, canceller string, operationID uint64, reason string) error {
+	canceller, err := k.checkCanceller(ctx, canceller)
+	if err != nil {
+		return err
+	}
+	if err := types.ValidateCancelReason(reason); err != nil {
+		return types.ErrInvalidReason.Wrap(err.Error())
+	}
+	operation, err := k.queuedOperation(ctx, operationID)
+	if err != nil {
+		return err
+	}
+	if !operation.IsSoftwareUpgrade() {
+		return types.ErrNotExpeditable.Wrapf("%d is not one software upgrade", operationID)
+	}
+	now, err := blockUnix(ctx)
+	if err != nil {
+		return err
+	}
+	if operation.ExecutableTime <= now {
+		return types.ErrNotExpeditable.Wrapf("%d is already due", operationID)
+	}
+	if err := k.Queue.Remove(ctx, queueKeyOf(operation)); err != nil {
+		return err
+	}
+	before := operation.ExecutableTime
+	operation.ExecutableTime = now
+	operation.ExpeditedByAddress, operation.ExpediteReason = canceller, reason
+	if operation.ExpeditedHeight, err = blockHeight(ctx); err != nil {
+		return err
+	}
+	if err := k.Operations.Set(ctx, operationID, operation); err != nil {
+		return err
+	}
+	if err := k.Queue.Set(ctx, queueKeyOf(operation)); err != nil {
+		return err
+	}
+	return emitTypedEvent(ctx, &types.EventOperationExpedited{
+		OperationId: operationID, ExpeditedByAddress: canceller, Reason: reason, PreviousExecutableTime: before,
+	})
+}
+
 // CancelTimelockedFor cancels a queued operation in the name of canceller, which
 // has to be the canceller_address in force. x/custody calls it when the canceller
 // is a custody account; the caller must have authenticated the address. Nothing
 // is written when it returns an error from a check.
 func (k Keeper) CancelTimelockedFor(ctx context.Context, canceller string, operationID uint64, reason string) error {
-	params, err := k.Params.Get(ctx)
+	canceller, err := k.checkCanceller(ctx, canceller)
 	if err != nil {
 		return err
-	}
-	if params.CancellerAddress == "" {
-		return types.ErrInvalidCanceller.Wrap("cancelling is turned off")
-	}
-	want, err := k.addressCodec.StringToBytes(params.CancellerAddress)
-	if err != nil {
-		return types.ErrInvariantBroken.Wrapf("canceller_address: %s", err)
-	}
-	got, err := k.addressCodec.StringToBytes(canceller)
-	if err != nil || !bytes.Equal(got, want) {
-		return types.ErrInvalidCanceller.Wrapf("%q", canceller)
 	}
 	if err := types.ValidateCancelReason(reason); err != nil {
 		return types.ErrInvalidReason.Wrap(err.Error())
 	}
-	found, err := k.Operations.Has(ctx, operationID)
+	operation, err := k.queuedOperation(ctx, operationID)
 	if err != nil {
 		return err
-	}
-	if !found {
-		return types.ErrOperationNotFound.Wrapf("%d", operationID)
-	}
-	operation, err := k.Operations.Get(ctx, operationID)
-	if err != nil {
-		return err
-	}
-	if operation.Status != types.OperationStatus_OPERATION_STATUS_QUEUED {
-		return types.ErrOperationNotQueued.Wrapf("%d is %s", operationID, operation.Status)
 	}
 	if operation.NotCancellable {
 		return types.ErrOperationProtected.Wrapf("%d only replaces the canceller", operationID)
@@ -215,7 +282,7 @@ func (k Keeper) CancelTimelockedFor(ctx context.Context, canceller string, opera
 	}
 	operation.Status = types.OperationStatus_OPERATION_STATUS_CANCELLED
 	operation.FinishedHeight = height
-	operation.CancelledByAddress = params.CancellerAddress
+	operation.CancelledByAddress = canceller
 	operation.CancelReason = reason
 	if err := k.Queue.Remove(ctx, queueKeyOf(operation)); err != nil {
 		return err
@@ -224,6 +291,6 @@ func (k Keeper) CancelTimelockedFor(ctx context.Context, canceller string, opera
 		return err
 	}
 	return emitTypedEvent(ctx, &types.EventOperationCancelled{
-		OperationId: operationID, CancelledByAddress: params.CancellerAddress, Reason: reason,
+		OperationId: operationID, CancelledByAddress: canceller, Reason: reason,
 	})
 }

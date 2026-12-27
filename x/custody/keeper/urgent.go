@@ -12,8 +12,10 @@ import (
 // UrgentFor tells whether msg cannot wait behind the other messages of custody
 // accounts, and for which account, whose threshold it returns. Urgent are a
 // tightening of the limits, which is how members stop a stolen hot key, a review of
-// penalties, the cancellation of a timelocked operation, and the approvals of the
-// three. Only a member can send them, and an approval only while the proposal is open. It reads at most the account, the proposal and one id.
+// penalties, the cancellation of a timelocked operation, the release of an upgrade
+// from its wait, and the approvals of the four. Only a member can send them, and an
+// approval only while the proposal is open. It reads at most the account, the
+// proposal and one id.
 func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, threshold uint32, urgent bool) {
 	var member string
 	var action types.CustodyAction
@@ -26,6 +28,9 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 	case *types.MsgCustodyCancelTimelocked:
 		member, custodyID = m.MemberAddress, m.CustodyId
 		action.Content = &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{}}
+	case *types.MsgCustodyExpediteUpgrade:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &types.CustodyExpediteUpgrade{}}
 	case *types.MsgCustodyApprove:
 		proposal, err := k.proposal(ctx, m.ProposalId)
 		if err != nil || proposal.CustodyId != m.CustodyId || proposal.Status != types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN {
@@ -49,7 +54,9 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 		// Limits equal to those in force tighten nothing.
 		same, err := next.Tightens(custody.Limits)
 		urgent = err == nil && !same
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES, types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
 		urgent = slices.Contains(custody.AllowedActions, action.Kind())
 	}
 	if !urgent {

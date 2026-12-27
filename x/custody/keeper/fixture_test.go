@@ -153,6 +153,10 @@ func (h *host) CancelTimelockedFor(_ context.Context, canceller string, operatio
 	return h.call("cancel %s %d %s", canceller, operation, reason)
 }
 
+func (h *host) ExpediteUpgradeFor(_ context.Context, canceller string, operation uint64, reason string) error {
+	return h.call("expedite %s %d %s", canceller, operation, reason)
+}
+
 func (h *host) ReviewPenaltiesFor(_ context.Context, authority string, review types.CustodyReviewPenalties) error {
 	return h.call("review %s %d %d %v %s", authority, review.PenaltyKind, review.Decision, review.PenaltyIds, review.Reason)
 }
@@ -183,7 +187,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10}
+var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10, 11}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {

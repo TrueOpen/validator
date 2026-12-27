@@ -8,6 +8,7 @@ import (
 	"time"
 
 	storetypes "cosmossdk.io/store/types"
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/codec"
 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
@@ -72,6 +73,16 @@ func (e *effects) Send(ctx context.Context, msg *banktypes.MsgSend) (*banktypes.
 	return &banktypes.MsgSendResponse{}, nil
 }
 
+// SoftwareUpgrade records the height of the plan as its effect.
+func (e *effects) SoftwareUpgrade(ctx context.Context, msg *upgradetypes.MsgSoftwareUpgrade) (*upgradetypes.MsgSoftwareUpgradeResponse, error) {
+	_, err := e.Send(ctx, &banktypes.MsgSend{Amount: sdk.Coins{sdk.NewInt64Coin("plan", msg.Plan.Height)}})
+	return &upgradetypes.MsgSoftwareUpgradeResponse{}, err
+}
+
+func (e *effects) CancelUpgrade(context.Context, *upgradetypes.MsgCancelUpgrade) (*upgradetypes.MsgCancelUpgradeResponse, error) {
+	return nil, errors.New("not used")
+}
+
 type fixture struct {
 	t        *testing.T
 	k        Keeper
@@ -103,6 +114,7 @@ func newFixtureOn(t *testing.T, chainID string, genesis types.GenesisState) *fix
 	registry := codectestutil.CodecOptions{AccAddressPrefix: "trueopen", ValAddressPrefix: "trueopenvaloper"}.NewInterfaceRegistry()
 	types.RegisterInterfaces(registry)
 	banktypes.RegisterInterfaces(registry)
+	upgradetypes.RegisterInterfaces(registry)
 	govv1.RegisterInterfaces(registry)
 	govv1beta1.RegisterInterfaces(registry)
 	cdc := codec.NewProtoCodec(registry)
@@ -113,6 +125,7 @@ func newFixtureOn(t *testing.T, chainID string, genesis types.GenesisState) *fix
 	server := NewMsgServerImpl(k)
 	types.RegisterMsgServer(router, server)
 	banktypes.RegisterMsgServer(router, &effects{key: keys["effects"]})
+	upgradetypes.RegisterMsgServer(router, &effects{key: keys["effects"]})
 	require.NoError(t, k.InitGenesis(ctx, genesis))
 	return &fixture{
 		t: t, k: k, ctx: ctx, server: server, query: NewQueryServerImpl(k), registry: registry, cdc: cdc,
