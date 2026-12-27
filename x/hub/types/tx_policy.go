@@ -29,8 +29,8 @@ const (
 	maxTxPolicyGas    = uint64(1_000_000_000_000)
 	maxTxPolicyBlocks = uint64(10_000_000)
 	// A lower limit would refuse messages the chain itself waits for: a commit
-	// was measured at 298,000 gas.
-	minTxPolicyDutyGas = uint64(400_000)
+	// was measured at 298,000 gas, a slow receipt at 452,000.
+	minTxPolicyDutyGas = uint64(600_000)
 	// A full dispatch record needs about 17,000,000.
 	minTxPolicyGatewayGas    = uint64(20_000_000)
 	minTxPolicyOrdinaryGas   = uint64(1_000_000)
@@ -87,7 +87,9 @@ var ChallengeQuotaMsgTypeURLs = []string{
 // RecommendedTxPolicyParams is the policy a mainnet starts with, for a business
 // denom of which 1,050 whole tokens are worth one US dollar.
 func RecommendedTxPolicyParams() TxPolicyParamsV1 {
-	const verifierGas, receiptGas = 450_000, 600_000
+	// At least twice the most gas measured for each message on a private chain and
+	// in keeper tests.
+	const reportGas, commitGas, revealGas, receiptGas = 600_000, 800_000, 1_000_000, 1_000_000
 	return TxPolicyParamsV1{
 		RuleVersion:            TxPolicyRuleVersionV1,
 		MinGasPriceNumerator:   21,
@@ -96,10 +98,10 @@ func RecommendedTxPolicyParams() TxPolicyParamsV1 {
 		MaxOrdinaryTxBytes:     256 * 1024,
 		MaxDutyTxGasNode:       receiptGas,
 		DutyGasCaps: []TxPolicyGasCap{
-			{TypeUrl: "/task.v1.MsgReportDataUnavailable", Gas: verifierGas},
-			{TypeUrl: "/task.v1.MsgSubmitReferenceVerdict", Gas: verifierGas},
-			{TypeUrl: "/task.v1.MsgSubmitVerifyCommit", Gas: verifierGas},
-			{TypeUrl: "/task.v1.MsgSubmitVerifyResult", Gas: verifierGas},
+			{TypeUrl: "/task.v1.MsgReportDataUnavailable", Gas: reportGas},
+			{TypeUrl: "/task.v1.MsgSubmitReferenceVerdict", Gas: reportGas},
+			{TypeUrl: "/task.v1.MsgSubmitVerifyCommit", Gas: commitGas},
+			{TypeUrl: "/task.v1.MsgSubmitVerifyResult", Gas: revealGas},
 		},
 		MaxExemptTxGasGateway:        30_000_000,
 		GatewayQuotaGas:              400_000_000,
