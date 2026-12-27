@@ -55,22 +55,21 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 		if err != nil {
 			return err
 		}
-		key := fmt.Sprintf("%s/%t", tid, row.CheckersOnly)
-		if err := addUnique(unreported, key, "duplicate unreported order %s", key); err != nil {
+		if err := addUnique(unreported, tid, "duplicate unreported order %s", tid); err != nil {
 			return err
 		}
 		if _, ok := bases[tid]; !ok {
 			return fmt.Errorf("unreported order %s has no dispatch basis", tid)
 		}
 		if _, err := shared.ParseAmount(row.ComputeAmount); err != nil {
-			return fmt.Errorf("unreported order %s compute_amount: %w", key, err)
+			return fmt.Errorf("unreported order %s compute_amount: %w", tid, err)
 		}
 		for _, fee := range row.CheckerFees {
 			if _, err := CanonicalOperatorAddressBytes("unreported order checker_address", fee.CheckerAddress); err != nil {
 				return err
 			}
 			if _, err := shared.ParseAmount(fee.Amount); err != nil {
-				return fmt.Errorf("unreported order %s checker fee: %w", key, err)
+				return fmt.Errorf("unreported order %s checker fee: %w", tid, err)
 			}
 		}
 	}

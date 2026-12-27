@@ -21,7 +21,7 @@ func unreportedRows(t *testing.T, f *v1Fixture) []types.UnreportedOrderState {
 	require.NoError(t, err)
 	require.Len(t, due, len(rows), "one place in the queue for each row")
 	for _, row := range rows {
-		found, err := f.keeper.Econ.UnreportedDue.Has(f.ctx, collections.Join(row.NextAttemptHeight, collections.Join(types.NewTaskKey(row.TaskId), row.CheckersOnly)))
+		found, err := f.keeper.Econ.UnreportedDue.Has(f.ctx, collections.Join(row.NextAttemptHeight, types.NewTaskKey(row.TaskId)))
 		require.NoError(t, err)
 		require.True(t, found)
 	}
@@ -44,7 +44,6 @@ func TestAnOrderTheLedgerRefusedIsReportedLater(t *testing.T) {
 
 	rows := unreportedRows(t, f)
 	require.Len(t, rows, 1)
-	require.False(t, rows[0].CheckersOnly)
 	require.Equal(t, settlement.ComputeAmount, rows[0].ComputeAmount)
 	blocked, err := f.keeper.taskCleanupBlocked(f.ctx, f.taskKey)
 	require.NoError(t, err)
@@ -145,44 +144,41 @@ func TestAWaitingOrderCanLoseItsEmission(t *testing.T) {
 	}
 }
 
-// The Checkers paid while the settlement waits have a row of their own.
-func TestHeldCheckerFeesAreReportedLater(t *testing.T) {
+// A waiting order keeps the check fees it was final with, also over an export.
+func TestAWaitingOrderKeepsItsCheckFees(t *testing.T) {
 	f, stub := newFeeRule5Fixture(t, v1Price, 0)
+	f.settleUnselected(t)
+	stub.flows = nil
 	core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
 	require.NoError(t, err)
 	budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
 	require.NoError(t, err)
 	stub.fail["OnOrderFinal"] = "error"
-	f.keeper.reportHeldCheckerFees(f.ctx, core, budget, f.worker, []V1VerifierFee{{Verifier: v1TestAddress(0xe7), Gross: 40}, {Verifier: v1TestAddress(0xe8)}})
+	_, _, day := f.keeper.reportOrderFinal(f.ctx, core, budget, f.worker, 10, v1Gross, []V1VerifierFee{{Verifier: v1TestAddress(0xe7), Gross: 40}, {Verifier: v1TestAddress(0xe8)}})
+	require.Zero(t, day)
 	rows := unreportedRows(t, f)
 	require.Len(t, rows, 1)
-	require.True(t, rows[0].CheckersOnly)
-	require.Len(t, rows[0].CheckerFees, 1)
-	f.settleUnselected(t)
-	rows = unreportedRows(t, f)
-	require.Len(t, rows, 2)
-	// Both rows failed once, so this is the later of the two heights they failed at.
-	height := int64(max(rows[0].NextAttemptHeight, rows[1].NextAttemptHeight) - unreportedRetryBlocks)
+	require.Equal(t, []types.UnreportedCheckerFeeV1{{CheckerAddress: v1TestAddress(0xe7), Amount: shared.NewAmount(40)}}, rows[0].CheckerFees)
 
 	var exported, again types.GenesisState
 	require.NoError(t, f.keeper.exportFeeRule5Genesis(f.ctx, &exported))
 	fresh := newV1FixtureUndispatched(t, false)
-	fresh.ctx = sdk.UnwrapSDKContext(fresh.ctx).WithBlockHeight(height)
+	fresh.ctx = sdk.UnwrapSDKContext(fresh.ctx).WithBlockHeight(int64(rows[0].NextAttemptHeight - unreportedRetryBlocks))
 	require.NoError(t, fresh.keeper.initFeeRule5Genesis(fresh.ctx, exported))
 	require.NoError(t, fresh.keeper.exportFeeRule5Genesis(fresh.ctx, &again))
 	require.Equal(t, exported, again)
-	require.Len(t, unreportedRows(t, fresh), 2)
+	require.Len(t, unreportedRows(t, fresh), 1)
 	early := newV1FixtureUndispatched(t, false)
 	early.ctx = sdk.UnwrapSDKContext(early.ctx).WithBlockHeight(0)
 	require.NoError(t, early.keeper.initFeeRule5Genesis(early.ctx, exported))
-	for _, row := range unreportedRows(t, early) {
-		require.LessOrEqual(t, row.NextAttemptHeight, unreportedRetryBlocks, "a chain that starts again at height 0 does not wait for the old height")
-	}
+	require.Equal(t, unreportedRetryBlocks, unreportedRows(t, early)[0].NextAttemptHeight, "a chain that starts again at height 0 does not wait for the old height")
 
 	delete(stub.fail, "OnOrderFinal")
-	require.NoError(t, f.keeper.processUnreported(f.ctx, max(rows[0].NextAttemptHeight, unreportedRows(t, f)[0].NextAttemptHeight)))
+	require.NoError(t, f.keeper.processUnreported(f.ctx, rows[0].NextAttemptHeight))
 	require.Empty(t, unreportedRows(t, f))
-	require.Len(t, stub.flows, 2)
+	require.Len(t, stub.flows, 1)
+	require.Len(t, stub.flows[0].CheckerFees, 1)
+	require.Equal(t, uint64(40), stub.flows[0].CheckerFees[0].Amount)
 }
 
 // Nothing waits for ever, and a task whose Worker nobody can explain does not wait.

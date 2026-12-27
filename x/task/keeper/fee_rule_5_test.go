@@ -447,9 +447,8 @@ func TestFeeRule5EmissionExclusions(t *testing.T) {
 			require.Equal(t, tc.amount, stub.flows[0].ComputeAmount)
 			f.requireConserved(t)
 
-			// The check fees of an order count only when the order does. While its amount
-			// is not known, only a renewal that is over its limit or lost its anchor is left
-			// out here.
+			// The check fees of an order count only when the order does. When it was not
+			// paid, only a renewal that is over its limit or lost its anchor is left out here.
 			core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
 			require.NoError(t, err)
 			budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
@@ -460,13 +459,89 @@ func TestFeeRule5EmissionExclusions(t *testing.T) {
 			require.Len(t, stub.flows, 2)
 			require.Equal(t, tc.amount != 0, len(stub.flows[1].CheckerFees) == 1)
 			stub.flows = nil
-			f.keeper.reportHeldCheckerFees(f.ctx, core, budget, f.worker, fees)
+			f.keeper.reportOrderFinal(f.ctx, core, budget, f.worker, 0, 0, fees)
 			if name == "RENEWAL_LIMIT" || name == "COMMERCIAL by its anchor" {
 				require.Empty(t, stub.flows)
 			} else {
 				require.Len(t, stub.flows, 1)
 				require.Len(t, stub.flows[0].CheckerFees, 1)
 			}
+		})
+	}
+}
+
+// While a settlement waits for a billing check nothing is reported. The check fees paid
+// at its start are reported with the order, and count only when the order does.
+func TestFeeRule5HeldSettlementReportsItsCheckFeesAtTheEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*econStub)
+		attest bool
+		orders int
+		counts bool
+	}{
+		"billed":                 {func(*econStub) {}, true, 1, true},
+		"billed, over a limit":   {func(s *econStub) { s.limit = 1 }, true, 1, true},
+		"billed, not listed":     {func(s *econStub) { s.notListed = true }, true, 1, false},
+		"billed to a subsidy":    {func(s *econStub) { s.subsidy = true }, true, 1, false},
+		"refunded at the expiry": {func(*econStub) {}, false, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, stub := newFeeRule5Fixture(t, v1Price, 0)
+			const pool = 1_000_000
+			f.bank.fund(types.AuditPoolModuleName, pool)
+			f.total = f.bank.total()
+			require.NoError(t, f.keeper.V1.PoolLedger.Set(f.ctx, types.AuditPoolLedgerState{
+				BalanceTotal: shared.NewAmount(pool), ArrearsTotal: shared.NewAmount(0), NextSeq: 1, HeadSeq: 1,
+			}))
+			height := f.sampleFor(t, v1TriggerBillingSlow) + 50
+			panel := types.V1PanelAssignmentState{TaskId: f.taskID, ModelId: f.modelID, Worker: f.worker}
+			require.NoError(t, f.keeper.V1C3.Panel.Set(f.ctx, f.taskKey, panel))
+			for i, verifier := range f.verifiers[:3] {
+				require.NoError(t, f.keeper.v1SetVote(f.ctx, types.V1PanelVoteState{TaskId: f.taskID, Verifier: verifier, Revealed: i != 2}))
+			}
+			f.st.configs[string(f.modelID)] = hubtypes.ModelAuditConfigState{ModelId: f.modelID, PanelVerifyRatioBps: 30_000}
+			slot, _, err := f.keeper.v1PanelFees(f.ctx, panel)
+			require.NoError(t, err)
+			require.NotZero(t, slot)
+			var fees []V1VerifierFee
+			for _, verifier := range f.verifiers[:2] {
+				fees = append(fees, V1VerifierFee{Verifier: verifier, Beneficiary: verifier, Gross: slot})
+			}
+			tc.change(stub)
+			require.NoError(t, f.conclude(t, height, V1AuditOutcome{Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, Fees: fees}))
+			require.True(t, f.meta(t).SettlementHeldForBilling)
+			require.Empty(t, stub.flows)
+			earned := f.st.earnings[f.verifiers[0]]
+			require.NotZero(t, earned)
+			if tc.attest {
+				_, err := f.server.AttestSlowReceipts(f.at(int64(height+10)), &types.MsgAttestSlowReceipts{
+					SubmitterAddress: f.builders[0],
+					Items: []types.SlowReceiptAttestationV1{{
+						TaskId: f.taskID, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, AttestedBillingUnits: 4,
+						AttestedBillingDigest: f.c6Digest(t, 4), BillingAnomalyClass: types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_SUSPECTED_MISMATCH,
+					}},
+				})
+				require.NoError(t, err)
+			} else {
+				f.block(t, height+types.RecommendedBillingAttestMaxHoldBlocks)
+			}
+			require.False(t, f.meta(t).SettlementHeldForBilling)
+			require.Len(t, stub.flows, tc.orders)
+			var reported []types.OrderCheckerFee
+			for _, flow := range stub.flows {
+				reported = append(reported, flow.CheckerFees...)
+			}
+			if tc.counts {
+				require.Len(t, reported, 2)
+				for _, fee := range reported {
+					require.Contains(t, f.verifiers[:2], fee.Checker.String())
+					require.Equal(t, slot, fee.Amount)
+				}
+			} else {
+				require.Empty(t, reported)
+			}
+			require.Equal(t, earned, f.st.earnings[f.verifiers[0]], "the Verifiers are paid once")
+			f.requireConserved(t)
 		})
 	}
 }
