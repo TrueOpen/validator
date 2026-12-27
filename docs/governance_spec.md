@@ -233,7 +233,7 @@ governance** (see the gov parameters in §10):
 | `min_deposit` | 10,000,000 `uusdc` | Deposit threshold to enter the voting period |
 | `max_deposit_period` | 172800s (48h) | Length of the deposit period |
 | `voting_period` | 172800s (48h) | Length of the voting period |
-| `quorum` | 0.334 (33.4%) | Minimum turnout |
+| `quorum` | 0.334 (33.4%); a mainnet genesis must have 0.15, the quorum of routine proposals under stake voting | Minimum turnout |
 | `threshold` | 0.500 (50%) | Pass rate (abstain excluded) |
 | `veto_threshold` | 0.334 (33.4%) | Veto line |
 | `expedited_voting_period` | 86400s (24h) | Voting period for expedited proposals |
@@ -561,7 +561,7 @@ chain is**, not a future plan.
 | **What carries voting power** | the non-circulating internal denom `ubond`; each validator self-delegates the same amount | `app/config.go:7` |
 | **Business / deposit denom** | `uusdc` (USDC bridged in over Hyperlane) | `x/hub/types/params.go:32` |
 | **Who decides model freezing/delisting** | **standard governance (the validators)**, using x/gov's default tally — the protocol is explicit that Builders are not given governance voting power, and Builders have no bond left to weight by | `app/gov_domain.go` |
-| **Custom tally** | The SDK's own, until the real stake on the chain has reached 210 million TO1. From then on proposals are decided by staked TO1, for good | `app/gov_stake_tally.go`, decision of 2026-12-27 |
+| **Custom tally** | The SDK's own, until 210 million TO1 of real stake have been there for 14 days without a break. From then on proposals are decided by staked TO1, for good. While less than that is staked again, more than half of the validators have to say yes too, and a validator without TO1 can vote for that; without any stake only they decide | `app/gov_stake_tally.go`, decision of 2026-12-27 |
 | **gov deposit denom** | forced to the business denom at genesis | `cmd/noded/cmd/genesis_seed.go:744` |
 | **veto deposit** | nominally burned, actually **transferred into hub_treasury and recorded** | `app/governance_bank_guard.go:27` |
 
@@ -597,7 +597,8 @@ triggers this path.
 Node **does not implement** a Phase 0 / Phase 1 runtime switch, for two reasons:
 
 1. The one switch there is, from one vote per validator to stake voting, happens by
-   itself at 210 million TO1 of real stake (`app/gov_stake_tally.go`).
+   itself when 210 million TO1 of real stake have been there for 14 days
+   (`app/gov_stake_tally.go`).
 2. Phase 1 is not yet expressible: `validatePhase0Params` rejects both
    `native_token_enabled = true` and `consensus_bond_denom != "ubond"`
    (`x/hub/types/params.go:349,357`).
