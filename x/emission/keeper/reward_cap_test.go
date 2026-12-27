@@ -1,7 +1,6 @@
 package keeper
 
 import (
-	"math"
 	"math/rand"
 	"testing"
 
@@ -9,25 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TrueOpen/node/x/emission/types"
-	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 const checkerRole = types.RewardRole_REWARD_ROLE_CHECKER
 
-// rewardCaps takes pairs of a bond and a limit in TO1.
-func rewardCaps(pairs ...uint64) (caps []types.OperatorDailyRewardCapV1) {
-	for i := 0; i < len(pairs); i += 2 {
-		caps = append(caps, types.OperatorDailyRewardCapV1{FromBond: shared.NewAmount(pairs[i] * to1), MaxReward: shared.NewAmount(pairs[i+1] * to1)})
-	}
-	return caps
-}
-
-func newCappedLedger(t *testing.T, caps ...uint64) *ledgerFixture {
+// newCappedLedger limits the reward of a day to bps of the bond.
+func newCappedLedger(t *testing.T, bps uint32) *ledgerFixture {
 	f := newLedger(t)
 	f.addValidator(100, 500_000*to1, 0, 0)
 	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(t, err)
-	params.OperatorDailyRewardCaps = rewardCaps(caps...)
+	params.OperatorDailyRewardBpsOfBond = bps
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	return f
 }
@@ -50,9 +41,11 @@ func (f *ledgerFixture) reward(day uint64, payee byte, roles ...types.RewardRole
 // The limit is one for all models and both roles of an operator. What is above it stays
 // in the bucket, and nobody else's reward changes. The orders are recorded in full.
 func TestDailyRewardCap(t *testing.T) {
-	run := func(caps ...uint64) *ledgerFixture {
-		f := newCappedLedger(t, caps...)
+	run := func(bps uint32) *ledgerFixture {
+		f := newCappedLedger(t, bps)
 		f.block(testGenesisDay)
+		f.bond(testGenesisDay, 20, 60_000)
+		f.bond(testGenesisDay, 21, 300_000)
 		f.send(f.order(1, 10, 20, 100_000*to1, types.CheckerFee{Checker: who(21), Amount: 2_000 * to1}))
 		f.send(f.order(2, 10, 20, 50_000*to1, types.CheckerFee{Checker: who(20), Amount: 1_000 * to1}))
 		f.send(f.order(1, 11, 21, 5_000*to1))
@@ -62,7 +55,7 @@ func TestDailyRewardCap(t *testing.T) {
 		require.Empty(t, f.failures())
 		return f
 	}
-	free, capped := run(), run(0, 3_000)
+	free, capped := run(0), run(500)
 	day := testGenesisDay
 	require.Greater(t, free.reward(day, 20, inferenceRole, checkerRole), 40_000*to1)
 	require.LessOrEqual(t, capped.reward(day, 20, inferenceRole, checkerRole), 3_000*to1)
@@ -97,31 +90,32 @@ func TestDailyRewardCap(t *testing.T) {
 	}
 }
 
-// The limit goes by the largest bond of the days before. An operator without a known
-// bond has the lowest one.
+// The limit goes by the largest bond of the days before, however large it is. An
+// operator without a known bond is not limited, one with a bond of zero earns nothing.
 func TestDailyRewardCapFollowsTheBond(t *testing.T) {
-	f := newCappedLedger(t, 120_000, 1_000, 180_000, 1_500, 300_000, 2_500)
+	f := newCappedLedger(t, 500)
 	f.block(testGenesisDay)
 	f.bond(testGenesisDay-1, 21, 300_000)
 	f.bond(testGenesisDay, 21, 180_000)
+	f.bond(testGenesisDay-3, 22, 300_000)
 	f.bond(testGenesisDay, 22, 180_000)
-	f.bond(testGenesisDay, 23, 299_999)
-	f.bond(testGenesisDay, 24, 5_000)
+	f.bond(testGenesisDay, 23, 0)
+	f.bond(testGenesisDay, 24, 20)
+	f.bond(testGenesisDay, 25, 3_000_000)
 	for worker := byte(20); worker <= 24; worker++ {
 		f.send(f.order(1, 10, worker, 100_000*to1))
 	}
-	f.bond(testGenesisDay-3, 22, 300_000)
-	// This one earns more than the lowest limit and less than its own.
-	f.bond(testGenesisDay, 25, 300_000)
-	f.send(f.order(1, 10, 25, 6_000*to1))
+	f.send(f.order(1, 10, 25, 400_000*to1))
 	f.block(testGenesisDay + 1)
-	for worker, want := range map[byte]uint64{20: 1_000, 21: 2_500, 22: 1_500, 23: 1_500, 24: 1_000} {
+	for worker, want := range map[byte]uint64{21: 15_000, 22: 9_000, 23: 0, 24: 1} {
 		got := f.reward(testGenesisDay, worker, inferenceRole)
 		require.LessOrEqual(t, got, want*to1)
 		require.InDelta(t, float64(want*to1), float64(got), 10, "worker %d", worker)
 	}
-	require.Greater(t, f.reward(testGenesisDay, 25, inferenceRole), 1_500*to1)
-	require.Zero(t, f.weight(testGenesisDay, 25, inferenceRole).CappedWeight)
+	for worker, least := range map[byte]uint64{20: 28_000, 25: 112_000} {
+		require.Greater(t, f.reward(testGenesisDay, worker, inferenceRole), least*to1, "worker %d", worker)
+		require.Zero(t, f.weight(testGenesisDay, worker, inferenceRole).CappedWeight)
+	}
 	f.block(testGenesisDay + 1)
 	f.checkBooks()
 }
@@ -131,8 +125,9 @@ func TestDailyRewardCapFollowsTheBond(t *testing.T) {
 func TestCappedRewardIsRevokedInPart(t *testing.T) {
 	for name, forfeit := range map[string]bool{"revoked": false, "and forfeited": true} {
 		t.Run(name, func(t *testing.T) {
-			f := newCappedLedger(t, 0, 1_000)
+			f := newCappedLedger(t, 500)
 			f.block(testGenesisDay)
+			f.bond(testGenesisDay, 20, 20_000)
 			bad := f.order(1, 10, 20, 25_000*to1)
 			f.send(bad)
 			f.send(f.order(1, 10, 20, 75_000*to1))
@@ -155,9 +150,10 @@ func TestCappedRewardIsRevokedInPart(t *testing.T) {
 // Every limit is far above the rewards: the day is the same as without any.
 func TestDailyRewardCapOutOfReach(t *testing.T) {
 	var records []types.DayRecord
-	for _, caps := range [][]uint64{nil, {0, 1_000_000}} {
-		f := newCappedLedger(t, caps...)
+	for _, bps := range []uint32{0, 500} {
+		f := newCappedLedger(t, bps)
 		f.block(testGenesisDay)
+		f.bond(testGenesisDay, 20, 1_000_000)
 		f.send(f.order(1, 10, 20, 100_000*to1))
 		f.block(testGenesisDay + 1)
 		f.block(testGenesisDay + 1)
@@ -171,29 +167,25 @@ func TestDailyRewardCapOutOfReach(t *testing.T) {
 // However the reward of an operator is spread over the models, rounding never takes it
 // above the limit.
 func TestDailyRewardCapIsNeverExceeded(t *testing.T) {
-	f := newCappedLedger(t)
+	f := newCappedLedger(t, 500)
 	random := rand.New(rand.NewSource(1))
-	params, err := f.k.Params.Get(f.ctx)
-	require.NoError(t, err)
 	capped := 0
 	for i := uint64(0); i < 200; i++ {
-		day := testGenesisDay + i
+		day, limits := testGenesisDay+i, map[byte]uint64{}
 		if i == 0 {
 			f.block(day)
 		}
-		// The day has the parameters it was opened with.
-		limit := uint64(math.MaxUint64)
-		if caps := f.record(day).Params.OperatorDailyRewardCaps; len(caps) != 0 {
-			limit = units(t, caps[0].MaxReward)
+		for _, worker := range []byte{20, 21} {
+			limits[worker] = uint64(random.Intn(1_500) + 1)
+			require.NoError(t, f.k.WorkerBonds.Clear(f.last, collections.NewPrefixedPairRange[uint64, string](day-1)))
+			require.NoError(t, f.k.WorkerBonds.Set(f.last, collections.Join(day, who(worker).String()), limits[worker]*20))
 		}
-		params.OperatorDailyRewardCaps = []types.OperatorDailyRewardCapV1{{FromBond: shared.NewAmount(0), MaxReward: shared.NewAmount(uint64(random.Intn(1_500) + 1))}}
-		require.NoError(t, f.k.Params.Set(f.ctx, params))
 		for model := byte(1); model <= 3; model++ {
 			f.send(f.order(model, 10, 20, uint64(random.Intn(2_000)+50)))
 			f.send(f.order(model, 10, 21, uint64(random.Intn(2_000)+50)))
 		}
 		f.block(day + 1)
-		for _, worker := range []byte{20, 21} {
+		for worker, limit := range limits {
 			got := f.reward(day, worker, inferenceRole)
 			require.LessOrEqual(t, got, limit)
 			if f.weight(day, worker, inferenceRole).CappedWeight != 0 {
@@ -214,19 +206,16 @@ func TestDailyRewardCapJustBelowTheReward(t *testing.T) {
 			amounts[i] = uint64(random.Intn(2_000) + 50)
 		}
 		run := func(limit uint64) uint64 {
-			f := newCappedLedger(t)
-			params, err := f.k.Params.Get(f.ctx)
-			require.NoError(t, err)
-			params.OperatorDailyRewardCaps = []types.OperatorDailyRewardCapV1{{FromBond: shared.NewAmount(0), MaxReward: shared.NewAmount(limit)}}
-			require.NoError(t, f.k.Params.Set(f.ctx, params))
+			f := newCappedLedger(t, 500)
 			f.block(testGenesisDay)
+			require.NoError(t, f.k.WorkerBonds.Set(f.last, collections.Join(testGenesisDay, who(20).String()), limit*20))
 			for i, amount := range amounts {
 				f.send(f.order(byte(i%3)+1, 10, 20+byte(i/3), amount))
 			}
 			f.block(testGenesisDay + 1)
 			return f.reward(testGenesisDay, 20, inferenceRole)
 		}
-		limit := run(math.MaxUint64) - 1
+		limit := run(1<<40) - 1
 		require.LessOrEqual(t, run(limit), limit)
 	}
 }
