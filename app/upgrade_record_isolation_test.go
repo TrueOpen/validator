@@ -14,7 +14,7 @@ import (
 func TestUpgrade_RecordIsolationListsUnrefundedTasks(t *testing.T) {
 	app, valHash := bootUpgradeApp(t)
 	planned := app.plannedUpgrades()
-	last := planned[len(planned)-1]
+	last := planned[len(planned)-2]
 	require.Equal(t, RecordIsolationUpgradeName, last.name)
 	require.Nil(t, last.storeUpgrades)
 	require.True(t, app.UpgradeKeeper.HasHandler(RecordIsolationUpgradeName))

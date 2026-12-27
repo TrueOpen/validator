@@ -23,6 +23,7 @@ func (app *App) installBridgeAnteHandler() error {
 	app.txPolicy = &txPolicyDecorator{
 		hub: app.HubKeeper, task: app.TaskKeeper, custody: app.CustodyKeeper, codec: app.AuthKeeper.AddressCodec(),
 		bridgeBootstrap: bootstrap.IsExempt, whileOff: app.v1FeeExemption,
+		pool: newTxPolicyPool(app.HubKeeper, app.TaskKeeper, app.AuthKeeper),
 	}
 	stockSignatureChecks := ante.NewSigVerificationDecorator(app.AuthKeeper, app.txConfig.SignModeHandler())
 	pathGate := newSignaturePathDecorator()
@@ -33,7 +34,7 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewSetUpContextDecorator(),
 		ante.NewValidateBasicDecorator(),
 		pathGate,
-		ante.NewTxTimeoutHeightDecorator(),
+		newNextBlockTimeoutDecorator(),
 		ante.NewValidateMemoDecorator(app.AuthKeeper),
 		ante.NewConsumeGasForTxSizeDecorator(app.AuthKeeper),
 		// The transaction policy decides whether the transaction pays, right
@@ -54,7 +55,7 @@ func (app *App) installBridgeAnteHandler() error {
 	stakingGuard := appbridge.NewStakingExitGuard(app.StakingKeeper)
 	decorator := appbridge.NewBridgeDecorator(app.HubKeeper)
 	terminal := func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil }
-	app.SetAnteHandler(func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
+	app.SetAnteHandler(withPoolBookkeeping(func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
 		// BootstrapFeeExemption only relaxes the min-gas-price floor and writes
 		// nothing, so it runs first, before the stock fee decorator reads it.
 		ctx, err := bootstrap.AnteHandle(ctx, tx, simulate, stock)
@@ -73,6 +74,6 @@ func (app *App) installBridgeAnteHandler() error {
 		// are metered like any other. Running it first would give an attacker
 		// unmetered store writes in the ante phase.
 		return decorator.AnteHandle(ctx, tx, simulate, terminal)
-	})
+	}))
 	return nil
 }

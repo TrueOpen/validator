@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"cosmossdk.io/core/address"
@@ -72,6 +73,8 @@ type txPolicyDecorator struct {
 	bridgeBootstrap func(sdk.Context, sdk.Tx) bool
 	// whileOff is what runs while the policy is off.
 	whileOff sdk.AnteDecorator
+	// pool limits what waits in this node's mempool.
+	pool *txPolicyPool
 }
 
 const (
@@ -131,6 +134,9 @@ type quotaCharge struct {
 
 type quotaChargeKey struct{}
 
+// openDutyKey carries the duty of a transaction to the post handler.
+type openDutyKey struct{}
+
 func (d *txPolicyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	if ctx.BlockHeight() == 0 {
 		return d.whileOff.AnteHandle(ctx, tx, simulate, next)
@@ -161,12 +167,23 @@ func (d *txPolicyDecorator) enforce(ctx sdk.Context, tx sdk.Tx, simulate bool, p
 			return ctx, err
 		}
 		if free {
+			if err := d.bookFree(ctx, standing, charge, gas); err != nil {
+				return ctx, err
+			}
 			if charge != nil {
 				ctx = shared.WithTxOutcome(ctx.WithValue(quotaChargeKey{}, charge), &charge.outcome)
 			}
 			// This node's own lowest price does not apply either.
 			localPrice := ctx.MinGasPrices()
+			if standing.duty != "" {
+				ctx = ctx.WithValue(openDutyKey{}, standing.duty)
+			}
 			newCtx, err := next(ctx.WithMinGasPrices(sdk.DecCoins{}), tx, simulate)
+			// The signatures are valid. Until its message has run, the duty counts
+			// as failed.
+			if err == nil && standing.duty != "" && d.pool != nil && ctx.ExecMode() == sdk.ExecModeFinalize {
+				d.pool.dutyStarted(ctx, standing.duty)
+			}
 			return newCtx.WithMinGasPrices(localPrice), err
 		}
 	}
@@ -191,7 +208,31 @@ func (d *txPolicyDecorator) enforce(ctx sdk.Context, tx sdk.Tx, simulate bool, p
 	if size := uint64(len(ctx.TxBytes())); size > params.MaxOrdinaryTxBytes && !gatewayMsgs {
 		return ctx, sdkerrors.ErrTxTooLarge.Wrapf("the transaction has %d bytes; at most %d are allowed", size, params.MaxOrdinaryTxBytes)
 	}
-	return next(ctx, tx, simulate)
+	if err := d.bookPool(ctx, func() (func(), error) { return d.pool.admitPaid(ctx, tx, d.isGatewayAt(ctx)) }); err != nil {
+		return ctx, err
+	}
+	newCtx, err := next(ctx, tx, simulate)
+	if d.pool != nil && ctx.ExecMode() == sdk.ExecModeFinalize && errors.Is(err, sdkerrors.ErrInsufficientFunds) {
+		d.pool.feeUnpaid(ctx, feeTx.FeePayer(), d.isGatewayAt(ctx))
+	}
+	return newCtx, err
+}
+
+// bookFree books a transaction that needs no fee in this node's mempool. The
+// bridge message of genesis is neither a duty nor in an allowance.
+func (d *txPolicyDecorator) bookFree(ctx sdk.Context, standing txStanding, charge *quotaCharge, gas uint64) error {
+	if d.pool == nil {
+		return nil
+	}
+	switch {
+	case standing.duty != "":
+		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitDuty(ctx, standing.duty) })
+	case standing.urgent != nil:
+		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitUrgent(ctx, *standing.urgent, standing.holder) })
+	case charge != nil || standing.quota != 0:
+		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitQuota(ctx, standing.quota, standing.holder, gas) })
+	}
+	return nil
 }
 
 // requireFee keeps the wording of the SDK's own check: clients read the amount
@@ -350,9 +391,13 @@ const recordDispatchURL = "/task.v1.MsgRecordDispatch"
 // settleAfter settles a transaction whose messages ran and succeeded in a block.
 // The post handler also runs in the mempool, where no message ran.
 func (d *txPolicyDecorator) settleAfter(ctx sdk.Context, tx sdk.Tx, simulate, success bool) {
-	if success && !simulate && ctx.ExecMode() == sdk.ExecModeFinalize {
-		d.settle(ctx, tx)
+	if !success || simulate || ctx.ExecMode() != sdk.ExecModeFinalize {
+		return
 	}
+	if duty, ok := ctx.Value(openDutyKey{}).(string); ok && d.pool != nil {
+		d.pool.dutyDone(duty)
+	}
+	d.settle(ctx, tx)
 }
 
 // settle returns the unused part of an allowance after the messages of a
