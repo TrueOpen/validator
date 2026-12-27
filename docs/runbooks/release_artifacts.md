@@ -29,13 +29,30 @@ version bump.
 ```
 1. Review and merge every target PR into main.
 2. Confirm `make test` is green.
-3. Tag and push:
+3. Rehearse the release workflow on a fork; see below.
+4. Tag and push:
      git tag -s v1.2.3 -m "release v1.2.3"
      git push origin v1.2.3
-4. The release workflow builds the platform binaries and uploads them to a
+5. The release workflow builds the platform binaries and uploads them to a
    draft release.
-5. The maintainer publishes the release.
+6. The maintainer publishes the release.
 ```
+
+### Rehearsal on a fork
+
+Run the release workflow once on a fork before pushing the release tag. Do not
+use this repository for it: a pushed tag is never deleted.
+
+1. Push the commit to be released to the fork, and enable Actions there.
+2. Push a signed tag, made with `git tag -s` like the real one. Give it a name
+   of the same kind, because the version decides the build tag.
+3. Check that the workflow finishes and the draft release holds every platform
+   archive and `SHA256SUMS.txt`.
+4. Check that the `commit` in `noded version --long` of the released binary is
+   the output of `git rev-parse HEAD`, which is the commit and not the tag
+   object.
+5. Build the same tag with `make release-binary` in a fresh clone of the fork and
+   compare the SHA-256 of the two binaries.
 
 Building the same artifacts by hand:
 
@@ -86,9 +103,19 @@ same tag built on different machines produces the same binary. Before a mainnet
 release, verify that on three machines:
 
 ```bash
+git clone --branch v1.2.3 https://github.com/TrueOpen/validator.git noded-v1.2.3
+cd noded-v1.2.3
+git status --porcelain          # must print nothing
 make release-binary VERSION=v1.2.3 BUILD_TAGS=mainnet
 sha256sum build/release/linux-amd64/noded
 ```
+
+Always use a fresh clone. The build copies the whole working directory, so an
+uncommitted change or an untracked file changes the binary.
+
+This applies to v0.6.19 and later. Earlier versions were built in another way
+and cannot be reproduced with `make release-binary`; for those, compare with the
+checksum published for that version.
 
 ### Which binary a validator runs
 
@@ -166,6 +193,7 @@ Hardening for mainnet:
 - [ ] Specification changes listed in the changelog
 - [ ] For a breaking change, the template checklist is answered in the tag notes
 - [ ] `docker build .` succeeds
+- [ ] The release workflow ran on a fork with a signed tag, and the commit and checksum matched
 - [ ] `noded version` matches the tag; for mainnet `noded version --long` shows `build_tags: mainnet`
 - [ ] A single-node localnet produces blocks
 - [ ] `SHA256SUMS.txt` generated and GPG-signed
