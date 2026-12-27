@@ -61,9 +61,9 @@ func startTestApp(t *testing.T, chainID string) *nodeapp.App {
 func TestGenesisValidateRunsTheMainnetChecks(t *testing.T) {
 	_, err := runGenesisValidate(t, "trueopen-1", 1)
 	require.ErrorContains(t, err, "consensus block max_gas", "the defaults have no limit")
-	limits := cmttypes.BlockParams{MaxBytes: 4_000_000, MaxGas: 99_999_999}
+	limits := cmttypes.BlockParams{MaxBytes: 4_000_000, MaxGas: 149_999_999}
 	_, err = runGenesisValidate(t, "trueopen-1", 1, limits)
-	require.ErrorContains(t, err, "got 99999999")
+	require.ErrorContains(t, err, "got 149999999")
 	limits.MaxGas = 200_000_000
 	_, err = runGenesisValidate(t, "trueopen-1", 1, limits)
 	require.ErrorContains(t, err, "must set hub beacon.vrf_required_from_height to 1")

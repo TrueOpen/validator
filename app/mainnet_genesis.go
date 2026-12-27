@@ -159,13 +159,14 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 	return checkMainnetEconomicGenesis(cdc, chainID, modules, hub)
 }
 
-// What one block of a new mainnet may hold. An exempt transaction asks for up to 20
-// million gas, and all of them together for 100 million in one block, so less gas would
-// keep out what gateways, GPU nodes and custody members owe the chain. More than the
-// upper values, or no limit, lets a few heavy transactions hold up the blocks.
+// What one block of a new mainnet may hold. In one block the exempt transactions of
+// gateways and GPU nodes ask for up to 100 million gas and those of custody members
+// for 30 million, so less gas would keep out what they owe the chain. No load test has
+// covered blocks above the upper values; without a limit a few heavy transactions hold
+// up the blocks.
 const (
-	mainnetMinBlockGas   = int64(100_000_000)
-	mainnetMaxBlockGas   = int64(400_000_000)
+	mainnetMinBlockGas   = int64(150_000_000)
+	mainnetMaxBlockGas   = int64(250_000_000)
 	mainnetMinBlockBytes = int64(4_000_000)
 	mainnetMaxBlockBytes = int64(8 << 20)
 )
