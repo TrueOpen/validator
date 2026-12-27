@@ -92,10 +92,9 @@ const (
 	// The last is apart from max_bypass_gas_per_block, which the duties of nodes and
 	// gateways need, and lets a threshold of three act in one block.
 	//
-	// With five members the largest approvals measured are 3,720,000 gas for a review
-	// of 64 penalties and 3,550,000 for a tightening that closes 49 other proposals.
-	// With 32 members a tightening may have to close 319 others, which does not fit:
-	// they are cancelled one by one first.
+	// The largest approval measured is 3,770,000 gas, for a review of 64 penalties of
+	// one node with full history rows. A tightening of the limits costs the same
+	// however many other proposals are open.
 	RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock = uint32(1)
 	RecommendedV1FeeBypassMaxGasPerCustodyTx             = uint64(10_000_000)
 	RecommendedV1MaxCustodyBypassGasPerBlock             = uint64(30_000_000)

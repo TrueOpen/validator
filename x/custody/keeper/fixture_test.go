@@ -249,7 +249,7 @@ func (f *fixture) transfer(member int, amount uint64) types.CustodyProposal {
 
 func (f *fixture) get(id uint64) types.CustodyProposal {
 	f.t.Helper()
-	p, err := f.k.Proposals.Get(f.ctx, id)
+	p, err := f.k.proposal(f.ctx, id)
 	require.NoError(f.t, err)
 	return p
 }

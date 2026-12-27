@@ -135,6 +135,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	setHot := func(g *mainnetGenesis, daily uint64) {
 		limits := &custodyOf(g, 2).Limits
 		limits.HotOperatorAddress, limits.HotDailyLimit = sdk.AccAddress(bytes.Repeat([]byte{9}, 20)).String(), shared.NewAmount(daily)
+		setAccounts(g, append(slices.Clone(custodyOf(g, 2).MemberAddresses), limits.HotOperatorAddress)...)
 	}
 	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) { setHot(g, mainnetMaxHotDailyLimit) }))
 	oneKey := sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()

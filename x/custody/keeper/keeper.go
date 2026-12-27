@@ -74,6 +74,10 @@ type Keeper struct {
 	ExecutionQueue     collections.KeySet[queueKey]
 	ExpiryQueue        collections.KeySet[queueKey]
 	ActiveProposals    collections.KeySet[activeKey]
+
+	// LimitsFloor is, per account, the first proposal id after its limits were last
+	// tightened. An older open proposal to set the limits is cancelled, see proposal.
+	LimitsFloor collections.Map[uint64, uint64]
 }
 
 func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec address.Codec, deps Dependencies) Keeper {
@@ -96,6 +100,7 @@ func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec 
 		ExpiryQueue:        collections.NewKeySet(sb, types.ExpiryQueuePrefix, "expiry_queue", pairKey),
 		ActiveProposals: collections.NewKeySet(sb, types.ActiveProposalsPrefix, "active_proposals",
 			collections.TripleKeyCodec(collections.Uint64Key, shared.AddressStringKeyCodec{AddressCodec: addressCodec}, collections.Uint64Key)),
+		LimitsFloor: collections.NewMap(sb, types.LimitsFloorPrefix, "limits_floor", collections.Uint64Key, collections.Uint64Value),
 	}
 	schema, err := sb.Build()
 	if err != nil {
@@ -155,6 +160,15 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	}
 	if gs.Proposals, err = modulekit.ExportRows(ctx, "proposals", k.Proposals); err != nil {
 		return nil, err
+	}
+	for i, p := range gs.Proposals {
+		if p, err = k.superseded(ctx, p); err != nil {
+			return nil, err
+		}
+		if p.Status != gs.Proposals[i].Status {
+			p.FinishedHeight = uint64(sdk.UnwrapSDKContext(ctx).BlockHeight())
+			gs.Proposals[i] = p
+		}
 	}
 	if gs.DayUsages, err = modulekit.ExportRows(ctx, "day_usages", k.DayUsages); err != nil {
 		return nil, err
@@ -248,12 +262,40 @@ func (k Keeper) custody(ctx context.Context, id uint64) (types.Custody, error) {
 	return custody, err
 }
 
+// proposal returns a proposal with the status it has now. That is CANCELLED, with a
+// finished_height of zero, for one that a tightening of the limits closed and whose
+// row was not rewritten yet.
 func (k Keeper) proposal(ctx context.Context, id uint64) (types.CustodyProposal, error) {
 	proposal, err := k.Proposals.Get(ctx, id)
 	if errors.Is(err, collections.ErrNotFound) {
 		return proposal, types.ErrNotFound.Wrapf("proposal %d", id)
 	}
-	return proposal, err
+	if err != nil {
+		return proposal, err
+	}
+	return k.superseded(ctx, proposal)
+}
+
+// superseded cancels p if it would set the limits and the account tightened them
+// after it was written. A tightening is urgent and has to fit into the gas of one
+// transaction whatever else is open, so it writes only LimitsFloor.
+func (k Keeper) superseded(ctx context.Context, p types.CustodyProposal) (types.CustodyProposal, error) {
+	if p.Kind != types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS || !p.Active() {
+		return p, nil
+	}
+	floor, err := k.LimitsFloor.Get(ctx, p.CustodyId)
+	if errors.Is(err, collections.ErrNotFound) {
+		return p, nil
+	}
+	if err == nil && p.Id < floor {
+		p.Status = types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_CANCELLED
+	}
+	return p, err
+}
+
+// closeSuperseded writes what superseded found into the state.
+func (k Keeper) closeSuperseded(ctx context.Context, p types.CustodyProposal) error {
+	return k.closeProposal(ctx, p, p.Status, "the limits were tightened")
 }
 
 // indexProposal writes every index row of a stored proposal.
