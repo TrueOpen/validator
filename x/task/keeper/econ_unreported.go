@@ -132,7 +132,7 @@ func (k Keeper) reportLate(ctx context.Context, row types.UnreportedOrderState) 
 	if err != nil {
 		return err
 	}
-	assignment, err := k.TaskAssignment.Get(ctx, key)
+	assignment, err := k.ReadTaskAssignment(ctx, key)
 	if err != nil {
 		return err
 	}
