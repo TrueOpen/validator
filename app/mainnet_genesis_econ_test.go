@@ -104,7 +104,7 @@ func newMainnetGenesis() mainnetGenesis {
 		}
 	}
 	week := 7 * 24 * time.Hour
-	g.gov.Params.VotingPeriod = &week
+	g.gov.Params.VotingPeriod, g.gov.Params.Quorum = &week, "0.15"
 	g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 1_000_000))
 	g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply+1)))
 	return g
