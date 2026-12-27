@@ -3,7 +3,6 @@ package keeper
 import (
 	"testing"
 
-	"cosmossdk.io/collections"
 	"github.com/stretchr/testify/require"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -20,11 +19,19 @@ func (f *v1Fixture) receiptWindow(t *testing.T) {
 	require.NoError(t, err)
 	params = params.WithRecommendedReceiptWindow()
 	params.Verification.OutageExtensionMaxBlocks = 1 // no Task Builder is heard of in these tests
+	params.Verification.ReceiptPendingBlocks = 150
 	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 	f.v1Params = params
 	assignment, err := f.keeper.ReadTaskAssignment(f.ctx, f.taskKey)
 	require.NoError(t, err)
 	require.Equal(t, windowEnd, params.Verification.BuilderReceiptWindowEnd(assignment.RecordHeight, assignment.InferDeadlineHeight))
+}
+
+// gatewayShareRule sets field 231, which the parameters do not accept yet.
+func (f *v1Fixture) gatewayShareRule(t *testing.T) {
+	t.Helper()
+	f.v1Params.Verification.UnsubmittedGatewayShareRule = types.UnsubmittedGatewayShareSecurityFund
+	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
 }
 
 func (f *v1Fixture) workerReceipt(t *testing.T, height uint64) (*types.MsgSubmitInferReceiptResponse, error) {
@@ -40,6 +47,7 @@ func TestFileReceiptFromTheWorkerAfterTheWindow(t *testing.T) {
 	newFixture := func(t *testing.T) *v1Fixture {
 		f := newV1FixtureOn(t, newAnchorOnlyFixtureWithSchema(t, 1_000_000, true, shared.WorkerAnchorCommitmentSchemaVersionV3))
 		f.receiptWindow(t)
+		f.gatewayShareRule(t)
 		f.dispatch(t, 5)
 		return f
 	}
@@ -70,25 +78,6 @@ func TestFileReceiptFromTheWorkerAfterTheWindow(t *testing.T) {
 		require.Equal(t, types.UnsubmittedGatewayShareSecurityFund, meta.GatewayShareRule)
 		require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW, meta.BillingStatus)
 
-		// The Task Builder's check in the same block changes neither.
-		require.Equal(t, applied, builderBatch(t, f, windowEnd+1))
-		meta = f.meta(t)
-		require.True(t, meta.HasBuilderAttestation)
-		require.Equal(t, types.UnsubmittedGatewayShareSecurityFund, meta.GatewayShareRule)
-	})
-	t.Run("without a check it is always audited", func(t *testing.T) {
-		f := newFixture(t)
-		_, err := f.workerReceipt(t, windowEnd+1)
-		require.NoError(t, err)
-		for height := windowEnd + 2; height <= f.meta(t).SlowDueHeight; height++ {
-			f.block(t, height)
-		}
-		meta := f.meta(t)
-		require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, meta.BillingStatus)
-		decision, err := f.keeper.v1DecideDraw(f.ctx, meta, types.DrawHeightSeedState{}, bytes32(1), f.v1Params)
-		require.NoError(t, err)
-		require.True(t, decision.sampled)
-		require.Equal(t, types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING, decision.trigger)
 	})
 	t.Run("the Task Builder after the window, first in the block", func(t *testing.T) {
 		f := newFixture(t)
@@ -124,40 +113,10 @@ func TestTextReceiptMovesTheShareOnlyAfterTheWindow(t *testing.T) {
 	} {
 		f := newV1Fixture(t, false)
 		f.receiptWindow(t)
+		f.gatewayShareRule(t)
 		f.slowReceipt(t, height)
 		require.Equal(t, want, f.meta(t).GatewayShareRule, height)
 	}
-}
-
-// Under the rule the seventeenth unchecked receipt is taken and always audited; a
-// later check does not lift that.
-func TestReceiptOverTheSlowQuotaIsAudited(t *testing.T) {
-	f := newV1Fixture(t, false)
-	f.receiptWindow(t)
-	key := v1ActorPeriodKey(f.workerKey(t), 0)
-	limit := types.RecommendedMaxUnattestedSlowReceiptsPerPeriod
-	require.NoError(t, f.keeper.V1.WorkerSlowCnt.Set(f.ctx, key, limit))
-	f.slowReceipt(t, 10)
-	meta := f.meta(t)
-	require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, meta.BillingStatus)
-	require.Zero(t, meta.SlowDueHeight)
-	queued, err := f.keeper.V1.PendingDraw.Has(f.ctx, types.NewDeadlineIndexKey(10, f.taskKey))
-	require.NoError(t, err)
-	require.True(t, queued)
-
-	f.verifiedReceipt(t, 11)
-	meta = f.meta(t)
-	require.True(t, meta.HasBuilderAttestation)
-	require.Equal(t, types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING, meta.BillingStatus)
-	count, err := f.keeper.V1.WorkerSlowCnt.Get(f.ctx, key)
-	require.NoError(t, err)
-	require.Equal(t, limit, count)
-	rows := 0
-	require.NoError(t, f.keeper.V1.PendingDraw.Walk(f.ctx, nil, func(collections.Pair[uint64, []byte]) (bool, error) {
-		rows++
-		return false, nil
-	}))
-	require.Equal(t, 1, rows)
 }
 
 // The gateway share of such an order goes to the security fund, and the order
@@ -166,6 +125,7 @@ func TestGatewayShareGoesToTheSecurityFund(t *testing.T) {
 	const unit = uint64(1_000_000)
 	f, stub := newFeeRule5Fixture(t, 10*unit*unit, 0)
 	f.receiptWindow(t)
+	f.gatewayShareRule(t)
 	f.seedPriorReceipt(t, 0, types.RecommendedDefaultFloorTierAmount)
 	f.dispatch(t, 5)
 	before := f.balances()
@@ -265,4 +225,67 @@ func TestReceiptDutyMatchesTheWindow(t *testing.T) {
 		require.True(t, due(f, 99, true))
 		require.False(t, due(f, 100, true))
 	}
+}
+
+// openWindow is the parameter change that opens the window. The time a session
+// takes to close must outlast the evidence of its orders.
+func (f *v1Fixture) openWindow() types.TaskParamsV1 {
+	next := f.v1Params.WithRecommendedReceiptWindow()
+	next.Session.SessionCloseTtlBlocks = 600_000
+	return next
+}
+
+// Governance can neither open the window over a short evidence retention nor
+// shorten the retention under an open window.
+func TestReceiptWindowKeepsTheEvidenceRetentionUp(t *testing.T) {
+	const minimum = types.ReceiptWindowEvidenceRetentionMinimum
+	f := newV1Fixture(t, false)
+	open := f.openWindow()
+	short := open
+	short.Evidence.MaxEvidenceRetentionBlocks = minimum - 1
+	require.ErrorContains(t, f.updateParams(short), "max_evidence_retention_blocks")
+	require.NoError(t, f.updateParams(open))
+	require.ErrorContains(t, f.updateParams(short), "max_evidence_retention_blocks")
+	stored, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, minimum, stored.Evidence.MaxEvidenceRetentionBlocks)
+	require.True(t, stored.Verification.ReceiptWindowOn())
+}
+
+// One change of the parameters may open the window and raise the retention: an
+// order recorded before it keeps both of its own values and settles as before.
+func TestReceiptWindowLeavesRecordedOrdersAlone(t *testing.T) {
+	f := newV1FixtureOn(t, newAnchorOnlyFixtureWithSchema(t, 1_000_000, true, shared.WorkerAnchorCommitmentSchemaVersionV3))
+	f.seedPriorReceipt(t, 0, types.RecommendedDefaultFloorTierAmount)
+	f.dispatch(t, 5)
+	require.NoError(t, f.keeper.PinTaskParams(f.ctx, f.taskKey))
+	core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	core.EvidenceRetentionBlocksSnapshot = f.v1Params.Evidence.MaxEvidenceRetentionBlocks
+	require.NoError(t, f.keeper.TaskCore.Set(f.ctx, f.taskKey, core))
+	require.NoError(t, f.updateParams(f.openWindow()))
+	now, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	require.True(t, now.Verification.ReceiptWindowOn())
+
+	_, err = f.workerReceipt(t, windowEnd+1)
+	require.ErrorContains(t, err, "not a selected Task Builder", "the order has no window")
+	response, err := f.server.BatchSubmitInferReceipts(f.at(int64(windowEnd+1)), &types.MsgBatchSubmitInferReceipts{
+		SubmitterAddress: f.builders[0], Entries: []types.BatchReceiptEntryV1{{
+			Receipt: f.receiptMsg(t).Receipt, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED,
+			AttestedBillingUnits: f.receiptMsg(t).Receipt.GeneratedTokenCount,
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, applied, response.Results[0].Status)
+	require.Equal(t, types.ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_UNSPECIFIED, f.meta(t).ReceiptConfirmation)
+	f.drawWith(t, windowEnd+1, types.RecommendedTier3AuditRateBps, false)
+	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS, f.meta(t).Conclusion)
+	require.NotZero(t, mustAmount(f.batchOf(t, 0).WorkerDue))
+	core, err = f.keeper.TaskCore.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	due, err := f.keeper.EvidenceCleanupIndex.Has(f.ctx, types.NewDeadlineIndexKey(core.GetTaskFinalityHeight()+f.v1Params.Evidence.MaxEvidenceRetentionBlocks, f.taskKey))
+	require.NoError(t, err)
+	require.True(t, due, "its evidence is kept for its own retention")
+	f.requireConserved(t)
 }

@@ -209,6 +209,10 @@ const (
 // MsgSubmitSignedMaterialReceipt.
 const DomainSignedMaterialReceiptV1 = "TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1"
 
+// DomainBuilderStorageConfirmationV2 is a Task Builder's confirmation that it
+// stored an object, verified on chain when a Worker submits its receipt itself.
+const DomainBuilderStorageConfirmationV2 = "TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2"
+
 // DomainV1MaterialCommitment separates the Worker's signature over the audit
 // material bundle it built (wire auditmaterial.CommitmentSigningDigest).
 const DomainV1MaterialCommitment = "TRUEOPEN_V1_MATERIAL_COMMITMENT_V1"

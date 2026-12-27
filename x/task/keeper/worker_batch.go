@@ -274,6 +274,31 @@ func (k Keeper) taskSettlesInBatch(ctx context.Context, taskKey types.TaskKey) (
 	return found && !member.Final, err
 }
 
+// v1RejoinWorkerBatch makes a task whose receipt waited for its Task Builder a
+// member of its batch again, right before the task is settled as paid: what
+// closeWorkerBatchTask then does with the earnings depends on where the batch
+// stands, as for any member. A batch that is no longer kept is not rejoined and
+// the Worker is credited with the task.
+func (k Keeper) v1RejoinWorkerBatch(ctx context.Context, taskKey types.TaskKey) error {
+	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil || meta.ReceiptConfirmation != receiptConfirmed {
+		return err
+	}
+	member, batch, key, found, err := k.workerBatchOfTask(ctx, taskKey)
+	if err != nil || !found || !member.Final {
+		return err
+	}
+	member.Final = false
+	if err := k.WorkerBatchTask.Set(ctx, taskKey, member); err != nil {
+		return err
+	}
+	batch.OpenTaskCount++
+	return k.WriteWorkerBatch(ctx, key, batch)
+}
+
 // anchorForfeitureOf maps the audit a task settles on to the forfeiture it
 // causes: a rejection is cheating, an expired late window is the timeout
 // forfeiture, and nothing else forfeits.
@@ -382,11 +407,16 @@ func (k Keeper) closeWorkerBatchTask(
 			due = 0
 		}
 	case batch.Status == batchSettled:
-		// A task that became final after its batch was paid (it cannot, since
-		// a batch is queued only when every member is final) is paid at once.
-		// worker_due of a paid batch stays the total it was paid.
+		// A task that became final after its batch was paid (one that rejoined
+		// it, v1RejoinWorkerBatch) is paid at once. worker_due of a paid batch
+		// stays the total it was paid, and so does paid_amount, which a later
+		// confirmed cheat takes back.
 		if err := k.payWorkerBatch(ctx, key, &batch, workerNet, height); err != nil {
 			return err
+		}
+		if batch.PaidAmount != nil {
+			paid := shared.NewAmount(due)
+			batch.PaidAmount = &paid
 		}
 	case batch.Status == batchClosing && workerBatchPayable(batch):
 		batch.Status = batchQueued

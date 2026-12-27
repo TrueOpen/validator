@@ -117,6 +117,27 @@ func ValidateV1Genesis(gs GenesisState) error {
 		if err := validateV1GenesisMetaBilling(meta); err != nil {
 			return fmt.Errorf("task_audit_metas[%d]: %w", index, err)
 		}
+		if !v1ConfirmationMatchesMeta(meta) {
+			return fmt.Errorf("task_audit_metas[%d].receipt_confirmation does not match where the task stands", index)
+		}
+	}
+	seenGateway := make(map[string]struct{}, len(gs.GatewayReceiptCounts))
+	for index, row := range gs.GatewayReceiptCounts {
+		key := fmt.Sprintf("%s/%d", row.BuilderAddress, row.Period)
+		if _, duplicate := seenGateway[key]; duplicate || row.BuilderAddress == "" {
+			return fmt.Errorf("gateway_receipt_counts[%d] is malformed or a duplicate", index)
+		}
+		seenGateway[key] = struct{}{}
+		left := row.WorkerSubmitted
+		for _, ended := range []uint64{row.Confirmed, row.NotReceived, row.Lapsed} {
+			if ended > left {
+				return fmt.Errorf("gateway_receipt_counts[%d] ends more waits than it started", index)
+			}
+			left -= ended
+		}
+		if row.WorkerSubmitted > row.Receipts {
+			return fmt.Errorf("gateway_receipt_counts[%d] has more waits than receipts", index)
+		}
 	}
 	for index, state := range gs.DrawHeightStates {
 		ready := state.Status == DrawSeedStatusV1_DRAW_SEED_STATUS_V1_READY
@@ -157,6 +178,30 @@ func v1QuarantineMatchesMeta(meta TaskAuditMetaState) bool {
 		return meta.BillingStatus == BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW && meta.SlowDueHeight != 0
 	default:
 		// The arrears queue holds rows, not tasks.
+		return false
+	}
+}
+
+// v1ConfirmationMatchesMeta reports whether a task stands where the wait of its
+// receipt puts it: a wait is queued and undrawn, a confirmed one is checked, and
+// a refunded one ended RECEIPT_UNCONFIRMED without a draw.
+func v1ConfirmationMatchesMeta(meta TaskAuditMetaState) bool {
+	refunded := meta.Conclusion == AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED
+	undrawn := meta.ReceiptHeight != 0 && meta.AnchorHeight == 0 && meta.DrawHeight == 0 && !meta.HasBuilderAttestation
+	switch meta.ReceiptConfirmation {
+	case ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_UNSPECIFIED:
+		return !refunded && !meta.OutputConfirmedByGateway
+	case ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_PENDING:
+		return undrawn && meta.Conclusion == AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED && meta.ForceClosedHeight == 0 &&
+			meta.BillingStatus == BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW && meta.SlowDueHeight != 0
+	case ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_CONFIRMED:
+		return !refunded && meta.HasBuilderAttestation
+	case ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_NOT_RECEIVED:
+		return undrawn && refunded && meta.SlowDueHeight == 0 && !meta.OutputConfirmedByGateway
+	case ReceiptConfirmationV1_RECEIPT_CONFIRMATION_V1_LAPSED:
+		// Closed in quarantine it was refunded without a conclusion.
+		return undrawn && meta.SlowDueHeight == 0 && refunded == (meta.ForceClosedHeight == 0)
+	default:
 		return false
 	}
 }

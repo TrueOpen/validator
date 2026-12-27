@@ -312,6 +312,9 @@ func (k Keeper) v1UnpaidRoutingFee(ctx context.Context, taskKey types.TaskKey) (
 	switch meta.Conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED:
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED:
+		// The gateway did not confirm the receipt: it was owed nothing.
+		return 0, "", nil
 	default:
 		return 0, "", nil
 	}

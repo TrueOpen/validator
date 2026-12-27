@@ -184,14 +184,15 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	if err := validateLockedProfileEvidenceCommitments(core, assignment, profile, receipt.RequiredEvidenceCommitments); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	if _, diffusion := shared.DiffusionAnchorRequirement(profile.ExecutionSnapshot.VerificationProfile.EvidenceSchema); diffusion {
+	_, fileReceipt := shared.DiffusionAnchorRequirement(profile.ExecutionSnapshot.VerificationProfile.EvidenceSchema)
+	if fileReceipt {
 		// A version-3 receipt (image or video generation) is admitted only from
 		// a Task Builder, which checked the delivered file against it before
 		// submitting; its count is the spec's work units, which the order
 		// fixed; and its output is one whole file.
 		// Under receipt_worker_window_blocks the Worker may submit it as well
 		// once the Task Builders' window has passed. Nobody has then checked
-		// the file: without a later check the slow channel always audits it.
+		// the file: the receipt waits for the recording Task Builder.
 		if !v1 || attest != nil || !afterBuilderWindow || !byWorker {
 			if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
 				return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
@@ -241,6 +242,9 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		if byWorker && afterBuilderWindow {
 			// The Task Builders left their window unused.
 			v1Meta.GatewayShareRule = params.Verification.UnsubmittedGatewayShareRule
+		}
+		if attest == nil && fileReceipt {
+			v1Meta.ReceiptConfirmation = receiptPending
 		}
 	}
 	hubParams := m.k.hubKeeper.GetHubParams(sdkCtx)
@@ -387,6 +391,9 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	}
 	if v1 {
 		if err := m.k.v1OnReceiptAccepted(cache, taskKey, v1Meta, receipt, budget, attest, core.TaskType, height, params); err != nil {
+			return nil, err
+		}
+		if err := m.k.v1NoteOutputConfirmation(cache, taskKey, core.SessionId, receipt, req.OutputConfirmation); err != nil {
 			return nil, err
 		}
 	} else if anchorOnly {

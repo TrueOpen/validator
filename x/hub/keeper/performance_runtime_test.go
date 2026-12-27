@@ -143,6 +143,27 @@ func TestRecordWorkerRejects(t *testing.T) {
 	require.Error(t, f.keeper.RecordInferTimeoutReject(f.ctx, w, bucket[:31], 51))
 }
 
+// A dispatch taken back leaves its day, once, and never below the rejects.
+func TestRevokeWorkerDispatch(t *testing.T) {
+	bucket := bytes.Repeat([]byte{5}, 32)
+	f := initFixture(t)
+	require.NoError(t, f.keeper.InitGenesis(f.ctx, *types.DefaultGenesis()))
+	w := perfOperator(t, "w")
+	require.NoError(t, f.keeper.RecordDispatchAttempts(f.ctx, types.DispatchAttemptsFact{BucketID: bucket, OrderValue: 1, Height: 100,
+		Attempts: []types.DispatchAttemptFact{{Operator: w, Count: types.DispatchAttemptAccepted}}}))
+	require.Equal(t, types.PerformanceWindow{Dispatched: 1}, performanceWindow(t, f, "w", bucket, shared.Duty_DUTY_WORKER, 100))
+	for range 2 {
+		require.NoError(t, f.keeper.RevokeWorkerDispatch(f.ctx, w, bucket, 100))
+		require.Equal(t, types.PerformanceWindow{}, performanceWindow(t, f, "w", bucket, shared.Duty_DUTY_WORKER, 100))
+	}
+	require.NoError(t, f.keeper.RecordInferTimeoutReject(f.ctx, w, bucket, 101))
+	before := performanceWindow(t, f, "w", bucket, shared.Duty_DUTY_WORKER, 101)
+	require.NoError(t, f.keeper.RevokeWorkerDispatch(f.ctx, w, bucket, 100))
+	require.Equal(t, before, performanceWindow(t, f, "w", bucket, shared.Duty_DUTY_WORKER, 101))
+	require.Error(t, f.keeper.RevokeWorkerDispatch(f.ctx, w, bucket[:31], 100))
+	require.Error(t, f.keeper.RevokeWorkerDispatch(f.ctx, w, bucket, 0))
+}
+
 func TestRecordVerifierWindow(t *testing.T) {
 	bucket := bytes.Repeat([]byte{6}, 32)
 	f := initFixture(t)

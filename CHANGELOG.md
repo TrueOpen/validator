@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A receipt the Worker submits itself waits for the Task Builder.** Upgrade
+  plan `v0.6.20-task-lifecycle`. Task parameter `verification.receipt_pending_blocks`, set together with
+  `receipt_worker_window_blocks`; 0, the value of every existing parameter body,
+  changes nothing. Under the rule such a receipt is drawn only after the Task
+  Builder that recorded the order has checked it (`delivery_check`). Without a
+  check the order is refunded in full, the Worker is neither paid nor penalised
+  and its dispatch is not counted (`RECEIPT_UNCONFIRMED`). Query
+  `GatewayReceiptCounts` returns how receipts reached the chain.
 - **Parameters for the submission of audit material.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,

@@ -461,6 +461,18 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 		}
 	case types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT:
 		meta.SlowDueHeight = 0
+		if meta.ReceiptConfirmation == receiptPending {
+			// It waited for its Task Builder until here. The count is a record
+			// only and never holds up the refund.
+			meta.ReceiptConfirmation = receiptLapsed
+			if cause := blockstep.Run(ctx, func(ctx context.Context) error {
+				return k.v1CountReceiptOutcome(ctx, taskKey, meta)
+			}); cause != nil {
+				if err := k.reportSweepRow(ctx, k.V1.GatewayReceipts.GetName(), hex.EncodeToString(taskKey), 0, height, 0, cause); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	settled := meta

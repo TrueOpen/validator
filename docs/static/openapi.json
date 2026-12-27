@@ -8377,7 +8377,7 @@
     },
     "task.v1.AuditConclusionV1": {
       "default": "AUDIT_CONCLUSION_V1_UNSPECIFIED",
-      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.\n - AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE: material_lock_rule 1: the material could not be verified and the chain\ncannot tell why. The user is refunded in full, the Worker is neither paid\nnor penalised, and no verification fee is paid. The cause is in\nTaskAuditMetaState.unavailable_reason.",
+      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.\n - AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE: material_lock_rule 1: the material could not be verified and the chain\ncannot tell why. The user is refunded in full, the Worker is neither paid\nnor penalised, and no verification fee is paid. The cause is in\nTaskAuditMetaState.unavailable_reason.\n - AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED: The recording Task Builder did not confirm a receipt the Worker submitted\nitself: never drawn, refunded in full, the Worker is neither paid nor\npenalised. TaskAuditMetaState.receipt_confirmation says which case it is.",
       "enum": [
         "AUDIT_CONCLUSION_V1_UNSPECIFIED",
         "AUDIT_CONCLUSION_V1_UNSELECTED_PASS",
@@ -8386,7 +8386,8 @@
         "AUDIT_CONCLUSION_V1_HARD_REJECT",
         "AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED",
         "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT",
-        "AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE"
+        "AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE",
+        "AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED"
       ],
       "type": "string"
     },
@@ -9728,6 +9729,43 @@
       },
       "type": "object"
     },
+    "task.v1.GatewayReceiptCountState": {
+      "description": "GatewayReceiptCountState counts, for one gateway and settlement period, the\norders it recorded by how their receipts reached the chain. A record for\nqueries: nothing is decided on it, and a Worker that withholds receipts\nraises the numbers as well.",
+      "properties": {
+        "builder_address": {
+          "type": "string"
+        },
+        "confirmed": {
+          "description": "Of worker_submitted, how the wait ended; the rest still waits.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "lapsed": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "not_received": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "period": {
+          "description": "Settlement period of the dispatch records.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "receipts": {
+          "description": "Receipts accepted for its orders, whoever submitted them.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker_submitted": {
+          "description": "Of these, submitted by the Worker under receipt_pending_blocks.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.GatewayStandingState": {
       "description": "GatewayStandingState records the heights at which a gateway could not record\norders (key builder_address). It is kept at the end of each block, for the\nmembers of the BuilderSet and for the gateways that already have a row. That\nstarts when worker_record_window_blocks is first set and does not stop when it\nis cleared: a Session keeps the value it was created with. The balance is\ncompared with the parameters in force. An order recorded with\nMsgRecordOwnDispatch needs an accept_height in no lapse, that is outside\nfrom_height \u003c= accept_height \u003c until_height, and not below since_height.",
       "properties": {
@@ -10542,6 +10580,19 @@
       },
       "type": "object"
     },
+    "task.v1.QueryGatewayReceiptCountsResponse": {
+      "description": "QueryGatewayReceiptCountsResponse returns the periods the chain still keeps.",
+      "properties": {
+        "counts": {
+          "items": {
+            "$ref": "#/definitions/task.v1.GatewayReceiptCountState",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryGatewayStandingResponse": {
       "description": "QueryGatewayStandingResponse returns its row.",
       "properties": {
@@ -10727,8 +10778,17 @@
           "format": "uint64",
           "type": "string"
         },
+        "check_due_height": {
+          "description": "While the receipt waits for a Task Builder's check, the height at which the\nwait ends; it moves back while the chain counts an outage. 0 otherwise.",
+          "format": "uint64",
+          "type": "string"
+        },
         "has_builder_billing_attestation": {
           "type": "boolean"
+        },
+        "receipt_confirmation": {
+          "$ref": "#/definitions/task.v1.ReceiptConfirmationV1",
+          "description": "TaskAuditMetaState.receipt_confirmation."
         },
         "task_id": {
           "format": "trueopen-hash32",
@@ -11202,6 +11262,18 @@
         }
       },
       "type": "object"
+    },
+    "task.v1.ReceiptConfirmationV1": {
+      "default": "RECEIPT_CONFIRMATION_V1_UNSPECIFIED",
+      "description": "ReceiptConfirmationV1 is where a receipt stands that the Worker submitted\nitself under receipt_pending_blocks.\n\n - RECEIPT_CONFIRMATION_V1_UNSPECIFIED: The rule does not apply to this receipt.\n - RECEIPT_CONFIRMATION_V1_PENDING: Waiting for the recording Task Builder, until slow_due_height.\n - RECEIPT_CONFIRMATION_V1_CONFIRMED: It checked the receipt against the output it holds: the task goes on to the\ndraw like any other.\n - RECEIPT_CONFIRMATION_V1_NOT_RECEIVED: It says that no output reached it. A record, never a ground for a penalty.\n - RECEIPT_CONFIRMATION_V1_LAPSED: It said nothing in time.",
+      "enum": [
+        "RECEIPT_CONFIRMATION_V1_UNSPECIFIED",
+        "RECEIPT_CONFIRMATION_V1_PENDING",
+        "RECEIPT_CONFIRMATION_V1_CONFIRMED",
+        "RECEIPT_CONFIRMATION_V1_NOT_RECEIVED",
+        "RECEIPT_CONFIRMATION_V1_LAPSED"
+      ],
+      "type": "string"
     },
     "task.v1.ReceiptStatus": {
       "default": "RECEIPT_STATUS_UNSPECIFIED",
@@ -14620,6 +14692,11 @@
         },
         "probe_root_ttl_blocks": {
           "description": "Validity of a probe commitment root.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "receipt_pending_blocks": {
+          "description": "A receipt the Worker submitted after the Task Builders' window waits this\nmany blocks for the recording Task Builder's check; without one the user is\nrefunded and nothing is audited (ReceiptConfirmationV1). Framed in the\nparams hash only when it is set, and frozen per task.\n0 exactly when receipt_worker_window_blocks is 0, otherwise 150..43200.",
           "format": "uint64",
           "type": "string"
         },
@@ -19278,6 +19355,37 @@
           }
         },
         "summary": "EpochTaskSummary returns the retained immutable receipt. Epoch zero is\ninvalid, an in-progress fold fails precondition, and a missing or pruned\nreceipt is not found. Partial cursor state is never returned.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/gateway_receipt_counts/{builder_address}": {
+      "get": {
+        "operationId": "Query_GatewayReceiptCounts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "builder_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryGatewayReceiptCountsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "GatewayReceiptCounts returns how the receipts of a gateway's orders reached\nthe chain, by settlement period in ascending order.",
         "tags": [
           "Query"
         ]

@@ -331,6 +331,7 @@ type HubKeeper interface {
 	RecordDispatchAttempts(ctx context.Context, fact DispatchAttemptsFact) error
 	RecordDispatchIneligible(ctx context.Context, operator string, bucketID []byte, height uint64) error
 	RecordInferTimeoutReject(ctx context.Context, operator string, bucketID []byte, height uint64) error
+	RevokeWorkerDispatch(ctx context.Context, operator string, bucketID []byte, recordHeight uint64) error
 	RecordVerifierWindow(ctx context.Context, fact VerifierWindowFact) error
 	RecordSettlementPerformance(ctx context.Context, fact SettlementPerformanceFact) error
 	NoteAnchorPrep(ctx context.Context, operator string, from, until uint64) error

@@ -112,6 +112,12 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 	}); err != nil {
 		return err
 	}
+	if err := v1CollectMap(ctx, k.V1.GatewayReceipts, func(_ collections.Pair[types.AddrKey, uint64], row types.GatewayReceiptCountState) error {
+		genesis.GatewayReceiptCounts = append(genesis.GatewayReceiptCounts, row)
+		return nil
+	}); err != nil {
+		return err
+	}
 	if err := v1CollectMap(ctx, k.V1.Fenwick, func(key collections.Triple[types.AddrKey, uint64, uint32], node types.WorkerPeriodFenwickNodeState) error {
 		worker, err := k.v1Address(key.K1())
 		genesis.WorkerPeriodFenwicks = append(genesis.WorkerPeriodFenwicks, types.WorkerPeriodFenwickNodeState{
@@ -293,6 +299,15 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 			return err
 		}
 		if err := k.V1.BuilderOpsCnt.Set(ctx, v1ActorPeriodKey(key, row.Period), row.Count); err != nil {
+			return err
+		}
+	}
+	for _, row := range genesis.GatewayReceiptCounts {
+		key, err := actor("builder_address", row.BuilderAddress)
+		if err != nil {
+			return err
+		}
+		if err := k.V1.GatewayReceipts.Set(ctx, v1ActorPeriodKey(key, row.Period), row); err != nil {
 			return err
 		}
 	}

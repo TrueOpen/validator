@@ -64,6 +64,11 @@ func (q *queryServer) TaskBillingAttestation(ctx context.Context, req *types.Que
 	if len(meta.AttestedBillingDigest) > 0 {
 		digest = append([]byte(nil), meta.AttestedBillingDigest...)
 	}
+	// An ordinary slow receipt has a due height too: there it only forces an audit.
+	checkDue := uint64(0)
+	if meta.ReceiptConfirmation == receiptPending {
+		checkDue = meta.SlowDueHeight
+	}
 	return &types.QueryTaskBillingAttestationResponse{
 		TaskId:                       append([]byte(nil), meta.TaskId...),
 		BillingCheckStatus:           meta.BillingStatus,
@@ -71,6 +76,8 @@ func (q *queryServer) TaskBillingAttestation(ctx context.Context, req *types.Que
 		BuilderAttestedBillingUnits:  meta.AttestedBillingUnits,
 		AttestedBillingDigest:        digest,
 		BillingAnomalyClass:          meta.BillingAnomalyClass,
+		ReceiptConfirmation:          meta.ReceiptConfirmation,
+		CheckDueHeight:               checkDue,
 	}, nil
 }
 
