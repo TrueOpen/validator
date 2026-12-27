@@ -107,6 +107,13 @@ func (p EmissionParamsV1) Validate() error {
 	if p.EmissionRatePpm == 0 {
 		return fmt.Errorf("emission_rate_ppm must be positive")
 	}
+	// The limits still use constants, so a value here would do nothing.
+	if p.OutlierMinSamples != 0 || p.OutlierQuantityMultipleBps != 0 || p.OutlierPriceCapMultipleBps != 0 || p.ConcentrationExemptBondBps != 0 {
+		return fmt.Errorf("the outlier multiples, outlier_min_samples and concentration_exempt_bond_bps are not supported yet")
+	}
+	if err := p.validateRateTiers(); err != nil {
+		return err
+	}
 	if p.ValidatorEqualShareBps > maxBasisPoints {
 		return fmt.Errorf("validator_equal_share_bps must be at most %d", maxBasisPoints)
 	}

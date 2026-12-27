@@ -260,7 +260,7 @@ func TestFailedDayIsRetriedAndStopsNothing(t *testing.T) {
 // fakeGate stands in for the model gate of the keeper.
 type fakeGate struct{ over bool }
 
-func (g fakeGate) gateModel(_ context.Context, _ uint64, _ ModelKey, flow uint64) (uint64, uint64, types.ModelDayOutcome, error) {
+func (g fakeGate) gateModel(_ context.Context, _ uint64, _ ModelKey, flow uint64, _ uint32) (uint64, uint64, types.ModelDayOutcome, error) {
 	if g.over {
 		return flow + 1, 0, 0, nil
 	}

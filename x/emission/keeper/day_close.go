@@ -21,7 +21,8 @@ const (
 
 // modelGate decides how much of a model's flow counts (model_gate.go).
 type modelGate interface {
-	gateModel(ctx context.Context, day uint64, key ModelKey, flow uint64) (counted, modelCap uint64, outcome types.ModelDayOutcome, err error)
+	// ratePPM is the emission rate of the model, zero for the one of the parameters.
+	gateModel(ctx context.Context, day uint64, key ModelKey, flow uint64, ratePPM uint32) (counted, modelCap uint64, outcome types.ModelDayOutcome, err error)
 	// modelGateSample returns the lowest pool values and the limits of the day.
 	modelGateSample(ctx context.Context, day uint64, key ModelKey) (types.DayModelFlow, bool, error)
 }
@@ -42,7 +43,7 @@ func (k Keeper) modelGate() modelGateFunc {
 
 func applyModelGate(ctx context.Context, gate modelGate, row *types.DayModelFlow, flow uint64) (uint64, error) {
 	key := modelKey(row.ModelId, row.ProfileVersion)
-	counted, modelCap, outcome, err := gate.gateModel(ctx, row.Day, key, flow)
+	counted, modelCap, outcome, err := gate.gateModel(ctx, row.Day, key, flow, row.EmissionRatePpm)
 	if err != nil {
 		return 0, err
 	}
@@ -168,7 +169,9 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 	if err != nil {
 		return err
 	}
-	counted, flow := make([]uint64, len(models)), uint64(0)
+	// flow is all that counts, and earning the same in terms of the rate of the
+	// parameters: a model may have a lower one.
+	counted, flow, earning := make([]uint64, len(models)), uint64(0), uint64(0)
 	for i := range models {
 		amount, err := shared.ParseAmount(models[i].Amount)
 		if err != nil {
@@ -181,6 +184,9 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 		if excluded > amount {
 			return fmt.Errorf("excluded flow %d exceeds the flow %d", excluded, amount)
 		}
+		if err := k.setModelRate(ctx, record.Params, &models[i], amount-excluded); err != nil {
+			return err
+		}
 		if counted[i], err = gate(ctx, &models[i], amount-excluded); err != nil {
 			return err
 		}
@@ -189,12 +195,16 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 		if flow, overflow = shared.CheckedAddUint64(flow, counted[i]); overflow {
 			return fmt.Errorf("the flow of the day overflows")
 		}
+		if counted[i], err = flowAtBaseRate(record.Params, models[i], counted[i]); err != nil {
+			return err
+		}
+		earning += counted[i]
 	}
 	validators, err := k.loadValidatorWeights(ctx, record.Day)
 	if err != nil {
 		return err
 	}
-	result, next, err := settle(record, bucket, flow, validators.total != 0)
+	result, next, err := settle(record, bucket, earning, validators.total != 0)
 	if err != nil {
 		return err
 	}
@@ -204,11 +214,11 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 		return err
 	}
 	for i := range models {
-		gpu, err := types.ShareOf(gpuPool, counted[i], flow)
+		gpu, err := types.ShareOf(gpuPool, counted[i], earning)
 		if err != nil {
 			return err
 		}
-		gateway, err := types.ShareOf(result.Gateway, counted[i], flow)
+		gateway, err := types.ShareOf(result.Gateway, counted[i], earning)
 		if err != nil {
 			return err
 		}

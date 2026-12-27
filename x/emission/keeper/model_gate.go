@@ -554,17 +554,22 @@ func (k Keeper) modelGateSample(ctx context.Context, day uint64, key ModelKey) (
 //	model_cap = floor(max_out * stake / total stake * cap_multiplier)
 //	counted   = min(flow, floor(model_cap * 1000000 / emission_rate_ppm))
 //
+// The rate is modelRatePPM, or without one that of the parameters.
+//
 // stake is the pool stake the day closes with (sampleModelGates) and total stake
 // its sum over the whitelisted models. Nothing counts below either minimum. A
 // model that was never sampled has no stake to compute a cap from: nothing counts
 // either, but its outcome stays UNSPECIFIED, which is not a lack of stake.
-func (k Keeper) gateModel(ctx context.Context, day uint64, key ModelKey, flow uint64) (counted, modelCap uint64, outcome types.ModelDayOutcome, err error) {
+func (k Keeper) gateModel(ctx context.Context, day uint64, key ModelKey, flow uint64, modelRatePPM uint32) (counted, modelCap uint64, outcome types.ModelDayOutcome, err error) {
 	fail := func(err error) (uint64, uint64, types.ModelDayOutcome, error) {
 		return 0, 0, types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED, errorsmod.Wrapf(types.ErrModelGate, "day %d: %v", day, err)
 	}
 	maxOut, ratePPM, err := k.modelGateDayLimits(ctx, day)
 	if err != nil {
 		return fail(err)
+	}
+	if modelRatePPM != 0 {
+		ratePPM = uint64(modelRatePPM)
 	}
 	if unfinished, err := k.ModelGateSeen.Has(ctx, day); err != nil {
 		return fail(err)

@@ -123,3 +123,30 @@ from the next day on. Zero turns the order quota off but not that bound, which i
 If the candidate pool cannot be read, a day with orders waits up to an hour for its
 close. After that only the exempt amount of each node counts, and the event
 `weight_shares_missing` is emitted. Alert on it.
+
+## Emission rate by utilization
+
+`emission_rate_tiers` lowers the emission rate of a model that is well used. It is empty
+by default, which keeps `emission_rate_ppm` for every model, so nothing changes until a
+genesis file or a vote sets it. A mainnet genesis should set it; the recommended values
+are the `RecommendedEmissionRate*` in `x/emission/types/emission_rate.go`:
+
+| Utilization from | Rate |
+|---|---|
+| 0 | 0.33 (`emission_rate_ppm`) |
+| 5.5% | 0.215 |
+| 10% | 0.165 |
+| 15% | 0.145 |
+| 20% | 0.13 |
+| 25% | 0.10 |
+
+The utilization of a model on a day is its flow after the limits, divided by its pool
+stake times `service.worker_quota_period_value_bps_of_bond`. The larger of the day and
+the average over `emission_rate_average_days` applies. A model with fewer than
+`emission_rate_min_entities` independent entities earns the last tier. A rate falls at
+once, and rises only when the utilization is below the tier by
+`emission_rate_raise_margin_bps`.
+
+The rate of a day is fixed when the day closes and recorded in
+`DayModelFlow.emission_rate_ppm`. Rewards that wait for their mint do not change with
+later rates. Emission that is not paid stays in the bucket.
