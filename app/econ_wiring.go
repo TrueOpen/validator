@@ -90,7 +90,11 @@ func (app *App) checkSeat(needs ...custodytypes.CustodyActionKind) func(context.
 }
 
 // emergencySeats finds the accounts of the lane for emergency upgrades in x/custody.
-type emergencySeats struct{ custody custodykeeper.Keeper }
+type emergencySeats struct {
+	custody interface {
+		SeatAccount(ctx context.Context, address string, needs ...custodytypes.CustodyActionKind) (custodytypes.Custody, error)
+	}
+}
 
 func (s emergencySeats) EmergencyFoundation(ctx context.Context) (timelocktypes.EmergencySeat, error) {
 	seat, err := s.seat(ctx, custodytypes.CustodyAddress(timelocktypes.EmergencyFoundationCustodyID).String(),

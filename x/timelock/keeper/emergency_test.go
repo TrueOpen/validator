@@ -231,11 +231,25 @@ func TestThePowerHasToBeAboveTwoThirdsToo(t *testing.T) {
 		for i := range 3 {
 			f.lane.validators[i].Power = 4
 		}
-		f.lane.validators[0].Power = 4
 		require.NoError(t, f.proposeEmergency(laneContent("fix")))
 		f.sign(0, 3)
 		f.advance(1, 1)
 		require.Equal(t, enough, f.latest().AgreedHeight != 0, "12 of %d", 12+power)
+	}
+	// Nor is the power enough without the number.
+	for _, count := range []int{6, 7, 9} {
+		f := newLane(t, count)
+		few := int(needed(count)) - 1
+		for i := range few {
+			f.lane.validators[i].Power = 100
+		}
+		require.NoError(t, f.proposeEmergency(laneContent("fix")))
+		f.sign(0, few)
+		f.advance(1, 1)
+		require.Zero(t, f.latest().AgreedHeight, "%d of %d", few, count)
+		f.sign(few, few+1)
+		f.advance(1, 1)
+		require.NotZero(t, f.latest().AgreedHeight)
 	}
 }
 
@@ -252,7 +266,8 @@ func TestTheValidatorsAreCountedInEveryBlock(t *testing.T) {
 			func(f *fixture) { f.lane.validators = validators(7) },
 		},
 		"joined": {
-			func(f *fixture) { f.lane.validators = validators(8) },
+			// A new one has no power before the next block, so only the number tells.
+			func(f *fixture) { f.lane.validators = validators(8); f.lane.validators[7].Power = 0 },
 			func(f *fixture) { f.lane.validators = validators(7) },
 		},
 		"withdrawn": {
@@ -307,6 +322,13 @@ func TestTheValidatorsAreCountedInEveryBlock(t *testing.T) {
 		require.NoError(t, f.proposeEmergency(laneContent("fix")))
 		f.lane.validators = validators(8)
 		require.ErrorIs(t, f.trySign(7, false), types.ErrEmergencySigner)
+	})
+	t.Run("one that is jailed at the proposal does not agree later", func(t *testing.T) {
+		f := newLane(t, 7)
+		f.lane.validators[6].Active = false
+		require.NoError(t, f.proposeEmergency(laneContent("fix")))
+		f.lane.validators[6].Active = true
+		require.ErrorIs(t, f.trySign(6, false), types.ErrEmergencySigner)
 	})
 	t.Run("jailing others does not lower the number", func(t *testing.T) {
 		f := newLane(t, 7)
@@ -643,16 +665,22 @@ func TestAnOrdinaryUpgradeBesideTheLane(t *testing.T) {
 	})
 }
 
+// laterBinary has no upgrade handlers.
+type laterBinary struct{ UpgradePlans }
+
+func (laterBinary) HasHandler(string) bool { return false }
+
 func TestTheNameOfAnEmergencyUpgrade(t *testing.T) {
 	f := newLane(t, 4)
 	f.upgrades.SetUpgradeHandler("known", nil)
 	require.ErrorIs(t, f.proposeEmergency(laneContent("known")), types.ErrInvalidEmergency, "this binary has it")
 	require.NoError(t, f.upgrades.ScheduleUpgrade(f.ctx, upgradetypes.Plan{Name: "old", Height: 20}))
 	f.carryOut()
-	require.ErrorIs(t, f.proposeEmergency(laneContent("old")), types.ErrInvalidEmergency)
-	done := newLane(t, 4)
-	done.upgrades.SetUpgradeHandler("old", nil)
-	require.ErrorIs(t, done.proposeEmergency(laneContent("")), types.ErrInvalidEmergency)
+	require.ErrorContains(t, f.proposeEmergency(laneContent("old")), "this binary already has")
+	require.ErrorIs(t, f.proposeEmergency(laneContent("")), types.ErrInvalidEmergency)
+	// A later binary may have dropped the handler; the chain still knows the name.
+	f.k.SetEmergencyDeps(EmergencyDeps{Upgrades: laterBinary{f.upgrades}, Seats: f.lane, Validators: f.lane})
+	require.ErrorContains(t, f.proposeEmergency(laneContent("old")), "was done at 20")
 
 	// The nodes that change the binary early must decide like the others.
 	early := newLane(t, 4)
