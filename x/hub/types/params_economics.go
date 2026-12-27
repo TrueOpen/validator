@@ -17,6 +17,10 @@ const HubParamsSchemaVersionV4 = uint32(4)
 // for good, and the additions to a block time below from overflowing.
 const economicsSecondsMaximum = uint64(10 * 365 * 24 * 60 * 60)
 
+// minServiceUnbondingSeconds is the shortest unbonding time of a GPU node, fourteen
+// days. The stakebook has the same limit for the other roles.
+const minServiceUnbondingSeconds = uint64(14 * 24 * 60 * 60)
+
 // EconomicsEnabled reports whether the body carries the economics group.
 func (p HubParamsV2) EconomicsEnabled() bool {
 	return p.SchemaVersion >= HubParamsSchemaVersionV4 && p.Economics != nil
@@ -68,6 +72,9 @@ func validateEconomicsParams(p HubParamsV2) error {
 		if field.value > economicsSecondsMaximum {
 			return fmt.Errorf("economics.%s must be at most %d", field.name, economicsSecondsMaximum)
 		}
+	}
+	if e.ServiceUnbondingSeconds < minServiceUnbondingSeconds {
+		return fmt.Errorf("economics.service_unbonding_seconds must be at least %d", minServiceUnbondingSeconds)
 	}
 	if e.RoleFaultRetentionSeconds < e.ServiceUnbondingSeconds {
 		return fmt.Errorf("economics.role_fault_retention_seconds must be at least service_unbonding_seconds")

@@ -199,6 +199,11 @@ func TestEconParamsHashFramesTheGroupOnlyFromSchemaV4(t *testing.T) {
 	short := econTestParams()
 	short.Economics.RoleFaultRetentionSeconds = econUnbonding - 1
 	require.ErrorContains(t, short.Validate(), "role_fault_retention_seconds")
+	for _, seconds := range []uint64{0, 14*86_400 - 1} {
+		quick := econTestParams()
+		quick.Economics.ServiceUnbondingSeconds = seconds
+		require.ErrorContains(t, quick.Validate(), "service_unbonding_seconds must be at least 1209600")
+	}
 	for _, change := range []func(*types.EconomicsParamsV1){
 		func(e *types.EconomicsParamsV1) { e.ModelRegistrationDeposit = shared.NewAmount(1) },
 		func(e *types.EconomicsParamsV1) { e.ModelDepositHoldSeconds = 1 },
