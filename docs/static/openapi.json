@@ -552,6 +552,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "emission_rate_ppm": {
+          "description": "The rate the model earned on the day when EmissionParamsV1.emission_rate_tiers\nis set; zero stands for DayRecord.params.emission_rate_ppm. The day's pay is\nthen the sum over the models of counted_amount at the rate of each, and the\npools are divided in proportion to counted_amount times the rate.",
+          "format": "int64",
+          "type": "integer"
+        },
         "gateway_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -598,6 +603,11 @@
           "$ref": "#/definitions/emission.v1.ModelDayOutcome"
         },
         "profile_version": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "utilization_bps": {
+          "description": "amount - concentration_excluded_amount as a part of what the model's stake\nmay carry on the day: lowest_pool_stake times the order quota of the hub. Can\nexceed 10000. Recorded only while emission_rate_tiers is set.",
           "format": "int64",
           "type": "integer"
         }
@@ -781,8 +791,23 @@
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Daily flow of one (gateway, model, worker) exempt from the limit."
         },
+        "concentration_exempt_bond_bps": {
+          "description": "Most that is exempt from the concentration limit for a node, as a part of its\nbond in basis points, next to concentration_exempt_amount. Zero means 100.",
+          "format": "int64",
+          "type": "integer"
+        },
         "concentration_multiple_bps": {
           "description": "Largest share of a gateway's flow on one model a worker may earn emission\nfor, as a multiple of the worker's weight share, in basis points (10000 is\none time). Zero disables the limit. See DayDispatchFlow.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "emission_rate_average_days": {
+          "description": "Days, the day itself included, of the average utilization that is compared\nwith the tiers next to the utilization of the day; the larger of the two\napplies. Zero and one both mean the day alone. At most 90.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "emission_rate_min_entities": {
+          "description": "A model with fewer independent entities on a day earns the rate of the last\ntier. Zero disables the rule. Requires tiers.",
           "format": "int64",
           "type": "integer"
         },
@@ -790,6 +815,19 @@
           "description": "Minted per unit of qualified net flow, in parts per million.",
           "format": "int64",
           "type": "integer"
+        },
+        "emission_rate_raise_margin_bps": {
+          "description": "The rate of a model rises again only when its utilization, increased by this\npart of itself, reaches a tier with a higher rate. In basis points, at most\n10000. Zero lets it rise at the tier itself.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "emission_rate_tiers": {
+          "description": "Lower emission rates for models in use. Empty keeps emission_rate_ppm for\nevery model and day. Ascending by from_utilization_bps, each value once, at\nmost 16 entries; every rate is positive and below the one before it, the first\none below emission_rate_ppm.",
+          "items": {
+            "$ref": "#/definitions/emission.v1.EmissionRateTierV1",
+            "type": "object"
+          },
+          "type": "array"
         },
         "forfeit_delegator_rewards": {
           "description": "Whether double signing also forfeits the delegators' part of the minted reward\nof the day. Intended genesis value false: the economic model document takes the\nvalidator's own stake first and names no forfeit of delegator rewards. It does\nnot change how delegated stake itself is slashed.",
@@ -819,6 +857,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "outlier_min_samples": {
+          "description": "Samples the days of the outlier window need together before their percentile\nis used. Zero means 100.",
+          "format": "int64",
+          "type": "integer"
+        },
         "outlier_payer_daily_samples": {
           "description": "Samples of one payer counted per model and day.",
           "format": "int64",
@@ -826,6 +869,16 @@
         },
         "outlier_percentile_bps": {
           "description": "Percentile above which an order's unit price or quantity is truncated for\nemission, in basis points.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_price_cap_multiple_bps": {
+          "description": "The largest price limit as a multiple of the reference price of the model, in\nbasis points. Zero means 30000.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "outlier_quantity_multiple_bps": {
+          "description": "The quantity limit as a multiple of the percentile, in basis points. Zero\nmeans 20000.",
           "format": "int64",
           "type": "integer"
         },
@@ -859,6 +912,21 @@
           "type": "integer"
         },
         "validator_split_parts": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "emission.v1.EmissionRateTierV1": {
+      "description": "EmissionRateTierV1 is the emission rate of a model from a utilization on.",
+      "properties": {
+        "emission_rate_ppm": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "from_utilization_bps": {
+          "description": "Positive. See DayModelFlow.utilization_bps.",
           "format": "int64",
           "type": "integer"
         }
@@ -14068,8 +14136,37 @@
           "format": "uint64",
           "type": "string"
         },
+        "late_submission_slash_bps": {
+          "description": "Rule 1: slash of a material submitted in the late window, beyond the free\nperiods, in place of anchor_timeout_slash_bps. 0 charges nothing and books\nno late period.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_forfeit_batch": {
+          "description": "The Worker's settlement batch of the task's period is forfeited.",
+          "type": "boolean"
+        },
+        "late_unsubmitted_jail_blocks": {
+          "description": "Stop of new dispatch, counted from the height the material expired; 0 adds\nnone. While a penalty waits for its execution the Worker is stopped in any\ncase.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_unsubmitted_rule": {
+          "description": "V1 protocol, C2: rule for audit material that is submitted late or not at\nall. Fields 193-198 are framed in the params hash only when at least one of\nthem is set.\n0: the rule of v0.7.0; fields 194-198 must be unset.\n1: late_unsubmitted_slash_tier1_bps and fields 194-198 apply; each may be\nzero. The late window itself is the same under both rules.",
+          "format": "int64",
+          "type": "integer"
+        },
         "late_unsubmitted_slash_tier1_bps": {
           "description": "Slash of the first undelivered material inside the 30-day window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_slash_tier2_bps": {
+          "description": "Slash from the second time in the window on; 0..10000, not below tier 1.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_tombstone_count": {
+          "description": "Count in the window from which the Worker is tombstoned; 0 never does,\notherwise 2..64.",
           "format": "int64",
           "type": "integer"
         },
