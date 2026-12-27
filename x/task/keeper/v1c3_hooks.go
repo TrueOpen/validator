@@ -34,6 +34,7 @@ type V1PanelHubKeeper interface {
 	V1BondSlashBase(ctx context.Context, operatorAddress string) (uint64, error)
 	SetV1Tombstone(ctx context.Context, operatorAddress string, height uint64) error
 	V1HubParams(ctx context.Context) (hubtypes.HubParamsV2, error)
+	V1LatestProfileVersion(ctx context.Context, modelID []byte) (uint32, error)
 }
 
 func (k Keeper) v1C3Hub() (V1PanelHubKeeper, error) {
