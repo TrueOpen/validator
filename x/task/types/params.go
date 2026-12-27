@@ -593,6 +593,9 @@ func validateFeeParams(p TaskFeeParamsV1, recorded bool) error {
 	if err := requireNoFeeRule5Params(p); err != nil {
 		return err
 	}
+	if p.QuotaRetryIntervalBlocks != 0 {
+		return fmt.Errorf("fee.quota_retry_interval_blocks is not supported") // no rule reads it yet
+	}
 	switch {
 	case p.FeeRuleVersion == TaskFeeRuleVersionV3:
 		if p.RoutingFeeBps > BasisPointsMaximum || p.ModelRevenueBps > BasisPointsMaximum {
@@ -1430,7 +1433,7 @@ func canonicalIsolatedSessionParamsFields(p IsolatedSessionParamsV1) []shared.Ca
 // canonicalTaskFeeParamsFields frames the fee section by the body's own fee
 // rule: a fee rule 2 body frames fields 1-7 only, so a historical body keeps
 // the commitment it was published with, fee rule 3 appends fields 8-9 and fee
-// rule 5 fields 8-15.
+// rule 5 fields 8-15, and field 16 when it is set.
 func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	fields := shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(p.FeeRuleVersion), shared.Uint32BE(p.MaintenanceRateBps),
@@ -1447,7 +1450,13 @@ func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	}
 	fields = append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(p.GatewayFeeBps), shared.Uint32BE(p.ValidatorFeeBps), shared.Uint64BE(p.RenewalWindowSeconds))...)
 	fields = append(fields, canonicalTaskParamsAmountFields(p.RenewalMaxAmount)...)
-	return append(fields, shared.RawCanonicalFieldsV1(shared.BoolByte(p.ImmediateSettlementEnabled), shared.Uint32BE(p.ImmediateExposureBps))...)
+	fields = append(fields, shared.RawCanonicalFieldsV1(shared.BoolByte(p.ImmediateSettlementEnabled), shared.Uint32BE(p.ImmediateExposureBps))...)
+	// Field 16 is framed only when set: a body recorded before it existed keeps its
+	// hash.
+	if p.QuotaRetryIntervalBlocks != 0 {
+		fields = append(fields, shared.RawCanonicalFieldV1(shared.Uint64BE(p.QuotaRetryIntervalBlocks)))
+	}
+	return fields
 }
 
 func canonicalChallengeParamsFields(p ChallengeParamsV1) []shared.CanonicalFieldV1 {

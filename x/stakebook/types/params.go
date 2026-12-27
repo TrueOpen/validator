@@ -137,5 +137,5 @@ func (p StakebookParamsV1) Validate() error {
 	if tier2 > tier3 {
 		return fmt.Errorf("channel_tier2_min_real exceeds channel_tier3_min_real")
 	}
-	return nil
+	return p.validatePenalties()
 }

@@ -60,6 +60,7 @@ var timelockedMsgTypeURLs = map[string]bool{
 	"/hub.v1.MsgTreasurySpend":                   true,
 	"/hub.v1.MsgReplaceBuilderSet":               true,
 	"/task.v1.MsgUpdateTaskParams":               true,
+	"/task.v1.MsgDecideQuotaRefunds":             true,
 	"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade": true,
 	"/cosmos.gov.v1.MsgUpdateParams":             true,
 	"/cosmos.staking.v1beta1.MsgUpdateParams":    true,

@@ -62,6 +62,9 @@ func validateEconomicsParams(p HubParamsV2) error {
 	if _, err := AmountToUint64(e.TreasuryLargeSpendAmount, true); err != nil {
 		return fmt.Errorf("economics.treasury_large_spend_amount: %w", err)
 	}
+	if daily, err := OptionalAmount(e.OverchargeRefundDailyCap); err != nil || daily != 0 {
+		return fmt.Errorf("economics.overcharge_refund_daily_cap is not supported") // no rule reads it yet
+	}
 	for _, field := range []struct {
 		name  string
 		value uint64
@@ -94,14 +97,20 @@ func economicsCanonicalValues(p HubParamsV2) []canonicalHubParamsValue {
 		return nil
 	}
 	e := *p.Economics
-	return []canonicalHubParamsValue{hubParamsMessage(
+	fields := []canonicalHubParamsValue{
 		hubParamsScalar(shared.Uint64BE(e.ServiceUnbondingSeconds)),
 		hubParamsAmount(e.ModelRegistrationDeposit),
 		hubParamsAmount(e.TreasuryAnnualSpendCap),
 		hubParamsAmount(e.TreasuryLargeSpendAmount),
 		hubParamsScalar(shared.Uint64BE(e.RoleFaultRetentionSeconds)),
 		hubParamsScalar(shared.Uint64BE(e.ModelDepositHoldSeconds)),
-	)}
+	}
+	// Field 7 is framed only when set: a body recorded before it existed keeps its
+	// hash.
+	if daily, err := OptionalAmount(e.OverchargeRefundDailyCap); err != nil || daily != 0 {
+		fields = append(fields, hubParamsAmount(e.OverchargeRefundDailyCap))
+	}
+	return []canonicalHubParamsValue{hubParamsMessage(fields...)}
 }
 
 // OptionalAmount parses an amount added by a later schema: rows written before
