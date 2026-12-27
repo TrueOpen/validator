@@ -52,9 +52,8 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 	if err != nil {
 		return err
 	}
-	// An order that earns no emission leaves no weight, that of its Checkers included:
-	// they keep the fee in cash.
-	if flow.ComputeAmount == 0 || flow.Basis == types.DispatchBasisCommercial || subsidy {
+	// A commercial or subsidised order leaves no weight, that of its Checkers included.
+	if flow.Basis == types.DispatchBasisCommercial || subsidy || (flow.ComputeAmount == 0 && len(flow.CheckerFees) == 0) {
 		return nil
 	}
 	model, err := k.dayModelFlow(ctx, record.Day, key)
@@ -66,17 +65,19 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 			return err
 		}
 	}
-	if err := addToAmount(&model.Amount, flow.ComputeAmount); err != nil {
-		return err
-	}
-	if err := k.addPayeeWeight(ctx, &model, flow.Worker, types.RewardRole_REWARD_ROLE_INFERENCE, flow.InferenceFee); err != nil {
-		return err
-	}
-	if err := k.addPayeeWeight(ctx, &model, flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.ComputeAmount); err != nil {
-		return err
-	}
-	if err := k.addDispatchFlow(ctx, record.Day, key, flow); err != nil {
-		return err
+	if flow.ComputeAmount != 0 {
+		if err := addToAmount(&model.Amount, flow.ComputeAmount); err != nil {
+			return err
+		}
+		if err := k.addPayeeWeight(ctx, &model, flow.Worker, types.RewardRole_REWARD_ROLE_INFERENCE, flow.InferenceFee); err != nil {
+			return err
+		}
+		if err := k.addPayeeWeight(ctx, &model, flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.ComputeAmount); err != nil {
+			return err
+		}
+		if err := k.addDispatchFlow(ctx, record.Day, key, flow); err != nil {
+			return err
+		}
 	}
 	return k.DayModelFlows.Set(ctx, collections.Join(record.Day, key), model)
 }

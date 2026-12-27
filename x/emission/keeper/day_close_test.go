@@ -142,12 +142,15 @@ func TestOnlyQualifiedOrdersCount(t *testing.T) {
 	renewal := f.order(1, 10, 20, 100)
 	renewal.Basis = types.DispatchBasisRenewal
 	renewal.CheckerFees = []types.CheckerFee{{Checker: who(31), Amount: 5}}
+	unpaid := f.order(1, 10, 20, 100)
+	unpaid.ComputeAmount, unpaid.InferenceFee, unpaid.CheckerFees = 0, 0, []types.CheckerFee{{Checker: who(31), Amount: 3}}
+	f.send(unpaid)
 	f.send(renewal)
 	models, err = f.k.dayModels(f.last, testGenesisDay)
 	require.NoError(t, err)
 	require.Len(t, models, 1)
 	require.Equal(t, uint64(100), units(t, models[0].Amount))
-	require.Equal(t, uint64(98+5), models[0].GpuTotalWeight)
+	require.Equal(t, uint64(98+5+3), models[0].GpuTotalWeight)
 	require.Equal(t, uint64(100), models[0].GatewayTotalWeight)
 
 	wrongDay := f.order(1, 10, 20, 100)
