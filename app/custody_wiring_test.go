@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	storetypes "cosmossdk.io/store/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
@@ -16,6 +17,7 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -205,6 +207,64 @@ func TestPenaltyReviewerNeverApplies(t *testing.T) {
 	task := &recordingTask{}
 	require.Error(t, penaltyReviewer{task}.ReviewPenaltiesFor(t.Context(), "a", custodytypes.CustodyReviewPenalties{PenaltyKind: 1}))
 	require.Nil(t, task.cheat)
+}
+
+// The members have no tokens for a fee, so the largest review must fit into the gas
+// an exempt transaction may ask for, with room for what the ante handler uses.
+func TestTheLargestReviewFitsTheExemptGas(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: SimAppChainID, Time: time.Unix(1_800_000_000, 0)})
+	custody, err := app.CustodyKeeper.Custodies.Get(ctx, 1)
+	require.NoError(t, err)
+	custody.AllowedActions = []custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES}
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 1, custody))
+	params, err := app.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.Verification.CheatReviewAuthority = custody.Address
+	require.NoError(t, app.TaskKeeper.Params.Set(ctx, params))
+	// All of them are against one node, whose history rows are as long as they get.
+	// Each penalty rewrites them.
+	var ids []uint64
+	operator := sdk.AccAddress(append(make([]byte, 19), 1))
+	worker := operator.String()
+	history, standing := tasktypes.MinerCheatHistoryState{Worker: worker}, tasktypes.V1VerifierStandingState{Verifier: worker}
+	for id := uint64(1); id <= 64; id++ {
+		ids = append(ids, id)
+		history.Entries = append(history.Entries, tasktypes.CheatHistoryEntryV1{EffectId: id, Height: 60_000_000, Tier: 3})
+		standing.MissedPeriods_30D = append(standing.MissedPeriods_30D, tasktypes.V1MissedPeriodEntryV1{Period: 20_600, Height: 60_000_000, SlashedBps: 100, TrueMiss: true, PenaltyId: id})
+		standing.WrongVotes_90D = append(standing.WrongVotes_90D, tasktypes.V1WrongVoteEntryV1{Period: 20_600, JudgedHeight: 60_000_000, PenaltyId: id, Tombstone: true})
+		require.NoError(t, app.TaskKeeper.V1C2.PendingEffect.Set(ctx, id, tasktypes.PendingCheatEffectState{EffectId: id, Worker: worker}))
+		require.NoError(t, app.TaskKeeper.V1C3.Penalty.Set(ctx, id, tasktypes.V1VerifierPendingPenaltyState{PenaltyId: id, Verifier: worker}))
+	}
+	require.NoError(t, app.TaskKeeper.V1C2.CheatHistory.Set(ctx, operator, history))
+	require.NoError(t, app.TaskKeeper.V1C3.Standing.Set(ctx, operator, standing))
+	server := custodykeeper.NewMsgServerImpl(app.CustodyKeeper)
+	for _, decision := range []custodytypes.CustodyPenaltyDecision{
+		custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD, custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
+	} {
+		for _, kind := range []custodytypes.CustodyPenaltyKind{
+			custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER,
+		} {
+			proposed, err := server.CustodyReviewPenalties(ctx, &custodytypes.MsgCustodyReviewPenalties{
+				MemberAddress: custody.MemberAddresses[0], CustodyId: 1, PenaltyKind: kind, Decision: decision, PenaltyIds: ids, Reason: "checker release",
+			})
+			require.NoError(t, err)
+			proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposed.ProposalId)
+			require.NoError(t, err)
+			metered := ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+			approved, err := server.CustodyApprove(metered, &custodytypes.MsgCustodyApprove{
+				MemberAddress: custody.MemberAddresses[1], ProposalId: proposal.Id, CustodyId: 1, ActionHash: proposal.ActionHash,
+			})
+			require.NoError(t, err)
+			require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED, approved.Status)
+			used := metered.GasMeter().GasConsumed()
+			t.Logf("%s of 64 %s: %d gas", decision, kind, used)
+			require.Less(t, used, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx-200_000)
+		}
+	}
 }
 
 // Governance may move the review of penalties, but on a chain with real value never

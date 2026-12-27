@@ -10,6 +10,7 @@ import (
 	sdkmath "cosmossdk.io/math"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -33,6 +34,7 @@ type mainnetGenesis struct {
 	emission  *emissiontypes.GenesisState
 	stakebook *stakebooktypes.GenesisState
 	custody   *custodytypes.GenesisState
+	auth      *authtypes.GenesisState
 	bank      *banktypes.GenesisState
 	slashing  *slashingtypes.GenesisState
 	gov       *govv1.GenesisState
@@ -43,7 +45,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g := mainnetGenesis{
 		hub: hubtypes.DefaultGenesis(), task: tasktypes.DefaultGenesis(), timelock: timelocktypes.DefaultGenesis(),
 		emission: emissiontypes.DefaultGenesis(), stakebook: stakebooktypes.DefaultGenesis(), custody: custodytypes.DefaultGenesis(),
-		bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
+		auth: authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
 	}
 	params := &g.hub.Params
 	params.Beacon.VrfRequiredFromHeight = 1
@@ -68,6 +70,8 @@ func newMainnetGenesis() mainnetGenesis {
 	for i := range byte(5) {
 		members = append(members, sdk.AccAddress(bytes.Repeat([]byte{i + 20}, 20)).String())
 	}
+	*params = params.WithCustodyFeeBypass()
+	setAccounts(&g, append(members, sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String())...)
 	actions := map[uint64][]custodytypes.CustodyActionKind{
 		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
 		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER},
@@ -102,7 +106,7 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		hubtypes.ModuleName: cdc.MustMarshalJSON(g.hub), tasktypes.ModuleName: cdc.MustMarshalJSON(g.task),
 		timelocktypes.ModuleName: cdc.MustMarshalJSON(g.timelock), emissiontypes.ModuleName: cdc.MustMarshalJSON(g.emission),
 		stakebooktypes.ModuleName: cdc.MustMarshalJSON(g.stakebook), custodytypes.ModuleName: cdc.MustMarshalJSON(g.custody),
-		banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
+		authtypes.ModuleName: cdc.MustMarshalJSON(g.auth), banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
 		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
 	}
 }
@@ -131,6 +135,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	setHot := func(g *mainnetGenesis, daily uint64) {
 		limits := &custodyOf(g, 2).Limits
 		limits.HotOperatorAddress, limits.HotDailyLimit = sdk.AccAddress(bytes.Repeat([]byte{9}, 20)).String(), shared.NewAmount(daily)
+		setAccounts(g, append(slices.Clone(custodyOf(g, 2).MemberAddresses), limits.HotOperatorAddress)...)
 	}
 	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) { setHot(g, mainnetMaxHotDailyLimit) }))
 	oneKey := sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()
@@ -206,6 +211,15 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
 			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
 		},
+		"needs an account in the auth genesis": func(g *mainnetGenesis) { setAccounts(g, custodyOf(g, 1).MemberAddresses[:4]...) },
+		"custody 2: " + oneKey + " needs an account": func(g *mainnetGenesis) {
+			custodyOf(g, 2).Limits.HotOperatorAddress, custodyOf(g, 2).Limits.HotDailyLimit = oneKey, one
+			setAccounts(g, custodyOf(g, 1).MemberAddresses...)
+		},
+		"fee_bypass_type_urls must contain /custody.v1.MsgCustodyApprove": func(g *mainnetGenesis) {
+			urls := g.hub.Params.Phase0.FeeBypassTypeUrls
+			g.hub.Params.Phase0.FeeBypassTypeUrls = slices.DeleteFunc(slices.Clone(urls), func(url string) bool { return url == "/custody.v1.MsgCustodyApprove" })
+		},
 		"a new chain has no proposals":    func(g *mainnetGenesis) { g.gov.Proposals = []*govv1.Proposal{{Id: 1}} },
 		": min_deposit must be":           func(g *mainnetGenesis) { g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
 		"expedited_min_deposit must be a": func(g *mainnetGenesis) { g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewInt64Coin("uusdc", 1)) },
@@ -226,6 +240,18 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	} {
 		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.MintLedger) }), "and nothing else")
 	}
+}
+
+func setAccounts(g *mainnetGenesis, addresses ...string) {
+	var accounts authtypes.GenesisAccounts
+	for _, address := range addresses {
+		accounts = append(accounts, authtypes.NewBaseAccountWithAddress(sdk.MustAccAddressFromBech32(address)))
+	}
+	packed, err := authtypes.PackAccounts(accounts)
+	if err != nil {
+		panic(err)
+	}
+	g.auth.Accounts = packed
 }
 
 func custodyOf(g *mainnetGenesis, id uint64) *custodytypes.Custody {

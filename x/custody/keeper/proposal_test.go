@@ -3,6 +3,8 @@ package keeper
 import (
 	"testing"
 
+	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TrueOpen/node/x/custody/types"
@@ -604,4 +606,78 @@ func TestTheLiquidityNeverGetsAHotKeyOnAMainnet(t *testing.T) {
 	require.NoError(t, limits("trueopen-1", types.LiquidityCustodyID, ""))
 	require.NoError(t, limits("trueopen-1", 2, hot))
 	require.NoError(t, limits("trueopen-testnet-1", types.LiquidityCustodyID, hot))
+}
+
+// A tightening has to go through whatever else is open: with the most members, each
+// with as many large proposals as allowed, it costs what it costs with none.
+func TestATighteningCostsTheSameWhateverIsOpen(t *testing.T) {
+	var members, destinations []string
+	for i := range byte(types.MaxMembers) {
+		members, destinations = append(members, addressOf(0x80+i)), append(destinations, addressOf(0xb0+i))
+	}
+	members, destinations = sorted(members...), sorted(destinations...)
+	raise := func(l *types.CustodyLimits) { l.DailyLimit = shared.NewAmount(dailyLimit * 2) }
+	tighten := func(others int) (*fixture, uint64) {
+		f := newFixture(t, func(c *types.Custody) {
+			c.MemberAddresses, c.Threshold, c.Limits.HotDestinationAddresses = members, 17, destinations
+		})
+		f.members = members
+		for i := range others {
+			f.setLimits(len(members)-1-i/types.MaxOpenProposalsPerMember, raise)
+		}
+		stop := f.setLimits(0, stopHotKey)
+		outer, used := f.ctx, uint64(0)
+		for _, member := range members[1:17] {
+			f.ctx = outer.WithGasMeter(storetypes.NewInfiniteGasMeter())
+			_, err := f.approve(member, stop)
+			require.NoError(t, err)
+			used = f.ctx.GasMeter().GasConsumed()
+		}
+		f.ctx = outer
+		require.Equal(t, executed, f.get(stop.Id).Status)
+		require.Empty(t, f.custody().Limits.HotOperatorAddress)
+		return f, used
+	}
+	_, alone := tighten(0)
+	most := types.MaxMembers*types.MaxOpenProposalsPerMember - 1
+	f, crowded := tighten(most)
+	require.InDelta(t, alone, crowded, 1_000, "only the ids are longer")
+	require.Less(t, crowded, uint64(1_000_000))
+
+	// Every one of them is cancelled, in the queries and after an import too.
+	listed, err := f.query.CustodyProposals(f.ctx, &types.QueryCustodyProposalsRequest{CustodyId: 1, Status: cancelled, Limit: maxProposalPage})
+	require.NoError(t, err)
+	require.Len(t, listed.Proposals, maxProposalPage)
+	gs, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	target := emptyFixture(t)
+	require.NoError(t, target.k.InitGenesis(target.ctx, *gs))
+	_, err = target.k.LimitsFloor.Get(target.ctx, 1)
+	require.ErrorIs(t, err, collections.ErrNotFound)
+	for id := uint64(1); id <= uint64(most); id++ {
+		require.Equal(t, cancelled, f.get(id).Status)
+		require.Equal(t, cancelled, target.get(id).Status)
+	}
+
+	// They no longer count for a member, nobody can approve or cancel them, and the
+	// queue closes the rest when they expire.
+	last := f.get(1)
+	_, err = f.approve(members[3], last)
+	require.ErrorIs(t, err, types.ErrProposalClosed)
+	_, err = f.cancel(members[3], last.Id)
+	require.ErrorIs(t, err, types.ErrProposalClosed)
+	fresh := f.setLimits(len(members)-1, raise)
+	require.Equal(t, open, fresh.Status, "one written after the tightening is not affected")
+	stored, err := f.k.Proposals.Get(f.ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, uint64(10), stored.FinishedHeight)
+	f.at(lifetimeSeconds)
+	f.endBlock()
+	f.endBlock()
+	stored, err = f.k.Proposals.Get(f.ctx, uint64(most))
+	require.NoError(t, err)
+	require.Equal(t, cancelled, stored.Status)
+	active := 0
+	require.NoError(t, f.k.ActiveProposals.Walk(f.ctx, nil, func(activeKey) (bool, error) { active++; return false, nil }))
+	require.Zero(t, active)
 }

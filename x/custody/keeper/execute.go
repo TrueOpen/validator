@@ -128,17 +128,22 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := p.Action.GetSetMembers()
+		if err := k.openAccounts(ctx, content.MemberAddresses...); err != nil {
+			return still, err
+		}
 		custody.MemberAddresses = content.MemberAddresses
 		custody.Threshold = content.Threshold
 		custody.MemberVersion++
 		if err := k.Custodies.Set(ctx, custody.Id, custody); err != nil {
 			return still, err
 		}
-		return still, k.closeOthers(ctx, custody.Id, p.Id, types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_VOIDED, "the members changed",
-			func(types.CustodyActionKind) bool { return true })
+		return still, k.voidOthers(ctx, custody.Id, p.Id)
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		next := *p.Action.GetSetLimits()
+		if err := k.openAccounts(ctx, next.HotOperatorAddress); err != nil {
+			return still, err
+		}
 		tightens, err := custody.Limits.Tightens(next)
 		if err != nil {
 			return still, err
@@ -149,10 +154,11 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 		}
 		// A proposal replaces all limits, so one written before this change would
 		// bring back what the members just turned off.
-		return still, k.closeOthers(ctx, custody.Id, p.Id, types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_CANCELLED, "the limits were tightened",
-			func(kind types.CustodyActionKind) bool {
-				return kind == types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS
-			})
+		floor, err := k.NextProposalID.Get(ctx)
+		if err != nil {
+			return still, err
+		}
+		return still, k.LimitsFloor.Set(ctx, custody.Id, floor)
 
 	default:
 		return still, types.ErrInvalidAction.Wrap(p.Kind.String())
@@ -180,9 +186,10 @@ func (k Keeper) recall(ctx context.Context, self, holder sdk.AccAddress, role ui
 	return before - after, nil
 }
 
-// closeOthers closes the other open proposals of the account whose kind matches.
-// Their number is bounded by MaxMembers and MaxOpenProposalsPerMember.
-func (k Keeper) closeOthers(ctx context.Context, custodyID, except uint64, status types.CustodyProposalStatus, reason string, matches func(types.CustodyActionKind) bool) error {
+// voidOthers closes the other open proposals of an account whose members changed.
+// Their number is bounded by MaxMembers and MaxOpenProposalsPerMember, and it runs
+// at the end of a block, because a change of members always waits.
+func (k Keeper) voidOthers(ctx context.Context, custodyID, except uint64) error {
 	var ids []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewPrefixedTripleRange[uint64, string, uint64](custodyID),
 		func(key activeKey) (bool, error) {
@@ -198,10 +205,12 @@ func (k Keeper) closeOthers(ctx context.Context, custodyID, except uint64, statu
 		if err != nil {
 			return err
 		}
-		if !matches(p.Kind) {
-			continue
+		if !p.Active() {
+			err = k.closeSuperseded(ctx, p)
+		} else {
+			err = k.closeProposal(ctx, p, types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_VOIDED, "the members changed")
 		}
-		if err := k.closeProposal(ctx, p, status, reason); err != nil {
+		if err != nil {
 			return err
 		}
 	}
@@ -283,6 +292,9 @@ func (k Keeper) settle(ctx context.Context, id, now uint64) error {
 		return err
 	}
 	if !p.Active() {
+		if p.FinishedHeight == 0 {
+			return k.closeSuperseded(ctx, p)
+		}
 		return nil // closed by a proposal settled before it in this block
 	}
 	if now >= p.ExpiresTime {

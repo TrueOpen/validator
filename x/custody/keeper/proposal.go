@@ -151,16 +151,35 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 	return nil
 }
 
+// checkOpenProposals refuses one more proposal of a member who has too many open.
+// Those that a tightening of the limits closed do not count and are cleared away.
 func (k Keeper) checkOpenProposals(ctx context.Context, custodyID uint64, member string) error {
-	open := 0
+	var open []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewSuperPrefixedTripleRange[uint64, string, uint64](custodyID, member),
-		func(activeKey) (bool, error) {
-			open++
-			return open >= types.MaxOpenProposalsPerMember, nil
+		func(key activeKey) (bool, error) {
+			open = append(open, key.K3())
+			return len(open) >= types.MaxOpenProposalsPerMember, nil
 		}); err != nil {
 		return err
 	}
-	if open >= types.MaxOpenProposalsPerMember {
+	if len(open) < types.MaxOpenProposalsPerMember {
+		return nil
+	}
+	cleared := false
+	for _, id := range open {
+		p, err := k.proposal(ctx, id)
+		if err != nil {
+			return err
+		}
+		if p.Active() {
+			continue
+		}
+		if err := k.closeSuperseded(ctx, p); err != nil {
+			return err
+		}
+		cleared = true
+	}
+	if !cleared {
 		return types.ErrTooManyProposals.Wrapf("at most %d", types.MaxOpenProposalsPerMember)
 	}
 	return nil

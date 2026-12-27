@@ -17,7 +17,7 @@ func (app *App) installBridgeAnteHandler() error {
 		return fmt.Errorf("account ante handler: signing codecs are required")
 	}
 	if app.v1FeeExemption == nil {
-		app.v1FeeExemption = newV1FeeExemptionDecorator(app.HubKeeper, app.TaskKeeper, app.AuthKeeper.AddressCodec(), recommendedV1FeeExemptionLimits())
+		app.v1FeeExemption = newV1FeeExemptionDecorator(app.HubKeeper, app.TaskKeeper, app.CustodyKeeper, app.AuthKeeper.AddressCodec(), recommendedV1FeeExemptionLimits())
 	}
 	stockSignatureChecks := ante.NewSigVerificationDecorator(app.AuthKeeper, app.txConfig.SignModeHandler())
 	pathGate := newSignaturePathDecorator()

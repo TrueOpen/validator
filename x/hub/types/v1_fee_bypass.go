@@ -42,6 +42,26 @@ var RecommendedV1FeeBypassTypeURLs = []string{
 	"/task.v1.MsgSubmitVerifyResult",
 }
 
+// CustodyFeeBypassTypeURLs are the messages of the members and the hot operator of
+// a custody account. All tokens of a new mainnet are in accounts without a key, so
+// whoever signs for them has nothing to pay with. Strictly sorted. A network that
+// has custody accounts adds them to its genesis.
+var CustodyFeeBypassTypeURLs = []string{
+	"/custody.v1.MsgCustodyAllocateBootstrap",
+	"/custody.v1.MsgCustodyApprove",
+	"/custody.v1.MsgCustodyBeneficiary",
+	"/custody.v1.MsgCustodyBuilderPayee",
+	"/custody.v1.MsgCustodyCancel",
+	"/custody.v1.MsgCustodyCancelTimelocked",
+	"/custody.v1.MsgCustodyClaimVested",
+	"/custody.v1.MsgCustodyHotWithdraw",
+	"/custody.v1.MsgCustodyRecallBootstrap",
+	"/custody.v1.MsgCustodyReviewPenalties",
+	"/custody.v1.MsgCustodySetLimits",
+	"/custody.v1.MsgCustodySetMembers",
+	"/custody.v1.MsgCustodyTransfer",
+}
+
 const (
 	// RecommendedV1MaxBypassGasPerBlock bounds the gas_wanted of all exempt
 	// transactions one node's mempool admits per block. Beyond it a protocol
@@ -66,6 +86,18 @@ const (
 	// exempt Task Builder transaction (the Builder's own estimate cap; a full
 	// 16-entry record needs about 17,000,000).
 	RecommendedV1FeeBypassMaxGasPerBuilderTx = uint64(20_000_000)
+	// The three bounds below are for the members and hot operators of custody
+	// accounts: what one signer may send per block, each transaction with one
+	// message, the gas_wanted of a transaction, and that of all of them in a block.
+	// The last is apart from max_bypass_gas_per_block, which the duties of nodes and
+	// gateways need, and lets a threshold of three act in one block.
+	//
+	// The largest approval measured is 3,770,000 gas, for a review of 64 penalties of
+	// one node with full history rows. A tightening of the limits costs the same
+	// however many other proposals are open.
+	RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock = uint32(1)
+	RecommendedV1FeeBypassMaxGasPerCustodyTx             = uint64(10_000_000)
+	RecommendedV1MaxCustodyBypassGasPerBlock             = uint64(30_000_000)
 	// V1FeeBypassMaxMsgsPerTx bounds the messages of one exempt transaction.
 	V1FeeBypassMaxMsgsPerTx = 8
 )
@@ -75,9 +107,18 @@ const (
 // bootstrap message) and sets max_bypass_gas_per_block to its Recommended
 // value. Nothing else changes.
 func (p HubParamsV2) WithV1FeeBypassRecommended() HubParamsV2 {
-	seen := make(map[string]struct{}, len(p.Phase0.FeeBypassTypeUrls)+len(RecommendedV1FeeBypassTypeURLs))
-	urls := make([]string, 0, len(p.Phase0.FeeBypassTypeUrls)+len(RecommendedV1FeeBypassTypeURLs))
-	for _, list := range [][]string{p.Phase0.FeeBypassTypeUrls, RecommendedV1FeeBypassTypeURLs} {
+	return p.withFeeBypass(RecommendedV1FeeBypassTypeURLs)
+}
+
+// WithCustodyFeeBypass does the same for CustodyFeeBypassTypeURLs.
+func (p HubParamsV2) WithCustodyFeeBypass() HubParamsV2 {
+	return p.withFeeBypass(CustodyFeeBypassTypeURLs)
+}
+
+func (p HubParamsV2) withFeeBypass(added []string) HubParamsV2 {
+	seen := make(map[string]struct{}, len(p.Phase0.FeeBypassTypeUrls)+len(added))
+	urls := make([]string, 0, len(p.Phase0.FeeBypassTypeUrls)+len(added))
+	for _, list := range [][]string{p.Phase0.FeeBypassTypeUrls, added} {
 		for _, url := range list {
 			if _, dup := seen[url]; !dup {
 				seen[url] = struct{}{}
