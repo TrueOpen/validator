@@ -49,6 +49,7 @@ func DefaultParams() EmissionParamsV1 {
 		ConcentrationMultipleBps:  30_000,
 		ConcentrationExemptAmount: to1(3_000),
 		ValidatorEqualShareBps:    5_000,
+		MaxOrderAmount:            shared.NewAmount(0),
 
 		BeneficiaryChangeDelaySeconds:  PresetBeneficiaryChangeDelay,
 		BeneficiaryChangeExpirySeconds: PresetBeneficiaryChangeExpiry,
