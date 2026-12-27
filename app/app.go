@@ -134,6 +134,7 @@ func AppConfig() depinject.Config {
 		depinject.Provide(ProvideGuardedBankKeeper),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
+		depinject.Provide(ProvideGovernedGovMessageRouter),
 		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
 		depinject.Provide(ProvideGovernanceContentRuntime),
@@ -145,6 +146,7 @@ func AppConfig() depinject.Config {
 		depinject.Configs(HyperlaneBankKeeperBindings...),
 		StakingBankKeeperBinding,
 		GovernanceBankKeeperBinding,
+		GovernanceMessageRouterBinding,
 		depinject.Supply(
 			// supply custom module basics
 			map[string]module.AppModuleBasic{
