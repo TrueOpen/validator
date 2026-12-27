@@ -1438,7 +1438,7 @@ type DayPayeeWeight struct {
 	// decimal integer because the product does not fit in 64 bits; empty for the
 	// other roles.
 	StakeWeight string `protobuf:"bytes,9,opt,name=stake_weight,json=stakeWeight,proto3" json:"stake_weight,omitempty"`
-	// Part of weight - excluded_weight above EmissionParamsV1.operator_daily_reward_caps,
+	// Part of weight - excluded_weight above EmissionParamsV1.operator_daily_reward_bps_of_bond,
 	// in INFERENCE and CHECKER rows; zero for the other roles.
 	CappedWeight uint64 `protobuf:"varint,10,opt,name=capped_weight,json=cappedWeight,proto3" json:"capped_weight,omitempty"`
 }

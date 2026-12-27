@@ -54,6 +54,8 @@ func (s v1HubStub) V1HubParams(context.Context) (hubtypes.HubParamsV2, error) {
 	return hubtypes.DefaultHubParams().WithV1C3Recommended(), nil
 }
 
+func (s v1HubStub) V1LatestProfileVersion(context.Context, []byte) (uint32, error) { return 1, nil }
+
 // c3HubStub adds the V1PanelHubKeeper and the verifier capability reads to
 // the C1/C2 Hub stub.
 type c3HubStub struct {
