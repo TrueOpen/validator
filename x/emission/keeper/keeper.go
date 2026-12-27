@@ -39,6 +39,7 @@ type Keeper struct {
 	VestingStore
 	WhitelistStore
 	EligibilityStore
+	RewardCapStore
 }
 
 func NewKeeper(
@@ -76,6 +77,7 @@ func NewKeeper(
 		VestingStore:     newVestingStore(sb, cdc),
 		WhitelistStore:   newWhitelistStore(sb, cdc, addressCodec),
 		EligibilityStore: newEligibilityStore(sb, addressCodec),
+		RewardCapStore:   newRewardCapStore(sb, addressCodec),
 	}
 	schema, err := sb.Build()
 	if err != nil {

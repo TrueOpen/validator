@@ -129,6 +129,40 @@ func (k Keeper) replaceBootstrapByDeposit(ctx context.Context, operator string, 
 	return inForce, before - inForce, nil
 }
 
+// CommittedServiceBond is the bond an operator has at stake: its own, what it is
+// unbonding, and its usable bootstrap funds. A slash reaches the unbonding part, too.
+// What has matured is left out: the operator can withdraw it at any time.
+func (k Keeper) CommittedServiceBond(ctx context.Context, operatorAddress string) (uint64, error) {
+	bond, err := k.GetServiceBondState(ctx, operatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	total, err := k.usableBootstrap(ctx, bond.OperatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	total = saturatingAdd(total, bond.ActiveBond)
+	if bond.PendingUnbondingTotal == 0 {
+		return total, nil
+	}
+	rows, err := k.serviceUnbondingsForOperator(ctx, bond.OperatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	height := uint64(max(sdk.UnwrapSDKContext(ctx).BlockHeight(), 0))
+	for _, row := range rows {
+		if row.Matured(height, blockSeconds(ctx)) {
+			continue
+		}
+		remaining, err := unwithdrawnServiceUnbondingAmount(row)
+		if err != nil {
+			return 0, err
+		}
+		total = saturatingAdd(total, remaining)
+	}
+	return total, nil
+}
+
 // effectiveServiceBond is the bond admission and dispatch count: the real bond
 // in force in the epoch plus the usable bootstrap funds, and what is left of the
 // sum after open reservations.
