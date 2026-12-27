@@ -82,7 +82,7 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL:
 			err = m.k.v1CancelVerifierPenalty(ctx, penalty, height)
 		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD:
-			if penalty.ManualHold {
+			if penalty.ManualHold && (penalty.HeldByAddress != "" || !penaltyWaitLimited(params.Verification)) {
 				continue
 			}
 			err = m.k.v1HoldVerifierPenalty(ctx, params.Verification, penalty, req.Authority, height)
@@ -111,7 +111,7 @@ func (k Keeper) v1HoldVerifierPenalty(ctx context.Context, v types.VerificationP
 		if authority == penalty.Verifier {
 			return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "penalty %d is a penalty of its signer", penalty.PenaltyId)
 		}
-		if penalty.HoldUsed || penalty.WaitingSinceHeight != 0 {
+		if penalty.HoldUsed || penalty.ManualHold || penalty.WaitingSinceHeight != 0 {
 			return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "penalty %d waits for a decision already", penalty.PenaltyId)
 		}
 		penalty.HeldByAddress, penalty.HoldUsed = authority, true

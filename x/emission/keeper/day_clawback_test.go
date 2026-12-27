@@ -109,7 +109,9 @@ func TestDebtCountsWhatWasRevokedBeforeTheMint(t *testing.T) {
 			require.True(t, f.forfeit(testGenesisDay, 20, inferenceRole))
 			require.Equal(t, paid, f.debt(20))
 			if !claimFirst {
-				require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, f.claim(who(20), 1).Status)
+				claim := f.claim(who(20), 1)
+				require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, claim.Status)
+				require.Zero(t, units(t, claim.Amount))
 				require.Zero(t, f.debt(20), "the reward of the day itself pays first")
 			}
 			f.checkBooks()

@@ -773,6 +773,7 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 // leave empty. Other tests cover what writes them.
 const fieldsWithoutADay = `
 BuilderPayees[].PendingPayeeAddress
+DayClawbacks[].Owed
 DayModelFlows[].CapMultiplierBps
 DayModelFlows[].LowestEntityCount
 DayModelFlows[].LowestPoolStake
