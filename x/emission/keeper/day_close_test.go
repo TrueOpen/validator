@@ -136,17 +136,25 @@ func TestOnlyQualifiedOrdersCount(t *testing.T) {
 	commercial.Basis = types.DispatchBasisCommercial
 	commercial.CheckerFees = []types.CheckerFee{{Checker: who(30), Amount: 7}}
 	subsidy.Payer = who(99)
+	subsidy.CheckerFees = commercial.CheckerFees
 	for _, flow := range []types.OrderFlow{unlisted, off, commercial, subsidy} {
 		f.send(flow)
 	}
+	models, err := f.k.dayModels(f.last, testGenesisDay)
+	require.NoError(t, err)
+	require.Empty(t, models)
 	renewal := f.order(1, 10, 20, 100)
 	renewal.Basis = types.DispatchBasisRenewal
+	renewal.CheckerFees = []types.CheckerFee{{Checker: who(31), Amount: 5}}
+	unpaid := f.order(1, 10, 20, 100)
+	unpaid.ComputeAmount, unpaid.InferenceFee, unpaid.CheckerFees = 0, 0, []types.CheckerFee{{Checker: who(31), Amount: 3}}
+	f.send(unpaid)
 	f.send(renewal)
-	models, err := f.k.dayModels(f.last, testGenesisDay)
+	models, err = f.k.dayModels(f.last, testGenesisDay)
 	require.NoError(t, err)
 	require.Len(t, models, 1)
 	require.Equal(t, uint64(100), units(t, models[0].Amount))
-	require.Equal(t, uint64(98+7), models[0].GpuTotalWeight)
+	require.Equal(t, uint64(98+5+3), models[0].GpuTotalWeight)
 	require.Equal(t, uint64(100), models[0].GatewayTotalWeight)
 
 	wrongDay := f.order(1, 10, 20, 100)
@@ -160,6 +168,53 @@ func TestOnlyQualifiedOrdersCount(t *testing.T) {
 	huge := f.order(1, 10, 20, ^uint64(0))
 	require.Error(t, f.k.OnOrderFinal(f.last, huge))
 	require.Equal(t, before, exported(t, f))
+}
+
+// The check fee of an order that was not paid, or was taken back, still earns the
+// Checker its weight when the order qualified at dispatch. The GPU node and the gateway
+// get none for it. A commercial order gives nobody any.
+func TestCheckFeeOfAnUnpaidOrder(t *testing.T) {
+	const fee = 7
+	for name, tc := range map[string]struct {
+		basis   types.DispatchBasis
+		revoked bool
+		want    uint64
+	}{
+		"drawn, not paid":      {types.DispatchBasisDrawn, false, fee},
+		"renewal, not paid":    {types.DispatchBasisRenewal, false, fee},
+		"drawn, taken back":    {types.DispatchBasisDrawn, true, fee},
+		"commercial, not paid": {types.DispatchBasisCommercial, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLedger(t)
+			f.block(testGenesisDay)
+			flow := f.order(1, 10, 20, 100, types.CheckerFee{Checker: who(30), Amount: fee})
+			flow.Basis = tc.basis
+			if !tc.revoked {
+				flow.ComputeAmount, flow.InferenceFee = 0, 0
+			}
+			f.send(flow)
+			if tc.revoked {
+				flow.CheckerFees = nil
+				require.NoError(t, f.k.RevokeOrderFlow(f.last, flow, who(20)))
+			}
+			got := map[types.RewardRole]uint64{}
+			require.NoError(t, f.k.DayPayeeWeights.Walk(f.last, nil, func(_ collections.Quad[uint64, ModelKey, string, uint32], row types.DayPayeeWeight) (bool, error) {
+				got[row.Role] += row.Weight
+				return false, nil
+			}))
+			require.Equal(t, tc.want, got[types.RewardRole_REWARD_ROLE_CHECKER])
+			require.Zero(t, got[types.RewardRole_REWARD_ROLE_INFERENCE])
+			require.Zero(t, got[types.RewardRole_REWARD_ROLE_GATEWAY])
+			models, err := f.k.dayModels(f.last, testGenesisDay)
+			require.NoError(t, err)
+			for _, model := range models {
+				require.Zero(t, units(t, model.Amount))
+				require.Equal(t, tc.want, model.GpuTotalWeight)
+				require.Zero(t, model.GatewayTotalWeight)
+			}
+		})
+	}
 }
 
 // TestHaltOverManyDays stops the chain across a decay and compares every day
