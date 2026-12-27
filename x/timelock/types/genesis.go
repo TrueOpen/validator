@@ -22,6 +22,14 @@ func (gs GenesisState) Validate() error {
 	if gs.NextOperationId == 0 {
 		return fmt.Errorf("next_operation_id must be positive")
 	}
+	if pending := gs.PendingCancellerAddress; pending != "" {
+		if _, err := shared.CanonicalBech32Address("pending_canceller_address", pending); err != nil {
+			return err
+		}
+		if pending == gs.Params.CancellerAddress {
+			return fmt.Errorf("pending_canceller_address is the canceller already")
+		}
+	}
 	seen := make(map[uint64]struct{}, len(gs.Operations))
 	for i, operation := range gs.Operations {
 		if operation.Id == 0 || operation.Id >= gs.NextOperationId {

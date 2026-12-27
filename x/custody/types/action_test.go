@@ -56,6 +56,7 @@ func TestActionHashMatchesWire(t *testing.T) {
 		}}},
 		"cancel_timelocked": {Content: &CustodyAction_CancelTimelocked{CancelTimelocked: &CustodyCancelTimelocked{OperationId: 7, Reason: "wrong recipient"}}},
 		"expedite_upgrade":  {Content: &CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &CustodyExpediteUpgrade{OperationId: 7, Reason: "stops a running fault"}}},
+		"accept_canceller":  {Content: &CustodyAction_AcceptCanceller{AcceptCanceller: &CustodyAcceptCanceller{Reason: "takes the seat"}}},
 		"review_penalties": {Content: &CustodyAction_ReviewPenalties{ReviewPenalties: &CustodyReviewPenalties{
 			PenaltyKind: CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, Decision: CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
 			PenaltyIds: []uint64{5, 8}, Reason: "faulty checker release",
@@ -211,6 +212,8 @@ func TestActionValidate(t *testing.T) {
 		"expedite":                      {expedite(1, "r"), true},
 		"expedite without a reason":     {expedite(1, ""), false},
 		"expedite without an operation": {expedite(0, "r"), false},
+		"accept":                        {&CustodyAction_AcceptCanceller{AcceptCanceller: &CustodyAcceptCanceller{Reason: "r"}}, true},
+		"accept without a reason":       {&CustodyAction_AcceptCanceller{AcceptCanceller: &CustodyAcceptCanceller{}}, false},
 		"review":                        {review(1, 1, "r", 1, 2), true},
 		"review of most penalties":      {review(2, 2, "r", many[:64]...), true},
 		"review of too many penalties":  {review(2, 2, "r", many...), false},

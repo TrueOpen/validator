@@ -57,10 +57,12 @@ type BuilderPayeeKeeper interface {
 }
 
 // TimelockKeeper lets a custody account act as the timelock's canceller, which may
-// also let a queued software upgrade run at once.
+// also let a queued software upgrade run at once, or take that seat when governance
+// named it.
 type TimelockKeeper interface {
 	CancelTimelockedFor(ctx context.Context, canceller string, operationID uint64, reason string) error
 	ExpediteUpgradeFor(ctx context.Context, canceller string, operationID uint64, reason string) error
+	AcceptCancellerFor(ctx context.Context, address string) error
 }
 
 // PenaltyReviewer lets a custody account act as the cheat review authority of
