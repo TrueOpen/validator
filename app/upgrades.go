@@ -198,8 +198,21 @@ func (app *App) plannedUpgrades() []upgrade {
 		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): an
 		// old binary refuses a parameter update that carries the new fields.
 		{name: TaskLifecycleUpgradeName},
+		// v0.6.21: blocks can enforce the transaction policy (x/hub
+		// TxPolicyParamsV1). The plan writes nothing and a chain without the
+		// parameters keeps its old rules, gas included; governance turns the
+		// policy on later with MsgUpdateTxPolicy. The plan exists because every
+		// node must run this binary before that.
+		//
+		// The policy needs mempool.recheck = true on every node.
+		{name: TxPolicyUpgradeName},
 	}
 }
+
+// TxPolicyUpgradeName is the governance plan name of the upgrade to the binary
+// whose blocks can enforce a lowest gas price and the allowances of the protocol
+// messages. It changes nothing by itself.
+const TxPolicyUpgradeName = "v0.6.21-tx-policy"
 
 // RecordIsolationUpgradeName is the governance plan name of the upgrade to the
 // binary whose block steps isolate a failing record and which retries the

@@ -133,6 +133,10 @@ func (k Keeper) matureDispatchChallenge(ctx context.Context, id []byte, deadline
 	if err != nil {
 		return err
 	}
-	_, _, err = k.upholdDispatchChallenge(ctx, row, core.SessionId, 0, params, height)
-	return err
+	upheld, _, err := k.upholdDispatchChallenge(ctx, row, core.SessionId, 0, params, height)
+	if err != nil {
+		return err
+	}
+	k.creditUpheldChallenge(ctx, upheld)
+	return nil
 }

@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 204 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 207 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -55,6 +55,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Msg` | [`UpdateHubParams`](#rpc-hub-updatehubparams) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`UpdateServiceDescriptor`](#rpc-hub-updateservicedescriptor) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`UpdateTimeoutBucket`](#rpc-hub-updatetimeoutbucket) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `hub` | `Msg` | [`UpdateTxPolicy`](#rpc-hub-updatetxpolicy) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`WithdrawModelSupport`](#rpc-hub-withdrawmodelsupport) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`WithdrawServiceUnbonded`](#rpc-hub-withdrawserviceunbonded) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Query` | [`Beacon`](#rpc-hub-beacon) | `/TrueOpen/hub/v1/beacon/{height}` |
@@ -90,6 +91,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Query` | [`PerformanceScorePreview`](#rpc-hub-performancescorepreview) | `/TrueOpen/hub/v1/performance_score_preview/{operator_address}/{model_id}/{profile_version}` |
 | `hub` | `Query` | [`PerformanceScores`](#rpc-hub-performancescores) | `/TrueOpen/hub/v1/performance_scores` |
 | `hub` | `Query` | [`Profile`](#rpc-hub-profile) | `/TrueOpen/hub/v1/profile/{model_id}/{profile_version}` |
+| `hub` | `Query` | [`ProtocolQuota`](#rpc-hub-protocolquota) | `/TrueOpen/hub/v1/protocol_quota/{holder_address}/{bucket_kind}` |
 | `hub` | `Query` | [`RewardEpochAudit`](#rpc-hub-rewardepochaudit) | `/TrueOpen/hub/v1/reward_epoch_audit/{source_epoch}/{reward_bucket}` |
 | `hub` | `Query` | [`RewardEpochCursor`](#rpc-hub-rewardepochcursor) | `/TrueOpen/hub/v1/reward_epoch_cursor/{epoch}/{reward_bucket}` |
 | `hub` | `Query` | [`ServiceBond`](#rpc-hub-servicebond) | `/TrueOpen/hub/v1/service_bond/{operator_address}` |
@@ -98,6 +100,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Query` | [`ServiceUnbondings`](#rpc-hub-serviceunbondings) | `/TrueOpen/hub/v1/service_unbondings/{operator_address}` |
 | `hub` | `Query` | [`TimeoutBucket`](#rpc-hub-timeoutbucket) | `/TrueOpen/hub/v1/timeout_bucket/{bucket_key}` |
 | `hub` | `Query` | [`Treasury`](#rpc-hub-treasury) | `/TrueOpen/hub/v1/treasury` |
+| `hub` | `Query` | [`TxPolicy`](#rpc-hub-txpolicy) | `/TrueOpen/hub/v1/tx_policy` |
 | `hub` | `Query` | [`ValidatorBridgeSigner`](#rpc-hub-validatorbridgesigner) | `/TrueOpen/hub/v1/bridge/validator_signer/{operator_address}` |
 | `hub` | `Query` | [`VrfKey`](#rpc-hub-vrfkey) | `/TrueOpen/hub/v1/vrf_key/{operator_address}` |
 | `hub` | `Query` | [`WorkerQuota`](#rpc-hub-workerquota) | `/TrueOpen/hub/v1/worker_quota/{operator_address}` |
@@ -1077,6 +1080,48 @@ Response fields:
 | `new_version` | `uint64` / JSON decimal string | new version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `effective_height` | `uint64` / JSON decimal string | effective height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `bucket_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | bucket hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-updatetxpolicy"></a> `hub.UpdateTxPolicy`
+
+- gRPC: `/hub.v1.Msg/UpdateTxPolicy`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `hub.v1.MsgUpdateTxPolicy` -> `hub.v1.MsgUpdateTxPolicyResponse`
+- Purpose: Performs the `UpdateTxPolicy` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `authority` | `string` | authority; this field is part of the protocol state or of the request. | Read the authority address from the on-chain governance module configuration; an ordinary account cannot choose its own. | Must be exactly the module authority, otherwise the governance parameter or state update is rejected. |
+| `expected_version` | `uint64` / JSON decimal string | The version this replaces. | Read the frozen version returned by a preceding Query; when creating a new version, increment monotonically from the existing maximum. | The version must be non-zero (except on compatibility paths where the protocol permits zero), and a referenced version must exist and agree with the task snapshot. |
+| `params` | `hub.v1.TxPolicyParamsV1` object | params; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `params.rule_version` | `uint32` | 0: off. 1: the rules below apply. | Read the frozen version returned by a preceding Query; when creating a new version, increment monotonically from the existing maximum. | The version must be non-zero (except on compatibility paths where the protocol permits zero), and a referenced version must exist and agree with the task snapshot. |
+| `params.min_gas_price_numerator` | `uint64` / JSON decimal string | The least fee per requested gas, in the business denom, as a fraction. The fee of a transaction is rounded up. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.min_gas_price_denominator` | `uint64` / JSON decimal string | min gas price denominator; this field is part of the protocol state or of the request. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.max_ordinary_tx_gas` | `uint64` / JSON decimal string | Limits of a transaction that pays its fee. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.max_ordinary_tx_bytes` | `uint64` / JSON decimal string | max ordinary tx bytes; this field is part of the protocol state or of the request. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+| `params.max_duty_tx_gas_node` | `uint64` / JSON decimal string | A duty message, one the chain itself waits for from the signer, never needs a fee. Its gas limit is the one listed for its type, and otherwise max_duty_tx_gas_node; the limit of a gateway's duty messages is max_exempt_tx_gas_gateway. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.duty_gas_caps` | array<`hub.v1.TxPolicyGasCap` object> | Sorted by type_url, without duplicates. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.max_exempt_tx_gas_gateway` | `uint64` / JSON decimal string | max exempt tx gas gateway; this field is part of the protocol state or of the request. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.gateway_quota_gas` | `uint64` / JSON decimal string | Gas allowance of each gateway, and the blocks an empty one takes to refill. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.gateway_quota_refill_blocks` | `uint64` / JSON decimal string | gateway quota refill blocks; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `params.gateway_reserve_interval_blocks` | `uint64` / JSON decimal string | With an empty allowance a gateway may still send one dispatch record without a fee in this many blocks. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `params.challenge_quota_gas` | `uint64` / JSON decimal string | Gas allowance for the dispatch challenges of each GPU node. 0: they pay. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.challenge_quota_refill_blocks` | `uint64` / JSON decimal string | challenge quota refill blocks; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `params.max_challenge_tx_gas` | `uint64` / JSON decimal string | max challenge tx gas; this field is part of the protocol state or of the request. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.custody_quota_gas` | `uint64` / JSON decimal string | Gas allowance of each custody member or hot wallet operator. 0: they pay. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.custody_quota_refill_blocks` | `uint64` / JSON decimal string | custody quota refill blocks; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+| `params.max_custody_tx_gas` | `uint64` / JSON decimal string | max custody tx gas; this field is part of the protocol state or of the request. | Metered from the accepted task transaction receipts and bounded by the tx fee reserve frozen at Assignment time. | Must be non-negative and safely summable, used+refund must reconcile with the frozen reserve, and the payee must be a submitter / stage Builder the task accepted. |
+| `params.disabled_exempt_type_urls` | array<`string`> | Message types that pay although their role is exempt. Sorted, without duplicates; a duty message is not allowed here. | Built from a preceding Query / frozen set or from the local batch queue; deduplicate and fix the ordering before submitting. | Bounded by the on-chain maximum count and the transaction size; validated item by item, with batch endpoints failing atomically or in isolation as their implementation defines. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `version` | `uint64` / JSON decimal string | version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-withdrawmodelsupport"></a> `hub.WithdrawModelSupport`
@@ -2224,6 +2269,30 @@ Response fields:
 | `profile.reasoning_parser` | `shared.v1.ParserRefV1` object | reasoning parser; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `profile.manifest_uri` | `string` | manifest_uri is the registrant-hosted retrieval pointer for the manifest body, copied from the registered ModelProfileProjection.manifest_uri and frozen with this profile version. QueryProfile returns it together with manifest_hash; there is no separate manifest-pointer query. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-hub-protocolquota"></a> `hub.ProtocolQuota`
+
+- gRPC: `/hub.v1.Query/ProtocolQuota`
+- REST: `GET /TrueOpen/hub/v1/protocol_quota/{holder_address}/{bucket_kind}`
+- Request/response: `hub.v1.QueryProtocolQuotaRequest` -> `hub.v1.QueryProtocolQuotaResponse`
+- Purpose: Reads the authoritative on-chain state behind `ProtocolQuota`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `holder_address` | `string` | holder address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `bucket_kind` | `hub.v1.ProtocolQuotaBucketKind` enum | bucket kind; this field is part of the protocol state or of the request. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `capacity_gas` | `uint64` / JSON decimal string | capacity gas; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `available_gas` | `uint64` / JSON decimal string | available gas; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `next_reserve_height` | `uint64` / JSON decimal string | First height a dispatch record may use the reserve again; 0 when it may now. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-hub-rewardepochaudit"></a> `hub.RewardEpochAudit`
 
 - gRPC: `/hub.v1.Query/RewardEpochAudit`
@@ -2468,6 +2537,30 @@ Response fields:
 | `spend_year.spent_amount` | `shared.v1.Amount` object | spent amount; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `annual_spend_cap` | `shared.v1.Amount` object | annual spend cap; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `annual_spend_cap.atomic_units` | `string` | atomic units; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-txpolicy"></a> `hub.TxPolicy`
+
+- gRPC: `/hub.v1.Query/TxPolicy`
+- REST: `GET /TrueOpen/hub/v1/tx_policy`
+- Request/response: `hub.v1.QueryTxPolicyRequest` -> `hub.v1.QueryTxPolicyResponse`
+- Purpose: Reads the authoritative on-chain state behind `TxPolicy`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| - | empty message | no parameters | send an empty object `{}` | no business field validation |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `policy` | `hub.v1.TxPolicyState` object | policy; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `policy.version` | `uint64` / JSON decimal string | version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `policy.params` | `hub.v1.TxPolicyParamsV1` object | params; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `fee_denom` | `string` | The denom fees are paid in. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-validatorbridgesigner"></a> `hub.ValidatorBridgeSigner`
 

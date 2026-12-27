@@ -61,6 +61,7 @@ var timelockedMsgTypeURLs = map[string]bool{
 	"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade": true,
 	"/cosmos.gov.v1.MsgUpdateParams":             true,
 	"/cosmos.staking.v1beta1.MsgUpdateParams":    true,
+	"/hub.v1.MsgUpdateTxPolicy":                  true,
 	// The community pool collects a share of the transaction fees.
 	"/cosmos.distribution.v1beta1.MsgCommunityPoolSpend": true,
 }
