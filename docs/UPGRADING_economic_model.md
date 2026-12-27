@@ -104,3 +104,22 @@ while `feeRule5Ready` in `app/mainnet_genesis_econ.go` is false. Only an upgrade
 handler that calls `MigrateFeeRuleV5` can start it on a running chain. Set
 `feeRule5Ready` to true only when the limits on concentrated orders are in force
 and every other point of the release checklist is done.
+
+The settlement period of the order quota is a number of blocks, and
+`service.worker_quota_period_value_bps_of_bond` is meant for one day. What an order of
+a node earns emission for is bounded per UTC day, whatever the block time is. So a
+period that takes less than a day costs a fully used node emission: it can take more
+orders than count.
+
+Rather make the period too long than too short. Set
+`verification.batch_settlement_period_blocks` to 86,400 divided by the block time the
+network really has, plus 2% to 5%. 172,800 is one day at 0.5 seconds, so 180,000 is a
+good value there. Raise it soon after the blocks become faster.
+
+A change of `service.worker_quota_period_value_bps_of_bond` moves the bound per UTC day
+from the next day on. Zero turns the order quota off but not that bound, which is then
+1,428 basis points of the bond.
+
+If the candidate pool cannot be read, a day with orders waits up to an hour for its
+close. After that only the exempt amount of each node counts, and the event
+`weight_shares_missing` is emitted. Alert on it.
