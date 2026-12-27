@@ -10,8 +10,27 @@ import (
 
 const basisPoints = 10_000
 
-// LiquidityCustodyID is the account that holds the tokens for the liquidity pool.
-const LiquidityCustodyID = uint64(1)
+// The accounts of a mainnet with a number of their own. The numbers are part of the
+// rules because an account does not say what it is for: whoever writes a mainnet
+// genesis has to use them. Every other account, that of the team included, falls
+// under the general bounds.
+const (
+	// LiquidityCustodyID is the account that holds the tokens for the liquidity pool.
+	LiquidityCustodyID = uint64(1)
+	// ExchangeCustodyID supplies the exchange and alone may have a hot key.
+	ExchangeCustodyID = uint64(2)
+	// FoundationCustodyID and InvestorCustodyID belong to the foundation and to the
+	// investors.
+	FoundationCustodyID = uint64(3)
+	InvestorCustodyID   = uint64(4)
+)
+
+// ThresholdFloor is the fewest members an account may have and the fewest of them
+// that may have to agree.
+type ThresholdFloor struct {
+	Members   uint32
+	Threshold uint32
+}
 
 // Rules are the custody rules meant to be set by governance. custody.v1 has no
 // parameters yet, so every chain runs PresetRules until it does; the keeper
@@ -22,37 +41,54 @@ type Rules struct {
 	TighteningIsImmediate bool
 	// TighteningCancelNeedsThreshold keeps one member from stopping such a change.
 	TighteningCancelNeedsThreshold bool
-	// MainnetMinMembers, MainnetMinThreshold and MainnetMinThresholdBps, a share
-	// of the members rounded up, bound an account from below on a chain with real
-	// value.
-	MainnetMinMembers      uint32
-	MainnetMinThreshold    uint32
+	// MainnetFloor bounds an account from below on a chain with real value, except
+	// for the accounts in MainnetFloorOf, which have their own bound.
+	MainnetFloor   ThresholdFloor
+	MainnetFloorOf map[uint64]ThresholdFloor
+	// MainnetMinThresholdBps is the least share of the members, rounded up, that has
+	// to agree in any account on such a chain.
 	MainnetMinThresholdBps uint32
 }
 
-// PresetRules are preset values. Three of five members at least is decided; the
-// rest is still to be confirmed.
+// PresetRules are preset values. Decided are three of five members for the team and
+// for whatever has no bound of its own, and two of three for the foundation and the
+// investors. The rest is still to be confirmed.
 func PresetRules() Rules {
+	twoOfThree := ThresholdFloor{Members: 3, Threshold: 2}
 	return Rules{
 		TighteningIsImmediate:          true,
 		TighteningCancelNeedsThreshold: true,
-		MainnetMinMembers:              5,
-		MainnetMinThreshold:            3,
-		MainnetMinThresholdBps:         5_000,
+		MainnetFloor:                   ThresholdFloor{Members: 5, Threshold: 3},
+		MainnetFloorOf: map[uint64]ThresholdFloor{
+			LiquidityCustodyID: twoOfThree, ExchangeCustodyID: twoOfThree,
+			FoundationCustodyID: twoOfThree, InvestorCustodyID: twoOfThree,
+		},
+		// More than half, so that two of four is not enough either.
+		MainnetMinThresholdBps: 5_001,
 	}
+}
+
+// HasOwnFloor reports whether an account has a bound other than the general one.
+func (r Rules) HasOwnFloor(custodyID uint64) bool {
+	_, ok := r.MainnetFloorOf[custodyID]
+	return ok
 }
 
 // ValidateThreshold applies the lower bounds of a mainnet. ValidateMembers has
 // the bounds of every chain.
-func (r Rules) ValidateThreshold(chainID string, members int, threshold uint32) error {
+func (r Rules) ValidateThreshold(chainID string, custodyID uint64, members int, threshold uint32) error {
 	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
 		return nil
 	}
-	if uint64(members) < uint64(r.MainnetMinMembers) {
-		return fmt.Errorf("an account needs at least %d members on chain %q, got %d", r.MainnetMinMembers, chainID, members)
+	floor, ok := r.MainnetFloorOf[custodyID]
+	if !ok {
+		floor = r.MainnetFloor
+	}
+	if uint64(members) < uint64(floor.Members) {
+		return fmt.Errorf("an account needs at least %d members on chain %q, got %d", floor.Members, chainID, members)
 	}
 	share := (uint64(members)*uint64(r.MainnetMinThresholdBps) + basisPoints - 1) / basisPoints
-	if least := max(uint64(r.MainnetMinThreshold), share); uint64(threshold) < least {
+	if least := max(uint64(floor.Threshold), share); uint64(threshold) < least {
 		return fmt.Errorf("threshold must be at least %d for %d members on chain %q", least, members, chainID)
 	}
 	return nil
