@@ -3831,6 +3831,17 @@
       ],
       "type": "string"
     },
+    "hub.v1.ProtocolQuotaBucketKind": {
+      "default": "PROTOCOL_QUOTA_BUCKET_KIND_UNSPECIFIED",
+      "description": "ProtocolQuotaBucketKind names one gas allowance for protocol messages sent\nwithout a fee. The buckets are independent of each other. Values are frozen.\n\n - PROTOCOL_QUOTA_BUCKET_KIND_UNSPECIFIED: Rejects an unset bucket.\n - PROTOCOL_QUOTA_BUCKET_KIND_GATEWAY: The protocol messages of a gateway in the governed set.\n - PROTOCOL_QUOTA_BUCKET_KIND_CHALLENGE: The dispatch challenges of a GPU node.\n - PROTOCOL_QUOTA_BUCKET_KIND_CUSTODY: The operations of a custody member or a hot wallet operator.",
+      "enum": [
+        "PROTOCOL_QUOTA_BUCKET_KIND_UNSPECIFIED",
+        "PROTOCOL_QUOTA_BUCKET_KIND_GATEWAY",
+        "PROTOCOL_QUOTA_BUCKET_KIND_CHALLENGE",
+        "PROTOCOL_QUOTA_BUCKET_KIND_CUSTODY"
+      ],
+      "type": "string"
+    },
     "hub.v1.QueryBeaconResponse": {
       "description": "QueryBeaconResponse is response type for Query/Beacon.",
       "properties": {
@@ -4261,6 +4272,25 @@
       },
       "type": "object"
     },
+    "hub.v1.QueryProtocolQuotaResponse": {
+      "description": "QueryProtocolQuotaResponse returns the allowance as of the queried height. It\ndoes not say whether the account holds the role the allowance is for.",
+      "properties": {
+        "available_gas": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "capacity_gas": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "next_reserve_height": {
+          "description": "First height a dispatch record may use the reserve again; 0 when it may now.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "hub.v1.QueryRewardEpochAuditResponse": {
       "description": "QueryRewardEpochAuditResponse returns the immutable root left after bounded\nreward-body pruning.\nQueryRewardEpochAuditResponse defines the QueryRewardEpochAuditResponse wire type.",
       "properties": {
@@ -4351,6 +4381,19 @@
         },
         "treasury": {
           "$ref": "#/definitions/hub.v1.TreasuryState"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryTxPolicyResponse": {
+      "description": "QueryTxPolicyResponse returns the policy in force.",
+      "properties": {
+        "fee_denom": {
+          "description": "The denom fees are paid in.",
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/definitions/hub.v1.TxPolicyState"
         }
       },
       "type": "object"
@@ -5344,6 +5387,125 @@
           "$ref": "#/definitions/shared.v1.Amount"
         },
         "treasury_version": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.TxPolicyGasCap": {
+      "description": "TxPolicyGasCap is the most gas a transaction of one message type may request\nand still go without a fee.",
+      "properties": {
+        "gas": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "type_url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.TxPolicyParamsV1": {
+      "description": "TxPolicyParamsV1 are the rules on transaction fees that every block enforces.\nThey are kept apart from HubParamsV2. The zero value turns them off: fees are\nthen only each node's own mempool setting.",
+      "properties": {
+        "challenge_quota_gas": {
+          "description": "Gas allowance for the dispatch challenges of each GPU node. 0: they pay.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "challenge_quota_refill_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "custody_quota_gas": {
+          "description": "Gas allowance of each custody member or hot wallet operator. 0: they pay.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "custody_quota_refill_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "disabled_exempt_type_urls": {
+          "description": "Message types that pay although their role is exempt. Sorted, without\nduplicates; a duty message is not allowed here.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "duty_gas_caps": {
+          "description": "Sorted by type_url, without duplicates.",
+          "items": {
+            "$ref": "#/definitions/hub.v1.TxPolicyGasCap",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "gateway_quota_gas": {
+          "description": "Gas allowance of each gateway, and the blocks an empty one takes to refill.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_quota_refill_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_reserve_interval_blocks": {
+          "description": "With an empty allowance a gateway may still send one dispatch record without\na fee in this many blocks.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_challenge_tx_gas": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_custody_tx_gas": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_duty_tx_gas_node": {
+          "description": "A duty message, one the chain itself waits for from the signer, never needs a\nfee. Its gas limit is the one listed for its type, and otherwise\nmax_duty_tx_gas_node; the limit of a gateway's duty messages is\nmax_exempt_tx_gas_gateway.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_exempt_tx_gas_gateway": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_ordinary_tx_bytes": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_ordinary_tx_gas": {
+          "description": "Limits of a transaction that pays its fee.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "min_gas_price_denominator": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "min_gas_price_numerator": {
+          "description": "The least fee per requested gas, in the business denom, as a fraction. The\nfee of a transaction is rounded up.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "rule_version": {
+          "description": "0: off. 1: the rules below apply.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.TxPolicyState": {
+      "description": "TxPolicyState is the policy in force and its version, 0 before the first one.",
+      "properties": {
+        "params": {
+          "$ref": "#/definitions/hub.v1.TxPolicyParamsV1"
+        },
+        "version": {
           "format": "uint64",
           "type": "string"
         }
@@ -16991,6 +17153,49 @@
         ]
       }
     },
+    "/TrueOpen/hub/v1/protocol_quota/{holder_address}/{bucket_kind}": {
+      "get": {
+        "operationId": "Query_ProtocolQuota",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "holder_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "enum": [
+              "PROTOCOL_QUOTA_BUCKET_KIND_UNSPECIFIED",
+              "PROTOCOL_QUOTA_BUCKET_KIND_GATEWAY",
+              "PROTOCOL_QUOTA_BUCKET_KIND_CHALLENGE",
+              "PROTOCOL_QUOTA_BUCKET_KIND_CUSTODY"
+            ],
+            "in": "path",
+            "name": "bucket_kind",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryProtocolQuotaResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "ProtocolQuota returns what is left of an account's fee-free gas allowance.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/hub/v1/reward_epoch_audit/{source_epoch}/{reward_bucket}": {
       "get": {
         "operationId": "Query_RewardEpochAudit",
@@ -17306,6 +17511,29 @@
           }
         },
         "summary": "Treasury returns the single treasury row.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/tx_policy": {
+      "get": {
+        "operationId": "Query_TxPolicy",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryTxPolicyResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "TxPolicy returns the rules on transaction fees in force.",
         "tags": [
           "Query"
         ]
