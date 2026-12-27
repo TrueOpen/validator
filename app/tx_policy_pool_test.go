@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"math/rand"
 	"testing"
+	"time"
 
 	sdkmath "cosmossdk.io/math"
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -16,7 +18,9 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
 
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -362,4 +366,100 @@ func unpaidInBlocks(t *testing.T, limits bool) []string {
 	}
 	require.Greater(t, admitted, 60)
 	return unpaid
+}
+
+// On a chain with real value, whose transaction policy is on, members who own
+// nothing stop a hot key and hold a penalty while other members keep all places for
+// the custody messages that can wait taken, and with their own allowance used up.
+func TestUrgentCustodyOperationsPassUnderTheTxPolicy(t *testing.T) {
+	var members []feeExemptKey
+	for seed := range byte(5) {
+		members = append(members, newFeeExemptKey(0x61+seed))
+	}
+	app := newMainnetTestApp(t, members)
+	at := func(height int64) sdk.Context {
+		return app.NewContextLegacy(false, cmtproto.Header{Height: height, ChainID: mainnetTestChainID, Time: time.Unix(1_800_000_000+height, 0)}).
+			WithExecMode(sdk.ExecModeFinalize)
+	}
+	policy, err := app.HubKeeper.TxPolicy(at(1))
+	require.NoError(t, err)
+	require.True(t, policy.Params.Enabled())
+	most := policy.Params.MaxCustodyTxGas
+	taskParams, err := app.TaskKeeper.Params.Get(at(1))
+	require.NoError(t, err)
+	reviewer, err := app.CustodyKeeper.CustodyByAddress.Get(at(1), sdk.MustAccAddressFromBech32(taskParams.Verification.CheatReviewAuthority))
+	require.NoError(t, err)
+	require.NoError(t, app.TaskKeeper.V1C2.PendingEffect.Set(at(1), 5, tasktypes.PendingCheatEffectState{EffectId: 5, Worker: members[0].addr.String()}))
+	const hot = uint64(2)
+	custody, err := app.CustodyKeeper.Custodies.Get(at(1), hot)
+	require.NoError(t, err)
+	custody.Limits.HotOperatorAddress, custody.Limits.HotDailyLimit = sdk.AccAddress(bytes.Repeat([]byte{0xf0}, 20)).String(), shared.NewAmount(1)
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(at(1), hot, custody))
+	for _, member := range members[:3] {
+		for range policy.Params.CustodyQuotaGas / most {
+			charged, err := app.HubKeeper.ChargeProtocolQuota(at(1), policy.Params, custodyQuota, member.addr.String(), most)
+			require.NoError(t, err)
+			require.True(t, charged)
+		}
+	}
+
+	height := int64(1)
+	// send puts msg into the mempool and then into a block.
+	send := func(member feeExemptKey, msg sdk.Msg) {
+		t.Helper()
+		height++
+		ctx := at(height)
+		require.True(t, app.BankKeeper.GetAllBalances(ctx, member.addr).IsZero())
+		check, _ := ctx.CacheContext()
+		check = check.WithIsCheckTx(true).WithExecMode(sdk.ExecModeCheck)
+		enter := func(member feeExemptKey, msg sdk.Msg) error {
+			_, err := app.AnteHandler()(check, signFeeExemptTx(t, app, check, member, nil, most, msg), false)
+			return err
+		}
+		wait := func(member feeExemptKey) sdk.Msg {
+			return &custodytypes.MsgCustodyTransfer{MemberAddress: member.addr.String(), CustodyId: hot, RecipientAddress: member.addr.String(), Amount: shared.NewAmount(1)}
+		}
+		taken := uint64(0)
+		for _, other := range members[3:] {
+			for range poolPerCustodyMember {
+				require.NoError(t, enter(other, wait(other)))
+				taken += most
+			}
+		}
+		require.Equal(t, uint64(poolCustodyGas), taken)
+		require.ErrorIs(t, enter(member, wait(member)), sdkerrors.ErrInsufficientFee, "its allowance is used up")
+
+		require.NoError(t, enter(member, msg))
+		tx := signFeeExemptTx(t, app, ctx, member, nil, most, msg)
+		after, err := app.AnteHandler()(ctx, tx, false)
+		require.NoError(t, err)
+		_, err = app.MsgServiceRouter().Handler(msg)(after, msg)
+		require.NoError(t, err)
+	}
+	decide := func(proposalID, custodyID uint64, propose sdk.Msg) {
+		t.Helper()
+		send(members[0], propose)
+		for _, member := range members[1:3] {
+			proposal, err := app.CustodyKeeper.Proposals.Get(at(height), proposalID)
+			require.NoError(t, err)
+			require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN, proposal.Status)
+			send(member, &custodytypes.MsgCustodyApprove{MemberAddress: member.addr.String(), ProposalId: proposalID, CustodyId: custodyID, ActionHash: proposal.ActionHash})
+		}
+	}
+
+	decide(1, hot, &custodytypes.MsgCustodySetLimits{
+		MemberAddress: members[0].addr.String(), CustodyId: hot, DailyLimit: custody.Limits.DailyLimit, DelaySeconds: custody.Limits.DelaySeconds,
+		ProposalLifetimeSeconds: custody.Limits.ProposalLifetimeSeconds, HotDailyLimit: custody.Limits.HotDailyLimit,
+	})
+	custody, err = app.CustodyKeeper.Custodies.Get(at(height), hot)
+	require.NoError(t, err)
+	require.Empty(t, custody.Limits.HotOperatorAddress)
+
+	decide(2, reviewer, &custodytypes.MsgCustodyReviewPenalties{
+		MemberAddress: members[0].addr.String(), CustodyId: reviewer, PenaltyKind: custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT,
+		Decision: custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD, PenaltyIds: []uint64{5}, Reason: "checker release",
+	})
+	effect, err := app.TaskKeeper.V1C2.PendingEffect.Get(at(height), 5)
+	require.NoError(t, err)
+	require.True(t, effect.ManualHold)
 }
