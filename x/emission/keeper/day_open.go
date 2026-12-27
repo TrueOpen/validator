@@ -65,7 +65,7 @@ func (k Keeper) advanceDays(ctx context.Context, gate modelGateFunc) error {
 		{Name: "open day", Run: func(ctx context.Context) error { return k.openDays(ctx, today) }},
 		{Name: "open validator rows", Run: k.openValidatorRows},
 		{Name: "close day", Run: func(ctx context.Context) error { return k.closeNextDay(ctx, today, gate) }},
-		{Name: stepRemainder, Run: k.sumRemainder},
+		{Name: stepRemainder, Run: k.sumRemainderOrSetAside},
 	}, k.onFailedStep)
 	return nil
 }
