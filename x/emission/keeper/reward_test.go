@@ -483,8 +483,9 @@ func TestForfeitedRewardsGoToTheVault(t *testing.T) {
 				require.Equal(t, delegated, units(t, paid.Amount)-units(t, paid.CashAmount))
 			}
 			require.Equal(t, want, units(t, vault.Balance))
-			_, err = f.k.ForfeitDayReward(f.last, testGenesisDay, who(21), types.RewardRole_REWARD_ROLE_INFERENCE)
-			require.ErrorIs(t, err, types.ErrDayMatured)
+			_, err = f.k.ForfeitDayReward(f.last, testGenesisDay, who(20), types.RewardRole_REWARD_ROLE_INFERENCE)
+			require.NoError(t, err)
+			require.Zero(t, f.debt(20), "a day forfeited before the mint is not owed again")
 			f.checkBooks()
 		})
 	}

@@ -66,7 +66,7 @@ func (gs GenesisState) Issued() bool {
 		len(gs.BuilderPayees)+len(gs.RewardBalances)+len(gs.RewardSweeps)+len(gs.ValidatorDayRewards)+
 			len(gs.RewardClaimCursors)+len(gs.ValidatorCashBalances)+len(gs.PendingWhitelist)+
 			len(gs.VestingGrants)+len(gs.DayRecords)+len(gs.DayModelFlows)+len(gs.DayPayeeWeights)+
-			len(gs.DayDispatchFlows)+len(gs.DayModelSamples)+len(gs.DayPayerSamples)+
+			len(gs.DayDispatchFlows)+len(gs.DayModelSamples)+len(gs.DayPayerSamples)+len(gs.DayClawbacks)+
 			len(gs.Whitelist)+len(gs.SubsidyPayers) != 0
 }
 
@@ -134,6 +134,11 @@ func (gs GenesisState) Validate() error {
 	if len(gs.BuilderPayees) != 0 {
 		if err := gs.ValidateBuilderPayees(); err != nil {
 			return err
+		}
+	}
+	for i, row := range gs.DayClawbacks {
+		if err := row.Validate(); err != nil {
+			return fmt.Errorf("day_clawbacks[%d]: %w", i, err)
 		}
 	}
 	return modulekit.ValidateAmounts(gs)

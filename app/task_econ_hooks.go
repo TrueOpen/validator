@@ -93,9 +93,6 @@ func (l taskLedger) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.
 		role = emissiontypes.RewardRole_REWARD_ROLE_CHECKER
 	}
 	_, err := l.emission.ForfeitDayReward(ctx, day, payee, role)
-	if errors.Is(err, emissiontypes.ErrDayMatured) {
-		return nil
-	}
 	return err
 }
 
