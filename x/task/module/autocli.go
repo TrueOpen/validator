@@ -287,6 +287,12 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
 				},
 				{
+					RpcMethod:      "GatewayStanding",
+					Use:            "gateway-standing [builder-address]",
+					Short:          "Shows the heights at which a gateway could not record orders",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "builder_address"}},
+				},
+				{
 					RpcMethod:      "EvidenceCleanup",
 					Use:            "evidence-cleanup [task-id]",
 					Short:          "Shows the bounded cleanup progress of one task",
