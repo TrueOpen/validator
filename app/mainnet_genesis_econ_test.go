@@ -69,7 +69,8 @@ func newMainnetGenesis() mainnetGenesis {
 	}
 	actions := map[uint64][]custodytypes.CustodyActionKind{
 		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
-		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP},
+		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
 	}
 	g.stakebook.Params.BootstrapOperatorAddress = custodytypes.CustodyAddress(3).String()
 	g.task.Params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(3).String()
@@ -168,6 +169,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"bootstrap_operator_address must be a custody":              func(g *mainnetGenesis) { g.stakebook.Params.BootstrapOperatorAddress = oneKey },
 		"must be allowed to CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[1:] },
 		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP":   func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:1] },
+		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES":   func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:2] },
 		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":       func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = nil },
 		"vesting_grants[1].beneficiary_address must be a custody":   func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
 		"no change of beneficiary under way":                        func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },

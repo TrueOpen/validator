@@ -67,6 +67,9 @@
         "recall_bootstrap": {
           "$ref": "#/definitions/custody.v1.CustodyRecallBootstrap"
         },
+        "review_penalties": {
+          "$ref": "#/definitions/custody.v1.CustodyReviewPenalties"
+        },
         "set_limits": {
           "$ref": "#/definitions/custody.v1.CustodyLimits"
         },
@@ -81,7 +84,7 @@
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -92,7 +95,8 @@
         "CUSTODY_ACTION_KIND_SET_MEMBERS",
         "CUSTODY_ACTION_KIND_SET_LIMITS",
         "CUSTODY_ACTION_KIND_BUILDER_PAYEE",
-        "CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED"
+        "CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED",
+        "CUSTODY_ACTION_KIND_REVIEW_PENALTIES"
       ],
       "type": "string"
     },
@@ -250,6 +254,26 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyPenaltyDecision": {
+      "default": "CUSTODY_PENALTY_DECISION_UNSPECIFIED",
+      "description": "CustodyPenaltyDecision is what the members decide. Neither value can make a\npenalty larger or earlier: only governance may apply one.\n\n - CUSTODY_PENALTY_DECISION_UNSPECIFIED: Never stored.\n - CUSTODY_PENALTY_DECISION_CANCEL: Withdraw the penalties.\n - CUSTODY_PENALTY_DECISION_HOLD: Freeze them until governance decides.",
+      "enum": [
+        "CUSTODY_PENALTY_DECISION_UNSPECIFIED",
+        "CUSTODY_PENALTY_DECISION_CANCEL",
+        "CUSTODY_PENALTY_DECISION_HOLD"
+      ],
+      "type": "string"
+    },
+    "custody.v1.CustodyPenaltyKind": {
+      "default": "CUSTODY_PENALTY_KIND_UNSPECIFIED",
+      "description": "CustodyPenaltyKind says which pending rows of x/task penalty_ids name.\n\n - CUSTODY_PENALTY_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_PENALTY_KIND_CHEAT_EFFECT: Pending cheat effects of GPU nodes (PendingCheatEffectV1).\n - CUSTODY_PENALTY_KIND_VERIFIER: Pending penalties of verifiers.",
+      "enum": [
+        "CUSTODY_PENALTY_KIND_UNSPECIFIED",
+        "CUSTODY_PENALTY_KIND_CHEAT_EFFECT",
+        "CUSTODY_PENALTY_KIND_VERIFIER"
+      ],
+      "type": "string"
+    },
     "custody.v1.CustodyProposal": {
       "description": "CustodyProposal is one action waiting for approvals.",
       "properties": {
@@ -346,6 +370,29 @@
         },
         "role": {
           "$ref": "#/definitions/custody.v1.CustodyStakeRole"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyReviewPenalties": {
+      "description": "CustodyReviewPenalties cancels or holds pending penalties of x/task.",
+      "properties": {
+        "decision": {
+          "$ref": "#/definitions/custody.v1.CustodyPenaltyDecision"
+        },
+        "penalty_ids": {
+          "description": "1-64 ids, ascending without duplicates.",
+          "items": {
+            "format": "uint64",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "penalty_kind": {
+          "$ref": "#/definitions/custody.v1.CustodyPenaltyKind"
+        },
+        "reason": {
+          "type": "string"
         }
       },
       "type": "object"

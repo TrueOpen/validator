@@ -53,3 +53,9 @@ type BuilderPayeeKeeper interface {
 type TimelockKeeper interface {
 	CancelTimelockedFor(ctx context.Context, canceller string, operationID uint64, reason string) error
 }
+
+// PenaltyReviewer lets a custody account act as the cheat review authority of
+// x/task, which may withdraw or freeze pending penalties and nothing else.
+type PenaltyReviewer interface {
+	ReviewPenaltiesFor(ctx context.Context, authority string, review CustodyReviewPenalties) error
+}

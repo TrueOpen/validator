@@ -287,7 +287,9 @@ func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.Genesis
 		needs         []kind
 	}
 	seats := []seat{
-		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority},
+		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		}},
 		{name: "bootstrap_operator_address", address: stakebook.Params.BootstrapOperatorAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,

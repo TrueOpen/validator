@@ -115,6 +115,10 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if k.deps.Timelock == nil {
 			return types.ErrNotImplemented.Wrap("timelock cancellation")
 		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
+		if k.late.penalties == nil {
+			return types.ErrNotImplemented.Wrap("penalty review")
+		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := action.GetSetMembers()
 		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
@@ -209,7 +213,8 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return 0, nil
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
 		step = action.GetBeneficiary().Step

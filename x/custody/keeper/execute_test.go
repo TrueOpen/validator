@@ -45,6 +45,9 @@ func actionCases(f *fixture) map[string]actionCase {
 			Category: invest, Step: accept}}}, fmt.Sprintf("accept payee %s 2", f.self), false, 0},
 		"cancel timelocked": {types.CustodyAction{Content: &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{
 			OperationId: 7, Reason: "wrong"}}}, fmt.Sprintf("cancel %s 7 wrong", f.self), false, 0},
+		"review penalties": {types.CustodyAction{Content: &types.CustodyAction_ReviewPenalties{ReviewPenalties: &types.CustodyReviewPenalties{
+			PenaltyKind: types.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER, Decision: types.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
+			PenaltyIds: []uint64{5, 8}, Reason: "faulty"}}}, fmt.Sprintf("review %s 2 1 [5 8] faulty", f.self), false, 0},
 	}
 }
 
@@ -73,6 +76,9 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 	case *types.CustodyAction_CancelTimelocked:
 		c := content.CancelTimelocked
 		_, err = f.msg.CustodyCancelTimelocked(f.ctx, &types.MsgCustodyCancelTimelocked{MemberAddress: member, CustodyId: 1, OperationId: c.OperationId, Reason: c.Reason})
+	case *types.CustodyAction_ReviewPenalties:
+		c := content.ReviewPenalties
+		_, err = f.msg.CustodyReviewPenalties(f.ctx, &types.MsgCustodyReviewPenalties{MemberAddress: member, CustodyId: 1, PenaltyKind: c.PenaltyKind, Decision: c.Decision, PenaltyIds: c.PenaltyIds, Reason: c.Reason})
 	default:
 		f.t.Fatalf("no message for %T", content)
 	}
@@ -159,9 +165,12 @@ func TestActionsNeedToBeAllowedAndWired(t *testing.T) {
 
 	f := newFixture(t)
 	f.k.deps.BuilderPayee, f.k.deps.Timelock = nil, nil
+	require.NoError(t, f.k.CheckPenaltyWiring())
+	f.k.SetPenaltyReviewer(nil)
+	require.Error(t, f.k.CheckPenaltyWiring())
 	f.msg = NewMsgServerImpl(f.k)
 	before := dump(f.ctx, f.key)
-	for _, name := range []string{"propose payee", "accept payee", "cancel timelocked"} {
+	for _, name := range []string{"propose payee", "accept payee", "cancel timelocked", "review penalties"} {
 		_, err := f.send(actionCases(f)[name].content)
 		require.ErrorIs(t, err, types.ErrNotImplemented, name)
 	}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 // TestBankTransfersAreBookedForCustody runs the real bank: every way coins reach
@@ -112,4 +114,92 @@ func TestSupplySubtractsBothLiquidityAccounts(t *testing.T) {
 	lockedAfter, circulatingAfter := read()
 	require.Equal(t, uint64(120), lockedAfter-locked)
 	require.Equal(t, uint64(120), circulating-circulatingAfter)
+}
+
+// TestCustodyMembersReviewPenalties: two members of the account that is the cheat
+// review authority hold a penalty of each kind, in the block of the last approval.
+func TestCustodyMembersReviewPenalties(t *testing.T) {
+	app := newTestApp(t)
+	state, valHash := nativeTokenGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	commitFirstBlocks(t, app, valHash, 1)
+	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: SimAppChainID, Time: time.Unix(1_800_000_000, 0)})
+	custody, err := app.CustodyKeeper.Custodies.Get(ctx, 1)
+	require.NoError(t, err)
+	custody.AllowedActions = []custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES}
+	require.NoError(t, app.CustodyKeeper.Custodies.Set(ctx, 1, custody))
+	require.NoError(t, app.TaskKeeper.V1C2.PendingEffect.Set(ctx, 5, tasktypes.PendingCheatEffectState{EffectId: 5, Worker: custody.MemberAddresses[0]}))
+	require.NoError(t, app.TaskKeeper.V1C3.Penalty.Set(ctx, 5, tasktypes.V1VerifierPendingPenaltyState{PenaltyId: 5, Verifier: custody.MemberAddresses[0]}))
+
+	server := custodykeeper.NewMsgServerImpl(app.CustodyKeeper)
+	hold := func(kind custodytypes.CustodyPenaltyKind) custodytypes.CustodyProposalStatus {
+		proposed, err := server.CustodyReviewPenalties(ctx, &custodytypes.MsgCustodyReviewPenalties{
+			MemberAddress: custody.MemberAddresses[0], CustodyId: 1, PenaltyKind: kind,
+			Decision: custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD, PenaltyIds: []uint64{5}, Reason: "checker release",
+		})
+		require.NoError(t, err)
+		proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposed.ProposalId)
+		require.NoError(t, err)
+		approved, err := server.CustodyApprove(ctx, &custodytypes.MsgCustodyApprove{
+			MemberAddress: custody.MemberAddresses[1], ProposalId: proposal.Id, CustodyId: 1, ActionHash: proposal.ActionHash,
+		})
+		require.NoError(t, err)
+		return approved.Status
+	}
+	const (
+		cheat    = custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT
+		verifier = custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER
+	)
+	require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_FAILED, hold(cheat), "the account is not the review authority")
+
+	params, err := app.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.Verification.CheatReviewAuthority = custody.Address
+	require.NoError(t, app.TaskKeeper.Params.Set(ctx, params))
+	for _, kind := range []custodytypes.CustodyPenaltyKind{cheat, verifier} {
+		require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED, hold(kind))
+	}
+	effect, err := app.TaskKeeper.V1C2.PendingEffect.Get(ctx, 5)
+	require.NoError(t, err)
+	require.True(t, effect.ManualHold)
+	penalty, err := app.TaskKeeper.V1C3.Penalty.Get(ctx, 5)
+	require.NoError(t, err)
+	require.True(t, penalty.ManualHold)
+}
+
+// recordingTask records what a reviewed penalty becomes in x/task.
+type recordingTask struct {
+	tasktypes.MsgServer
+	cheat    *tasktypes.MsgResolvePendingCheatEffect
+	verifier *tasktypes.MsgResolveVerifierPenalty
+}
+
+func (r *recordingTask) ResolvePendingCheatEffect(_ context.Context, m *tasktypes.MsgResolvePendingCheatEffect) (*tasktypes.MsgResolvePendingCheatEffectResponse, error) {
+	r.cheat = m
+	return nil, nil
+}
+
+func (r *recordingTask) ResolveVerifierPenalty(_ context.Context, m *tasktypes.MsgResolveVerifierPenalty) (*tasktypes.MsgResolveVerifierPenaltyResponse, error) {
+	r.verifier = m
+	return nil, nil
+}
+
+func TestPenaltyReviewerNeverApplies(t *testing.T) {
+	for decision, action := range map[custodytypes.CustodyPenaltyDecision]tasktypes.PendingCheatResolutionActionV1{
+		custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL: tasktypes.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL,
+		custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD:   tasktypes.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_HOLD,
+	} {
+		task := &recordingTask{}
+		for kind := range custodytypes.CustodyPenaltyKind_name {
+			err := penaltyReviewer{task}.ReviewPenaltiesFor(t.Context(), "a", custodytypes.CustodyReviewPenalties{
+				PenaltyKind: custodytypes.CustodyPenaltyKind(kind), Decision: decision, PenaltyIds: []uint64{3, 4}, Reason: "r",
+			})
+			require.Equal(t, kind == 0, err != nil)
+		}
+		require.Equal(t, &tasktypes.MsgResolvePendingCheatEffect{Authority: "a", EffectIds: []uint64{3, 4}, Action: action, Reason: "r"}, task.cheat)
+		require.Equal(t, &tasktypes.MsgResolveVerifierPenalty{Authority: "a", PenaltyIds: []uint64{3, 4}, Action: action, Reason: "r"}, task.verifier)
+	}
+	task := &recordingTask{}
+	require.Error(t, penaltyReviewer{task}.ReviewPenaltiesFor(t.Context(), "a", custodytypes.CustodyReviewPenalties{PenaltyKind: 1}))
+	require.Nil(t, task.cheat)
 }
