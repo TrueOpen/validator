@@ -138,7 +138,7 @@ func TestOpenDutyRefusesMalformedMessages(t *testing.T) {
 	f := newV1C3Fixture(t)
 	for _, msg := range []sdk.Msg{
 		&types.MsgSubmitVerifyCommit{}, &types.MsgSubmitVerifyResult{}, &types.MsgReportDataUnavailable{}, &types.MsgSubmitReferenceVerdict{},
-		&types.MsgSubmitSignedMaterialReceipt{}, &types.MsgSubmitInferReceipt{}, &types.MsgRespondDispatchChallenge{},
+		&types.MsgSubmitSignedMaterialReceipt{}, &types.MsgRegisterAuditMaterial{}, &types.MsgSubmitInferReceipt{}, &types.MsgRespondDispatchChallenge{},
 		&types.MsgRebutDispatchCompensation{}, &types.MsgRecordDispatch{}, nil,
 	} {
 		require.False(t, dutyOpen(f.at(20), f.keeper, msg))
@@ -182,4 +182,23 @@ func TestTxOutcomeCounts(t *testing.T) {
 	noteChallenge(ctx, &types.DispatchChallengeState{}, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED)
 	require.Equal(t, shared.TxOutcome{Messages: 4, Applied: 2, Total: 6}, *outcome)
 	noteItems(f.ctx, nil)
+}
+
+// The Worker owes the registration of its audited material until something is
+// locked.
+func TestOpenDutyOfAMaterialRegistration(t *testing.T) {
+	f, _ := workerRuleC2(t)
+	due := func(submitter string) bool {
+		return dutyOpen(f.at(15), f.keeper, &types.MsgRegisterAuditMaterial{TaskId: f.taskID, MaterialBundleHash: bytes32(0xa1), SubmitterAddress: submitter})
+	}
+	require.True(t, due(f.worker))
+	require.False(t, due(f.builders[0]))
+	status, err := f.register(15, f.worker, 0xa1)
+	require.NoError(t, err)
+	require.Equal(t, applied, status)
+	require.False(t, due(f.worker), "locked")
+
+	f, _ = newV1C2Fixture(t)
+	f.sample(t)
+	require.False(t, dutyOpen(f.at(15), f.keeper, &types.MsgRegisterAuditMaterial{TaskId: f.taskID, SubmitterAddress: f.worker}), "without the rule")
 }
