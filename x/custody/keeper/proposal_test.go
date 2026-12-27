@@ -600,6 +600,13 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 			require.NoError(t, err, chainID)
 		}
 	}
+
+	// The import takes the bound of the account itself, too.
+	source := newFixture(t, func(c *types.Custody) { c.MemberAddresses, c.Threshold = c.MemberAddresses[:3], 2 })
+	gs, err := source.k.ExportGenesis(source.ctx)
+	require.NoError(t, err)
+	target := emptyFixture(t)
+	require.NoError(t, target.k.InitGenesis(target.ctx.WithChainID("trueopen-1"), *gs))
 }
 
 func TestTheLiquidityNeverGetsAHotKeyOnAMainnet(t *testing.T) {
