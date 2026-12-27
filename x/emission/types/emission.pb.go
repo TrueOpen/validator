@@ -1564,7 +1564,10 @@ type DayDispatchFlow struct {
 	// Inference fee part of amount.
 	InferenceAmount types.Amount `protobuf:"bytes,8,opt,name=inference_amount,json=inferenceAmount,proto3" json:"inference_amount"`
 	// Part of amount that counts for the gateway: all of it, except the orders
-	// whose gateway share went to the security fund.
+	// whose gateway share went to the security fund. Empty only in a row written
+	// before this field existed, where it means amount; "0" is a real zero, and
+	// every new row carries a value. Adding to an empty one sets it to the row's
+	// amount first.
 	GatewayAmount types.Amount `protobuf:"bytes,9,opt,name=gateway_amount,json=gatewayAmount,proto3" json:"gateway_amount"`
 }
 

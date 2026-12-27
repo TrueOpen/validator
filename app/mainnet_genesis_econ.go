@@ -48,6 +48,8 @@ var mainnetVestingTerms = map[emissiontypes.VestingCategory]struct {
 const (
 	mainnetMinVotingPeriod    = 7 * 24 * time.Hour
 	mainnetMinStakeVotingDays = 14
+	// mainnetShortestUnbonding is the least time any stake with a vote takes to leave.
+	mainnetShortestUnbonding = 14 * 24 * time.Hour
 )
 
 var (
@@ -100,7 +102,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 			return checkMainnetSeats(custody, timelock, task, stakebook, emission)
 		}},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
-		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
+		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov, timelock.Params.DelaySeconds) }},
 	} {
 		if section.state != nil {
 			raw, ok := modules[section.name]
@@ -476,9 +478,13 @@ func checkMainnetSlashing(params slashingtypes.Params) error {
 // checkMainnetGovernance refuses test values. An expedited proposal would have less
 // than the full voting period, and x/gov has no switch for them, so their deposit
 // must be more than all coins that can ever exist.
-func checkMainnetGovernance(gov govv1.GenesisState) error {
+//
+// Who voted has to have the stake still locked when the proposal runs: the deposit
+// period, the voting period and the timelock have to end before a voter that unbonds
+// right after the proposal was made gets its stake back.
+func checkMainnetGovernance(gov govv1.GenesisState, delaySeconds uint64) error {
 	params := gov.Params
-	if params == nil || params.VotingPeriod == nil {
+	if params == nil || params.VotingPeriod == nil || params.MaxDepositPeriod == nil {
 		return fmt.Errorf("the parameters are missing")
 	}
 	if len(gov.Proposals) != 0 {
@@ -497,6 +503,12 @@ func checkMainnetGovernance(gov govv1.GenesisState) error {
 	}
 	if *params.VotingPeriod < mainnetMinVotingPeriod {
 		return fmt.Errorf("voting_period must be at least %s, got %s", mainnetMinVotingPeriod, *params.VotingPeriod)
+	}
+	// Each part is limited alone first, so that the sum cannot overflow.
+	const most = mainnetShortestUnbonding
+	deposit, voting, delay := *params.MaxDepositPeriod, *params.VotingPeriod, time.Duration(min(delaySeconds, uint64(most/time.Second)))*time.Second
+	if deposit < 0 || deposit >= most || voting >= most || deposit+voting+delay >= most {
+		return fmt.Errorf("max_deposit_period %s, voting_period %s and the timelock of %ds must add up to less than %s, the shortest unbonding time", deposit, voting, delaySeconds, most)
 	}
 	for _, share := range []struct {
 		name, value string

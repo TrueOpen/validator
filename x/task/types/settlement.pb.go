@@ -901,10 +901,10 @@ func (m *TaskGasReimbursementV1) GetAcceptedHeight() uint64 {
 // A fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,
 // and fields 20-28 must be zero or empty. A fee rule 3 plan commits under
 // TRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and
-// both payees must be present. Fields 29-42 must be zero or empty in both.
+// both payees must be present. Fields 29-43 must be zero or empty in both.
 //
 // A fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19
-// followed by fields 29-42, and fields 20-28 must be zero or empty. There,
+// followed by fields 29-43, and fields 20-28 must be zero or empty. There,
 // compute_amount is G, the net compute amount the buyer owes, and in_quota_amount
 // is q, its part inside the channel quota:
 //
@@ -968,7 +968,7 @@ type SettlementPlanV1 struct {
 	ModelRevenueBps   uint32       `protobuf:"varint,26,opt,name=model_revenue_bps,json=modelRevenueBps,proto3" json:"model_revenue_bps,omitempty"`
 	ModelRevenuePayee string       `protobuf:"bytes,27,opt,name=model_revenue_payee,json=modelRevenuePayee,proto3" json:"model_revenue_payee,omitempty"`
 	ModelRevenue      types.Amount `protobuf:"bytes,28,opt,name=model_revenue,json=modelRevenue,proto3" json:"model_revenue"`
-	// Fields 29-42 belong to fee rule 5. The rates, the gateway, the channel and
+	// Fields 29-43 belong to fee rule 5. The rates, the gateway, the channel and
 	// the day are the admission snapshots.
 	ComputeAmount    types.Amount `protobuf:"bytes,29,opt,name=compute_amount,json=computeAmount,proto3" json:"compute_amount"`
 	InQuotaAmount    types.Amount `protobuf:"bytes,30,opt,name=in_quota_amount,json=inQuotaAmount,proto3" json:"in_quota_amount"`
@@ -986,7 +986,9 @@ type SettlementPlanV1 struct {
 	// Channel whose quota was used; empty when the payer has none.
 	ChannelAddress string `protobuf:"bytes,42,opt,name=channel_address,json=channelAddress,proto3" json:"channel_address,omitempty"`
 	// The Worker submitted what the Task Builders did not: gateway_fee goes to the
-	// security fund. gateway_fee_payee stays the admission snapshot.
+	// security fund. gateway_fee_payee stays the admission snapshot. It follows
+	// TaskAuditMetaState.gateway_share_rule whatever the amount is, also when the
+	// task is refunded and gateway_fee is zero. Always false under another fee rule.
 	GatewayFeeToSecurityFund bool `protobuf:"varint,43,opt,name=gateway_fee_to_security_fund,json=gatewayFeeToSecurityFund,proto3" json:"gateway_fee_to_security_fund,omitempty"`
 }
 

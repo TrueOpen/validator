@@ -289,10 +289,17 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"turns expedited proposals off": func(g *mainnetGenesis) {
 			g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply)))
 		},
-		"voting_period must be": func(g *mainnetGenesis) { *g.gov.Params.VotingPeriod -= time.Second },
-		"got 0.149":             func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.149" },
-		"got 0.334":             func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.334" },
-		"threshold must be":     func(g *mainnetGenesis) { g.gov.Params.Threshold = "0.499" },
+		"must add up to less than 336h0m0s": func(g *mainnetGenesis) {
+			five := 5 * 24 * time.Hour // with 7 days and 48 hours it is 14 days
+			g.gov.Params.MaxDepositPeriod = &five
+		},
+		"max_deposit_period 336h0m0s":                                     func(g *mainnetGenesis) { long := 14 * 24 * time.Hour; g.gov.Params.MaxDepositPeriod = &long },
+		"the timelock of 432000s":                                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = 5 * 24 * 60 * 60 },
+		"gov genesis of chain \"trueopen-1\": the parameters are missing": func(g *mainnetGenesis) { g.gov.Params.MaxDepositPeriod = nil },
+		"voting_period must be":                                           func(g *mainnetGenesis) { *g.gov.Params.VotingPeriod -= time.Second },
+		"got 0.149":                                                       func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.149" },
+		"got 0.334":                                                       func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.334" },
+		"threshold must be":                                               func(g *mainnetGenesis) { g.gov.Params.Threshold = "0.499" },
 	} {
 		require.ErrorContains(t, check("trueopen-1", change), want)
 		require.NoError(t, check("trueopen-testnet-1", change), "a chain without real value may do as it likes")

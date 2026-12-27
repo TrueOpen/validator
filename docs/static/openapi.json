@@ -9139,6 +9139,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "full_walk_height": {
+          "description": "Orders with an earliest_submit_height at or above this height are walked from\nrank 0 in every round (DispatchRecordV1.walk_rule 2); earlier orders keep the\nearlier walk. Zero: no order is. The chain reads the current value, never the\none a Session froze, because Task Builders and Workers must agree on it at\ndispatch time. Outside genesis it can only be set, moved or cleared with\nnotice; see docs/PHASE1_CONTRACT.md. It is framed in the params hash only\nwhen it is set.",
+          "format": "uint64",
+          "type": "string"
+        },
         "max_dispatch_entries_per_record": {
           "format": "int64",
           "type": "integer"
@@ -11735,7 +11740,7 @@
       "type": "object"
     },
     "task.v1.SettlementPlanV1": {
-      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present. Fields 29-42 must be zero or empty in both.\n\nA fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19\nfollowed by fields 29-42, and fields 20-28 must be zero or empty. There,\ncompute_amount is G, the net compute amount the buyer owes, and in_quota_amount\nis q, its part inside the channel quota:\n  verify share      V = floor(G * verify_share_bps / 10000)\n  worker_gross        = worker_net = G - V\n  protocol_fee        = floor(q * fee_in_quota_bps / 10000) +\n                        floor((G - q) * fee_over_quota_bps / 10000)\n  validator_fee       = min(floor(G * validator_fee_bps / 10000), protocol_fee)\n  gateway_fee         = min(floor(G * gateway_fee_bps / 10000),\n                            protocol_fee - validator_fee)\n  treasury_fee        = protocol_fee - gateway_fee - validator_fee\n  verify_pool_amount  = V - the gross of every verifier payout\nworker_maintenance, maintenance_fee and every payout maintenance are zero, and\nG + protocol_fee + the reimbursed gas + refund_amount equals\noriginal_reserved_amount. A task that is refunded in full has G = 0 and pays\nno protocol fee. With gateway_fee_to_security_fund the gateway fee is the same\namount but goes to the security fund; the field is framed after field 42, and\nonly when it is true.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
+      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present. Fields 29-43 must be zero or empty in both.\n\nA fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19\nfollowed by fields 29-43, and fields 20-28 must be zero or empty. There,\ncompute_amount is G, the net compute amount the buyer owes, and in_quota_amount\nis q, its part inside the channel quota:\n  verify share      V = floor(G * verify_share_bps / 10000)\n  worker_gross        = worker_net = G - V\n  protocol_fee        = floor(q * fee_in_quota_bps / 10000) +\n                        floor((G - q) * fee_over_quota_bps / 10000)\n  validator_fee       = min(floor(G * validator_fee_bps / 10000), protocol_fee)\n  gateway_fee         = min(floor(G * gateway_fee_bps / 10000),\n                            protocol_fee - validator_fee)\n  treasury_fee        = protocol_fee - gateway_fee - validator_fee\n  verify_pool_amount  = V - the gross of every verifier payout\nworker_maintenance, maintenance_fee and every payout maintenance are zero, and\nG + protocol_fee + the reimbursed gas + refund_amount equals\noriginal_reserved_amount. A task that is refunded in full has G = 0 and pays\nno protocol fee. With gateway_fee_to_security_fund the gateway fee is the same\namount but goes to the security fund; the field is framed after field 42, and\nonly when it is true.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
       "properties": {
         "channel_address": {
           "description": "Channel whose quota was used; empty when the payer has none.",
@@ -11743,7 +11748,7 @@
         },
         "compute_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Fields 29-42 belong to fee rule 5. The rates, the gateway, the channel and\nthe day are the admission snapshots."
+          "description": "Fields 29-43 belong to fee rule 5. The rates, the gateway, the channel and\nthe day are the admission snapshots."
         },
         "effective_verify_round": {
           "format": "int64",
@@ -11786,7 +11791,7 @@
           "type": "string"
         },
         "gateway_fee_to_security_fund": {
-          "description": "The Worker submitted what the Task Builders did not: gateway_fee goes to the\nsecurity fund. gateway_fee_payee stays the admission snapshot.",
+          "description": "The Worker submitted what the Task Builders did not: gateway_fee goes to the\nsecurity fund. gateway_fee_payee stays the admission snapshot. It follows\nTaskAuditMetaState.gateway_share_rule whatever the amount is, also when the\ntask is refunded and gateway_fee is zero. Always false under another fee rule.",
           "type": "boolean"
         },
         "generated_token_count": {
