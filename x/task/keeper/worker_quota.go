@@ -122,7 +122,7 @@ func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress st
 // workerHasOpenTaskObligations is the Worker part of
 // WorkerHasOpenObligations.
 func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
-	open, err := k.workerHasOpenBaseObligations(ctx, worker)
+	open, err := k.workerHasOpenBaseObligations(ctx, worker, nil)
 	if err != nil || open {
 		return open, err
 	}
@@ -133,8 +133,8 @@ func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.A
 }
 
 // workerHasOpenBaseObligations is the part of it that does not depend on the V1
-// protocol.
-func (k Keeper) workerHasOpenBaseObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
+// protocol. letGo, if there is one, reports a batch that keeps the bond no longer.
+func (k Keeper) workerHasOpenBaseObligations(ctx context.Context, worker types.AddrKey, letGo func(types.WorkerBatchState) (bool, error)) (bool, error) {
 	iter, err := k.WorkerActiveTaskIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
 	if err != nil {
 		return false, err
@@ -157,6 +157,22 @@ func (k Keeper) workerHasOpenBaseObligations(ctx context.Context, worker types.A
 	if err != nil {
 		return false, err
 	}
-	unsettled := batches.Valid()
-	return unsettled, batches.Close()
+	defer batches.Close()
+	for ; batches.Valid(); batches.Next() {
+		if letGo == nil {
+			return true, nil
+		}
+		key, err := batches.Key()
+		if err != nil {
+			return false, err
+		}
+		batch, err := k.WorkerBatch.Get(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if ended, err := letGo(batch); err != nil || !ended {
+			return !ended, err
+		}
+	}
+	return false, nil
 }

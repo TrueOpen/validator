@@ -39,3 +39,36 @@ func (g PenaltyRulesGenesisState) Validate() error {
 	}
 	return nil
 }
+
+// penaltyWait is what a pending penalty of a Worker and one of a Verifier have in
+// common.
+type penaltyWait struct {
+	fixed                                         *shared.Amount
+	since                                         uint64
+	heldBy                                        string
+	manualHold, used, extended, reduced, released bool
+}
+
+func (p penaltyWait) validate() error {
+	if p.fixed != nil {
+		if _, err := shared.ParseAmount(*p.fixed); err != nil {
+			return fmt.Errorf("fixed_amount: %w", err)
+		}
+	}
+	if p.heldBy != "" {
+		if _, err := shared.CanonicalBech32Address("held_by_address", p.heldBy); err != nil {
+			return err
+		}
+	}
+	switch {
+	case p.reduced && p.fixed == nil:
+		return fmt.Errorf("lock_reduced needs a fixed_amount")
+	case p.reduced && p.released:
+		return fmt.Errorf("lock_reduced and lock_released exclude each other")
+	case p.since == 0 && (p.reduced || p.released || p.extended || p.used):
+		return fmt.Errorf("it had a wait that has no waiting_since_height")
+	case p.heldBy != "" && (!p.manualHold || !p.used):
+		return fmt.Errorf("held_by_address without a hold")
+	}
+	return nil
+}

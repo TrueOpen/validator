@@ -10,6 +10,6 @@ var (
 	ErrVaultLimit      = errorsmod.Register(ModuleName, 13, "overflow vault limit")
 	ErrNotPayee        = errorsmod.Register(ModuleName, 14, "not the builder payee")
 	ErrDayNotOpen      = errorsmod.Register(ModuleName, 15, "the day is not open")
-	// 16 was "the day has matured"; do not use it again.
-	ErrDayNotFound = errorsmod.Register(ModuleName, 17, "day not found")
+	ErrDayMatured      = errorsmod.Register(ModuleName, 16, "the day has matured")
+	ErrDayNotFound     = errorsmod.Register(ModuleName, 17, "day not found")
 )

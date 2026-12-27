@@ -17,6 +17,13 @@ import (
 // first claim when part of the reward was revoked before the mint: from then on
 // nothing else tells how much that was.
 
+// clawsBack reports a day whose minted rewards can be taken back. Of an older day
+// nothing tells how much was taken from it before the rule was there.
+func (k Keeper) clawsBack(ctx context.Context, day uint64) (bool, error) {
+	params, err := k.Params.Get(ctx)
+	return params.MintedDayClawbackFromDay != 0 && day >= params.MintedDayClawbackFromDay, err
+}
+
 func (k Keeper) dayClawback(ctx context.Context, day uint64, payee string, role types.RewardRole) (types.DayClawback, error) {
 	row, err := k.DayClawbacks.Get(ctx, collections.Join3(day, payee, uint32(role)))
 	if err == nil || !errors.Is(err, collections.ErrNotFound) {
@@ -36,10 +43,13 @@ func (k Keeper) dayClawback(ctx context.Context, day uint64, payee string, role 
 // noteRevokedBeforeMint keeps what was revoked of a reward when its balance row is
 // about to forget it.
 func (k Keeper) noteRevokedBeforeMint(ctx context.Context, day uint64, payee string, role types.RewardRole, earned, revoked uint64) error {
-	key := collections.Join3(day, payee, uint32(role))
 	if revoked == 0 {
 		return nil
 	}
+	if clawed, err := k.clawsBack(ctx, day); err != nil || !clawed {
+		return err
+	}
+	key := collections.Join3(day, payee, uint32(role))
 	if has, err := k.DayClawbacks.Has(ctx, key); err != nil || has {
 		return err
 	}
@@ -69,6 +79,10 @@ func (k Keeper) oweDayReward(ctx context.Context, day uint64, payee string, role
 	if err := k.DayClawbacks.Set(ctx, collections.Join3(day, payee, uint32(role)), row); err != nil {
 		return err
 	}
+	return k.addDebt(ctx, day, payee, amount)
+}
+
+func (k Keeper) addDebt(ctx context.Context, day uint64, payee string, amount uint64) error {
 	debt, err := k.rewardDebt(ctx, payee)
 	if err != nil {
 		return err

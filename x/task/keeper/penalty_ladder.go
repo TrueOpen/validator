@@ -17,7 +17,8 @@ import (
 //
 // A step is taken only by an act that comes after the last confirmation. Until a
 // confirmation the Worker is not stopped and may repeat a mistake it does not know
-// of, so everything it did up to then is one offence.
+// of, so everything it did up to then is one offence. The bond pays for an offence
+// once, whichever of its faults is confirmed or executed first.
 
 // penaltyDaysKept is how many UTC days penaltyDayOf looks back. Every window in
 // which such a fault can be reported is much shorter.
@@ -37,7 +38,9 @@ type objectiveFault struct {
 
 // v1RecordObjectiveFault confirms a fault as v1ConfirmCheat does a cheat, but leaves
 // the settlement batch, the escalation and the brake of the model alone. A fault
-// that is not newer than the last confirmation is a part of it and changes nothing.
+// that is not newer than a confirmation is a part of that offence. When a fault with
+// evidence of its own is in it already it changes nothing; when only cheats are, it is
+// kept beside them at their step, as if it had been the first to be reported.
 func (k Keeper) v1RecordObjectiveFault(ctx context.Context, params types.TaskParamsV1, fault objectiveFault, height uint64) error {
 	worker, err := k.v1WorkerKey(fault.worker)
 	if err != nil {
@@ -47,16 +50,25 @@ func (k Keeper) v1RecordObjectiveFault(ctx context.Context, params types.TaskPar
 	if err != nil {
 		return err
 	}
-	for _, entry := range kept {
-		if fault.behaviour <= entry.Height {
+	step := v1LadderSteps(kept) + 1
+	for i := len(kept) - 1; i >= 0; i-- {
+		if fault.behaviour > kept[i].Height {
+			continue
+		}
+		if kept[i].Kind.OwnLadderFault() {
 			return nil
 		}
+		step = kept[i].Tier
 	}
 	effect := types.PendingCheatEffectState{
 		Worker: fault.worker, ModelId: v1CloneBytes(fault.modelID), TriggerPeriod: fault.period, TriggerTaskId: v1CloneBytes(fault.taskID),
 		ConfirmedHeight: height, EffectKind: fault.kind, KeepBatch: true, RewardDay: fault.rewardDay,
+		ActHeight: fault.behaviour,
 	}
-	v1SetLadderStep(&effect, params.Verification, v1LadderSteps(kept)+1, false)
+	v1SetLadderStep(&effect, params.Verification, step, false)
+	if err := k.v1TakeStepOnce(ctx, params.Verification, &effect, kept); err != nil {
+		return err
+	}
 	id, err := k.v1CreatePendingEffect(ctx, params, worker, &effect, height)
 	if err != nil {
 		return err
@@ -113,17 +125,93 @@ func v1CountedBefore(entries []types.CheatHistoryEntryV1, behaviour uint64) []ty
 }
 
 // v1LadderSteps is how many steps the entries took. Cheats alone take one each. Where
-// both kinds of entries meet, an entry that was charged at the step of the one before
+// both kinds of entries meet, an entry that was charged at a step that was taken before
 // it belongs to the same offence.
 func v1LadderSteps(entries []types.CheatHistoryEntryV1) uint32 {
-	steps, mixed := uint32(0), false
+	steps, highest, mixed := uint32(0), uint32(0), false
 	for i, entry := range entries {
 		mixed = mixed || entry.Kind.OwnLadderFault()
-		if i == 0 || !mixed || entry.Tier > entries[i-1].Tier {
+		if i == 0 || !mixed || entry.Tier > highest {
 			steps++
 		}
+		highest = max(highest, entry.Tier)
 	}
 	return steps
+}
+
+// v1OneOffence reports two confirmations that are charged at one step for one offence:
+// at least one of them has evidence of its own, and the act of the later one came no
+// later than the confirmation of the earlier one.
+func v1OneOffence(earlier types.CheatHistoryEntryV1, kind types.PendingCheatEffectKindV1, tier uint32, act uint64) bool {
+	return earlier.Tier == tier && act <= earlier.Height && (earlier.Kind.OwnLadderFault() || kind.OwnLadderFault())
+}
+
+// v1TakeStepOnce takes what the bond paid for the offence already off a new effect. An
+// entry without a pending effect was executed: a withdrawn one leaves the history.
+func (k Keeper) v1TakeStepOnce(ctx context.Context, v types.VerificationParamsV1, effect *types.PendingCheatEffectState, kept []types.CheatHistoryEntryV1) error {
+	for _, entry := range kept {
+		if !v1OneOffence(entry, effect.EffectKind, effect.Tier, effect.ActHeight) {
+			continue
+		}
+		if pending, err := k.V1C2.PendingEffect.Has(ctx, entry.EffectId); err != nil {
+			return err
+		} else if pending {
+			continue
+		}
+		var paid types.PendingCheatEffectState
+		v1SetLadderStep(&paid, v, entry.Tier, false)
+		effect.SlashBps -= min(effect.SlashBps, paid.SlashBps)
+		return nil
+	}
+	return nil
+}
+
+// v1OffencePaid takes what an executed effect took from the bond off the pending ones
+// of the same offence. Their batch, their day's reward and their stop are left to them.
+func (k Keeper) v1OffencePaid(ctx context.Context, worker types.AddrKey, paid types.PendingCheatEffectState, amount uint64) error {
+	if paid.SlashBps == 0 || !v1OnLadder(paid.EffectKind) {
+		return nil
+	}
+	var ids []uint64
+	if err := k.V1C2.WorkerPendingIdx.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker), func(at collections.Pair[types.AddrKey, uint64]) (bool, error) {
+		ids = append(ids, at.K2())
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if id == paid.EffectId {
+			continue
+		}
+		other, err := k.V1C2.PendingEffect.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		earlier, later := paid, other
+		if other.EffectId < paid.EffectId {
+			earlier, later = other, paid
+		}
+		if !v1OnLadder(other.EffectKind) || !v1OneOffence(types.CheatHistoryEntryV1{Height: earlier.ConfirmedHeight, Tier: earlier.Tier, Kind: earlier.EffectKind}, later.EffectKind, later.Tier, later.ActHeight) {
+			continue
+		}
+		other.SlashBps -= min(other.SlashBps, paid.SlashBps)
+		if other.FixedAmount != nil {
+			fixed, err := shared.ParseAmount(*other.FixedAmount)
+			if err != nil {
+				return err
+			}
+			left := shared.NewAmount(fixed - min(fixed, amount))
+			other.FixedAmount = &left
+		}
+		if err := k.V1C2.PendingEffect.Set(ctx, id, other); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func v1OnLadder(kind types.PendingCheatEffectKindV1) bool {
+	return kind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT || kind.OwnLadderFault()
 }
 
 // v1RecordHeight is the height a task was recorded at, or zero when the chain does

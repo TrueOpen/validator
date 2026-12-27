@@ -83,6 +83,12 @@ func (k Keeper) v1ConfirmCheat(ctx context.Context, params types.TaskParamsV1, w
 		IsZkDeterministic: zk, EffectKind: types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT,
 	}
 	v1SetLadderStep(&effect, v, tier, zk)
+	if v.ObjectiveFaultLadderKinds != 0 {
+		effect.ActHeight = behaviour
+	}
+	if err := k.v1TakeStepOnce(ctx, v, &effect, kept); err != nil {
+		return err
+	}
 	if len(triggerTask) == types.Hash32Len {
 		effect.TriggerTaskId = append([]byte(nil), triggerTask...)
 	}
@@ -601,6 +607,9 @@ func (k Keeper) v1ExecuteEffect(ctx context.Context, effect types.PendingCheatEf
 			}
 		}
 	}
+	if err := k.v1OffencePaid(ctx, workerKey, effect, target); err != nil {
+		return err
+	}
 	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
 		k.forfeitDayReward(ctx, effect.TriggerTaskId, effect.Worker, false)
 	} else if effect.EffectKind.OwnLadderFault() && effect.RewardDay != 0 {
@@ -889,6 +898,9 @@ func (m msgServer) ResolvePendingCheatEffect(ctx context.Context, req *types.Msg
 			return nil, errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d is not pending", id)
 		}
 		if err != nil {
+			return nil, err
+		}
+		if err := m.k.v1OwnPenalty(params.Verification, authority, effect.Worker); err != nil {
 			return nil, err
 		}
 		switch req.Action {

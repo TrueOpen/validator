@@ -60,6 +60,11 @@ func ValidateV1C2Genesis(gs V1ConsequenceGenesisState) error {
 		if effect.SlashBps > BasisPointsMaximum || effect.ExecuteAtHeight == 0 || len(effect.ModelId) != Hash32Len && !noModel {
 			return fmt.Errorf("pending cheat effect %d is malformed", effect.EffectId)
 		}
+		if err := (penaltyWait{
+			effect.FixedAmount, effect.WaitingSinceHeight, effect.HeldByAddress, effect.ManualHold, effect.HoldUsed, effect.Extended, effect.LockReduced, effect.LockReleased,
+		}).validate(); err != nil {
+			return fmt.Errorf("pending cheat effect %d: %w", effect.EffectId, err)
+		}
 	}
 	seenWorker := map[string]bool{}
 	for _, escalation := range gs.MinerEscalations {

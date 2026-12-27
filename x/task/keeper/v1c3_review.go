@@ -78,6 +78,9 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 		if err != nil {
 			return nil, err
 		}
+		if err := m.k.v1OwnPenalty(params.Verification, authority, penalty.Verifier); err != nil {
+			return nil, err
+		}
 		switch req.Action {
 		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL:
 			err = m.k.v1CancelVerifierPenalty(ctx, penalty, height)
@@ -108,9 +111,6 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 // only x/gov's APPLY or CANCEL ends it, or the time limit of penalty_hold.go.
 func (k Keeper) v1HoldVerifierPenalty(ctx context.Context, v types.VerificationParamsV1, penalty types.V1VerifierPendingPenaltyState, authority string, height uint64) error {
 	if penaltyWaitLimited(v) {
-		if authority == penalty.Verifier {
-			return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "penalty %d is a penalty of its signer", penalty.PenaltyId)
-		}
 		if penalty.HoldUsed || penalty.ManualHold || penalty.WaitingSinceHeight != 0 {
 			return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "penalty %d waits for a decision already", penalty.PenaltyId)
 		}

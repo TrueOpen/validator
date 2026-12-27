@@ -1,10 +1,13 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/TrueOpen/node/x/task/types"
 
@@ -176,13 +179,25 @@ func (k Keeper) countExpiredHold(ctx context.Context, authority string) error {
 	return k.Penalty.ExpiredHolds.Set(ctx, authority, expired+1)
 }
 
-// v1HoldEffect sets a manual hold. Under the limits an account cannot hold a penalty
-// of its own, and an effect that waits already gets no second wait.
+// v1OwnPenalty refuses to let an account decide on a penalty of its own.
+func (k Keeper) v1OwnPenalty(v types.VerificationParamsV1, authority []byte, penalized string) error {
+	if !penaltyWaitLimited(v) {
+		return nil
+	}
+	own, err := k.addressCodec.StringToBytes(penalized)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(authority, own) {
+		return status.Error(codes.PermissionDenied, "the signer is the one that is penalized")
+	}
+	return nil
+}
+
+// v1HoldEffect sets a manual hold. Under the limits an effect that waits already gets
+// no second wait.
 func (k Keeper) v1HoldEffect(ctx context.Context, v types.VerificationParamsV1, effect types.PendingCheatEffectState, authority string, height uint64) error {
 	if penaltyWaitLimited(v) {
-		if authority == effect.Worker {
-			return errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d is a penalty of its signer", effect.EffectId)
-		}
 		if effect.HoldUsed || effect.WaitingSinceHeight != 0 {
 			return errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d waits for a decision already", effect.EffectId)
 		}
@@ -248,6 +263,24 @@ func saturatingAdd(a, b uint64) uint64 {
 	return ^uint64(0)
 }
 
+// v1BatchLetGo reports an unpaid batch that waits for nothing but pending effects whose
+// wait has let go of the bond. What it owes the Worker stays in it, so no bond has to
+// answer for it. A batch that a decision can still hold is not one of them.
+func (k Keeper) v1BatchLetGo(ctx context.Context, worker types.AddrKey, batch types.WorkerBatchState) (bool, error) {
+	if batch.Status != batchClosing || batch.OpenTaskCount != 0 || len(batch.ForfeitingTaskId) != 0 || batch.PendingCheatHoldCount == 0 {
+		return false, nil
+	}
+	letGo := uint32(0)
+	err := k.V1C2.WorkerPendingIdx.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker), func(at collections.Pair[types.AddrKey, uint64]) (bool, error) {
+		effect, err := k.V1C2.PendingEffect.Get(ctx, at.K2())
+		if err == nil && effect.BatchHoldApplied && effect.TriggerPeriod == batch.Period && (effect.LockReduced || effect.LockReleased) {
+			letGo++
+		}
+		return false, err
+	})
+	return err == nil && letGo == batch.PendingCheatHoldCount, err
+}
+
 // WorkerWithdrawalLock is what the penalties of an operator keep of its own bond, or
 // blocked when something else, or a penalty that is still to be decided in time, keeps
 // all of it.
@@ -269,9 +302,10 @@ func (k Keeper) WorkerWithdrawalLock(ctx context.Context, operator string) (lock
 		return 0, false, err
 	}
 	key := types.AddrKey(worker)
+	letGo := func(batch types.WorkerBatchState) (bool, error) { return k.v1BatchLetGo(ctx, key, batch) }
 	limit := withdrawalLimit{height: height, blocks: params.Verification.WithdrawHoldMaxBlocks}
 	for _, open := range []func() (bool, error){
-		func() (bool, error) { return k.workerHasOpenBaseObligations(ctx, key) },
+		func() (bool, error) { return k.workerHasOpenBaseObligations(ctx, key, letGo) },
 		func() (bool, error) { return k.v1WorkerOpenObligations(ctx, key, limit) },
 		func() (bool, error) { return k.v1VerifierHasSeats(ctx, key) },
 	} {

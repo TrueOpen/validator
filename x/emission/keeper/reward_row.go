@@ -17,7 +17,8 @@ import (
 // ForfeitDayReward takes the reward of one day from a payee that is proven to
 // have cheated. Before the day matures the part goes to the vault with it and is
 // not shared among the others. After that the payee owes what it earned, and its
-// next rewards, in any role, pay for it. A validator owes its own part only, never
+// next rewards, in any role, pay for it; a day from before
+// minted_day_clawback_from_day is refused instead. A validator owes its own part only, never
 // that of its delegators. role is INFERENCE, CHECKER, GATEWAY or VALIDATOR; it
 // reports whether the payee had such a row. The caller is the code that decided the
 // penalty; nothing in this module calls it.
@@ -41,6 +42,13 @@ func (k Keeper) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccA
 		return false, err
 	}
 	if record.Status == types.DayStatus_DAY_STATUS_MATURED {
+		clawed, err := k.clawsBack(ctx, day)
+		if err != nil {
+			return false, err
+		}
+		if !clawed {
+			return false, types.ErrDayMatured.Wrapf("day %d", day)
+		}
 		if len(keys) == 0 { // nothing earned, or expired
 			return false, nil
 		}

@@ -20,9 +20,16 @@
     Delegators are not charged.
   - `economics.overcharge_refund_daily_cap` and
     `fee.quota_retry_interval_blocks` have to stay 0: no rule reads them yet.
-- **A forfeited day whose reward was minted already becomes a debt** of the
-  address. `DayClawback` keeps the sum of all that is taken back for a day at or
-  below what was earned on it. The reward of delegators is not part of it.
+  - An offence takes from the bond once, whichever of its faults is confirmed or
+    executed first.
+  - `emission.minted_day_clawback_from_day`: from this day on a forfeited day whose
+    reward was minted already becomes a debt of the address. `DayClawback` keeps the
+    sum of all that is taken back for a day at or below what was earned on it. The
+    reward of delegators is not part of it. A value set later has to be a day that
+    has not begun; older days are left as they are.
+- **Consensus-breaking: a slash that takes bootstrap funds back tells the hub.** Same
+  plan, no parameter: the hub's view of a GPU slot follows the funds. Nodes with and
+  without it must not run at the same height.
 - **Consensus-breaking: every round of an order can start at the first rank of
   the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
   module version change. All validators have to change versions at the upgrade

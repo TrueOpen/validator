@@ -3,12 +3,15 @@ package keeper
 import (
 	"context"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -47,6 +50,33 @@ func newPenaltyFixture(t *testing.T) *v1Fixture {
 	return f
 }
 
+// newIdlePenaltyFixture is a Worker whose own order of the fixture is over and paid.
+func newIdlePenaltyFixture(t *testing.T) *v1Fixture {
+	t.Helper()
+	f := newPenaltyFixture(t)
+	f.endOrder(t)
+	key := collections.Join(f.workerKey(t), f.fixturePeriod(t))
+	batch, err := f.keeper.WorkerBatch.Get(f.ctx, key)
+	require.NoError(t, err)
+	batch.OpenTaskCount, batch.Status = 0, batchSettled
+	require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, key, batch))
+	return f
+}
+
+func (f *v1Fixture) fixturePeriod(t *testing.T) uint64 {
+	t.Helper()
+	member, err := f.keeper.WorkerBatchTask.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	return member.Period
+}
+
+// endOrder takes the fixture's order out of the open tasks and audits of the Worker.
+func (f *v1Fixture) endOrder(t *testing.T) {
+	t.Helper()
+	f.closeFixtureAudit(t)
+	require.NoError(t, f.keeper.WorkerActiveTaskIndex.Remove(f.ctx, collections.Join(f.workerKey(t), types.Hash32Key(f.taskKey))))
+}
+
 // branch gives a test case a state of its own; the Hub and the bank of the fixture
 // are not in the store and are set back.
 func (f *v1Fixture) branch(bond uint64) (restore func()) {
@@ -82,11 +112,6 @@ func (f *v1Fixture) turn(t *testing.T, height uint64) {
 
 func (f *v1Fixture) lockOf(t *testing.T, height uint64) (uint64, bool) {
 	t.Helper()
-	key := f.workerKey(t)
-	// The fixture's own order is open; only the penalties are asked for here.
-	_ = f.keeper.WorkerActiveTaskIndex.Clear(f.ctx, nil)
-	_ = f.keeper.WorkerOpenBatchIndex.Clear(f.ctx, nil)
-	_ = f.keeper.V1C2.OpenAudit.Clear(f.ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](key))
 	locked, blocked, err := f.keeper.WorkerWithdrawalLock(f.at(int64(height)), f.worker)
 	require.NoError(t, err)
 	return locked, blocked
@@ -188,7 +213,7 @@ func TestLadderIsSharedWithTheCheats(t *testing.T) {
 
 // Verification item 5: a withdrawn effect leaves nothing behind.
 func TestCancelledFaultLeavesNoTrace(t *testing.T) {
-	f := newPenaltyFixture(t)
+	f := newIdlePenaltyFixture(t)
 	r := rand.New(rand.NewSource(6))
 	governance := f.authorityString(t)
 	for i := 0; i < 500; i++ {
@@ -217,7 +242,7 @@ func TestCancelledFaultLeavesNoTrace(t *testing.T) {
 // Verification item 5a: a hold nobody decides on ends with the effect withdrawn, once
 // extended a period later, and is counted for the account that set it.
 func TestExpiredHoldWithdrawsTheEffect(t *testing.T) {
-	f := newPenaltyFixture(t)
+	f := newIdlePenaltyFixture(t)
 	r := rand.New(rand.NewSource(7))
 	governance, review := f.authorityString(t), f.v1Params.Verification.CheatReviewAuthority
 	for i := 0; i < 500; i++ {
@@ -252,14 +277,201 @@ func TestExpiredHoldWithdrawsTheEffect(t *testing.T) {
 	f.v1Params.Verification.CheatReviewAuthority = f.worker
 	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
 	f.fault(t, kindEquivocation, 1, 999, 1_000)
-	require.ErrorContains(t, f.resolve(1_001, f.worker, actHold, f.pendingEffects(t)[0].EffectId), "penalty of its signer")
+	id := f.pendingEffects(t)[0].EffectId
+	for _, action := range []types.PendingCheatResolutionActionV1{actHold, actCancel} {
+		require.Equal(t, codes.PermissionDenied, status.Code(f.resolve(1_001, f.worker, action, id)), action)
+	}
+	require.Len(t, f.pendingEffects(t), 1)
+	// Without the limits it could, and still can.
+	f.v1Params.Verification.WithdrawHoldMaxBlocks, f.v1Params.Verification.PenaltyLockMaxBlocks = 0, 0
+	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+	require.NoError(t, f.resolve(1_001, f.worker, actCancel, id))
+}
+
+// A cheat holds the batch it was found in, which is not paid before the decision. The
+// freeze of the model then lets go of the bond all the same, with the batch unpaid.
+func TestUnpaidBatchOfAFrozenCheatLetsTheBondGo(t *testing.T) {
+	const income = int64(4_321)
+	for _, end := range []string{"applied", "withdrawn"} {
+		t.Run(end, func(t *testing.T) {
+			f := newPenaltyFixture(t)
+			key := f.batchWithOtherIncome(t, income, v1PeriodBlocks)
+			f.endOrder(t)
+			batch := func() types.WorkerBatchState {
+				batch, err := f.keeper.WorkerBatch.Get(f.ctx, key)
+				require.NoError(t, err)
+				return batch
+			}
+			height := batch().PublicationEndHeight + 1
+			require.NoError(t, f.keeper.v1ConfirmCheat(f.at(int64(height)), f.v1Params, f.worker, f.modelID, key.K2(), types.NewTaskKey(bytes32(0x71)), height))
+			effect := f.pendingEffects(t)[0]
+			require.True(t, effect.BatchHoldApplied)
+			effect.BrakeWithheld = true
+			require.NoError(t, f.keeper.V1C2.PendingEffect.Set(f.ctx, effect.EffectId, effect))
+			start := effect.ExecuteAtHeight
+			f.turn(t, start)
+			letGo := start + testHold
+			_, blocked := f.lockOf(t, letGo-1)
+			require.True(t, blocked)
+			f.turn(t, letGo)
+			_, blocked = f.lockOf(t, letGo)
+			require.True(t, blocked, "an order of the batch is not finished")
+
+			state := batch()
+			state.OpenTaskCount = 0
+			require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, key, state))
+			fixed, err := shared.ParseAmount(*effect.FixedAmount)
+			require.NoError(t, err)
+			require.NotZero(t, fixed)
+			locked, blocked := f.lockOf(t, letGo)
+			require.False(t, blocked)
+			require.Equal(t, fixed, locked)
+			for name, change := range map[string]func(*types.WorkerBatchState){
+				"held by another effect":  func(b *types.WorkerBatchState) { b.PendingCheatHoldCount++ },
+				"marked for a forfeiture": func(b *types.WorkerBatchState) { b.ForfeitingTaskId = bytes32(9) },
+				"still published":         func(b *types.WorkerBatchState) { b.Status = batchPublishing },
+			} {
+				other := state
+				change(&other)
+				require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, key, other))
+				_, blocked = f.lockOf(t, letGo)
+				require.True(t, blocked, name)
+			}
+			require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, key, state))
+
+			// Everything that may leave does.
+			f.st.c2.bonds[f.worker] = locked
+			require.Equal(t, batchClosing, batch().Status, "and the batch is not paid")
+			if end == "applied" {
+				require.NoError(t, f.resolve(letGo+1, f.authorityString(t), actApply, effect.EffectId))
+				require.Zero(t, f.st.c2.bonds[f.worker])
+				require.Equal(t, batchForfeitedCheat, batch().Status)
+				require.Equal(t, shared.NewAmount(uint64(income)), batch().ForfeitedAmount)
+				return
+			}
+			require.NoError(t, f.resolve(letGo+1, f.authorityString(t), actCancel, effect.EffectId))
+			require.Equal(t, locked, f.st.c2.bonds[f.worker])
+			before := f.st.earnings[f.worker]
+			_, err = f.keeper.processWorkerBatchQueue(f.at(int64(letGo+2)), letGo+2, 16)
+			require.NoError(t, err)
+			require.Equal(t, before+uint64(income), f.st.earnings[f.worker])
+		})
+	}
+}
+
+// Two outputs signed for one place and a cheat that came before the first of the two
+// confirmations are one offence. Whichever is confirmed first, and whether the second
+// comes before or after the first is executed, the Worker loses the same.
+func TestOffenceIsPaidOnceInEitherOrder(t *testing.T) {
+	type loss struct {
+		Bond, Jail uint64
+		Days       []uint64
+		Forfeited  []types.WorkerBatchStatusV1
+		NextTier   uint32
+	}
+	for _, limits := range []bool{true, false} {
+		for _, late := range []bool{false, true} {
+			for step := uint32(1); step <= 3; step++ {
+				var losses []loss
+				for _, cheatFirst := range []bool{false, true} {
+					f := newPenaltyFixture(t)
+					if !limits {
+						f.v1Params.Verification.WithdrawHoldMaxBlocks, f.v1Params.Verification.PenaltyLockMaxBlocks = 0, 0
+						require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+					}
+					for n := uint32(1); n < step; n++ {
+						require.NoError(t, f.keeper.V1C2.CheatHistory.Set(f.ctx, f.workerKey(t), types.MinerCheatHistoryState{Worker: f.worker, Entries: append(f.cheatHistory(t), types.CheatHistoryEntryV1{EffectId: uint64(900 + n), Height: uint64(100 * n), Tier: n})}))
+					}
+					ledger := &forfeitLedger{}
+					hooks := f.keeper.econHooks()
+					hooks.Ledger = ledger
+					f.keeper.econHookSlot.hooks = hooks
+					batchKey := collections.Join(f.workerKey(t), c2SynthPeriod)
+					require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, batchKey, types.WorkerBatchState{
+						OperatorAddress: f.worker, Period: c2SynthPeriod, Status: batchClosing, WorkerDue: shared.NewAmount(0), ForfeitedAmount: shared.NewAmount(0),
+					}))
+					cheat := func(height uint64) {
+						task := bytes32(0x31)
+						key := types.NewTaskKey(task)
+						require.NoError(t, f.keeper.WriteTaskAssignment(f.ctx, key, types.TaskAssignmentState{TaskId: task, RecordHeight: 950, WinnerWorker: f.worker}))
+						zero := shared.NewAmount(0)
+						require.NoError(t, f.keeper.WriteTaskSettlement(f.ctx, key, types.TaskSettlementState{
+							TaskId: task, FeeRuleVersion: types.TaskFeeRuleVersionV5, EmissionDay: 20_001,
+							WorkerGross: zero, WorkerMaintenance: zero, WorkerNet: zero, VerifierSlotGross: zero,
+							MaintenanceFee: zero, RefundAmount: zero, OriginalReservedAmount: zero, GasReimbursedTotal: zero,
+						}))
+						require.NoError(t, f.keeper.v1ConfirmCheat(f.at(int64(height)), f.v1Params, f.worker, f.modelID, c2SynthPeriod, key, height))
+					}
+					own := func(height uint64) {
+						require.NoError(t, f.keeper.v1RecordObjectiveFault(f.at(int64(height)), f.v1Params, objectiveFault{
+							kind: kindEquivocation, worker: f.worker, taskID: bytes32(0x41), modelID: f.modelID, period: c2SynthPeriod, behaviour: 900, rewardDay: 20_002,
+						}, height))
+					}
+					first, second := own, cheat
+					if cheatFirst {
+						first, second = cheat, own
+					}
+					first(1_000)
+					at := uint64(1_001)
+					if late {
+						at = f.pendingEffects(t)[0].ExecuteAtHeight + 5
+						f.turn(t, at-5)
+						require.Empty(t, f.pendingEffects(t))
+					}
+					second(at)
+					own(at + 1) // one more of the same changes nothing
+					for _, effect := range f.pendingEffects(t) {
+						require.Equal(t, step, effect.Tier)
+						f.turn(t, effect.ExecuteAtHeight)
+					}
+					require.Empty(t, f.pendingEffects(t))
+					jail, err := f.keeper.V1C2.Jail.Get(f.ctx, f.workerKey(t))
+					if step == 3 {
+						require.True(t, f.st.c2.tombstoned[f.worker])
+					} else {
+						require.NoError(t, err)
+					}
+					batch, err := f.keeper.WorkerBatch.Get(f.ctx, batchKey)
+					require.NoError(t, err)
+					slices.Sort(ledger.days)
+					losses = append(losses, loss{
+						Bond: f.st.c2.bonds[f.worker], Jail: jail, Days: ledger.days, Forfeited: []types.WorkerBatchStatusV1{batch.Status},
+						NextTier: v1LadderSteps(f.cheatHistory(t)) + 1,
+					})
+				}
+				require.Equal(t, losses[0], losses[1], "limits %t late %t step %d", limits, late, step)
+				bps := map[uint32]uint64{1: uint64(types.RecommendedTransitionCheatSlashTier1Bps), 2: uint64(types.RecommendedTransitionCheatSlashTier2Bps), 3: 10_000}[step]
+				require.Equal(t, uint64(c2Bond)-uint64(c2Bond)*bps/10_000, losses[0].Bond)
+				require.Equal(t, []uint64{20_001, 20_002}, losses[0].Days)
+				require.Equal(t, batchForfeitedCheat, losses[0].Forfeited[0])
+				require.Equal(t, step+1, losses[0].NextTier)
+			}
+		}
+	}
+}
+
+// When the effect that was executed first is not there to pay, the other one does.
+func TestWithdrawnFaultLeavesTheOtherOneWhole(t *testing.T) {
+	for _, withdrawn := range []int{0, 1} {
+		f := newPenaltyFixture(t)
+		task := bytes32(0x31)
+		require.NoError(t, f.keeper.WriteTaskAssignment(f.ctx, types.NewTaskKey(task), types.TaskAssignmentState{TaskId: task, RecordHeight: 950, WinnerWorker: f.worker}))
+		f.fault(t, kindEquivocation, 1, 900, 1_000)
+		require.NoError(t, f.keeper.v1ConfirmCheat(f.at(1_001), f.v1Params, f.worker, f.modelID, c2SynthPeriod, types.NewTaskKey(task), 1_001))
+		effects := f.pendingEffects(t)
+		require.Len(t, effects, 2)
+		require.NoError(t, f.resolve(1_002, f.authorityString(t), actCancel, effects[withdrawn].EffectId))
+		f.turn(t, effects[1].ExecuteAtHeight)
+		require.Empty(t, f.pendingEffects(t))
+		require.Equal(t, uint64(c2Bond)-uint64(c2Bond)*uint64(types.RecommendedTransitionCheatSlashTier1Bps)/10_000, f.st.c2.bonds[f.worker])
+	}
 }
 
 // Verification item 5b: an effect that cannot be executed keeps its amount only, or
 // all of the bond for a limited time, and takes exactly the amount of its confirmation
 // afterwards. Every step, a freeze and a failure.
 func TestUnexecutedPenaltyKeepsItsAmountOnly(t *testing.T) {
-	f := newPenaltyFixture(t)
+	f := newIdlePenaltyFixture(t)
 	r := rand.New(rand.NewSource(8))
 	governance := f.authorityString(t)
 	for i := 0; i < 1_500; i++ {
@@ -271,12 +483,10 @@ func TestUnexecutedPenaltyKeepsItsAmountOnly(t *testing.T) {
 			// Earlier offences without an effect of their own.
 			require.NoError(t, f.keeper.V1C2.CheatHistory.Set(f.ctx, f.workerKey(t), types.MinerCheatHistoryState{Worker: f.worker, Entries: append(f.cheatHistory(t), types.CheatHistoryEntryV1{EffectId: uint64(900 + n), Height: uint64(n), Tier: n})}))
 		}
-		kind := kindEquivocation
 		if frozen {
-			kind = kindCheat
 			require.NoError(t, f.keeper.v1ConfirmCheat(f.at(int64(height)), f.v1Params, f.worker, f.modelID, c2SynthPeriod, types.NewTaskKey(bytes32(0x71)), height))
 		} else {
-			f.fault(t, kind, 1, height-1, height)
+			f.fault(t, kindEquivocation, 1, height-1, height)
 		}
 		effect := f.pendingEffects(t)[0]
 		require.Equal(t, step, effect.Tier)
@@ -358,7 +568,7 @@ func TestFailedPenaltyIsRetried(t *testing.T) {
 
 // An additional audit or a gray review stops keeping the bond after the same time.
 func TestLongReviewsLetTheBondGo(t *testing.T) {
-	f := newPenaltyFixture(t)
+	f := newIdlePenaltyFixture(t)
 	escalation := f.openEscalation(t, 1, 100)
 	require.Equal(t, uint64(100), escalation.StartedHeight)
 	_, blocked := f.lockOf(t, 100+testHold-1)

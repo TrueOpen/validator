@@ -70,6 +70,13 @@ func (m *msgServer) UpdateEmissionParams(ctx context.Context, req *types.MsgUpda
 	if err != nil {
 		return nil, err
 	}
+	current, err := k.Params.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if from := req.Params.MintedDayClawbackFromDay; from != 0 && from != current.MintedDayClawbackFromDay && from <= open.Day {
+		return nil, types.ErrInvalidParams.Wrapf("minted_day_clawback_from_day must be after the open day %d", open.Day)
+	}
 	next := types.EmissionParamsMetaState{
 		ParamsVersion: meta.ParamsVersion + 1, UpdatedHeight: uint64(sdk.UnwrapSDKContext(ctx).BlockHeight()), EffectiveDay: open.Day + 1,
 	}

@@ -248,7 +248,14 @@ func (k Keeper) oweReward(ctx context.Context, model types.DayModelFlow, payee s
 	if err != nil || earned == 0 {
 		return err
 	}
-	return k.oweDayReward(ctx, model.Day, address, role, earned)
+	clawed, err := k.clawsBack(ctx, model.Day)
+	if err != nil {
+		return err
+	}
+	if clawed {
+		return k.oweDayReward(ctx, model.Day, address, role, earned)
+	}
+	return k.addDebt(ctx, model.Day, address, earned)
 }
 
 func (k Keeper) rewardDebt(ctx context.Context, payee string) (uint64, error) {

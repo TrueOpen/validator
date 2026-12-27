@@ -27,12 +27,57 @@ func (f *ledgerFixture) forfeit(day uint64, b byte, role types.RewardRole) bool 
 	return found
 }
 
+func newClawbackLedger(t *testing.T, from uint64) *ledgerFixture {
+	f := newLedger(t)
+	params := types.DefaultParams()
+	params.MintedDayClawbackFromDay = from
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	return f
+}
+
+// TestDaysBeforeTheRuleAreLeftAlone has the rule off, or starting a day later than the
+// day in question. A forfeit is refused, a revoked order is owed as it was before the
+// rule, and no row is written.
+func TestDaysBeforeTheRuleAreLeftAlone(t *testing.T) {
+	for name, from := range map[string]uint64{"off": 0, "from the next day": testGenesisDay + 1} {
+		t.Run(name, func(t *testing.T) {
+			f := newClawbackLedger(t, from)
+			f.block(testGenesisDay)
+			first, second := f.order(1, 10, 20, 100*to1), f.order(1, 10, 20, 300*to1)
+			f.send(first)
+			f.send(second)
+			f.block(testGenesisDay + 1)
+			f.send(f.order(1, 10, 20, 200*to1))
+			require.NoError(t, f.k.RevokeOrderFlow(f.last, first, who(20)))
+			f.run(testGenesisDay+2, testGenesisDay+8)
+			earned, err := f.k.earnedReward(f.last, testGenesisDay, who(20).String(), inferenceRole)
+			require.NoError(t, err)
+			require.NotZero(t, units(t, f.claim(who(20), 1).Amount))
+			_, err = f.k.ForfeitDayReward(f.last, testGenesisDay, who(20), inferenceRole)
+			require.ErrorIs(t, err, types.ErrDayMatured)
+			require.NoError(t, f.k.RevokeOrderFlow(f.last, second, who(20)))
+			require.InDelta(t, earned.amount-earned.amount/4, f.debt(20), 1)
+			gs, err := f.k.ExportGenesis(f.last)
+			require.NoError(t, err)
+			require.Empty(t, gs.DayClawbacks)
+
+			before := f.debt(20)
+			if _, err = f.k.ForfeitDayReward(f.last, testGenesisDay+1, who(20), inferenceRole); from == 0 {
+				require.ErrorIs(t, err, types.ErrDayMatured)
+				return
+			}
+			require.NoError(t, err)
+			require.Greater(t, f.debt(20), before)
+		})
+	}
+}
+
 // TestForfeitedMintedDayIsOwedOnce takes a paid day back from the next rewards of
 // its payee, and never more of it than it earned.
 func TestForfeitedMintedDayIsOwedOnce(t *testing.T) {
 	for name, claimFirst := range map[string]bool{"claimed": true, "not claimed": false} {
 		t.Run(name, func(t *testing.T) {
-			f := newLedger(t)
+			f := newClawbackLedger(t, testGenesisDay)
 			f.block(testGenesisDay)
 			part := f.order(1, 10, 20, 100*to1)
 			f.send(part)
@@ -92,7 +137,7 @@ func TestForfeitedMintedDayIsOwedOnce(t *testing.T) {
 func TestDebtCountsWhatWasRevokedBeforeTheMint(t *testing.T) {
 	for name, claimFirst := range map[string]bool{"claimed": true, "not claimed": false} {
 		t.Run(name, func(t *testing.T) {
-			f := newLedger(t)
+			f := newClawbackLedger(t, testGenesisDay)
 			f.block(testGenesisDay)
 			part := f.order(1, 10, 20, 100*to1)
 			f.send(part)
@@ -121,7 +166,7 @@ func TestDebtCountsWhatWasRevokedBeforeTheMint(t *testing.T) {
 
 // TestDebtIsCollectedFromTheOtherRole has one address work as Worker and Checker.
 func TestDebtIsCollectedFromTheOtherRole(t *testing.T) {
-	f := newLedger(t)
+	f := newClawbackLedger(t, testGenesisDay)
 	f.block(testGenesisDay)
 	f.send(f.order(1, 10, 20, 100*to1))
 	f.block(testGenesisDay + 1)
@@ -147,8 +192,9 @@ func TestDebtIsCollectedFromTheOtherRole(t *testing.T) {
 func TestMintedValidatorDayLeavesTheDelegators(t *testing.T) {
 	for _, withDelegators := range []bool{false, true} {
 		t.Run(fmt.Sprint(withDelegators), func(t *testing.T) {
-			f := newLedger(t)
-			params := types.DefaultParams()
+			f := newClawbackLedger(t, testGenesisDay)
+			params, err := f.k.Params.Get(f.ctx)
+			require.NoError(t, err)
 			params.ForfeitDelegatorRewards = withDelegators
 			require.NoError(t, f.k.Params.Set(f.ctx, params))
 			info := f.addValidator(101, 1_000, 3_000, 500)
@@ -170,7 +216,7 @@ func TestDebtOfADayNeverExceedsTheDay(t *testing.T) {
 	for seed := range int64(200) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			r := rand.New(rand.NewSource(seed))
-			f := newLedger(t)
+			f := newClawbackLedger(t, testGenesisDay)
 			f.block(testGenesisDay)
 			var orders []types.OrderFlow
 			for range 2 + r.Intn(6) {

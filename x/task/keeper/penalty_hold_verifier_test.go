@@ -7,6 +7,8 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -97,7 +99,13 @@ func TestExpiredHoldWithdrawsAVerifierPenalty(t *testing.T) {
 	f.v1Params.Verification.CheatReviewAuthority = verifier
 	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
 	penalty := f.verifierPenalty(t, verifier, 2_000, 1_000)
-	require.ErrorContains(t, f.resolveVerifier(1_001, verifier, actHold, penalty.PenaltyId), "penalty of its signer")
+	for _, action := range []types.PendingCheatResolutionActionV1{actHold, actCancel} {
+		require.Equal(t, codes.PermissionDenied, status.Code(f.resolveVerifier(1_001, verifier, action, penalty.PenaltyId)), action)
+	}
+	require.Len(t, f.penalties(t), 1)
+	f.v1Params.Verification.WithdrawHoldMaxBlocks, f.v1Params.Verification.PenaltyLockMaxBlocks = 0, 0
+	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+	require.NoError(t, f.resolveVerifier(1_001, verifier, actCancel, penalty.PenaltyId))
 }
 
 // A penalty that cannot be executed keeps its amount only, or all of the bond for a
