@@ -48,6 +48,8 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	reviewer, period := genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks
 	genesis.task.Params = genesis.task.Params.WithV1Recommended(1).WithRecommendedMaterialLock()
 	genesis.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
+	genesis.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
+	genesis.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
 	genesis.task.Params.Verification.V1ProtocolEnabled = false
 	genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks = reviewer, period
 	var staking stakingtypes.GenesisState

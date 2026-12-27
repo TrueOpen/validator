@@ -69,6 +69,8 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
 	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
 	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
+	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
+	g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
 	g.stakebook.Params.ValidatorVotesNeedMajority = true
 	for i, limit := range []uint64{300_000, 30_000_000, 30_000_000, 150_000_000} { // GPU, validator, gateway, channel
 		g.stakebook.Params.BootstrapRoleCaps[i].PerAddressCap = shared.NewAmount(limit * to1)
@@ -294,7 +296,19 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		},
 		"material_lock_rule must be 1":            func(g *mainnetGenesis) { g.task.Params.Verification.MaterialLockRule = 0 },
 		"cheat_rolling_window_blocks must be 648": func(g *mainnetGenesis) { g.task.Params.Verification.CheatRollingWindowBlocks-- },
-		"service_unbonding_period_blocks":         func(g *mainnetGenesis) { g.hub.Params.Service.ServiceUnbondingPeriodBlocks-- },
+		"a compensation needs 7200 blocks":        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks-- },
+		"and 1800 to object":                      func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks-- },
+		"pays nothing for tier 3": func(g *mainnetGenesis) {
+			g.task.Params.Dispatch.PrefillCompensationByModelTier[2].Amount = shared.NewAmount(0)
+		},
+		"pays nothing for tier 5": func(g *mainnetGenesis) {
+			rows := &g.task.Params.Dispatch.PrefillCompensationByModelTier
+			*rows = (*rows)[:4]
+		},
+		"builder_compensation_account_min_balance": func(g *mainnetGenesis) {
+			g.task.Params.Dispatch.BuilderCompensationAccountMinBalance = shared.NewAmount(0)
+		},
+		"service_unbonding_period_blocks": func(g *mainnetGenesis) { g.hub.Params.Service.ServiceUnbondingPeriodBlocks-- },
 		"treasury_annual_spend_cap": func(g *mainnetGenesis) {
 			g.hub.Params.Economics.TreasuryAnnualSpendCap = shared.NewAmount(210_000_000*emissiontypes.UTO1PerTO1 + 1)
 		},

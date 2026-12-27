@@ -80,6 +80,11 @@ const (
 	mainnetServiceUnbondingBlocks = uint64(3_628_800)
 	// mainnetCheatWindowBlocks is thirty days at two and a half blocks a second.
 	mainnetCheatWindowBlocks = uint64(6_480_000)
+	// A GPU node has mainnetCompensationClaimBlocks to ask for the compensation of a
+	// dispatch without a record, and the gateway mainnetCompensationRebuttalBlocks to
+	// object: forty and ten minutes at three blocks a second.
+	mainnetCompensationClaimBlocks    = uint64(7_200)
+	mainnetCompensationRebuttalBlocks = uint64(1_800)
 )
 
 var (
@@ -193,6 +198,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 			tasktypes.RecommendedDispatchChallengeWindowBlocks, tasktypes.RecommendedDispatchChallengeResponseBlocks,
 			dispatch.DispatchChallengeWindowBlocks, dispatch.DispatchChallengeResponseBlocks)
 	}
+	if err := checkMainnetCompensation(dispatch); err != nil {
+		return err
+	}
 	if params.Verification.BatchSettlementPeriodBlocks == 0 {
 		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive")
 	}
@@ -201,6 +209,31 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	}
 	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
+	}
+	return nil
+}
+
+// checkMainnetCompensation requires that a GPU node whose dispatch never got a record
+// has the time to claim, and that every tier pays.
+func checkMainnetCompensation(dispatch tasktypes.DispatchParamsV1) error {
+	if dispatch.DispatchCompensationClaimWindowBlocks < mainnetCompensationClaimBlocks ||
+		dispatch.DispatchCompensationRebuttalBlocks < mainnetCompensationRebuttalBlocks {
+		return fmt.Errorf("a compensation needs %d blocks to claim and %d to object, got %d and %d", mainnetCompensationClaimBlocks, mainnetCompensationRebuttalBlocks,
+			dispatch.DispatchCompensationClaimWindowBlocks, dispatch.DispatchCompensationRebuttalBlocks)
+	}
+	for tier := uint32(1); tier <= uint32(len(mainnetWorkerBonds)); tier++ {
+		paid := false
+		for _, entry := range dispatch.PrefillCompensationByModelTier {
+			amount, err := shared.ParseAmount(entry.Amount)
+			paid = paid || err == nil && amount != 0 && entry.ResourceTier == tier
+		}
+		if !paid {
+			return fmt.Errorf("dispatch.prefill_compensation_by_model_tier pays nothing for tier %d", tier)
+		}
+	}
+	// A gateway below it cannot send records, so its account can always pay something.
+	if least, err := shared.ParseAmount(dispatch.BuilderCompensationAccountMinBalance); err != nil || least == 0 {
+		return fmt.Errorf("dispatch.builder_compensation_account_min_balance must be positive")
 	}
 	return nil
 }
