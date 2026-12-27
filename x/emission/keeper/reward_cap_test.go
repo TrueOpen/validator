@@ -120,6 +120,37 @@ func TestDailyRewardCapFollowsTheBond(t *testing.T) {
 	f.checkBooks()
 }
 
+// The days a bond is taken from can differ between the models of an operator: one that
+// was not read on the day goes by the first read after it. The largest bond counts,
+// whichever model has it.
+func TestDailyRewardCapTakesTheLargestBondOfTheModels(t *testing.T) {
+	for _, late := range []byte{1, 2} {
+		f := newCappedLedger(t, 500)
+		params, err := f.k.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.RewardFlowBpsOfBond = 100_000
+		require.NoError(t, f.k.Params.Set(f.ctx, params))
+		f.block(testGenesisDay)
+		f.send(f.order(1, 10, 20, 100_000*to1))
+		f.send(f.order(2, 10, 20, 100_000*to1))
+		f.bond(testGenesisDay, 20, 300_000)
+		f.bond(testGenesisDay+1, 20, 60_000)
+		key := modelKey(testModel(late), 1)
+		require.NoError(t, f.k.ShareTotals.Remove(f.last, collections.Join(testGenesisDay, key)))
+		require.NoError(t, f.k.ShareTotals.Set(f.last, collections.Join(testGenesisDay+1, key), 1))
+		require.NoError(t, f.k.WorkerShares.Set(f.last, collections.Join3(testGenesisDay+1, key, who(20).String()), types.ShareDenominator))
+		f.block(testGenesisDay + 1)
+		for model := byte(1); model <= 2; model++ {
+			row, err := f.k.DayPayeeWeights.Get(f.last, collections.Join4(testGenesisDay, modelKey(testModel(model), 1), who(20).String(), uint32(inferenceRole)))
+			require.NoError(t, err)
+			require.NotZero(t, row.CappedWeight)
+		}
+		got := f.reward(testGenesisDay, 20, inferenceRole)
+		require.LessOrEqual(t, got, 15_000*to1)
+		require.InDelta(t, float64(15_000*to1), float64(got), 10, "model %d was read late", late)
+	}
+}
+
 // Taking an order back from a capped operator takes its part of the capped reward, and
 // a forfeited one gives up no more than it had.
 func TestCappedRewardIsRevokedInPart(t *testing.T) {
