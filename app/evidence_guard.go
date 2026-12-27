@@ -14,6 +14,7 @@ import (
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // EvidenceStakingKeeper is the x/staking view x/evidence gets.
@@ -77,6 +78,10 @@ func (r *governanceRuntime) checkProposedEvidenceAge(ctx context.Context, messag
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	var evidence *cmtproto.EvidenceParams
 	var unbonding *time.Duration
+	messages, err := withQueuedMessages(messages)
+	if err != nil {
+		return err
+	}
 	for _, message := range messages {
 		switch change := message.(type) {
 		case *consensustypes.MsgUpdateParams:
@@ -104,4 +109,24 @@ func (r *governanceRuntime) checkProposedEvidenceAge(ctx context.Context, messag
 		unbonding = &current
 	}
 	return validateEvidenceAge(evidence, *unbonding)
+}
+
+// withQueuedMessages adds what a proposal queues in x/timelock to its messages. Both
+// parameter sets above can only be changed there.
+func withQueuedMessages(messages []sdk.Msg) ([]sdk.Msg, error) {
+	all := append([]sdk.Msg(nil), messages...)
+	for _, message := range messages {
+		queue, ok := message.(*timelocktypes.MsgQueueTimelocked)
+		if !ok {
+			continue
+		}
+		for i, packed := range queue.Messages {
+			queued, ok := packed.GetCachedValue().(sdk.Msg)
+			if !ok {
+				return nil, fmt.Errorf("queued message %d is not decoded", i)
+			}
+			all = append(all, queued)
+		}
+	}
+	return all, nil
 }

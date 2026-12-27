@@ -40,6 +40,7 @@ const (
 // NodeDutyMsgTypeURLs are the messages the chain waits for from a GPU node or a
 // verifier. Not sending one costs a penalty or the pay for work already done.
 var NodeDutyMsgTypeURLs = []string{
+	"/task.v1.MsgRegisterAuditMaterial",
 	"/task.v1.MsgReportDataUnavailable",
 	"/task.v1.MsgSubmitInferReceipt",
 	"/task.v1.MsgSubmitReferenceVerdict",

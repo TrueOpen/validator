@@ -44,6 +44,8 @@ func (k Keeper) OpenDuty(ctx context.Context, msg sdk.Msg) (string, bool) {
 		return duty("reference", m.TaskId, 0, m.ReferenceOperator, k.referenceVerdictDue(ctx, m.TaskId, m.ReferenceOperator))
 	case *types.MsgSubmitSignedMaterialReceipt:
 		return duty("material", m.Receipt.TaskId, 0, m.SubmitterAddress, k.materialReceiptDue(ctx, m))
+	case *types.MsgRegisterAuditMaterial:
+		return duty("material", m.TaskId, 0, m.SubmitterAddress, k.materialRegistrationDue(ctx, m))
 	case *types.MsgSubmitInferReceipt:
 		return duty("infer", m.Receipt.TaskId, 0, m.SubmitterAddress, k.inferReceiptDue(ctx, m, height))
 	case *types.MsgRespondDispatchChallenge:
@@ -241,6 +243,26 @@ func (k Keeper) materialReceiptDue(ctx context.Context, m *types.MsgSubmitSigned
 	}
 	return lock.AwaitingReuploadReceipt || (lock.LockedHeight == 0 &&
 		(lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD || lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE))
+}
+
+// materialRegistrationDue reports whether the Worker still has to register the
+// material of its audited task: nothing is locked for it yet.
+func (k Keeper) materialRegistrationDue(ctx context.Context, m *types.MsgRegisterAuditMaterial) bool {
+	if len(m.TaskId) != types.Hash32Len {
+		return false
+	}
+	taskKey := types.NewTaskKey(m.TaskId)
+	params, err := k.ParamsForTask(ctx, taskKey)
+	if err != nil || !params.Verification.MaterialLockedByWorker() || !k.v1AuditOpen(ctx, taskKey) {
+		return false
+	}
+	assignment, err := k.ReadTaskAssignment(ctx, taskKey)
+	if err != nil || assignment.WinnerWorker == "" || !k.isServiceOf(ctx, assignment.WinnerWorker, m.SubmitterAddress) {
+		return false
+	}
+	lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
+	return err == nil && lock.LockedHeight == 0 &&
+		(lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD || lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE)
 }
 
 func (k Keeper) inferReceiptDue(ctx context.Context, m *types.MsgSubmitInferReceipt, height uint64) bool {
