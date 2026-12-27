@@ -12,6 +12,8 @@ import (
 	consensustypes "github.com/cosmos/cosmos-sdk/x/consensus/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
+
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // Evidence of a double sign costs the Validator the configured fraction of its
@@ -143,7 +145,10 @@ func TestEvidenceMustExpireBeforeAnExitMatures(t *testing.T) {
 	defaults := cmtproto.EvidenceParams{MaxAgeNumBlocks: 100_000, MaxAgeDuration: 48 * time.Hour}
 	testChain := f.ctx.WithConsensusParams(cmtproto.ConsensusParams{Evidence: &defaults})
 	production := testChain.WithChainID("trueopen-1")
-	for _, change := range [][]sdk.Msg{shorter, longer} {
+	queued := func(messages []sdk.Msg) []sdk.Msg {
+		return []sdk.Msg{&timelocktypes.MsgQueueTimelocked{Messages: mustPack(t, messages...)}}
+	}
+	for _, change := range [][]sdk.Msg{shorter, longer, queued(shorter), queued(longer)} {
 		require.NoError(t, f.rt.checkProposedEvidenceAge(testChain, change))
 		require.NoError(t, f.rt.checkProposedEvidenceAge(testChain.WithChainID("trueopen-testnet-1"), change))
 		require.ErrorContains(t, f.rt.checkProposedEvidenceAge(production, change), "two thirds")
