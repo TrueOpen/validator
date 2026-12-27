@@ -13,9 +13,9 @@ const (
 	utoPerTO1      = uint64(1_000_000)
 	maxBasisPoints = uint32(10_000)
 	maxParamDays   = uint32(365)
-	// minGatewayUnbondDays is the shortest gateway unbonding time governance
-	// may set.
-	minGatewayUnbondDays   = uint32(14)
+	// minUnbondDays is the shortest unbonding time governance may set for channels,
+	// gateways and validators. Hub has the same limit for GPU nodes.
+	minUnbondDays          = uint32(14)
 	maxExpiriesPerBlock    = uint32(1_000)
 	maxStakeParamsMultiple = uint32(1_000_000)
 )
@@ -79,9 +79,9 @@ func (p StakebookParamsV1) Validate() error {
 		value uint32
 		least uint32
 	}{
-		{"channel_unbond_days", p.ChannelUnbondDays, 1},
-		{"gateway_unbond_days", p.GatewayUnbondDays, minGatewayUnbondDays},
-		{"validator_unbond_days", p.ValidatorUnbondDays, 1},
+		{"channel_unbond_days", p.ChannelUnbondDays, minUnbondDays},
+		{"gateway_unbond_days", p.GatewayUnbondDays, minUnbondDays},
+		{"validator_unbond_days", p.ValidatorUnbondDays, minUnbondDays},
 		{"commission_notice_days", p.CommissionNoticeDays, 0},
 	} {
 		if days.value < days.least || days.value > maxParamDays {
