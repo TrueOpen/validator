@@ -130,6 +130,9 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		limits := action.GetSetLimits()
+		if err := k.rules.ValidateHotOperator(sdk.UnwrapSDKContext(ctx).ChainID(), custody.Id, limits.HotOperatorAddress); err != nil {
+			return types.ErrInvalidAction.Wrap(err.Error())
+		}
 		if limits.HotOperatorAddress != "" {
 			if err := signer(limits.HotOperatorAddress); err != nil {
 				return err

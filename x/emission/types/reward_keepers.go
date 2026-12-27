@@ -46,7 +46,7 @@ type RewardCompounder interface {
 // access of the application is asked for it at run time.
 type SupplyReader interface {
 	NativeModuleBalance(ctx context.Context, moduleName string) (uint64, error)
-	// LiquidityCustodyBalance is the balance of the custody account that holds
+	// LiquidityCustodyBalance is the balance of the custody accounts that hold
 	// the liquidity allocation.
 	LiquidityCustodyBalance(ctx context.Context) (uint64, error)
 }
