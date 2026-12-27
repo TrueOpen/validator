@@ -211,7 +211,7 @@ func gateEvents(ctx sdk.Context, kind string) (found []map[string]string) {
 
 func requireGate(t *testing.T, k Keeper, ctx sdk.Context, day uint64, model byte, flow, wantCounted, wantCap uint64, want types.ModelDayOutcome) {
 	t.Helper()
-	counted, limit, outcome, err := k.gateModel(ctx, day, modelKey(gateModelID(model), 1), flow)
+	counted, limit, outcome, err := k.gateModel(ctx, day, modelKey(gateModelID(model), 1), flow, 0)
 	require.NoError(t, err)
 	require.Equal(t, want, outcome)
 	require.Equal(t, wantCounted, counted)
@@ -248,7 +248,7 @@ func TestStakeAddedBeforeTheCloseDoesNotPassTheGate(t *testing.T) {
 			require.NoError(t, err)
 			bucket.Day = gateDay
 			require.NoError(t, k.Bucket.Set(next, bucket))
-			_, _, _, err = k.gateModel(next, gateDay+1, modelKey(gateModelID(1), 1), 50)
+			_, _, _, err = k.gateModel(next, gateDay+1, modelKey(gateModelID(1), 1), 50, 0)
 			require.ErrorContains(t, err, "not finished")
 			after := atDay(ctx, gateDay+2, 0)
 			require.NoError(t, k.sampleModelGates(after))
@@ -553,7 +553,7 @@ func TestAnInvalidSnapshotHeaderLeavesNoReading(t *testing.T) {
 func TestGateRefusesTheWrongDay(t *testing.T) {
 	k, ctx, _ := newGateFixture(t, gateGenesis(gateEntry(1, 1, 1, 10_000)))
 	for _, day := range []uint64{0, gateDay - 1, gateDay + 1, math.MaxUint64} {
-		_, _, _, err := k.gateModel(ctx, day, modelKey(gateModelID(1), 1), 1)
+		_, _, _, err := k.gateModel(ctx, day, modelKey(gateModelID(1), 1), 1, 0)
 		require.ErrorIs(t, err, types.ErrModelGate)
 	}
 }
@@ -620,7 +620,7 @@ func TestGateLimitsHoldForRandomPools(t *testing.T) {
 		sum := uint64(0)
 		for model := byte(1); model <= 3; model++ {
 			flow := random.Uint64() >> uint(random.Intn(40))
-			counted, limit, outcome, err := k.gateModel(ctx, gateDay, modelKey(gateModelID(model), 1), flow)
+			counted, limit, outcome, err := k.gateModel(ctx, gateDay, modelKey(gateModelID(model), 1), flow, 0)
 			require.NoError(t, err)
 			require.LessOrEqual(t, counted, flow)
 			require.LessOrEqual(t, counted, flowForPay(limit, rate))

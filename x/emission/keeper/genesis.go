@@ -80,6 +80,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	if err := k.exportVesting(ctx, gs); err != nil {
 		return nil, err
 	}
+	if err := k.exportEligibility(ctx, gs); err != nil {
+		return nil, err
+	}
 	if err := k.exportWhitelist(ctx, gs); err != nil {
 		return nil, err
 	}

@@ -337,7 +337,11 @@ func (f *ledgerFixture) send(flow types.OrderFlow) {
 		// The node is alone in the pool, so no limit applies.
 		key := modelKey(flow.ModelID, flow.ProfileVersion)
 		require.NoError(f.t, f.k.ShareTotals.Set(f.last, collections.Join(flow.Day, key), 1))
-		require.NoError(f.t, f.k.WorkerShares.Set(f.last, collections.Join3(flow.Day, key, flow.Worker.String()), types.ShareDenominator))
+		row := collections.Join3(flow.Day, flow.Worker.String(), key)
+		require.NoError(f.t, f.k.WorkerShares.Set(f.last, row, types.ShareDenominator))
+		models, err := f.k.servedModels(f.last, shareWindow{days: []uint64{flow.Day}}, flow.Worker.String())
+		require.NoError(f.t, err)
+		require.NoError(f.t, f.k.WorkerShares.Set(f.last, row, models*types.ShareDenominator))
 	}
 }
 

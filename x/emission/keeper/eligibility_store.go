@@ -17,24 +17,24 @@ const maxEligibilityPrune = 1_024
 
 type (
 	dispatchFlowKey = collections.Quad[uint64, string, ModelKey, string]
-	workerShareKey  = collections.Triple[uint64, ModelKey, string]
+	workerShareKey  = collections.Triple[uint64, string, ModelKey]
 )
 
 // EligibilityStore holds what the limits on the flow of a day are computed from,
 // next to the samples of DayStore. Nothing is written before orders earn emission.
-// Genesis has no field for these rows: WorkerDayFlows is built again from the
-// flows, the shares and the bonds from the next read of the pool.
+// WorkerDayFlows is built again from the flows after an import; the limits of an order
+// and the cursor come out the same when they are computed again.
 type EligibilityStore struct {
-	// WorkerDayFlows is what all gateways sent a node for all models on a day.
-	WorkerDayFlows collections.Map[collections.Pair[uint64, string], uint64]
-	// WorkerShares is the largest part of a model's dispatch weight a node had on
-	// a day, out of types.ShareDenominator.
+	// WorkerDayFlows is what all gateways sent a node for a model on a day.
+	WorkerDayFlows collections.Map[workerShareKey, uint64]
+	// WorkerShares is the largest part of the stake of a model's pool a node had on a
+	// day, out of types.ShareDenominator, times the models it served at that read.
 	WorkerShares collections.Map[workerShareKey, uint64]
 	// WorkerBonds is the largest bond a node had in the pool on a day, bootstrap
 	// funds included.
 	WorkerBonds collections.Map[collections.Pair[uint64, string], uint64]
 	// ShareTotals has a row for every day and model the shares were read for: the
-	// weight of the pool at the last read.
+	// stake of the pool at the last read.
 	ShareTotals collections.Map[collections.Pair[uint64, ModelKey], uint64]
 	// DayQuotaBps is the part of its bond a node's flow of a day may count for, as it
 	// was when the day opened.
@@ -53,9 +53,9 @@ func newEligibilityStore(sb *collections.SchemaBuilder, addressCodec address.Cod
 	dayModel := collections.PairKeyCodec(collections.Uint64Key, modelKeyCodec)
 	return EligibilityStore{
 		WorkerDayFlows: collections.NewMap(sb, types.WorkerDayFlowsPrefix, "worker_day_flows",
-			collections.PairKeyCodec(collections.Uint64Key, addressKey), collections.Uint64Value),
+			collections.TripleKeyCodec(collections.Uint64Key, addressKey, modelKeyCodec), collections.Uint64Value),
 		WorkerShares: collections.NewMap(sb, types.WorkerSharesPrefix, "worker_shares",
-			collections.TripleKeyCodec(collections.Uint64Key, modelKeyCodec, collections.StringKey), collections.Uint64Value),
+			collections.TripleKeyCodec(collections.Uint64Key, collections.StringKey, modelKeyCodec), collections.Uint64Value),
 		WorkerBonds: collections.NewMap(sb, types.WorkerBondsPrefix, "worker_bonds",
 			collections.PairKeyCodec(collections.Uint64Key, collections.StringKey), collections.Uint64Value),
 		ShareTotals: collections.NewMap(sb, types.ShareTotalsPrefix, "share_totals", dayModel, collections.Uint64Value),
@@ -69,22 +69,21 @@ func newEligibilityStore(sb *collections.SchemaBuilder, addressCodec address.Cod
 	}
 }
 
-func (s EligibilityStore) importEligibility(ctx context.Context, gs types.GenesisState) error {
-	for _, row := range gs.DayDispatchFlows {
-		amount, err := shared.ParseAmount(row.Amount)
-		if err != nil {
-			return err
+// workerDayFlow is what a node was sent on a day for all models, and for one of them.
+func (s EligibilityStore) workerDayFlow(ctx context.Context, day uint64, worker string, model ModelKey) (all, one uint64, err error) {
+	err = s.WorkerDayFlows.Walk(ctx, collections.NewSuperPrefixedTripleRange[uint64, string, ModelKey](day, worker), func(key workerShareKey, flow uint64) (bool, error) {
+		all = shared.SaturatingAddUint64(all, flow)
+		if modelGateIndexKey(key.K3().K1(), key.K3().K2()) == modelGateIndexKey(model.K1(), model.K2()) {
+			one = flow
 		}
-		if err := s.addWorkerDayFlow(ctx, row.Day, row.WorkerAddress, 0, amount); err != nil {
-			return err
-		}
-	}
-	return nil
+		return false, nil
+	})
+	return all, one, err
 }
 
 // addWorkerDayFlow replaces the part before of a node's flow of the day by after.
-func (s EligibilityStore) addWorkerDayFlow(ctx context.Context, day uint64, worker string, before, after uint64) error {
-	key := collections.Join(day, worker)
+func (s EligibilityStore) addWorkerDayFlow(ctx context.Context, day uint64, worker string, model ModelKey, before, after uint64) error {
+	key := collections.Join3(day, worker, model)
 	flow, err := s.WorkerDayFlows.Get(ctx, key)
 	if err != nil && !errors.Is(err, collections.ErrNotFound) {
 		return err
@@ -112,7 +111,7 @@ func (k Keeper) pruneEligibility(ctx context.Context) error {
 	// The next day to close is the last one of its ShareWindowDays days.
 	next := bucket.Day + 1
 	// It also reads the flow of the day before.
-	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1()+1 < next }); err != nil {
+	if err := pruneDays(ctx, k.WorkerDayFlows, func(key workerShareKey) bool { return key.K1()+1 < next }); err != nil {
 		return err
 	}
 	if err := pruneDays(ctx, k.DayQuotaBps, func(day uint64) bool { return day < next }); err != nil {

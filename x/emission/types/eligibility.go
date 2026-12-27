@@ -32,17 +32,17 @@ const (
 	AttributeKeyExcludedAmount     = "excluded_amount"
 	AttributeKeyConcentrationTotal = "amount"
 
-	// ShareDenominator is a weight share of one.
+	// ShareDenominator is a stake share of one.
 	ShareDenominator = uint64(1_000_000_000)
 	// ShareWindowDays is how many days, the limited one included, the largest
-	// weight share of a node is taken from. An order may become final after its
+	// stake share of a node is taken from. An order may become final after its
 	// node left the pool.
 	ShareWindowDays = uint64(3)
 
 	// ShareWaitSeconds is how long the close of a day waits for a read of the pool
 	// when the days its shares are taken from had none.
 	ShareWaitSeconds = uint64(3_600)
-	// EventTypeSharesMissing reports a day that is limited without any weight share:
+	// EventTypeSharesMissing reports a day that is limited without any stake share:
 	// only the exempt amounts count.
 	EventTypeSharesMissing = "weight_shares_missing"
 
@@ -50,15 +50,17 @@ const (
 	// the reference values of its whitelist entry, for lack of samples.
 	EventTypeOrderLimitReference = "order_limit_reference"
 
-	// The next four belong into EmissionParamsV1, which has no fields for them yet.
+	// The next four apply while their field of EmissionParamsV1 is zero.
 
 	// OutlierMinSamples is how many samples the days of the window need together
 	// before their percentile is used.
 	OutlierMinSamples = uint64(100)
-	// OutlierQuantityMultiple times the percentile is the quantity limit.
-	OutlierQuantityMultiple = uint64(2)
-	// OutlierPriceCapMultiple times the reference price bounds the price limit.
-	OutlierPriceCapMultiple = uint64(3)
+	// OutlierQuantityMultipleBps of the percentile is the quantity limit.
+	OutlierQuantityMultipleBps = uint64(20_000)
+	// OutlierPriceCapMultipleBps of the reference price bounds the price limit.
+	OutlierPriceCapMultipleBps = uint64(30_000)
+	// maxOutlierMultipleBps bounds both multiples.
+	maxOutlierMultipleBps = uint32(1_000_000)
 	// ConcentrationExemptBondBps of a node's bond is the most that is exempt from
 	// the concentration limit for it, next to concentration_exempt_amount.
 	ConcentrationExemptBondBps = uint64(100)
@@ -76,16 +78,29 @@ type WorkerFlow struct {
 	Amount uint64
 	// Exempt counts in any case.
 	Exempt uint64
-	// Share is the node's part of the weight of the model's pool, out of
+	// Share is the node's part of the stake that counts for the model, out of
 	// ShareDenominator.
 	Share uint64
 	// Unlimited marks a node whose share is not known.
 	Unlimited bool
 }
 
-// ExemptAmount is what a node with this bond has exempt on a day.
-func ExemptAmount(amount, bond uint64) uint64 {
-	return min(amount, mulDivSaturating(bond, ConcentrationExemptBondBps, uint64(maxBasisPoints)))
+// orConstant is the value of a parameter, or the constant while it is zero.
+func orConstant(parameter uint32, constant uint64) uint64 {
+	if parameter == 0 {
+		return constant
+	}
+	return uint64(parameter)
+}
+
+// OrderSamplesNeeded is how many samples a percentile needs.
+func (p EmissionParamsV1) OrderSamplesNeeded() uint64 {
+	return orConstant(p.OutlierMinSamples, OutlierMinSamples)
+}
+
+// ExemptAmount is what a node with this bond has exempt on a day, out of amount.
+func (p EmissionParamsV1) ExemptAmount(amount, bond uint64) uint64 {
+	return min(amount, mulDivSaturating(bond, orConstant(p.ConcentrationExemptBondBps, ConcentrationExemptBondBps), uint64(maxBasisPoints)))
 }
 
 // DailyAllowance is how much of a node's flow of a day may count. daily is the
@@ -107,7 +122,7 @@ func LimitConcentration(flows []WorkerFlow, multipleBps uint32) ([]uint64, error
 	counted, floors, sent := make([]uint64, len(flows)), make([]uint64, len(flows)), uint64(0)
 	for i, flow := range flows {
 		if flow.Share > ShareDenominator {
-			return nil, fmt.Errorf("weight share %d exceeds %d", flow.Share, ShareDenominator)
+			return nil, fmt.Errorf("stake share %d exceeds %d", flow.Share, ShareDenominator)
 		}
 		counted[i] = flow.Amount
 		sum, carry := bits.Add64(sent, flow.Amount, 0)
@@ -206,10 +221,10 @@ type OrderLimits struct{ UnitPrice, Quantity uint64 }
 
 // NewOrderLimits returns the limits for the percentiles of the days before, or for
 // none. The reference values of the whitelist entry count in full in any case.
-func NewOrderLimits(reference, percentile OrderLimits) OrderLimits {
+func (p EmissionParamsV1) NewOrderLimits(reference, percentile OrderLimits) OrderLimits {
 	return OrderLimits{
-		UnitPrice: min(max(reference.UnitPrice, percentile.UnitPrice), mulDivSaturating(reference.UnitPrice, OutlierPriceCapMultiple, 1)),
-		Quantity:  max(reference.Quantity, mulDivSaturating(percentile.Quantity, OutlierQuantityMultiple, 1)),
+		UnitPrice: min(max(reference.UnitPrice, percentile.UnitPrice), mulDivSaturating(reference.UnitPrice, orConstant(p.OutlierPriceCapMultipleBps, OutlierPriceCapMultipleBps), uint64(maxBasisPoints))),
+		Quantity:  max(reference.Quantity, mulDivSaturating(percentile.Quantity, orConstant(p.OutlierQuantityMultipleBps, OutlierQuantityMultipleBps), uint64(maxBasisPoints))),
 	}
 }
 

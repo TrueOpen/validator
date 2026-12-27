@@ -6,6 +6,7 @@ import (
 	"sort"
 	"testing"
 
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -190,11 +191,11 @@ func TestOrderLimits(t *testing.T) {
 	require.Zero(t, OrderLimits{}.Limit(OrderSize{UnitPrice: 1, Units: 1, Amount: 5}))
 
 	reference := OrderLimits{UnitPrice: 100, Quantity: 1_000}
-	require.Equal(t, reference, NewOrderLimits(reference, OrderLimits{}))
-	require.Equal(t, reference, NewOrderLimits(reference, OrderLimits{UnitPrice: 1, Quantity: 1}), "never below the reference")
-	require.Equal(t, OrderLimits{UnitPrice: 200, Quantity: 4_000}, NewOrderLimits(reference, OrderLimits{UnitPrice: 200, Quantity: 2_000}))
-	require.Equal(t, uint64(300), NewOrderLimits(reference, OrderLimits{UnitPrice: 10_000}).UnitPrice)
-	require.Equal(t, uint64(math.MaxUint64), NewOrderLimits(reference, OrderLimits{Quantity: math.MaxUint64}).Quantity)
+	require.Equal(t, reference, DefaultParams().NewOrderLimits(reference, OrderLimits{}))
+	require.Equal(t, reference, DefaultParams().NewOrderLimits(reference, OrderLimits{UnitPrice: 1, Quantity: 1}), "never below the reference")
+	require.Equal(t, OrderLimits{UnitPrice: 200, Quantity: 4_000}, DefaultParams().NewOrderLimits(reference, OrderLimits{UnitPrice: 200, Quantity: 2_000}))
+	require.Equal(t, uint64(300), DefaultParams().NewOrderLimits(reference, OrderLimits{UnitPrice: 10_000}).UnitPrice)
+	require.Equal(t, uint64(math.MaxUint64), DefaultParams().NewOrderLimits(reference, OrderLimits{Quantity: math.MaxUint64}).Quantity)
 }
 
 func TestValidateReference(t *testing.T) {
@@ -284,7 +285,60 @@ func TestDailyAllowance(t *testing.T) {
 }
 
 func TestExemptAmount(t *testing.T) {
-	require.Equal(t, uint64(3_000), ExemptAmount(3_000, 300_000))
-	require.Equal(t, uint64(2_999), ExemptAmount(3_000, 299_999))
-	require.Zero(t, ExemptAmount(3_000, 0))
+	require.Equal(t, uint64(3_000), DefaultParams().ExemptAmount(3_000, 300_000))
+	require.Equal(t, uint64(2_999), DefaultParams().ExemptAmount(3_000, 299_999))
+	require.Zero(t, DefaultParams().ExemptAmount(3_000, 0))
+}
+
+// The parameters replace the constants, and zero keeps them.
+func TestLimitParametersReplaceTheConstants(t *testing.T) {
+	params := DefaultParams()
+	require.Equal(t, OutlierMinSamples, params.OrderSamplesNeeded())
+	params.OutlierMinSamples, params.OutlierQuantityMultipleBps, params.OutlierPriceCapMultipleBps, params.ConcentrationExemptBondBps = 7, 15_000, 50_000, 200
+	require.NoError(t, params.Validate())
+	require.Equal(t, uint64(7), params.OrderSamplesNeeded())
+	require.Equal(t, OrderLimits{UnitPrice: 500, Quantity: 3_000}, params.NewOrderLimits(OrderLimits{UnitPrice: 100, Quantity: 1_000}, OrderLimits{UnitPrice: 10_000, Quantity: 2_000}))
+	require.Equal(t, uint64(2_000), params.ExemptAmount(3_000, 100_000))
+	for name, mutate := range map[string]func(*EmissionParamsV1){
+		"quantity below one time": func(p *EmissionParamsV1) { p.OutlierQuantityMultipleBps = 9_999 },
+		"price below one time":    func(p *EmissionParamsV1) { p.OutlierPriceCapMultipleBps = 9_999 },
+		"quantity too large":      func(p *EmissionParamsV1) { p.OutlierQuantityMultipleBps = 1_000_001 },
+		"price too large":         func(p *EmissionParamsV1) { p.OutlierPriceCapMultipleBps = 1_000_001 },
+		"more than the bond":      func(p *EmissionParamsV1) { p.ConcentrationExemptBondBps = 10_001 },
+	} {
+		changed := params
+		mutate(&changed)
+		require.Error(t, changed.Validate(), name)
+	}
+}
+
+func TestGenesisLimitRowsValidate(t *testing.T) {
+	worker, model := sdk.AccAddress(make([]byte, 20)).String(), make([]byte, 32)
+	valid := func() *GenesisState {
+		gs := DefaultGenesis()
+		gs.NodeWeightShares = []NodeWeightShare{
+			{Day: 1, ModelId: model, ProfileVersion: 1, WorkerAddress: worker, SharePpb: 2 * ShareDenominator},
+			{Day: 1, ModelId: model, ProfileVersion: 2, WorkerAddress: worker, SharePpb: 1},
+		}
+		gs.DayModelPoolWeights = []DayModelPoolWeight{{Day: 1, ModelId: model, ProfileVersion: 1, TotalWeight: 1}}
+		gs.NodeDayBonds = []NodeDayBond{{Day: 1, WorkerAddress: worker, Bond: shared.NewAmount(1)}}
+		gs.DayNodeQuotas = []DayNodeQuota{{Day: 1, ValueBpsOfBond: 1}}
+		return gs
+	}
+	require.NoError(t, valid().Validate())
+	for name, mutate := range map[string]func(*GenesisState){
+		"share above the models": func(gs *GenesisState) { gs.NodeWeightShares[0].SharePpb++ },
+		"models of another day":  func(gs *GenesisState) { gs.NodeWeightShares[1].Day = 2 },
+		"no share":               func(gs *GenesisState) { gs.NodeWeightShares[1].SharePpb = 0 },
+		"share without a model":  func(gs *GenesisState) { gs.NodeWeightShares[0].ModelId = []byte{1} },
+		"share without a node":   func(gs *GenesisState) { gs.NodeWeightShares[0].WorkerAddress = "x" },
+		"total of no model":      func(gs *GenesisState) { gs.DayModelPoolWeights[0].ModelId = nil },
+		"no total":               func(gs *GenesisState) { gs.DayModelPoolWeights[0].TotalWeight = 0 },
+		"bond of nobody":         func(gs *GenesisState) { gs.NodeDayBonds[0].WorkerAddress = "" },
+		"no quota":               func(gs *GenesisState) { gs.DayNodeQuotas[0].ValueBpsOfBond = 0 },
+	} {
+		gs := valid()
+		mutate(gs)
+		require.Error(t, gs.Validate(), name)
+	}
 }
