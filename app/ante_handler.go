@@ -28,7 +28,7 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewSetUpContextDecorator(),
 		ante.NewValidateBasicDecorator(),
 		pathGate,
-		ante.NewTxTimeoutHeightDecorator(),
+		newNextBlockTimeoutDecorator(),
 		ante.NewValidateMemoDecorator(app.AuthKeeper),
 		ante.NewConsumeGasForTxSizeDecorator(app.AuthKeeper),
 		// V1 protocol fee exemption: clears this node's minimum-gas-price floor
