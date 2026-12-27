@@ -272,7 +272,11 @@ it can execute. The typical governable operations on this chain today:
 
 **Governance itself**
 
-- `/cosmos.gov.v1.MsgUpdateParams`: change the governance parameters in §9.
+- `/cosmos.gov.v1.MsgUpdateParams`: change the governance parameters in §9. Like a
+  software upgrade and `/cosmos.staking.v1beta1.MsgUpdateParams` it has to be wrapped
+  in `MsgQueueTimelocked` and waits before it runs. The height of an upgrade plan has
+  to lie beyond the vote and the wait. The canceller's custody account can release a
+  queued upgrade, and nothing else, from the rest of the wait.
 
 > The general rule: **any operation whose message has `authority` set to the
 > governance address can only be executed by governance, and can be submitted as

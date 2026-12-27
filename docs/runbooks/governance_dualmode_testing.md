@@ -250,7 +250,7 @@ governance branch.
 |---|---|
 | `MsgUpdateHubParams` (correct `expected_version`) | `PASSED`, the parameter really takes effect |
 | `MsgUpdateHubParams` (stale `expected_version`) | `FAILED`, `expected_version N does not match current params_version M` |
-| `/cosmos.gov.v1.MsgUpdateParams` changing `voting_period` | `PASSED`, the new value applies immediately |
+| `/cosmos.gov.v1.MsgUpdateParams` changing `voting_period` | `PASSED`, the new value applied immediately. Since the timelock covers this message the proposal has to wrap it in `MsgQueueTimelocked` and the value applies after the wait |
 | `expedited: true` | `PASSED`, using `expedited_min_deposit` and the shorter voting period |
 
 ### Consistency throughout
