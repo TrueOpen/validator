@@ -9,6 +9,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
@@ -44,7 +45,7 @@ type reviewAuthority struct{ custody custodykeeper.Keeper }
 var _ tasktypes.ReviewAuthorityKeeper = reviewAuthority{}
 
 func (r reviewAuthority) CheckReviewAuthority(ctx context.Context, address string) error {
-	return r.custody.CheckSeat(ctx, address)
+	return r.custody.CheckSeat(ctx, address, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 }
 
 // taskQuota is the channel quota of x/stakebook.

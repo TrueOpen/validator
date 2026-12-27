@@ -304,6 +304,13 @@ func TestCancelling(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, open, status, "one member cannot disable the brake")
 	require.Equal(t, executed, f.pass(f.get(brake.ProposalId)).Status)
+
+	review, err := f.send(actionCases(f)["review penalties"].content)
+	require.NoError(t, err)
+	status, err = f.cancel(f.members[4], review.Id)
+	require.NoError(t, err)
+	require.Equal(t, open, status, "one member cannot stop the review of a penalty")
+	require.Equal(t, executed, f.pass(f.get(review.Id)).Status)
 }
 
 func TestOneMemberCannotCrowdOutTheOthers(t *testing.T) {

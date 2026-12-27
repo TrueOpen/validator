@@ -87,6 +87,16 @@ func (m *msgServer) CustodyCancelTimelocked(ctx context.Context, msg *types.MsgC
 	return &types.MsgCustodyCancelTimelockedResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
+func (m *msgServer) CustodyReviewPenalties(ctx context.Context, msg *types.MsgCustodyReviewPenalties) (*types.MsgCustodyReviewPenaltiesResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ReviewPenalties{
+		ReviewPenalties: &types.CustodyReviewPenalties{PenaltyKind: msg.PenaltyKind, Decision: msg.Decision, PenaltyIds: msg.PenaltyIds, Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyReviewPenaltiesResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
 func (m *msgServer) CustodySetMembers(ctx context.Context, msg *types.MsgCustodySetMembers) (*types.MsgCustodySetMembersResponse, error) {
 	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_SetMembers{
 		SetMembers: &types.CustodySetMembers{MemberAddresses: msg.MemberAddresses, Threshold: msg.Threshold},

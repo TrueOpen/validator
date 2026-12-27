@@ -71,8 +71,8 @@ func newMainnetGenesis() mainnetGenesis {
 	actions := map[uint64][]custodytypes.CustodyActionKind{
 		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
 		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER},
-		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
-		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP},
+		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
+		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
 	}
 	g.stakebook.Params.BootstrapOperatorAddress = custodytypes.CustodyAddress(3).String()
 	g.task.Params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(3).String()
@@ -192,13 +192,17 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		},
 		"bootstrap_operator_address must be a custody":              func(g *mainnetGenesis) { g.stakebook.Params.BootstrapOperatorAddress = oneKey },
 		"must be allowed to CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[1:] },
-		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP":   func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:1] },
-		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":       func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:1] },
-		"vesting_grants[1].beneficiary_address must be a custody":   func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
-		"no change of beneficiary under way":                        func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
-		"FOUNDATION must be a custody":                              func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
-		"no change of payee under way":                              func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
-		"custody 4: threshold must be at least 3 for 5 members":     func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
+		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP": func(g *mainnetGenesis) {
+			custodyOf(g, 3).AllowedActions = slices.Delete(slices.Clone(custodyOf(g, 3).AllowedActions), 1, 2)
+		},
+		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES":                  func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:2] },
+		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":                      func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:1] },
+		"vesting_grants[1].beneficiary_address must be a custody":                  func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
+		"no change of beneficiary under way":                                       func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
+		"FOUNDATION must be a custody":                                             func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
+		"no change of payee under way":                                             func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
+		"custody 4: threshold must be at least 3 for 5 members":                    func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
+		"at least two custody accounts must be allowed to REVIEW_PENALTIES, got 1": func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:2] },
 		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
 			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
 		},

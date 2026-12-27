@@ -151,6 +151,10 @@ func (h *host) CancelTimelockedFor(_ context.Context, canceller string, operatio
 	return h.call("cancel %s %d %s", canceller, operation, reason)
 }
 
+func (h *host) ReviewPenaltiesFor(_ context.Context, authority string, review types.CustodyReviewPenalties) error {
+	return h.call("review %s %d %d %v %s", authority, review.PenaltyKind, review.Decision, review.PenaltyIds, review.Reason)
+}
+
 type fixture struct {
 	t       *testing.T
 	ctx     sdk.Context
@@ -165,7 +169,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9}
+var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {
@@ -200,6 +204,7 @@ func emptyFixture(t *testing.T) *fixture {
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
 		Dependencies{Bank: h, Hub: h, Emission: h, Stakebook: h, BuilderPayee: h, Timelock: h})
 	h.restrict = k.BookTransfer
+	k.SetPenaltyReviewer(h)
 	return &fixture{
 		t: t, ctx: ctx, k: k, msg: NewMsgServerImpl(k), query: NewQueryServerImpl(k), host: h, key: key,
 		members: sorted(addressOf(1), addressOf(2), addressOf(3), addressOf(4), addressOf(5)),

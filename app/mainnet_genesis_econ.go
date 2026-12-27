@@ -322,7 +322,9 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		needs         []kind
 	}
 	seats := []seat{
-		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority},
+		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		}},
 		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
 		}},
@@ -365,6 +367,17 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
 			}
 		}
+	}
+	// The allowed actions are fixed at genesis, so an account that can take over the
+	// review has to exist from the start.
+	reviewers := 0
+	for _, account := range custody.Custodies {
+		if slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES) {
+			reviewers++
+		}
+	}
+	if reviewers < 2 {
+		return fmt.Errorf("at least two custody accounts must be allowed to REVIEW_PENALTIES, got %d", reviewers)
 	}
 	return nil
 }

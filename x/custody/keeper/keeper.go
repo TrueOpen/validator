@@ -38,9 +38,26 @@ type Dependencies struct {
 	Timelock     types.TimelockKeeper
 }
 
+// lateDependencies holds what depinject cannot give, because x/task needs x/bank,
+// which needs this module. All copies of the keeper share it.
+type lateDependencies struct{ penalties types.PenaltyReviewer }
+
+// SetPenaltyReviewer is called once while the app is built.
+func (k Keeper) SetPenaltyReviewer(reviewer types.PenaltyReviewer) { k.late.penalties = reviewer }
+
+// CheckPenaltyWiring fails when the app forgot SetPenaltyReviewer. Without it no
+// member could stop a wrong penalty.
+func (k Keeper) CheckPenaltyWiring() error {
+	if k.late == nil || k.late.penalties == nil {
+		return fmt.Errorf("custody: SetPenaltyReviewer was not called")
+	}
+	return nil
+}
+
 // Keeper owns the shared accounts that need several members to agree.
 type Keeper struct {
 	deps  Dependencies
+	late  *lateDependencies
 	rules types.Rules
 
 	Schema         collections.Schema
@@ -63,6 +80,7 @@ func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec 
 	pairKey := collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)
 	k := Keeper{
 		deps:  deps,
+		late:  &lateDependencies{},
 		rules: types.PresetRules(),
 
 		Custodies:      collections.NewMap(sb, types.CustodiesPrefix, "custodies", collections.Uint64Key, codec.CollValue[types.Custody](cdc)),

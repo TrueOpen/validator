@@ -29,6 +29,8 @@ func (a CustodyAction) Kind() CustodyActionKind {
 		return CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE
 	case *CustodyAction_CancelTimelocked:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED
+	case *CustodyAction_ReviewPenalties:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
 	default:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED
 	}
@@ -49,10 +51,11 @@ func ListableActionKind(kind CustodyActionKind) bool {
 
 // CancelNeedsThreshold reports whether one member is never enough to cancel
 // this kind. One member must neither protect its seat nor disable the timelock's
-// brake. The keeper adds the changes that tighten the limits.
+// brake or the review of a penalty. The keeper adds the changes that tighten the limits.
 func CancelNeedsThreshold(kind CustodyActionKind) bool {
 	return kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS ||
-		kind == CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED
+		kind == CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED ||
+		kind == CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
 }
 
 // Validate checks the action against the account that would take it.
@@ -133,13 +136,36 @@ func (a CustodyAction) Validate(custody Custody) error {
 		if err := requireID("operation_id", content.OperationId); err != nil {
 			return err
 		}
-		if len(content.Reason) == 0 || len(content.Reason) > maxCancelReasonBytes || !utf8.ValidString(content.Reason) {
-			return fmt.Errorf("reason must be 1-%d bytes of UTF-8", maxCancelReasonBytes)
+		return validateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
+		content := a.GetReviewPenalties()
+		if err := validateEnum("penalty_kind", int32(content.PenaltyKind), CustodyPenaltyKind_name); err != nil {
+			return err
 		}
-		return nil
+		if err := validateEnum("decision", int32(content.Decision), CustodyPenaltyDecision_name); err != nil {
+			return err
+		}
+		if len(content.PenaltyIds) == 0 || len(content.PenaltyIds) > maxPenaltyIDs {
+			return fmt.Errorf("penalty_ids must hold 1-%d ids", maxPenaltyIDs)
+		}
+		previous := uint64(0)
+		for _, id := range content.PenaltyIds {
+			if id <= previous {
+				return fmt.Errorf("penalty_ids must be positive and ascending without duplicates")
+			}
+			previous = id
+		}
+		return validateReason(content.Reason)
 	default:
 		return fmt.Errorf("the action has no content")
 	}
+}
+
+func validateReason(reason string) error {
+	if len(reason) == 0 || len(reason) > maxReasonBytes || !utf8.ValidString(reason) {
+		return fmt.Errorf("reason must be 1-%d bytes of UTF-8", maxReasonBytes)
+	}
+	return nil
 }
 
 func requireID(field string, id uint64) error {
@@ -218,6 +244,16 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 	case CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
 		content := action.GetCancelTimelocked()
 		h.uint64(content.OperationId)
+		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
+		content := action.GetReviewPenalties()
+		h.enum(int32(content.PenaltyKind))
+		h.enum(int32(content.Decision))
+		ids := make([][]byte, len(content.PenaltyIds))
+		for i, id := range content.PenaltyIds {
+			ids[i] = shared.Uint64BE(id)
+		}
+		h.builder.Nested(shared.CanonicalRepeatedFieldsV1(shared.RawCanonicalFieldsV1(ids...)))
 		h.builder.Raw([]byte(content.Reason))
 	default:
 		return "", fmt.Errorf("the action has no content")
