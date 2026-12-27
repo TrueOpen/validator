@@ -7257,9 +7257,14 @@
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Governed average stake of one card. It is a fixed amount and never computed\nfrom live stakes."
         },
+        "stake_voting_activation_days": {
+          "description": "Days of 24 hours the total real stake has to stay at or above\nstake_voting_activation_total, at the end of every block, before voting moves to\nreal stake. A lower total starts the count again.",
+          "format": "int64",
+          "type": "integer"
+        },
         "stake_voting_activation_total": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Total real stake at which voting moves from equal validator votes to real\nstake. The change happens once and is not reversed."
+          "description": "Total real stake at which voting moves from equal validator votes to real\nstake, once it has been there for stake_voting_activation_days. The change\nhappens once and is not reversed. While the total is lower again, a proposal also\nneeds a yes from more than half of the validators."
         },
         "validator_unbond_days": {
           "format": "int64",

@@ -6,6 +6,7 @@ import (
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/stakebook/types"
@@ -13,39 +14,6 @@ import (
 
 func votedTier(tier types.VoteTier) bool {
 	return tier == types.VoteTier_VOTE_TIER_ROUTINE || tier == types.VoteTier_VOTE_TIER_HIGH
-}
-
-// ActivateStakeVoting moves voting to real stake, once and for good. Proposals
-// that already have a snapshot keep equal validator votes.
-func (k Keeper) ActivateStakeVoting(ctx context.Context) error {
-	if !k.Enabled(ctx) {
-		return types.ErrDisabled
-	}
-	active, err := k.StakeVotingActive.Get(ctx)
-	if err != nil || active {
-		return err
-	}
-	params, err := k.Params.Get(ctx)
-	if err != nil {
-		return err
-	}
-	threshold, err := shared.ParseAmount(params.StakeVotingActivationTotal)
-	if err != nil {
-		return err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	height := uint64(sdkCtx.BlockHeight())
-	total, err := k.totalAt(ctx, height)
-	if err != nil {
-		return err
-	}
-	if total < threshold {
-		return types.ErrStakeVotingThreshold.Wrapf("%d of %d", total, threshold)
-	}
-	if err := k.StakeVotingActive.Set(ctx, true); err != nil {
-		return err
-	}
-	return sdkCtx.EventManager().EmitTypedEvent(&types.EventStakeVotingActivated{TotalRealStake: shared.NewAmount(total), Height: height})
 }
 
 // SnapshotProposal fixes the voting power of a proposal in the block that
@@ -162,11 +130,16 @@ func (k Keeper) ProposalPassRule(ctx context.Context, proposalID uint64) (types.
 type VoterPower struct {
 	// Own is real stake and delegations given, at the snapshot.
 	Own uint64
+	// Self is the part of Own staked for the address's own validator.
+	Self uint64
 	// Delegated is what others delegated to the address, at the snapshot.
 	Delegated uint64
 	// Overridden is the part of Delegated whose delegators vote themselves.
 	Overridden uint64
 }
+
+// asValidator is the power the address has because it is a validator.
+func (p VoterPower) asValidator() uint64 { return p.Self + p.Delegated - p.Overridden }
 
 // Total is the power that counts for the vote.
 func (p VoterPower) Total() uint64 { return p.Own + p.Delegated - p.Overridden }
@@ -185,7 +158,7 @@ func (k Keeper) ProposalVoterPower(ctx context.Context, proposalID uint64, voter
 		return VoterPower{}, err
 	}
 	const delegated = types.VotingPowerSource_VOTING_POWER_SOURCE_DELEGATED_TO_VALIDATOR
-	result := VoterPower{Delegated: powers[delegated]}
+	result := VoterPower{Delegated: powers[delegated], Self: powers[types.VotingPowerSource_VOTING_POWER_SOURCE_VALIDATOR_SELF]}
 	powers[delegated] = 0
 	if result.Own, err = powers.sum(); err != nil {
 		return VoterPower{}, err
@@ -248,13 +221,13 @@ func (k Keeper) OverrideValidators(ctx context.Context, proposalID uint64, voter
 			return nil, err
 		}
 	}
-	return taken, k.ProposalVoters.Set(ctx, collections.Join(proposalID, address))
+	return taken, k.ProposalVoters.Set(ctx, collections.Join(proposalID, address), govv1.Vote{ProposalId: proposalID, Voter: address})
 }
 
-// RestoreProposalVoter marks voter as having voted, without taking power
-// again. The genesis state holds the overridden power but not who caused it,
+// RestoreProposalVoter records how voter voted, without counting it again. The
+// genesis state holds the tally and the overridden power but not whose they are,
 // so after an import the app calls this for every vote x/gov holds.
-func (k Keeper) RestoreProposalVoter(ctx context.Context, proposalID uint64, voter sdk.AccAddress) error {
+func (k Keeper) RestoreProposalVoter(ctx context.Context, proposalID uint64, voter sdk.AccAddress, options []*govv1.WeightedVoteOption) error {
 	vote, err := k.openProposal(ctx, proposalID)
 	if err != nil || !vote.StakeVoting {
 		return err
@@ -263,7 +236,7 @@ func (k Keeper) RestoreProposalVoter(ctx context.Context, proposalID uint64, vot
 	if err != nil {
 		return err
 	}
-	return k.ProposalVoters.Set(ctx, collections.Join(proposalID, address))
+	return k.ProposalVoters.Set(ctx, collections.Join(proposalID, address), govv1.Vote{ProposalId: proposalID, Voter: address, Options: options})
 }
 
 // CloseProposal releases the snapshot of a proposal that ended. The tally

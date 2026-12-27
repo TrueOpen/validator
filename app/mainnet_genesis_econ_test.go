@@ -104,7 +104,7 @@ func newMainnetGenesis() mainnetGenesis {
 		}
 	}
 	week := 7 * 24 * time.Hour
-	g.gov.Params.VotingPeriod = &week
+	g.gov.Params.VotingPeriod, g.gov.Params.Quorum = &week, "0.15"
 	g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 1_000_000))
 	g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply+1)))
 	return g
@@ -173,6 +173,8 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"worker_quota_period_value_bps_of_bond":                 func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },
 		"allocated or frozen":                                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
 		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
+		"stake_voting_since_time 0":                             func(g *mainnetGenesis) { g.stakebook.StakeVotingSinceTime = 1 },
+		"stake_voting_activation_days must be at least 14":      func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 13 },
 		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
 		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
 		"must start unreleased":                                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
@@ -274,7 +276,8 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 			g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply)))
 		},
 		"voting_period must be": func(g *mainnetGenesis) { *g.gov.Params.VotingPeriod -= time.Second },
-		"quorum must be":        func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.149" },
+		"got 0.149":             func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.149" },
+		"got 0.334":             func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.334" },
 		"threshold must be":     func(g *mainnetGenesis) { g.gov.Params.Threshold = "0.499" },
 	} {
 		require.ErrorContains(t, check("trueopen-1", change), want)

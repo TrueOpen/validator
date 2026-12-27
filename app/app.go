@@ -154,9 +154,8 @@ func AppConfig() depinject.Config {
 		depinject.Provide(ProvideGovernanceContentRuntime),
 		depinject.Provide(ProvideDistributionWithdrawAddrChecker),
 		depinject.Provide(ProvideVrfPoPVerifier),
-		// NOTE: no CalculateVoteResultsAndVotingPowerFn is supplied on purpose.
-		// x/gov's default tally is the only permitted one; this is a hard
-		// boundary of the governance parameters. See app/gov_domain.go.
+		// x/gov's default tally is not replaced here. wireEconModules puts the
+		// switch to stake voting in front of it; see app/gov_stake_tally.go.
 		depinject.Configs(HyperlaneBankKeeperBindings...),
 		StakingBankKeeperBinding,
 		EvidenceStakingKeeperBinding,
@@ -336,6 +335,9 @@ func New(
 		}
 		if err := app.reconcileShieldReservedPartialWithdrawSlots(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen shield partial withdraw slots: %w", err)
+		}
+		if err := app.restoreStakeVotes(ctx); err != nil {
+			return nil, fmt.Errorf("invalid TrueOpen genesis votes: %w", err)
 		}
 		if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen cross-module genesis: %w", err)

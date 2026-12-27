@@ -56,5 +56,6 @@ var (
 	VotingTotalCheckpointsPrefix = collections.NewPrefix(66)
 	ProposalVotesPrefix          = collections.NewPrefix(67)
 	ProposalValidatorVotesPrefix = collections.NewPrefix(68)
+	StakeVotingSinceTimeKey      = collections.NewPrefix(73)
 	// 69-79 reserved.
 )

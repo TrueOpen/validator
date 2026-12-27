@@ -14,7 +14,7 @@ var (
 	// ErrProposalSnapshot marks a proposal that has no snapshot, already has
 	// one, or has ended.
 	ErrProposalSnapshot = errorsmod.Register(ModuleName, 53, "invalid proposal snapshot")
-	// ErrStakeVotingThreshold is returned while too little real stake exists
-	// for stake voting.
-	ErrStakeVotingThreshold = errorsmod.Register(ModuleName, 54, "real stake is below the stake voting threshold")
+	// ErrVotePowerTooLow refuses a vote that counts for less than min_vote_power,
+	// unless a validator sends it.
+	ErrVotePowerTooLow = errorsmod.Register(ModuleName, 55, "not enough voting power")
 )

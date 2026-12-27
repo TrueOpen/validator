@@ -20,6 +20,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/address"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -514,7 +515,7 @@ func TestVotingOverrideTakesFromTheValidatorOnce(t *testing.T) {
 	f.pool(v2, 0, "0")
 	f.pool(v1, 1, "1000")
 
-	require.Equal(t, VoterPower{Own: 50, Delegated: 900}, f.voter(1, v1))
+	require.Equal(t, VoterPower{Own: 50, Self: 50, Delegated: 900}, f.voter(1, v1))
 	taken, err := f.OverrideValidators(f.ctx, 1, a)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []DelegationPower{{f.str(v1), 450}, {f.str(v2), 100}}, taken)
@@ -526,7 +527,7 @@ func TestVotingOverrideTakesFromTheValidatorOnce(t *testing.T) {
 	require.Empty(t, taken)
 
 	require.Equal(t, uint64(553), f.voter(1, a).Total())
-	require.Equal(t, VoterPower{Own: 50, Delegated: 900, Overridden: 450}, f.voter(1, v1))
+	require.Equal(t, VoterPower{Own: 50, Self: 50, Delegated: 900, Overridden: 450}, f.voter(1, v1))
 	require.Equal(t, uint64(500), f.voter(1, v1).Total())
 	require.Zero(t, f.voter(1, v2).Total())
 	require.Equal(t, uint64(950), f.voter(2, v1).Total(), "another proposal is untouched")
@@ -546,7 +547,7 @@ func TestVotingOverrideTakesFromTheValidatorOnce(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrProposalSnapshot)
 	_, err = f.ProposalVoterPower(f.ctx, 1, b)
 	require.ErrorIs(t, err, types.ErrProposalSnapshot)
-	require.ErrorIs(t, f.RestoreProposalVoter(f.ctx, 1, b), types.ErrProposalSnapshot)
+	require.ErrorIs(t, f.RestoreProposalVoter(f.ctx, 1, b, nil), types.ErrProposalSnapshot)
 }
 
 func TestVotingSelfDelegationCountsOnce(t *testing.T) {
@@ -575,25 +576,70 @@ func TestVotingOverrideIsOffWhileValidatorsVoteEqually(t *testing.T) {
 	taken, err := f.OverrideValidators(f.ctx, 1, a)
 	require.NoError(t, err)
 	require.Empty(t, taken)
-	require.NoError(t, f.RestoreProposalVoter(f.ctx, 1, a))
+	require.NoError(t, f.RestoreProposalVoter(f.ctx, 1, a, nil))
 	require.Zero(t, f.writes.sets)
 }
 
-func TestActivateStakeVoting(t *testing.T) {
+// The total has to be there at the end of every block for 14 days.
+func TestStakeVotingWaitsForTheStakeToStay(t *testing.T) {
+	const days = 24 * time.Hour
 	f := newVotingFixture(t)
 	threshold, err := shared.ParseAmount(types.DefaultParams().StakeVotingActivationTotal)
 	require.NoError(t, err)
-	f.stake(voterAddr(1), srcChannel, threshold-1)
-	require.ErrorIs(t, f.ActivateStakeVoting(f.ctx), types.ErrStakeVotingThreshold)
-	f.stake(voterAddr(1), srcChannel, threshold)
-	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
-	require.NoError(t, f.ActivateStakeVoting(f.ctx))
-	f.stake(voterAddr(1), srcChannel, 0)
-	require.NoError(t, f.ActivateStakeVoting(f.ctx), "not reversed")
-	require.Len(t, f.ctx.EventManager().Events(), 1)
-	active, err := f.StakeVotingActive.Get(f.ctx)
+	require.EqualValues(t, 14, types.DefaultParams().StakeVotingActivationDays)
+	start := time.Unix(1_800_000_000, 0).UTC()
+	block := func(after time.Duration) (active bool) {
+		t.Helper()
+		f.at(f.ctx.BlockHeight() + 1)
+		f.ctx = f.ctx.WithBlockTime(start.Add(after))
+		require.NoError(t, f.EndBlocker(f.ctx))
+		active, err := f.StakeVotingActive.Get(f.ctx)
+		require.NoError(t, err)
+		return active
+	}
+	since := func() uint64 {
+		t.Helper()
+		var state types.GenesisState
+		require.NoError(t, f.exportVoting(f.ctx, &state))
+		return state.StakeVotingSinceTime
+	}
+	whale := voterAddr(1)
+	f.stake(whale, srcChannel, threshold-1)
+	require.False(t, block(0))
+	require.Zero(t, since())
+	f.stake(whale, srcChannel, threshold)
+	require.False(t, block(1*days))
+	require.Equal(t, uint64(start.Add(1*days).Unix()), since())
+	require.False(t, block(15*days-time.Second))
+	f.stake(whale, srcChannel, threshold-1)
+	require.False(t, block(15*days), "one block below starts it again")
+	require.Zero(t, since())
+	f.stake(whale, srcChannel, threshold)
+	require.False(t, block(16*days))
+
+	// An export keeps the count.
+	var state types.GenesisState
+	require.NoError(t, f.exportVoting(f.ctx, &state))
+	copied := newBlankVotingFixture(t, f.ctx.BlockHeight()+1)
+	genesis := types.DefaultGenesis()
+	genesis.StakeVotingSinceTime, genesis.VotingCheckpoints, genesis.VotingTotalCheckpoints = state.StakeVotingSinceTime, state.VotingCheckpoints, state.VotingTotalCheckpoints
+	require.NoError(t, copied.importVoting(copied.ctx, *genesis))
+	kept, err := copied.StakeVotingSinceTime.Get(copied.ctx)
 	require.NoError(t, err)
-	require.True(t, active)
+	require.Equal(t, uint64(start.Add(16*days).Unix()), kept)
+	require.True(t, genesis.Issued())
+	require.NoError(t, genesis.Validate())
+	genesis.StakeVotingActive = true
+	require.ErrorContains(t, genesis.Validate(), "stake_voting_since_time")
+
+	require.False(t, block(30*days-time.Second))
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	require.True(t, block(30*days))
+	require.Len(t, f.ctx.EventManager().Events(), 1)
+	require.Zero(t, since())
+	f.stake(whale, srcChannel, 0)
+	require.True(t, block(31*days), "not reversed")
+	require.Len(t, f.ctx.EventManager().Events(), 1)
 }
 
 func TestVotingWritesNothingWithoutTheNativeToken(t *testing.T) {
@@ -604,7 +650,6 @@ func TestVotingWritesNothingWithoutTheNativeToken(t *testing.T) {
 	require.NoError(t, f.onRealStakeChanged(f.ctx, voterAddr(1), srcChannel, "", 5, ""))
 	f.propose(1, voteRoutine)
 	require.NoError(t, f.CloseProposal(f.ctx, 1))
-	require.ErrorIs(t, f.ActivateStakeVoting(f.ctx), types.ErrDisabled)
 	require.NoError(t, f.EndBlocker(f.ctx))
 	require.Zero(t, f.writes.sets+f.writes.deletes)
 }
@@ -702,7 +747,7 @@ func TestVotingPruneIsBounded(t *testing.T) {
 		require.Zero(t, f.power(voterAddr(10)), "half pruned reads the same")
 	}
 	voters := 0
-	require.NoError(t, f.ProposalVoters.Walk(f.ctx, nil, func(votingVoterKey) (bool, error) { voters++; return false, nil }))
+	require.NoError(t, f.ProposalVoters.Walk(f.ctx, nil, func(votingVoterKey, govv1.Vote) (bool, error) { voters++; return false, nil }))
 	require.Zero(t, voters)
 
 	// Many ended proposals: a bounded number of lookups in one block.
@@ -799,7 +844,7 @@ func TestVotingGenesisRoundTrip(t *testing.T) {
 	require.Equal(t, f.queue(), imported.queue())
 
 	// Without the marker the same delegator would take its power twice.
-	require.NoError(t, imported.RestoreProposalVoter(imported.ctx, 20, voterAddr(10)))
+	require.NoError(t, imported.RestoreProposalVoter(imported.ctx, 20, voterAddr(10), nil))
 	taken, err := imported.OverrideValidators(imported.ctx, 20, voterAddr(10))
 	require.NoError(t, err)
 	require.Empty(t, taken)

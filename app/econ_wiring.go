@@ -47,6 +47,11 @@ func (app *App) wireEconModules(stakebookHub StakebookHub) error {
 	if err := app.StakebookKeeper.CheckVotingWiring(); err != nil {
 		return err
 	}
+	app.StakebookKeeper.SetProposalSource(govProposals{app.GovKeeper})
+	if err := app.StakebookKeeper.CheckProposalWiring(); err != nil {
+		return err
+	}
+	app.installStakeTally()
 	app.CustodyKeeper.SetPenaltyReviewer(penaltyReviewer{taskkeeper.NewMsgServerImpl(app.TaskKeeper)})
 	if err := app.CustodyKeeper.CheckPenaltyWiring(); err != nil {
 		return err
