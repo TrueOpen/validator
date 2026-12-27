@@ -64,7 +64,9 @@ func (k Keeper) anySlashJob(ctx context.Context) (bool, error) {
 // validator's own stake with its bootstrap funds, its own unbonding stake that
 // has not matured, the delegated total, and what delegators moved away after
 // faultTime and has not matured. It is taken from the validator first, in the
-// order real stake, unbonding stake, bootstrap funds. A validator whose bootstrap
+// order real stake, unbonding stake, bootstrap funds. With
+// validator_slash_own_stake_only it is fractionBps of the validator's own part
+// alone, and no delegator, present or gone, is charged. A validator whose bootstrap
 // funds are hit is blacklisted from them for good. Only what these do not
 // cover is taken from the delegators, all at the same rate. A share keeps its
 // number and loses value, so those who stayed are charged in one row.
@@ -112,13 +114,18 @@ func (k Keeper) slashValidator(ctx context.Context, validator sdk.AccAddress, fr
 	if err != nil {
 		return 0, err
 	}
-	departed, err := k.departedSince(ctx, address, faultTime, now)
+	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return 0, err
 	}
-	pool, err := sumUnits(book.delegated, departed)
-	if err != nil {
-		return 0, err
+	departed, pool := uint64(0), uint64(0)
+	if !params.ValidatorSlashOwnStakeOnly {
+		if departed, err = k.departedSince(ctx, address, faultTime, now); err != nil {
+			return 0, err
+		}
+		if pool, err = sumUnits(book.delegated, departed); err != nil {
+			return 0, err
+		}
 	}
 	base, err := sumUnits(book.real, ownUnbonding, book.bootstrap, pool)
 	if err != nil {
