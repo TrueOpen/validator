@@ -493,6 +493,7 @@ func TestFeeRule5HeldSettlementReportsItsCheckFeesAtTheEnd(t *testing.T) {
 			for i, verifier := range f.verifiers[:3] {
 				require.NoError(t, f.keeper.v1SetVote(f.ctx, types.V1PanelVoteState{TaskId: f.taskID, Verifier: verifier, Revealed: i != 2}))
 			}
+			f.st.configs[string(f.modelID)] = hubtypes.ModelAuditConfigState{ModelId: f.modelID, PanelVerifyRatioBps: 30_000}
 			slot, _, err := f.keeper.v1PanelFees(f.ctx, panel)
 			require.NoError(t, err)
 			require.NotZero(t, slot)
