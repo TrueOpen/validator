@@ -514,9 +514,9 @@ func TestHonestWalksWithstandEveryDrawChallenge(t *testing.T) {
 	}
 }
 
-// Asks the chain cannot tell from honest ones are recorded and bring no penalty:
-// one voided attempt a round, and timeouts within max_skips.
-func TestUnprovableAsksAreRecordedWithoutPenalty(t *testing.T) {
+// Rounds that end with a voided attempt and rounds with timed out attempts are
+// recorded and follow the draw.
+func TestRoundsWithUnansweredAttemptsFollowTheDraw(t *testing.T) {
 	for _, voided := range []bool{true, false} {
 		f := newDispatchFixture(t)
 		f.setWalkHeight(t, 1)
