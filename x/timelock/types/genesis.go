@@ -1,6 +1,10 @@
 package types
 
-import "fmt"
+import (
+	"fmt"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
 
 // DefaultGenesis is an empty queue.
 func DefaultGenesis() *GenesisState {
