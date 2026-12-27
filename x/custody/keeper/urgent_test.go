@@ -62,8 +62,10 @@ func TestUrgentFor(t *testing.T) {
 	require.Zero(t, id)
 	require.False(t, urgent(&types.MsgCustodyApprove{MemberAddress: f.members[1], CustodyId: 1, ProposalId: 99}))
 	withdrawn := f.setLimits(0, stopHotKey)
-	_, err := f.cancel(f.members[0], withdrawn.Id)
-	require.NoError(t, err)
+	for _, member := range f.members[:f.custody().Threshold] {
+		_, err := f.cancel(member, withdrawn.Id)
+		require.NoError(t, err)
+	}
 	require.False(t, urgent(approve(withdrawn)), "cancelled")
 	require.Equal(t, executed, f.pass(stopping).Status)
 	require.False(t, urgent(approve(stopping)), "executed")
