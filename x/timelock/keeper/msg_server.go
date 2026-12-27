@@ -55,6 +55,9 @@ func (m *msgServer) UpdateTimelockParams(ctx context.Context, req *types.MsgUpda
 	if err := m.k.checkParams(ctx, req.Params); err != nil {
 		return nil, types.ErrInvalidParams.Wrap(err.Error())
 	}
+	if err := m.k.checkNewCanceller(ctx, req.Params.CancellerAddress); err != nil {
+		return nil, err
+	}
 	version, overflow := shared.CheckedAddUint64(meta.ParamsVersion, 1)
 	if overflow {
 		return nil, types.ErrInvariantBroken.Wrap("params version overflow")
@@ -75,4 +78,20 @@ func (m *msgServer) UpdateTimelockParams(ctx context.Context, req *types.MsgUpda
 	return &types.MsgUpdateTimelockParamsResponse{
 		NewVersion: version, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
 	}, nil
+}
+
+// checkNewCanceller refuses a canceller that this chain must not have. An update that
+// leaves the canceller alone passes.
+func (k Keeper) checkNewCanceller(ctx context.Context, address string) error {
+	current, err := k.Params.Get(ctx)
+	if err != nil || current.CancellerAddress == address {
+		return err
+	}
+	if err := k.CheckWiring(); err != nil {
+		return types.ErrInvariantBroken.Wrap(err.Error())
+	}
+	if err := k.late.checkCanceller(ctx, address); err != nil {
+		return types.ErrInvalidParams.Wrapf("canceller_address: %s", err)
+	}
+	return nil
 }

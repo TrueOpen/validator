@@ -22,6 +22,8 @@ type Keeper struct {
 	addressCodec address.Codec
 	authority    []byte
 	router       baseapp.MessageRouter
+	// late is shared by all copies of the keeper.
+	late *lateDependencies
 
 	Schema          collections.Schema
 	Params          collections.Item[types.TimelockParamsV1]
@@ -30,6 +32,26 @@ type Keeper struct {
 	NextOperationID collections.Item[uint64]
 	// Queue holds (executable_time, id) of every queued operation.
 	Queue collections.KeySet[queueKey]
+}
+
+// lateDependencies holds what depinject cannot give, because x/custody needs this
+// module.
+type lateDependencies struct {
+	checkCanceller func(ctx context.Context, address string) error
+}
+
+// SetCancellerCheck sets what refuses a new canceller, an empty one included. The
+// application calls it once while it is built.
+func (k Keeper) SetCancellerCheck(check func(ctx context.Context, address string) error) {
+	k.late.checkCanceller = check
+}
+
+// CheckWiring fails when the application forgot SetCancellerCheck.
+func (k Keeper) CheckWiring() error {
+	if k.late == nil || k.late.checkCanceller == nil {
+		return fmt.Errorf("timelock: SetCancellerCheck was not called")
+	}
+	return nil
 }
 
 func NewKeeper(
@@ -48,6 +70,7 @@ func NewKeeper(
 		addressCodec:    addressCodec,
 		authority:       bytes.Clone(authority),
 		router:          router,
+		late:            &lateDependencies{},
 		Params:          collections.NewItem(sb, types.ParamsKey, "params", codec.CollValue[types.TimelockParamsV1](cdc)),
 		ParamsMeta:      collections.NewItem(sb, types.ParamsMetaKey, "params_meta", codec.CollValue[types.TimelockParamsMetaState](cdc)),
 		Operations:      collections.NewMap(sb, types.OperationsPrefix, "operations", collections.Uint64Key, newOperationCodec(cdc)),

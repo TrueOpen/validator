@@ -23,6 +23,22 @@ var (
 type operatorLinks struct {
 	validators types.ConsensusValidators
 	rewards    types.RewardHistory
+
+	checkBootstrapOperator func(ctx context.Context, address string) error
+}
+
+// SetBootstrapOperatorCheck sets what refuses a new bootstrap_operator_address, an
+// empty one included.
+func (k Keeper) SetBootstrapOperatorCheck(check func(ctx context.Context, address string) error) {
+	k.links.checkBootstrapOperator = check
+}
+
+// CheckBootstrapWiring fails when the app forgot SetBootstrapOperatorCheck.
+func (k Keeper) CheckBootstrapWiring() error {
+	if k.links == nil || k.links.checkBootstrapOperator == nil {
+		return fmt.Errorf("stakebook: SetBootstrapOperatorCheck was not called")
+	}
+	return nil
 }
 
 // SetOperatorLinks connects the validator rules to x/staking, which is only

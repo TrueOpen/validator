@@ -109,6 +109,7 @@ func newFixtureOn(t *testing.T, chainID string, genesis types.GenesisState) *fix
 	router := baseapp.NewMsgServiceRouter()
 	router.SetInterfaceRegistry(registry)
 	k := NewKeeper(runtime.NewKVStoreService(keys[types.StoreKey]), cdc, addresscodec.NewBech32Codec("trueopen"), govAddress, router)
+	k.SetCancellerCheck(func(context.Context, string) error { return nil })
 	server := NewMsgServerImpl(k)
 	types.RegisterMsgServer(router, server)
 	banktypes.RegisterMsgServer(router, &effects{key: keys["effects"]})
