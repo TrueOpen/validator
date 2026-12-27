@@ -159,12 +159,15 @@ func TestHeldCheckerFeesAreReportedLater(t *testing.T) {
 	require.True(t, rows[0].CheckersOnly)
 	require.Len(t, rows[0].CheckerFees, 1)
 	f.settleUnselected(t)
-	require.Len(t, unreportedRows(t, f), 2)
+	rows = unreportedRows(t, f)
+	require.Len(t, rows, 2)
+	// Both rows failed once, so this is the later of the two heights they failed at.
+	height := int64(max(rows[0].NextAttemptHeight, rows[1].NextAttemptHeight) - unreportedRetryBlocks)
 
 	var exported, again types.GenesisState
 	require.NoError(t, f.keeper.exportFeeRule5Genesis(f.ctx, &exported))
 	fresh := newV1FixtureUndispatched(t, false)
-	fresh.ctx = sdk.UnwrapSDKContext(fresh.ctx).WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight())
+	fresh.ctx = sdk.UnwrapSDKContext(fresh.ctx).WithBlockHeight(height)
 	require.NoError(t, fresh.keeper.initFeeRule5Genesis(fresh.ctx, exported))
 	require.NoError(t, fresh.keeper.exportFeeRule5Genesis(fresh.ctx, &again))
 	require.Equal(t, exported, again)
