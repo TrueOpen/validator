@@ -10,7 +10,7 @@ const (
 	GovModuleName = "gov"
 )
 
-// Store prefixes. 4 is unused and 7-15 are reserved for this module.
+// Store prefixes. 4 is unused and 8-15 are reserved for this module.
 var (
 	ParamsKey          = collections.NewPrefix(0)
 	ParamsMetaKey      = collections.NewPrefix(1)
@@ -22,4 +22,6 @@ var (
 	// PendingCancellerKey holds the canceller that governance named and that has not
 	// accepted. It is absent when there is none.
 	PendingCancellerKey = collections.NewPrefix(6)
+	// EmergencyKey holds the EmergencyLaneState. It is absent before the first proposal.
+	EmergencyKey = collections.NewPrefix(7)
 )

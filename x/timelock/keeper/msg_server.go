@@ -84,6 +84,18 @@ func (m *msgServer) AcceptTimelockCanceller(ctx context.Context, req *types.MsgA
 	}, nil
 }
 
+func (m *msgServer) SignEmergencyUpgrade(ctx context.Context, req *types.MsgSignEmergencyUpgrade) (*types.MsgSignEmergencyUpgradeResponse, error) {
+	changed, err := m.k.signEmergency(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	status := shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED
+	if !changed {
+		status = shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP
+	}
+	return &types.MsgSignEmergencyUpgradeResponse{Status: status}, nil
+}
+
 // storeParams writes params, which the caller has checked, under the next version.
 func (k Keeper) storeParams(ctx context.Context, params types.TimelockParamsV1) (uint64, error) {
 	meta, err := k.ParamsMeta.Get(ctx)
