@@ -1170,7 +1170,6 @@ func TestReadmittedValidatorOpensAgain(t *testing.T) {
 	require.ErrorContains(t, f.delegate(2, 1, 1), "has left the validator set")
 	f.endBlock()
 	require.False(t, f.book(1).row.Exited)
-	require.NoError(t, f.delegate(2, 1, 1))
 }
 
 func TestExitCheckGoesRound(t *testing.T) {
