@@ -229,6 +229,8 @@ func TestGovernanceKeepsTheReviewOfPenaltiesWithSeveralPeople(t *testing.T) {
 		require.NoError(t, err)
 		meta, err := app.TaskKeeper.GetTaskParamsMeta(ctx)
 		require.NoError(t, err)
+		params = params.WithV1Recommended(1)
+		params.Verification.V1ProtocolEnabled = false
 		params.Verification.CheatReviewAuthority = member(9)
 		require.NoError(t, app.TaskKeeper.Params.Set(ctx, params))
 		change(&params)
