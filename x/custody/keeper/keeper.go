@@ -15,6 +15,7 @@ import (
 	"github.com/TrueOpen/node/x/custody/types"
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 )
 
 type (
@@ -200,6 +201,40 @@ func (k Keeper) openAccounts(ctx context.Context, addresses ...string) error {
 		}
 		if !k.deps.Account.HasAccount(ctx, address) {
 			k.deps.Account.SetAccount(ctx, k.deps.Account.NewAccountWithAddress(ctx, address))
+		}
+	}
+	return nil
+}
+
+// CheckSeat refuses address for a power that a chain with real value must not leave
+// to one key. There it has to be a custody account with enough members and a high
+// enough threshold that may take the actions in needs. Other chains take any address.
+func (k Keeper) CheckSeat(ctx context.Context, address string, needs ...types.CustodyActionKind) error {
+	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
+	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
+		return nil
+	}
+	holder, err := types.ParseAddress("address", address)
+	if err != nil {
+		return types.ErrNotFound.Wrapf("%q is not a custody account", address)
+	}
+	id, err := k.CustodyByAddress.Get(ctx, holder)
+	if errors.Is(err, collections.ErrNotFound) {
+		return types.ErrNotFound.Wrapf("%q is not a custody account", address)
+	}
+	if err != nil {
+		return err
+	}
+	account, err := k.custody(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := k.rules.ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
+		return fmt.Errorf("custody %d: %w", id, err)
+	}
+	for _, action := range needs {
+		if !slices.Contains(account.AllowedActions, action) {
+			return types.ErrActionNotAllowed.Wrapf("custody %d may not %s", id, action)
 		}
 	}
 	return nil

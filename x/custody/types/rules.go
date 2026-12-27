@@ -10,6 +10,9 @@ import (
 
 const basisPoints = 10_000
 
+// LiquidityCustodyID is the account that holds the tokens for the liquidity pool.
+const LiquidityCustodyID = uint64(1)
+
 // Rules are the custody rules meant to be set by governance. custody.v1 has no
 // parameters yet, so every chain runs PresetRules until it does; the keeper
 // reads them in one place.
@@ -51,6 +54,14 @@ func (r Rules) ValidateThreshold(chainID string, members int, threshold uint32) 
 	share := (uint64(members)*uint64(r.MainnetMinThresholdBps) + basisPoints - 1) / basisPoints
 	if least := max(uint64(r.MainnetMinThreshold), share); uint64(threshold) < least {
 		return fmt.Errorf("threshold must be at least %d for %d members on chain %q", least, members, chainID)
+	}
+	return nil
+}
+
+// ValidateHotOperator keeps every hot key away from the liquidity on a mainnet.
+func (r Rules) ValidateHotOperator(chainID string, custodyID uint64, operator string) error {
+	if operator != "" && custodyID == LiquidityCustodyID && shieldtypes.RequiresMainnetSafeguards(chainID) {
+		return fmt.Errorf("custody %d may have no hot operator on chain %q", custodyID, chainID)
 	}
 	return nil
 }

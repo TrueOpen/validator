@@ -589,3 +589,19 @@ func TestAMainnetNeedsThreeOfFive(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLiquidityNeverGetsAHotKeyOnAMainnet(t *testing.T) {
+	limits := func(chainID string, id uint64, operator string) error {
+		f := newFixture(t)
+		custody := f.custody()
+		custody.Id = id
+		return f.k.checkAction(f.ctx.WithChainID(chainID), custody, types.CustodyAction{Content: &types.CustodyAction_SetLimits{
+			SetLimits: &types.CustodyLimits{HotOperatorAddress: operator},
+		}})
+	}
+	hot := addressOf(0x72)
+	require.ErrorContains(t, limits("trueopen-1", types.LiquidityCustodyID, hot), "may have no hot operator")
+	require.NoError(t, limits("trueopen-1", types.LiquidityCustodyID, ""))
+	require.NoError(t, limits("trueopen-1", 2, hot))
+	require.NoError(t, limits("trueopen-testnet-1", types.LiquidityCustodyID, hot))
+}

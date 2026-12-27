@@ -37,6 +37,10 @@ const (
 	mainnetGenesisMint       = mainnetGenesisLiquidity + mainnetGenesisExchange + mainnetGenesisFoundation + mainnetGenesisBootstrap + mainnetGenesisTeam + mainnetGenesisInvestors
 )
 
+// mainnetMaxHotDailyLimit is the most the hot key of the exchange's account may take
+// out in a day. It is a preset value.
+const mainnetMaxHotDailyLimit = 10_500_000 * emissiontypes.UTO1PerTO1
+
 // mainnetVestingTerms is how each vesting category is released.
 var mainnetVestingTerms = map[emissiontypes.VestingCategory]struct {
 	total         uint64
@@ -93,7 +97,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 			if err := checkMainnetSigners(custody, auth, hub.Params); err != nil {
 				return err
 			}
-			return checkMainnetSeats(custody, task, stakebook, emission)
+			return checkMainnetSeats(custody, timelock, task, stakebook, emission)
 		}},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
@@ -233,6 +237,9 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 // liquidity, each in its own account, and the foundation's part, and their totals to say so. x/custody only reports a
 // difference, because a running chain must not stop over one.
 func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
+	if len(custody.Proposals)+len(custody.DayUsages) != 0 {
+		return fmt.Errorf("a new chain has no custody proposals and no used daily limits")
+	}
 	balances := map[string]sdkmath.Int{}
 	for _, balance := range bank.Balances {
 		balances[balance.Address] = balance.Coins.AmountOf(shared.NativeDenom)
@@ -269,11 +276,21 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 			if !balance.Equal(sdkmath.NewIntFromUint64(amount)) {
 				return fmt.Errorf("custody %d must hold %d%s of the liquidity, got %s", account.Id, amount, shared.NativeDenom, balance)
 			}
+			if account.Limits.UnlimitedDaily {
+				return fmt.Errorf("custody %d holds liquidity and must have a daily limit", account.Id)
+			}
 			delete(want, account.Id)
 		}
 		// A stolen hot key costs a day's limit every day until the members stop it.
 		if account.Id != exchangeCustodyID && account.Limits.HotOperatorAddress != "" {
 			return fmt.Errorf("custody %d must have no hot operator: only custody %d supplies the exchange", account.Id, exchangeCustodyID)
+		}
+		if err := checkMainnetHotLimit(account.Limits); err != nil {
+			return fmt.Errorf("custody %d: %w", account.Id, err)
+		}
+		// The allowed actions are fixed at genesis.
+		if balance.IsPositive() && !slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER) {
+			return fmt.Errorf("custody %d holds tokens and must be allowed to TRANSFER", account.Id)
 		}
 		held = held.Add(balance)
 	}
@@ -286,10 +303,25 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 	return nil
 }
 
+// checkMainnetHotLimit bounds what a stolen hot key can take in a day.
+func checkMainnetHotLimit(limits custodytypes.CustodyLimits) error {
+	if limits.HotOperatorAddress == "" {
+		return nil
+	}
+	daily, err := shared.ParseAmount(limits.HotDailyLimit)
+	if err != nil {
+		return fmt.Errorf("hot_daily_limit: %w", err)
+	}
+	if daily == 0 || daily > mainnetMaxHotDailyLimit {
+		return fmt.Errorf("hot_daily_limit must be in [1, %d]%s, got %d", uint64(mainnetMaxHotDailyLimit), shared.NativeDenom, daily)
+	}
+	return nil
+}
+
 // checkMainnetSeats requires a custody account, which acts only when several members
 // agree, wherever one address holds a power over other people's money: a single key
 // must not. The chain has no multisig keys, so nothing else can stand for several.
-func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
+func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
 	type kind = custodytypes.CustodyActionKind
 	type seat struct {
 		name, address string
@@ -298,6 +330,9 @@ func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.Genesis
 	seats := []seat{
 		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		}},
+		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
 		}},
 		{name: "bootstrap_operator_address", address: stakebook.Params.BootstrapOperatorAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
@@ -310,14 +345,19 @@ func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.Genesis
 		}
 		seats = append(seats, seat{
 			name: fmt.Sprintf("vesting_grants[%d].beneficiary_address", i), address: grant.BeneficiaryAddress,
-			needs: []kind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
+			needs: []kind{
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+			},
 		})
 	}
 	for _, payee := range emission.BuilderPayees {
 		if payee.PendingPayeeAddress != "" {
 			return fmt.Errorf("the builder payee of %s: a new chain has no change of payee under way", payee.Category)
 		}
-		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress})
+		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+		}})
 	}
 	accounts := map[string]custodytypes.Custody{}
 	for _, account := range custody.Custodies {
@@ -333,6 +373,17 @@ func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.Genesis
 				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
 			}
 		}
+	}
+	// The allowed actions are fixed at genesis, so an account that can take over the
+	// review has to exist from the start.
+	reviewers := 0
+	for _, account := range custody.Custodies {
+		if slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES) {
+			reviewers++
+		}
+	}
+	if reviewers < 2 {
+		return fmt.Errorf("at least two custody accounts must be allowed to REVIEW_PENALTIES, got %d", reviewers)
 	}
 	return nil
 }
