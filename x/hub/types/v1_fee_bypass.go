@@ -86,12 +86,14 @@ const (
 	// exempt Task Builder transaction (the Builder's own estimate cap; a full
 	// 16-entry record needs about 17,000,000).
 	RecommendedV1FeeBypassMaxGasPerBuilderTx = uint64(20_000_000)
-	// RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock and
-	// RecommendedV1FeeBypassMaxGasPerCustodyTx bound the exempt transactions of one
-	// member or hot operator, so that a stolen key cannot use up the exempt gas of a
-	// block. The largest review, of 64 penalties, has to fit.
-	RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock = uint32(4)
+	// The three bounds below are for the members and hot operators of custody
+	// accounts: what one signer may send per block, each transaction with one
+	// message, the gas_wanted of a transaction, and that of all of them in a block.
+	// The last is apart from max_bypass_gas_per_block, which the duties of nodes and
+	// gateways need. The largest review, of 64 penalties, has to fit.
+	RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock = uint32(1)
 	RecommendedV1FeeBypassMaxGasPerCustodyTx             = uint64(5_000_000)
+	RecommendedV1MaxCustodyBypassGasPerBlock             = uint64(25_000_000)
 	// V1FeeBypassMaxMsgsPerTx bounds the messages of one exempt transaction.
 	V1FeeBypassMaxMsgsPerTx = 8
 )

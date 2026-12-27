@@ -465,7 +465,8 @@ func TestV1FeeExemptionConcurrentCheckTx(t *testing.T) {
 func TestFeeExemptionOfCustodySigners(t *testing.T) {
 	f := newFeeExemptFixture(t)
 	memberRaw, member := feeExemptTestAddr(t, 0x66)
-	f.dec.custody = feeExemptTestCustody{member: true}
+	signers := feeExemptTestCustody{member: true}
+	f.dec.custody = signers
 	approve := &custodytypes.MsgCustodyApprove{MemberAddress: member}
 	ctx := f.ctx(10, "0.005")
 	require.ErrorIs(t, f.run(ctx, zeroFeeTx(memberRaw, 300_000, approve), false), sdkerrors.ErrInsufficientFee, "not listed")
@@ -473,6 +474,7 @@ func TestFeeExemptionOfCustodySigners(t *testing.T) {
 
 	for name, tx := range map[string]feeExemptTestTx{
 		"not a member":         zeroFeeTx(f.verifier, 300_000, approve),
+		"two at once":          zeroFeeTx(memberRaw, 300_000, approve, approve),
 		"with a transfer":      zeroFeeTx(memberRaw, 300_000, approve, sendMsg(t, memberRaw)),
 		"with a task message":  zeroFeeTx(memberRaw, 300_000, approve, commitMsg(t, memberRaw)),
 		"after a task message": zeroFeeTx(memberRaw, 300_000, commitMsg(t, memberRaw), approve),
@@ -487,4 +489,21 @@ func TestFeeExemptionOfCustodySigners(t *testing.T) {
 	}
 	require.ErrorIs(t, f.run(ctx, zeroFeeTx(memberRaw, 300_000, approve), false), sdkerrors.ErrInsufficientFee, "over the cap of a block")
 	require.NoError(t, f.run(f.ctx(11, "0.005"), zeroFeeTx(memberRaw, 300_000, approve), false))
+
+	// The total of all signers is their own: it leaves that of the duties alone, and
+	// used up duties leave it alone.
+	full := f.ctx(12, "0.005")
+	f.dec.height, f.dec.gas = 12, f.hub.maxGas
+	admitted := uint64(0)
+	for i := range byte(10) {
+		raw, address := feeExemptTestAddr(t, 0x70+i)
+		signers[address] = true
+		tx := zeroFeeTx(raw, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx, &custodytypes.MsgCustodyApprove{MemberAddress: address})
+		if f.run(full, tx, false) == nil {
+			admitted += hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx
+		}
+	}
+	require.Equal(t, hubtypes.RecommendedV1MaxCustodyBypassGasPerBlock, admitted)
+	require.Equal(t, f.hub.maxGas, f.dec.gas)
+	require.NoError(t, f.run(f.ctx(13, "0.005"), zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false))
 }

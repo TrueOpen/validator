@@ -126,7 +126,7 @@ func signFeeExemptTx(t *testing.T, application *App, ctx sdk.Context, key feeExe
 	pub := key.priv.PubKey()
 	require.NoError(t, builder.SetSignatures(signing.SignatureV2{PubKey: pub, Data: &signing.SingleSignatureData{SignMode: signing.SignMode_SIGN_MODE_DIRECT}, Sequence: account.GetSequence()}))
 	signBytes, err := authsigning.GetSignBytesAdapter(ctx, application.TxConfig().SignModeHandler(), signing.SignMode_SIGN_MODE_DIRECT,
-		authsigning.SignerData{Address: key.addr.String(), ChainID: SimAppChainID, AccountNumber: account.GetAccountNumber(), Sequence: account.GetSequence(), PubKey: pub},
+		authsigning.SignerData{Address: key.addr.String(), ChainID: ctx.ChainID(), AccountNumber: account.GetAccountNumber(), Sequence: account.GetSequence(), PubKey: pub},
 		builder.GetTx())
 	require.NoError(t, err)
 	sig, err := key.priv.Sign(signBytes)
