@@ -213,7 +213,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		},
 		"needs an account in the auth genesis": func(g *mainnetGenesis) { setAccounts(g, custodyOf(g, 1).MemberAddresses[:4]...) },
 		"custody 2: " + oneKey + " needs an account": func(g *mainnetGenesis) {
-			custodyOf(g, 2).Limits.HotOperatorAddress = oneKey
+			custodyOf(g, 2).Limits.HotOperatorAddress, custodyOf(g, 2).Limits.HotDailyLimit = oneKey, one
 			setAccounts(g, custodyOf(g, 1).MemberAddresses...)
 		},
 		"fee_bypass_type_urls must contain /custody.v1.MsgCustodyApprove": func(g *mainnetGenesis) {

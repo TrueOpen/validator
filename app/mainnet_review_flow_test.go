@@ -43,6 +43,7 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	cdc := app.AppCodec()
 
 	genesis := newMainnetGenesis()
+	genesis.task.Params.Evidence.MaxEvidenceRetentionBlocks = 10_000
 	reviewer, period := genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks
 	genesis.task.Params = genesis.task.Params.WithV1Recommended(1)
 	genesis.task.Params.Verification.V1ProtocolEnabled = false
@@ -71,6 +72,13 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	for i := range genesis.emission.VestingGrants {
 		genesis.emission.VestingGrants[i].Id, genesis.emission.VestingGrants[i].StartTime = uint64(i+1), 1_800_000_000
 	}
+	payee := genesis.emission.BuilderPayees[0].PayeeAddress
+	genesis.emission.BuilderPayees = nil
+	for _, category := range []emissiontypes.BuilderCategory{
+		emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM, emissiontypes.BuilderCategory_BUILDER_CATEGORY_INVESTOR, emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION,
+	} {
+		genesis.emission.BuilderPayees = append(genesis.emission.BuilderPayees, emissiontypes.BuilderPayee{Category: category, PayeeAddress: payee})
+	}
 	zeroUnsetAmounts(reflect.ValueOf(genesis.custody))
 	zeroUnsetAmounts(reflect.ValueOf(genesis.emission))
 	zeroUnsetAmounts(reflect.ValueOf(genesis.stakebook))
@@ -92,15 +100,19 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 		addBankSupply(t, app, state, balance.Coins[0], balance.Address)
 	}
 	for module, amount := range map[string]uint64{
-		stakebooktypes.ModuleName: mainnetGenesisBootstrap, emissiontypes.VestingModuleName: mainnetGenesisTeam + mainnetGenesisInvestors,
+		stakebooktypes.BootstrapPoolModuleName: mainnetGenesisBootstrap, emissiontypes.VestingModuleName: mainnetGenesisTeam + mainnetGenesisInvestors,
 	} {
 		addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(amount)), authtypes.NewModuleAddress(module).String())
 	}
+	consensus := *simtestutil.DefaultConsensusParams
+	evidence := *consensus.Evidence
+	evidence.MaxAgeDuration, evidence.MaxAgeNumBlocks = 24*time.Hour, 86_400
+	consensus.Evidence = &evidence
 	raw, err := json.Marshal(state)
 	require.NoError(t, err)
 	_, err = app.InitChain(&abci.RequestInitChain{
 		ChainId: mainnetTestChainID, InitialHeight: 1, Time: time.Unix(1_800_000_000, 0),
-		ConsensusParams: simtestutil.DefaultConsensusParams, AppStateBytes: raw,
+		ConsensusParams: &consensus, AppStateBytes: raw,
 	})
 	require.NoError(t, err)
 	return app
