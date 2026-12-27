@@ -37,7 +37,7 @@ func dispatchWalkRule(fullWalkHeight, earliestSubmitHeight uint64) uint32 {
 // currentFullWalkHeight reads the height for a caller whose own parameters may be
 // frozen ones.
 func (k Keeper) currentFullWalkHeight(ctx context.Context) (uint64, error) {
-	params, err := k.Params.Get(ctx)
+	params, err := k.Params.Get(withoutGas(ctx))
 	return params.Dispatch.FullWalkHeight, err
 }
 

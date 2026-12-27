@@ -56,7 +56,8 @@ func (k Keeper) HasOpenGatewayOrders(ctx context.Context, gateway sdk.AccAddress
 }
 
 // withoutGas is for bookkeeping that must not change what a transaction of an
-// earlier fee rule costs.
+// earlier fee rule costs, and for the reads that tell whether a rule is in force: a
+// transaction costs the same gas as before while it is not.
 func withoutGas(ctx context.Context) context.Context {
 	return sdk.WrapSDKContext(sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter()))
 }

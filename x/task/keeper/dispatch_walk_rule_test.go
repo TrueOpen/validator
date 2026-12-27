@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"testing"
 
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/stretchr/testify/require"
@@ -660,4 +661,14 @@ func TestGatewayWalksFollowTheDraw(t *testing.T) {
 	for _, kind := range []string{"several rounds", "walk back", "cross the height", "cross the height and walk back", "with voided", "one left out, found"} {
 		require.Greater(t, count[kind], 20, "%s: %v", kind, count)
 	}
+}
+
+// TestFullWalkHeightIsReadWithoutGas keeps the cost of a rebuttal and a challenge
+// what it was before there was a height to read.
+func TestFullWalkHeightIsReadWithoutGas(t *testing.T) {
+	f := newDispatchFixture(t)
+	meter := storetypes.NewGasMeter(1_000_000)
+	_, err := f.keeper.currentFullWalkHeight(sdk.UnwrapSDKContext(f.ctx).WithGasMeter(meter))
+	require.NoError(t, err)
+	require.Zero(t, meter.GasConsumed())
 }
