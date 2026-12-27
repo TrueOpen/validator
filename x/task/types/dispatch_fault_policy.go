@@ -38,9 +38,7 @@ const (
 	// MaxDispatchOrderMultipleBps is 100 times the order value.
 	MaxDispatchOrderMultipleBps = uint32(1_000_000)
 
-	// RecommendedDispatchOrderMultipleBps is 3 times the order value, for a trial. The multiple has
-	// to exceed what a fault gains, in order values, divided by how often it is found; it is raised
-	// once both are measured and the ways an honest gateway can be faulted are closed.
+	// RecommendedDispatchOrderMultipleBps is 3 times the order value, for a trial.
 	RecommendedDispatchOrderMultipleBps = uint32(30_000)
 	// RecommendedDispatchOrderCapMultipleBps is one fault: a single error of a gateway often shows
 	// in several rounds of an order.
@@ -84,9 +82,8 @@ func (p DispatchFaultPolicy) Validate() error {
 	return nil
 }
 
-// ForFeeRule is the policy an order of this fee rule is under. Before rule 5 the chain also faults a
-// gateway for not promoting the session's last Worker, which an honest one can do, so those rules
-// keep the fixed amounts whatever the parameters say.
+// ForFeeRule is the policy an order of this fee rule is under. Orders before
+// rule 5 keep the fixed amounts whatever the parameters say.
 func (p DispatchFaultPolicy) ForFeeRule(rule uint64) DispatchFaultPolicy {
 	if rule < TaskFeeRuleVersionV5 {
 		return DispatchFaultPolicy{}
@@ -99,10 +96,6 @@ func (p DispatchFaultPolicy) ForFeeRule(rule uint64) DispatchFaultPolicy {
 // signed for one order.
 //
 // The other kinds keep the fixed amount, take nothing from the stake and never count to suspension.
-// SKIP and ROSTER_UNAVAILABLE are upheld when a gateway does not answer in time, which an honest one
-// that is offline does for many orders at once. OMISSION is judged under stakeless admission by the
-// member's bond, load and quota when the challenge is handled, not when the order was dispatched,
-// so an honest gateway can lose one.
 func OrderSizedDispatchFault(kind shared.DispatchChallengeKindV1) bool {
 	return kind == shared.DispatchChallengeKindV1_DISPATCH_CHALLENGE_KIND_V1_DRAW ||
 		kind == shared.DispatchChallengeKindV1_DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH
