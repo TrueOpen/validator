@@ -113,8 +113,11 @@ type App struct {
 	// v1FeeExemption is the V1 protocol fee exemption of the ante handler; it
 	// keeps this node's per-block mempool admission counters.
 	v1FeeExemption *v1FeeExemptionDecorator
-	closeOnce      sync.Once
-	closeErr       error
+	// txPolicy enforces the transaction policy; it replaces v1FeeExemption while
+	// the policy is on.
+	txPolicy  *txPolicyDecorator
+	closeOnce sync.Once
+	closeErr  error
 	// scheduledUpgrade is the upgrade ScheduleUpgradeEnv starts at one height.
 	scheduledUpgrade *scheduledUpgrade
 	// checkGenesisChainName is set for `noded start`; see CheckGenesisChainName.
@@ -277,7 +280,7 @@ func New(
 	if err := app.installBridgeAnteHandler(); err != nil {
 		panic(err)
 	}
-	app.SetPostHandler(app.taskGasPostHandler)
+	app.SetPostHandler(app.postHandler)
 	if taskEventConfig.Enabled {
 		app.taskEventServer = taskevents.NewServer(logger, taskEventConfig)
 	}
