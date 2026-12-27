@@ -220,7 +220,6 @@ func (f *fixture) params() types.TimelockParamsV1 {
 	return params
 }
 
-// paramsUpdate is an update against the version in force.
 // name lets governance name a canceller.
 func (f *fixture) name(address string) error {
 	_, err := f.server.UpdateTimelockParams(f.ctx, f.paramsUpdate(func(p *types.TimelockParamsV1) { p.CancellerAddress = address }))
@@ -232,6 +231,7 @@ func (f *fixture) accept(signer sdk.AccAddress) error {
 	return err
 }
 
+// paramsUpdate is an update against the version in force.
 func (f *fixture) paramsUpdate(change func(*types.TimelockParamsV1)) *types.MsgUpdateTimelockParams {
 	f.t.Helper()
 	meta, err := f.k.ParamsMeta.Get(f.ctx)

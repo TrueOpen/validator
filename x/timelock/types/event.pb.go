@@ -475,6 +475,390 @@ func (m *EventCancellerAccepted) GetNewCancellerAddress() string {
 	return ""
 }
 
+// EventEmergencyProposed reports a proposal of the foundation.
+type EventEmergencyProposed struct {
+	EmergencyId     uint64 `protobuf:"varint,1,opt,name=emergency_id,json=emergencyId,proto3" json:"emergency_id,omitempty"`
+	ContentHash     string `protobuf:"bytes,2,opt,name=content_hash,json=contentHash,proto3" json:"content_hash,omitempty"`
+	Name            string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	SigningEndsTime uint64 `protobuf:"varint,4,opt,name=signing_ends_time,json=signingEndsTime,proto3" json:"signing_ends_time,omitempty"`
+}
+
+func (m *EventEmergencyProposed) Reset()         { *m = EventEmergencyProposed{} }
+func (m *EventEmergencyProposed) String() string { return proto.CompactTextString(m) }
+func (*EventEmergencyProposed) ProtoMessage()    {}
+func (*EventEmergencyProposed) Descriptor() ([]byte, []int) {
+	return fileDescriptor_923e724279a60b4b, []int{8}
+}
+func (m *EventEmergencyProposed) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventEmergencyProposed) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventEmergencyProposed.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventEmergencyProposed) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventEmergencyProposed.Merge(m, src)
+}
+func (m *EventEmergencyProposed) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventEmergencyProposed) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventEmergencyProposed.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventEmergencyProposed proto.InternalMessageInfo
+
+func (m *EventEmergencyProposed) GetEmergencyId() uint64 {
+	if m != nil {
+		return m.EmergencyId
+	}
+	return 0
+}
+
+func (m *EventEmergencyProposed) GetContentHash() string {
+	if m != nil {
+		return m.ContentHash
+	}
+	return ""
+}
+
+func (m *EventEmergencyProposed) GetName() string {
+	if m != nil {
+		return m.Name
+	}
+	return ""
+}
+
+func (m *EventEmergencyProposed) GetSigningEndsTime() uint64 {
+	if m != nil {
+		return m.SigningEndsTime
+	}
+	return 0
+}
+
+// EventEmergencySigned reports that a validator agreed or took its consent back.
+type EventEmergencySigned struct {
+	EmergencyId      uint64 `protobuf:"varint,1,opt,name=emergency_id,json=emergencyId,proto3" json:"emergency_id,omitempty"`
+	ValidatorAddress string `protobuf:"bytes,2,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	Withdrawn        bool   `protobuf:"varint,3,opt,name=withdrawn,proto3" json:"withdrawn,omitempty"`
+}
+
+func (m *EventEmergencySigned) Reset()         { *m = EventEmergencySigned{} }
+func (m *EventEmergencySigned) String() string { return proto.CompactTextString(m) }
+func (*EventEmergencySigned) ProtoMessage()    {}
+func (*EventEmergencySigned) Descriptor() ([]byte, []int) {
+	return fileDescriptor_923e724279a60b4b, []int{9}
+}
+func (m *EventEmergencySigned) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventEmergencySigned) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventEmergencySigned.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventEmergencySigned) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventEmergencySigned.Merge(m, src)
+}
+func (m *EventEmergencySigned) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventEmergencySigned) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventEmergencySigned.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventEmergencySigned proto.InternalMessageInfo
+
+func (m *EventEmergencySigned) GetEmergencyId() uint64 {
+	if m != nil {
+		return m.EmergencyId
+	}
+	return 0
+}
+
+func (m *EventEmergencySigned) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
+func (m *EventEmergencySigned) GetWithdrawn() bool {
+	if m != nil {
+		return m.Withdrawn
+	}
+	return false
+}
+
+// EventEmergencyWaiting reports that the wait started, also when it starts again.
+type EventEmergencyWaiting struct {
+	EmergencyId        uint64 `protobuf:"varint,1,opt,name=emergency_id,json=emergencyId,proto3" json:"emergency_id,omitempty"`
+	EarliestPlanTime   uint64 `protobuf:"varint,2,opt,name=earliest_plan_time,json=earliestPlanTime,proto3" json:"earliest_plan_time,omitempty"`
+	EarliestPlanHeight uint64 `protobuf:"varint,3,opt,name=earliest_plan_height,json=earliestPlanHeight,proto3" json:"earliest_plan_height,omitempty"`
+	SameGroup          bool   `protobuf:"varint,4,opt,name=same_group,json=sameGroup,proto3" json:"same_group,omitempty"`
+}
+
+func (m *EventEmergencyWaiting) Reset()         { *m = EventEmergencyWaiting{} }
+func (m *EventEmergencyWaiting) String() string { return proto.CompactTextString(m) }
+func (*EventEmergencyWaiting) ProtoMessage()    {}
+func (*EventEmergencyWaiting) Descriptor() ([]byte, []int) {
+	return fileDescriptor_923e724279a60b4b, []int{10}
+}
+func (m *EventEmergencyWaiting) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventEmergencyWaiting) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventEmergencyWaiting.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventEmergencyWaiting) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventEmergencyWaiting.Merge(m, src)
+}
+func (m *EventEmergencyWaiting) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventEmergencyWaiting) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventEmergencyWaiting.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventEmergencyWaiting proto.InternalMessageInfo
+
+func (m *EventEmergencyWaiting) GetEmergencyId() uint64 {
+	if m != nil {
+		return m.EmergencyId
+	}
+	return 0
+}
+
+func (m *EventEmergencyWaiting) GetEarliestPlanTime() uint64 {
+	if m != nil {
+		return m.EarliestPlanTime
+	}
+	return 0
+}
+
+func (m *EventEmergencyWaiting) GetEarliestPlanHeight() uint64 {
+	if m != nil {
+		return m.EarliestPlanHeight
+	}
+	return 0
+}
+
+func (m *EventEmergencyWaiting) GetSameGroup() bool {
+	if m != nil {
+		return m.SameGroup
+	}
+	return false
+}
+
+// EventEmergencyInterrupted reports that too few validators agree again.
+type EventEmergencyInterrupted struct {
+	EmergencyId uint64 `protobuf:"varint,1,opt,name=emergency_id,json=emergencyId,proto3" json:"emergency_id,omitempty"`
+}
+
+func (m *EventEmergencyInterrupted) Reset()         { *m = EventEmergencyInterrupted{} }
+func (m *EventEmergencyInterrupted) String() string { return proto.CompactTextString(m) }
+func (*EventEmergencyInterrupted) ProtoMessage()    {}
+func (*EventEmergencyInterrupted) Descriptor() ([]byte, []int) {
+	return fileDescriptor_923e724279a60b4b, []int{11}
+}
+func (m *EventEmergencyInterrupted) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventEmergencyInterrupted) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventEmergencyInterrupted.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventEmergencyInterrupted) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventEmergencyInterrupted.Merge(m, src)
+}
+func (m *EventEmergencyInterrupted) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventEmergencyInterrupted) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventEmergencyInterrupted.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventEmergencyInterrupted proto.InternalMessageInfo
+
+func (m *EventEmergencyInterrupted) GetEmergencyId() uint64 {
+	if m != nil {
+		return m.EmergencyId
+	}
+	return 0
+}
+
+// EventEmergencyPlanned reports that the wait is over and the upgrade has its plan.
+type EventEmergencyPlanned struct {
+	EmergencyId   uint64 `protobuf:"varint,1,opt,name=emergency_id,json=emergencyId,proto3" json:"emergency_id,omitempty"`
+	PlannedHeight uint64 `protobuf:"varint,2,opt,name=planned_height,json=plannedHeight,proto3" json:"planned_height,omitempty"`
+	// The ordinary plan it replaced; empty when there was none.
+	ReplacedPlanName string `protobuf:"bytes,3,opt,name=replaced_plan_name,json=replacedPlanName,proto3" json:"replaced_plan_name,omitempty"`
+}
+
+func (m *EventEmergencyPlanned) Reset()         { *m = EventEmergencyPlanned{} }
+func (m *EventEmergencyPlanned) String() string { return proto.CompactTextString(m) }
+func (*EventEmergencyPlanned) ProtoMessage()    {}
+func (*EventEmergencyPlanned) Descriptor() ([]byte, []int) {
+	return fileDescriptor_923e724279a60b4b, []int{12}
+}
+func (m *EventEmergencyPlanned) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventEmergencyPlanned) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventEmergencyPlanned.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventEmergencyPlanned) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventEmergencyPlanned.Merge(m, src)
+}
+func (m *EventEmergencyPlanned) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventEmergencyPlanned) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventEmergencyPlanned.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventEmergencyPlanned proto.InternalMessageInfo
+
+func (m *EventEmergencyPlanned) GetEmergencyId() uint64 {
+	if m != nil {
+		return m.EmergencyId
+	}
+	return 0
+}
+
+func (m *EventEmergencyPlanned) GetPlannedHeight() uint64 {
+	if m != nil {
+		return m.PlannedHeight
+	}
+	return 0
+}
+
+func (m *EventEmergencyPlanned) GetReplacedPlanName() string {
+	if m != nil {
+		return m.ReplacedPlanName
+	}
+	return ""
+}
+
+// EventEmergencyFinished reports how a proposal ended.
+type EventEmergencyFinished struct {
+	EmergencyId uint64          `protobuf:"varint,1,opt,name=emergency_id,json=emergencyId,proto3" json:"emergency_id,omitempty"`
+	Status      EmergencyStatus `protobuf:"varint,2,opt,name=status,proto3,enum=timelock.v1.EmergencyStatus" json:"status,omitempty"`
+	Reason      string          `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// What became of the ordinary plan that was replaced; both empty when there was none.
+	RestoredPlanName string `protobuf:"bytes,4,opt,name=restored_plan_name,json=restoredPlanName,proto3" json:"restored_plan_name,omitempty"`
+	DroppedPlanName  string `protobuf:"bytes,5,opt,name=dropped_plan_name,json=droppedPlanName,proto3" json:"dropped_plan_name,omitempty"`
+}
+
+func (m *EventEmergencyFinished) Reset()         { *m = EventEmergencyFinished{} }
+func (m *EventEmergencyFinished) String() string { return proto.CompactTextString(m) }
+func (*EventEmergencyFinished) ProtoMessage()    {}
+func (*EventEmergencyFinished) Descriptor() ([]byte, []int) {
+	return fileDescriptor_923e724279a60b4b, []int{13}
+}
+func (m *EventEmergencyFinished) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EventEmergencyFinished) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EventEmergencyFinished.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EventEmergencyFinished) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EventEmergencyFinished.Merge(m, src)
+}
+func (m *EventEmergencyFinished) XXX_Size() int {
+	return m.Size()
+}
+func (m *EventEmergencyFinished) XXX_DiscardUnknown() {
+	xxx_messageInfo_EventEmergencyFinished.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EventEmergencyFinished proto.InternalMessageInfo
+
+func (m *EventEmergencyFinished) GetEmergencyId() uint64 {
+	if m != nil {
+		return m.EmergencyId
+	}
+	return 0
+}
+
+func (m *EventEmergencyFinished) GetStatus() EmergencyStatus {
+	if m != nil {
+		return m.Status
+	}
+	return EmergencyStatus_EMERGENCY_STATUS_UNSPECIFIED
+}
+
+func (m *EventEmergencyFinished) GetReason() string {
+	if m != nil {
+		return m.Reason
+	}
+	return ""
+}
+
+func (m *EventEmergencyFinished) GetRestoredPlanName() string {
+	if m != nil {
+		return m.RestoredPlanName
+	}
+	return ""
+}
+
+func (m *EventEmergencyFinished) GetDroppedPlanName() string {
+	if m != nil {
+		return m.DroppedPlanName
+	}
+	return ""
+}
+
 func init() {
 	proto.RegisterType((*EventOperationQueued)(nil), "timelock.v1.EventOperationQueued")
 	proto.RegisterType((*EventOperationExecuted)(nil), "timelock.v1.EventOperationExecuted")
@@ -484,47 +868,74 @@ func init() {
 	proto.RegisterType((*EventTimelockParamsUpdated)(nil), "timelock.v1.EventTimelockParamsUpdated")
 	proto.RegisterType((*EventCancellerProposed)(nil), "timelock.v1.EventCancellerProposed")
 	proto.RegisterType((*EventCancellerAccepted)(nil), "timelock.v1.EventCancellerAccepted")
+	proto.RegisterType((*EventEmergencyProposed)(nil), "timelock.v1.EventEmergencyProposed")
+	proto.RegisterType((*EventEmergencySigned)(nil), "timelock.v1.EventEmergencySigned")
+	proto.RegisterType((*EventEmergencyWaiting)(nil), "timelock.v1.EventEmergencyWaiting")
+	proto.RegisterType((*EventEmergencyInterrupted)(nil), "timelock.v1.EventEmergencyInterrupted")
+	proto.RegisterType((*EventEmergencyPlanned)(nil), "timelock.v1.EventEmergencyPlanned")
+	proto.RegisterType((*EventEmergencyFinished)(nil), "timelock.v1.EventEmergencyFinished")
 }
 
 func init() { proto.RegisterFile("timelock/v1/event.proto", fileDescriptor_923e724279a60b4b) }
 
 var fileDescriptor_923e724279a60b4b = []byte{
-	// 560 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x94, 0x54, 0xcb, 0x6e, 0xd3, 0x40,
-	0x14, 0xad, 0x49, 0x55, 0x29, 0x13, 0xda, 0x0a, 0x37, 0x24, 0x6e, 0x17, 0x26, 0x58, 0x42, 0x04,
-	0x24, 0x62, 0x2a, 0x36, 0x48, 0xac, 0x9a, 0x2a, 0x48, 0x45, 0xa0, 0x16, 0x93, 0xb2, 0x60, 0xc1,
-	0xc8, 0xf1, 0x5c, 0xc2, 0x08, 0x7b, 0xc6, 0x9a, 0xb1, 0xf3, 0xf8, 0x09, 0x84, 0xf8, 0x02, 0x3e,
-	0xa2, 0x1f, 0xc1, 0xb2, 0x62, 0x85, 0x58, 0xa1, 0xe4, 0x47, 0xd0, 0xd8, 0x63, 0xa3, 0x24, 0x8b,
-	0xa4, 0x4b, 0x9f, 0x73, 0xe6, 0xde, 0x73, 0xe6, 0x5e, 0x0f, 0x6a, 0x26, 0x34, 0x82, 0x90, 0x07,
-	0x5f, 0xdc, 0xd1, 0xb1, 0x0b, 0x23, 0x60, 0x49, 0x27, 0x16, 0x3c, 0xe1, 0x66, 0xad, 0x20, 0x3a,
-	0xa3, 0xe3, 0xa3, 0xc3, 0x80, 0xcb, 0x88, 0x4b, 0x9c, 0x51, 0x6e, 0xfe, 0x91, 0xeb, 0x9c, 0xaf,
-	0x06, 0xaa, 0xf7, 0xd4, 0xb9, 0xf3, 0x18, 0x84, 0x9f, 0x50, 0xce, 0xde, 0xa6, 0x90, 0x02, 0x31,
-	0xef, 0xa3, 0xdb, 0xbc, 0x80, 0x30, 0x25, 0x96, 0xd1, 0x32, 0xda, 0xdb, 0x5e, 0xad, 0xc4, 0xce,
-	0x88, 0xf9, 0x10, 0xed, 0xc3, 0x04, 0x82, 0x34, 0xf1, 0x07, 0x21, 0x60, 0xd5, 0xd0, 0xba, 0x95,
-	0xa9, 0xf6, 0xfe, 0xc3, 0x7d, 0x1a, 0x81, 0xf9, 0x18, 0xdd, 0x89, 0x40, 0x4a, 0x7f, 0x08, 0x38,
-	0x99, 0xc6, 0x80, 0x53, 0x11, 0x4a, 0xab, 0xd2, 0xaa, 0xb4, 0xab, 0xde, 0xbe, 0x26, 0xfa, 0xd3,
-	0x18, 0x2e, 0x45, 0x28, 0x9d, 0x17, 0xa8, 0xb1, 0xe8, 0xa7, 0x97, 0xd5, 0xda, 0xc8, 0x91, 0xf3,
-	0x7d, 0x25, 0xcd, 0x4b, 0x9f, 0x86, 0x9b, 0xa5, 0x79, 0x8a, 0xea, 0x9f, 0x32, 0x31, 0x2e, 0xbc,
-	0x52, 0x46, 0x60, 0x92, 0x45, 0xda, 0xf5, 0xcc, 0x9c, 0x7b, 0x93, 0x53, 0x67, 0x8a, 0x31, 0x1f,
-	0xa0, 0x3d, 0x85, 0xa6, 0x02, 0xb0, 0x00, 0x5f, 0x72, 0x66, 0x55, 0x5a, 0x46, 0xbb, 0xea, 0xed,
-	0x6a, 0xd4, 0xcb, 0x40, 0xe7, 0x87, 0x81, 0x9a, 0x8b, 0xa6, 0x4e, 0x7d, 0x16, 0x40, 0xb8, 0xa1,
-	0xaf, 0x57, 0xa8, 0x1e, 0x14, 0x7a, 0x3c, 0x98, 0x62, 0x9f, 0x10, 0x01, 0x52, 0x66, 0xbe, 0xaa,
-	0x5d, 0xeb, 0xd7, 0xd5, 0x93, 0xba, 0x9e, 0xe8, 0x49, 0xce, 0xbc, 0x4b, 0x04, 0x65, 0x43, 0xcf,
-	0x2c, 0x4f, 0x75, 0xa7, 0x9a, 0x31, 0x1b, 0x68, 0x67, 0xc1, 0xa9, 0xfe, 0x72, 0xfe, 0xac, 0x58,
-	0xec, 0x4d, 0x62, 0x20, 0x34, 0xd9, 0xd8, 0x22, 0x14, 0xfa, 0x1b, 0x59, 0x2c, 0x4f, 0xad, 0xb5,
-	0x68, 0x3e, 0x47, 0x56, 0x2c, 0x60, 0x44, 0x79, 0x2a, 0xf1, 0xf2, 0xd6, 0x6d, 0x67, 0x96, 0x1a,
-	0x05, 0xdf, 0x5b, 0xd8, 0x3e, 0xe7, 0x23, 0x3a, 0xca, 0xb2, 0xf5, 0xf5, 0x1f, 0x71, 0xe1, 0x0b,
-	0x3f, 0x92, 0x97, 0x31, 0xf1, 0x55, 0xbc, 0x7b, 0xa8, 0xc6, 0x43, 0x82, 0x47, 0x20, 0x24, 0xe5,
-	0x4c, 0xa7, 0x43, 0x3c, 0x24, 0xef, 0x73, 0x44, 0x09, 0x18, 0x8c, 0x4b, 0x41, 0xbe, 0xe1, 0x88,
-	0xc1, 0x58, 0x0b, 0x1c, 0xa6, 0x37, 0xb6, 0x98, 0xaa, 0xb8, 0x10, 0x3c, 0xe6, 0x12, 0x88, 0xd9,
-	0x47, 0x87, 0x31, 0x30, 0x42, 0xd9, 0x10, 0x17, 0xc3, 0x10, 0xe5, 0xe5, 0x18, 0x6b, 0x2e, 0xa7,
-	0xa9, 0x8f, 0x96, 0x65, 0x35, 0xed, 0x5c, 0x19, 0xcb, 0x0d, 0x4f, 0x82, 0x00, 0x62, 0x15, 0xe6,
-	0x35, 0xba, 0xab, 0xc2, 0xdc, 0xbc, 0xd9, 0x01, 0x0f, 0xc9, 0x72, 0x23, 0x55, 0x4d, 0x25, 0x5f,
-	0xad, 0xb6, 0x6e, 0xae, 0x07, 0x0c, 0xc6, 0xcb, 0xd5, 0xba, 0xa7, 0x3f, 0x67, 0xb6, 0x71, 0x3d,
-	0xb3, 0x8d, 0xbf, 0x33, 0xdb, 0xf8, 0x36, 0xb7, 0xb7, 0xae, 0xe7, 0xf6, 0xd6, 0xef, 0xb9, 0xbd,
-	0xf5, 0xe1, 0xd1, 0x90, 0x26, 0x9f, 0xd3, 0x41, 0x27, 0xe0, 0x91, 0xdb, 0x17, 0x29, 0x9c, 0xc7,
-	0xc0, 0x5c, 0xc6, 0x09, 0xb8, 0x13, 0xb7, 0x7c, 0xdf, 0xd4, 0xc3, 0x21, 0x07, 0x3b, 0xd9, 0xab,
-	0xf5, 0xec, 0x5f, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x9f, 0x5a, 0x1e, 0xf8, 0x04, 0x00, 0x00,
+	// 884 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x94, 0x56, 0xdd, 0x6e, 0x1b, 0x45,
+	0x18, 0xcd, 0x12, 0x13, 0xd5, 0x93, 0xe6, 0xa7, 0x5b, 0x37, 0x71, 0x42, 0x31, 0xe9, 0x4a, 0x15,
+	0x01, 0x15, 0xbb, 0x05, 0x2e, 0x90, 0x90, 0x90, 0x9a, 0xca, 0xa5, 0x41, 0x40, 0xc3, 0xd6, 0x05,
+	0x89, 0x0b, 0x56, 0x93, 0x9d, 0x8f, 0xf5, 0x88, 0xdd, 0x99, 0xd5, 0xcc, 0xac, 0x1d, 0xbf, 0x04,
+	0x20, 0x1e, 0xa0, 0xe2, 0x21, 0x7a, 0xc3, 0x1b, 0x70, 0x59, 0x71, 0x85, 0xb8, 0x42, 0xf1, 0x8b,
+	0xa0, 0x99, 0x9d, 0xd9, 0x78, 0x63, 0xa1, 0x6c, 0xef, 0xec, 0xef, 0x9c, 0x99, 0x39, 0xe7, 0x9b,
+	0xb3, 0xdf, 0x2e, 0xda, 0x55, 0x34, 0x83, 0x94, 0xc7, 0x3f, 0x0d, 0x26, 0x0f, 0x06, 0x30, 0x01,
+	0xa6, 0xfa, 0xb9, 0xe0, 0x8a, 0xfb, 0xeb, 0x0e, 0xe8, 0x4f, 0x1e, 0xec, 0xef, 0xc5, 0x5c, 0x66,
+	0x5c, 0x46, 0x06, 0x1a, 0x94, 0x7f, 0x4a, 0xde, 0xfe, 0x5b, 0xb5, 0x0d, 0x32, 0x10, 0x09, 0xb0,
+	0x78, 0x56, 0x82, 0xc1, 0xcf, 0x1e, 0xea, 0x0c, 0xf5, 0xa6, 0x4f, 0x73, 0x10, 0x58, 0x51, 0xce,
+	0xbe, 0x29, 0xa0, 0x00, 0xe2, 0xdf, 0x41, 0xd7, 0xb9, 0x2b, 0x45, 0x94, 0x74, 0xbd, 0x03, 0xef,
+	0xb0, 0x15, 0xae, 0x57, 0xb5, 0x63, 0xe2, 0xbf, 0x8b, 0xb6, 0xe0, 0x0c, 0xe2, 0x42, 0xe1, 0xd3,
+	0x14, 0x22, 0x7d, 0x4a, 0xf7, 0x0d, 0xc3, 0xda, 0xbc, 0x28, 0x8f, 0x68, 0x06, 0xfe, 0xfb, 0xe8,
+	0x46, 0x06, 0x52, 0xe2, 0x04, 0x22, 0x35, 0xcb, 0x21, 0x2a, 0x44, 0x2a, 0xbb, 0xab, 0x07, 0xab,
+	0x87, 0xed, 0x70, 0xcb, 0x02, 0xa3, 0x59, 0x0e, 0xcf, 0x45, 0x2a, 0x83, 0x4f, 0xd1, 0x4e, 0x5d,
+	0xcf, 0xd0, 0xec, 0xd5, 0x48, 0x51, 0xf0, 0xdb, 0x92, 0x9b, 0xc7, 0x98, 0xa6, 0xcd, 0xdc, 0xdc,
+	0x47, 0x9d, 0x1f, 0x0d, 0x39, 0x72, 0x5a, 0x29, 0x23, 0x70, 0x66, 0x2c, 0x6d, 0x84, 0x7e, 0x89,
+	0x7d, 0x55, 0x42, 0xc7, 0x1a, 0xf1, 0xef, 0xa2, 0x4d, 0x5d, 0x2d, 0x04, 0x44, 0x02, 0xb0, 0xe4,
+	0xac, 0xbb, 0x7a, 0xe0, 0x1d, 0xb6, 0xc3, 0x0d, 0x5b, 0x0d, 0x4d, 0x31, 0xf8, 0xdd, 0x43, 0xbb,
+	0x75, 0x51, 0x8f, 0x30, 0x8b, 0x21, 0x6d, 0xa8, 0xeb, 0x0b, 0xd4, 0x89, 0x1d, 0x3f, 0x3a, 0x9d,
+	0x45, 0x98, 0x10, 0x01, 0x52, 0x1a, 0x5d, 0xed, 0xa3, 0xee, 0x5f, 0x2f, 0x3f, 0xe8, 0xd8, 0xeb,
+	0x7e, 0x58, 0x22, 0xcf, 0x94, 0xa0, 0x2c, 0x09, 0xfd, 0x6a, 0xd5, 0xd1, 0xcc, 0x22, 0xfe, 0x0e,
+	0x5a, 0xab, 0x29, 0xb5, 0xff, 0x82, 0x7f, 0x96, 0x24, 0x0e, 0xcf, 0x72, 0x20, 0x54, 0x35, 0x96,
+	0x08, 0x8e, 0xff, 0x5a, 0x12, 0xab, 0x55, 0x57, 0x4a, 0xf4, 0x3f, 0x41, 0xdd, 0x5c, 0xc0, 0x84,
+	0xf2, 0x42, 0x46, 0x97, 0x53, 0xd7, 0x32, 0x92, 0x76, 0x1c, 0x3e, 0xac, 0xa5, 0x2f, 0xf8, 0x01,
+	0xed, 0x1b, 0x6f, 0x23, 0xfb, 0x18, 0x9c, 0x60, 0x81, 0x33, 0xf9, 0x3c, 0x27, 0x58, 0xdb, 0x7b,
+	0x07, 0xad, 0xf3, 0x94, 0x44, 0x13, 0x10, 0x92, 0x72, 0x66, 0xdd, 0x21, 0x9e, 0x92, 0x6f, 0xcb,
+	0x8a, 0x26, 0x30, 0x98, 0x56, 0x84, 0x32, 0xe1, 0x88, 0xc1, 0xd4, 0x12, 0x02, 0x66, 0x13, 0xeb,
+	0x6e, 0x55, 0x9c, 0x08, 0x9e, 0x73, 0x09, 0xc4, 0x1f, 0xa1, 0xbd, 0x1c, 0x18, 0xa1, 0x2c, 0x89,
+	0xdc, 0x65, 0x88, 0xaa, 0x39, 0xde, 0x15, 0xcd, 0xd9, 0xb5, 0x4b, 0xab, 0x6d, 0x2d, 0x1c, 0xbc,
+	0xf4, 0x2e, 0x1f, 0xf8, 0x30, 0x8e, 0x21, 0xd7, 0x66, 0xbe, 0x44, 0xb7, 0xb4, 0x99, 0xd7, 0x3f,
+	0xec, 0x26, 0x4f, 0xc9, 0xe5, 0x83, 0xf4, 0x6e, 0xda, 0xf9, 0xf2, 0x6e, 0x57, 0xdd, 0xeb, 0x4d,
+	0x06, 0xd3, 0x25, 0xd9, 0x2f, 0x9c, 0xec, 0xa1, 0x1b, 0x41, 0x55, 0x9f, 0xee, 0xa0, 0xeb, 0xd5,
+	0x5c, 0x5a, 0x88, 0x58, 0x55, 0x3b, 0x36, 0x94, 0x98, 0x33, 0x05, 0x4c, 0x45, 0x63, 0x2c, 0xc7,
+	0xa5, 0x84, 0x70, 0xdd, 0xd6, 0x9e, 0x60, 0x39, 0xf6, 0x7d, 0xd4, 0x62, 0x38, 0x03, 0x9b, 0x1b,
+	0xf3, 0x5b, 0x4f, 0x1e, 0x49, 0x13, 0xa6, 0x6f, 0x00, 0x18, 0x91, 0x8b, 0x71, 0xd9, 0xb2, 0xc0,
+	0x90, 0x11, 0x69, 0x72, 0xf2, 0xc2, 0x0d, 0x8f, 0x4a, 0xe0, 0x33, 0x9a, 0xb0, 0x66, 0xf2, 0x86,
+	0xe8, 0xc6, 0x04, 0xa7, 0x94, 0x60, 0xc5, 0x9b, 0xb7, 0x69, 0xbb, 0x5a, 0xe2, 0x3a, 0x7e, 0x1b,
+	0xb5, 0xa7, 0x54, 0x8d, 0x89, 0xc0, 0xd3, 0x32, 0xff, 0xd7, 0xc2, 0x8b, 0x42, 0xf0, 0x87, 0x87,
+	0x6e, 0xd5, 0x05, 0x7e, 0x87, 0xa9, 0xa2, 0x2c, 0x69, 0xa2, 0xf0, 0x1e, 0xf2, 0x01, 0x8b, 0x94,
+	0x82, 0x54, 0x51, 0x9e, 0x62, 0xb6, 0x38, 0xaf, 0xb7, 0x1d, 0x72, 0x92, 0x62, 0x66, 0x26, 0xf6,
+	0x7d, 0xd4, 0xa9, 0xb3, 0xc7, 0x40, 0x93, 0xb1, 0x32, 0x9a, 0x5a, 0xa1, 0xbf, 0xc8, 0x7f, 0x62,
+	0x10, 0xff, 0x6d, 0x84, 0x24, 0xce, 0x20, 0x4a, 0x04, 0x2f, 0x72, 0xd3, 0xe2, 0x6b, 0x61, 0x5b,
+	0x57, 0x3e, 0xd7, 0x85, 0xe0, 0x33, 0xb4, 0x57, 0x97, 0x7e, 0xcc, 0x14, 0x08, 0x51, 0xe4, 0xaa,
+	0x51, 0x83, 0x83, 0x5f, 0x96, 0xbc, 0xeb, 0xb3, 0x1b, 0xde, 0xce, 0x5d, 0xb4, 0x99, 0x97, 0x6c,
+	0xe7, 0xa3, 0xf4, 0xbd, 0x61, 0xab, 0xd6, 0xc2, 0x3d, 0xe4, 0x0b, 0xc8, 0x53, 0x1c, 0x03, 0x29,
+	0x4d, 0x2f, 0xc4, 0x69, 0xdb, 0x21, 0xfa, 0xd8, 0xaf, 0x71, 0x06, 0xc1, 0x7c, 0x29, 0xcf, 0x8f,
+	0x29, 0xa3, 0x72, 0xdc, 0x4c, 0xd2, 0xc7, 0x68, 0x4d, 0x2a, 0xac, 0x8a, 0x32, 0x25, 0x9b, 0x1f,
+	0xde, 0xee, 0x2f, 0xbc, 0xcd, 0xfb, 0x17, 0x09, 0x34, 0x9c, 0xd0, 0x72, 0xff, 0x77, 0x38, 0x1a,
+	0xe5, 0x52, 0x71, 0x51, 0x53, 0xde, 0x72, 0xca, 0x4b, 0xc4, 0x29, 0xd7, 0x0f, 0x05, 0x11, 0x3c,
+	0xcf, 0x6b, 0xe4, 0x37, 0x0d, 0x79, 0xcb, 0x02, 0x8e, 0x7b, 0xf4, 0xe8, 0xcf, 0xf3, 0x9e, 0xf7,
+	0xea, 0xbc, 0xe7, 0xfd, 0x7b, 0xde, 0xf3, 0x7e, 0x9d, 0xf7, 0x56, 0x5e, 0xcd, 0x7b, 0x2b, 0x7f,
+	0xcf, 0x7b, 0x2b, 0xdf, 0xbf, 0x97, 0x50, 0x35, 0x2e, 0x4e, 0xfb, 0x31, 0xcf, 0x06, 0x23, 0x51,
+	0xc0, 0xd3, 0x1c, 0xd8, 0x80, 0x71, 0x02, 0x83, 0xb3, 0x41, 0xf5, 0xc5, 0xa1, 0x5f, 0xf7, 0xf2,
+	0x74, 0xcd, 0x7c, 0x6b, 0x7c, 0xf4, 0x5f, 0x00, 0x00, 0x00, 0xff, 0xff, 0x3a, 0x14, 0x67, 0x26,
+	0xcb, 0x08, 0x00, 0x00,
 }
 
 func (m *EventOperationQueued) Marshal() (dAtA []byte, err error) {
@@ -826,6 +1237,268 @@ func (m *EventCancellerAccepted) MarshalToSizedBuffer(dAtA []byte) (int, error) 
 	return len(dAtA) - i, nil
 }
 
+func (m *EventEmergencyProposed) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventEmergencyProposed) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventEmergencyProposed) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.SigningEndsTime != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.SigningEndsTime))
+		i--
+		dAtA[i] = 0x20
+	}
+	if len(m.Name) > 0 {
+		i -= len(m.Name)
+		copy(dAtA[i:], m.Name)
+		i = encodeVarintEvent(dAtA, i, uint64(len(m.Name)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if len(m.ContentHash) > 0 {
+		i -= len(m.ContentHash)
+		copy(dAtA[i:], m.ContentHash)
+		i = encodeVarintEvent(dAtA, i, uint64(len(m.ContentHash)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.EmergencyId != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EmergencyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *EventEmergencySigned) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventEmergencySigned) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventEmergencySigned) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Withdrawn {
+		i--
+		if m.Withdrawn {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x18
+	}
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintEvent(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.EmergencyId != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EmergencyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *EventEmergencyWaiting) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventEmergencyWaiting) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventEmergencyWaiting) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.SameGroup {
+		i--
+		if m.SameGroup {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.EarliestPlanHeight != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EarliestPlanHeight))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.EarliestPlanTime != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EarliestPlanTime))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.EmergencyId != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EmergencyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *EventEmergencyInterrupted) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventEmergencyInterrupted) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventEmergencyInterrupted) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.EmergencyId != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EmergencyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *EventEmergencyPlanned) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventEmergencyPlanned) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventEmergencyPlanned) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.ReplacedPlanName) > 0 {
+		i -= len(m.ReplacedPlanName)
+		copy(dAtA[i:], m.ReplacedPlanName)
+		i = encodeVarintEvent(dAtA, i, uint64(len(m.ReplacedPlanName)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if m.PlannedHeight != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.PlannedHeight))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.EmergencyId != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EmergencyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *EventEmergencyFinished) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EventEmergencyFinished) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EventEmergencyFinished) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.DroppedPlanName) > 0 {
+		i -= len(m.DroppedPlanName)
+		copy(dAtA[i:], m.DroppedPlanName)
+		i = encodeVarintEvent(dAtA, i, uint64(len(m.DroppedPlanName)))
+		i--
+		dAtA[i] = 0x2a
+	}
+	if len(m.RestoredPlanName) > 0 {
+		i -= len(m.RestoredPlanName)
+		copy(dAtA[i:], m.RestoredPlanName)
+		i = encodeVarintEvent(dAtA, i, uint64(len(m.RestoredPlanName)))
+		i--
+		dAtA[i] = 0x22
+	}
+	if len(m.Reason) > 0 {
+		i -= len(m.Reason)
+		copy(dAtA[i:], m.Reason)
+		i = encodeVarintEvent(dAtA, i, uint64(len(m.Reason)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if m.Status != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.Status))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.EmergencyId != 0 {
+		i = encodeVarintEvent(dAtA, i, uint64(m.EmergencyId))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func encodeVarintEvent(dAtA []byte, offset int, v uint64) int {
 	offset -= sovEvent(v)
 	base := offset
@@ -971,6 +1644,127 @@ func (m *EventCancellerAccepted) Size() (n int) {
 		n += 1 + l + sovEvent(uint64(l))
 	}
 	l = len(m.NewCancellerAddress)
+	if l > 0 {
+		n += 1 + l + sovEvent(uint64(l))
+	}
+	return n
+}
+
+func (m *EventEmergencyProposed) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.EmergencyId != 0 {
+		n += 1 + sovEvent(uint64(m.EmergencyId))
+	}
+	l = len(m.ContentHash)
+	if l > 0 {
+		n += 1 + l + sovEvent(uint64(l))
+	}
+	l = len(m.Name)
+	if l > 0 {
+		n += 1 + l + sovEvent(uint64(l))
+	}
+	if m.SigningEndsTime != 0 {
+		n += 1 + sovEvent(uint64(m.SigningEndsTime))
+	}
+	return n
+}
+
+func (m *EventEmergencySigned) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.EmergencyId != 0 {
+		n += 1 + sovEvent(uint64(m.EmergencyId))
+	}
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovEvent(uint64(l))
+	}
+	if m.Withdrawn {
+		n += 2
+	}
+	return n
+}
+
+func (m *EventEmergencyWaiting) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.EmergencyId != 0 {
+		n += 1 + sovEvent(uint64(m.EmergencyId))
+	}
+	if m.EarliestPlanTime != 0 {
+		n += 1 + sovEvent(uint64(m.EarliestPlanTime))
+	}
+	if m.EarliestPlanHeight != 0 {
+		n += 1 + sovEvent(uint64(m.EarliestPlanHeight))
+	}
+	if m.SameGroup {
+		n += 2
+	}
+	return n
+}
+
+func (m *EventEmergencyInterrupted) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.EmergencyId != 0 {
+		n += 1 + sovEvent(uint64(m.EmergencyId))
+	}
+	return n
+}
+
+func (m *EventEmergencyPlanned) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.EmergencyId != 0 {
+		n += 1 + sovEvent(uint64(m.EmergencyId))
+	}
+	if m.PlannedHeight != 0 {
+		n += 1 + sovEvent(uint64(m.PlannedHeight))
+	}
+	l = len(m.ReplacedPlanName)
+	if l > 0 {
+		n += 1 + l + sovEvent(uint64(l))
+	}
+	return n
+}
+
+func (m *EventEmergencyFinished) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.EmergencyId != 0 {
+		n += 1 + sovEvent(uint64(m.EmergencyId))
+	}
+	if m.Status != 0 {
+		n += 1 + sovEvent(uint64(m.Status))
+	}
+	l = len(m.Reason)
+	if l > 0 {
+		n += 1 + l + sovEvent(uint64(l))
+	}
+	l = len(m.RestoredPlanName)
+	if l > 0 {
+		n += 1 + l + sovEvent(uint64(l))
+	}
+	l = len(m.DroppedPlanName)
 	if l > 0 {
 		n += 1 + l + sovEvent(uint64(l))
 	}
@@ -1839,6 +2633,779 @@ func (m *EventCancellerAccepted) Unmarshal(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			m.NewCancellerAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEvent(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventEmergencyProposed) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEvent
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventEmergencyProposed: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventEmergencyProposed: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EmergencyId", wireType)
+			}
+			m.EmergencyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EmergencyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ContentHash", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEvent
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ContentHash = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Name", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEvent
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Name = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SigningEndsTime", wireType)
+			}
+			m.SigningEndsTime = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SigningEndsTime |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEvent(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventEmergencySigned) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEvent
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventEmergencySigned: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventEmergencySigned: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EmergencyId", wireType)
+			}
+			m.EmergencyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EmergencyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEvent
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Withdrawn", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Withdrawn = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEvent(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventEmergencyWaiting) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEvent
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventEmergencyWaiting: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventEmergencyWaiting: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EmergencyId", wireType)
+			}
+			m.EmergencyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EmergencyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EarliestPlanTime", wireType)
+			}
+			m.EarliestPlanTime = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EarliestPlanTime |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EarliestPlanHeight", wireType)
+			}
+			m.EarliestPlanHeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EarliestPlanHeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SameGroup", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.SameGroup = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEvent(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventEmergencyInterrupted) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEvent
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventEmergencyInterrupted: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventEmergencyInterrupted: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EmergencyId", wireType)
+			}
+			m.EmergencyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EmergencyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEvent(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventEmergencyPlanned) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEvent
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventEmergencyPlanned: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventEmergencyPlanned: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EmergencyId", wireType)
+			}
+			m.EmergencyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EmergencyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PlannedHeight", wireType)
+			}
+			m.PlannedHeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.PlannedHeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ReplacedPlanName", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEvent
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ReplacedPlanName = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEvent(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EventEmergencyFinished) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEvent
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EventEmergencyFinished: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EventEmergencyFinished: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EmergencyId", wireType)
+			}
+			m.EmergencyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EmergencyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Status", wireType)
+			}
+			m.Status = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Status |= EmergencyStatus(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Reason", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEvent
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Reason = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RestoredPlanName", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEvent
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.RestoredPlanName = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 5:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DroppedPlanName", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEvent
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthEvent
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthEvent
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.DroppedPlanName = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
