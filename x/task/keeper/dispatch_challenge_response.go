@@ -52,7 +52,11 @@ func (m msgServer) RespondDispatchChallenge(ctx context.Context, req *types.MsgR
 			if err != nil {
 				return row, 0, err
 			}
-			if reject == nil || !bytes.Equal(reject.TaskId, row.TaskId) || !bytes.Equal(reject.TaskHash, core.AcceptedTaskHash) || !bytes.Equal(reject.DispatchTicketHash, row.GetChallengedTicketHash()) || !sameCandidateMember(reject.Member, attempt.Member) {
+			// An order sent again after a failed round is signed again, so the rejects
+			// of the earlier rounds name another task hash. The record holds the hash
+			// of the ticket and the digest of the reject, which settle it alone.
+			anyTaskHash := params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV5
+			if reject == nil || !bytes.Equal(reject.TaskId, row.TaskId) || !anyTaskHash && !bytes.Equal(reject.TaskHash, core.AcceptedTaskHash) || !bytes.Equal(reject.DispatchTicketHash, row.GetChallengedTicketHash()) || !sameCandidateMember(reject.Member, attempt.Member) {
 				return row, 0, invalidDispatchChallengeProof("reject response scope mismatch")
 			}
 			digest, err := m.k.verifyDispatchMaterial(ctx, dispatchRejectMessageName, reject, &record.EarliestSubmitHeight, &record.BoundChangeHeight)

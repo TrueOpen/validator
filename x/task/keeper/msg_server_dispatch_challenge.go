@@ -91,13 +91,16 @@ func (m msgServer) ChallengeDispatchDraw(ctx context.Context, req *types.MsgChal
 		if err := m.k.identifyDispatchChallenge(ctx, &row); err != nil {
 			return row, 0, err
 		}
-		record, err = m.k.judgedDraw(ctx, record)
+		record, asClaimed, err := m.k.judgedDraw(ctx, record)
 		if err != nil {
 			return row, 0, err
 		}
 		inputs, err := m.k.dispatchChallengeDrawInputs(ctx, record, core, req.DispatchRound, req.Roster, req.GetFirstRoundRoster(), params)
 		if err != nil {
 			return row, 0, err
+		}
+		if asClaimed {
+			inputs.params = claimedStickyParams(record, inputs.params)
 		}
 		order, sticky, err := dispatchExpectedOrder(sdkContextFrom(ctx).ChainID(), record, inputs.first, inputs.pool, inputs.classes, inputs.params, core.OrderSequence)
 		if err != nil {
