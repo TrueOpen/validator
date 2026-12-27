@@ -1145,3 +1145,33 @@ func TestBootstrapMessagesMatchTheWalletVectors(t *testing.T) {
 		require.Equal(t, want, string(sorted))
 	}
 }
+
+// TestBarAfterSlashTellsTheHub has the hub follow a GPU slot that went with a slash of
+// another role. A hub that fails changes nothing about the bar.
+func TestBarAfterSlashTellsTheHub(t *testing.T) {
+	for name, tc := range map[string]struct {
+		gpu, refuse bool
+		told        int
+	}{
+		"a GPU slot":      {gpu: true, told: 1},
+		"no GPU slot":     {},
+		"the hub refuses": {gpu: true, refuse: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, holder := newBootstrapFixture(t), bootstrapHolder(1)
+			f.lend(t, holder, uint32(types.StakeRole_STAKE_ROLE_VALIDATOR), 100, bootstrapStart+10)
+			if tc.gpu {
+				f.lend(t, holder, roleGPU, 50, bootstrapStart+10)
+			}
+			f.hub.told, f.hub.refuse = nil, tc.refuse
+			f.k.barAfterSlash(f.ctx, holder, f.address(t, holder), blacklistReasonDoubleSign)
+			require.Len(t, f.hub.told, tc.told)
+			require.Zero(t, f.held(t, holder, roleGPU))
+			require.Zero(t, f.held(t, holder, uint32(types.StakeRole_STAKE_ROLE_VALIDATOR)))
+			barred, err := f.k.isBarred(f.ctx, holder)
+			require.NoError(t, err)
+			require.True(t, barred)
+			require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
+		})
+	}
+}

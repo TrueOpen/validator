@@ -107,6 +107,7 @@ func (s c3HubStub) ApplyV1VerifierPenalty(ctx context.Context, operator string, 
 		c.bonds[operator] -= applied
 		c.securityFund += applied
 	}
+	c.replays[string(sourceID)] = true // a failed slash leaves no summary
 	s.c3.slashes = append(s.c3.slashes, c3Slash{operator: operator, requested: requested, applied: applied})
 	return applied, false, nil
 }

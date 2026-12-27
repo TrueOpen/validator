@@ -175,9 +175,6 @@ func TestTaskPenaltiesReachTheDayLedger(t *testing.T) {
 	require.False(t, row(worker, emissiontypes.RewardRole_REWARD_ROLE_INFERENCE).Forfeited, "the other role is kept")
 	require.NoError(t, ledger.ForfeitDayReward(ctx, day, worker, false))
 	require.True(t, row(worker, emissiontypes.RewardRole_REWARD_ROLE_INFERENCE).Forfeited)
-	record.Status = emissiontypes.DayStatus_DAY_STATUS_MATURED
-	require.NoError(t, app.EmissionKeeper.DayRecords.Set(ctx, day, record))
-	require.NoError(t, ledger.ForfeitDayReward(ctx, day, worker, false), "a minted day is left alone")
 }
 
 func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {

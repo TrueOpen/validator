@@ -178,10 +178,8 @@ func (k Keeper) slashValidator(ctx context.Context, validator sdk.AccAddress, fr
 		} else if frozen != fromBootstrap {
 			return 0, types.ErrOperatorBook.Wrapf("the bootstrap slot gave %d of %d", frozen, fromBootstrap)
 		}
-		// It also touches the slots of other roles, which must not stop the slash.
-		eachRow(ctx, "blacklist from bootstrap funds", []string{address}, func(ctx context.Context, _ string) error {
-			return bootstrap.barFromBootstrap(ctx, validator, blacklistReasonDoubleSign)
-		})
+		// It also takes back the slots of the other roles.
+		bootstrap.barAfterSlash(ctx, validator, address, blacklistReasonDoubleSign)
 	}
 	if err := k.paySecurityFund(ctx, fromReal+fromUnbonding+fromDelegated); err != nil {
 		return 0, err
