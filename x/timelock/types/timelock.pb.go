@@ -81,7 +81,9 @@ type TimelockParamsV1 struct {
 	// The only address that can cancel a queued operation, meant to be a custody
 	// account. Such an account can also let a queued software upgrade run at once
 	// (custody.v1.MsgCustodyExpediteUpgrade). It can do nothing else here: it cannot
-	// queue or change an operation. Empty turns both off.
+	// queue or change an operation. Empty turns both off. An update that names another
+	// address does not change it yet: that address has to accept first
+	// (MsgAcceptTimelockCanceller), and until then the present one keeps its rights.
 	CancellerAddress string `protobuf:"bytes,6,opt,name=canceller_address,json=cancellerAddress,proto3" json:"canceller_address,omitempty"`
 }
 

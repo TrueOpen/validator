@@ -46,9 +46,21 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyAcceptCanceller": {
+      "description": "CustodyAcceptCanceller is the content of an ACCEPT_CANCELLER proposal.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyAction": {
       "description": "CustodyAction is the stored content of one proposal. No signed message\ncontains it.",
       "properties": {
+        "accept_canceller": {
+          "$ref": "#/definitions/custody.v1.CustodyAcceptCanceller"
+        },
         "allocate_bootstrap": {
           "$ref": "#/definitions/custody.v1.CustodyAllocateBootstrap"
         },
@@ -87,7 +99,7 @@
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Let one software upgrade in the timelock run at once. It has no delay.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Let one software upgrade in the timelock run at once. It has no delay.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -100,7 +112,8 @@
         "CUSTODY_ACTION_KIND_BUILDER_PAYEE",
         "CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED",
         "CUSTODY_ACTION_KIND_REVIEW_PENALTIES",
-        "CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE"
+        "CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE",
+        "CUSTODY_ACTION_KIND_ACCEPT_CANCELLER"
       ],
       "type": "string"
     },
@@ -119,6 +132,11 @@
         },
         "role": {
           "$ref": "#/definitions/custody.v1.CustodyStakeRole"
+        },
+        "verified_cards": {
+          "description": "See stakebook.v1.MsgAllocateBootstrap.verified_cards.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -909,6 +927,10 @@
           "description": "Largest number of reward days one MsgClaimRewards may cover.",
           "format": "int64",
           "type": "integer"
+        },
+        "max_order_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most of the compute amount of one order that earns emission. The rest is paid as\nbefore and earns nothing. Zero sets no limit."
         },
         "max_reward_rows_per_block": {
           "description": "Reward rows converted into stake or expired per block.",
@@ -6774,6 +6796,11 @@
         },
         "role": {
           "$ref": "#/definitions/stakebook.v1.StakeRole"
+        },
+        "verified_cards": {
+          "description": "Cards of the holder that were verified when funds were last allocated, in the GPU\nrole; zero reads as one.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -7321,7 +7348,11 @@
         },
         "per_address_cap": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Most one address may hold in the role; zero means only cap applies."
+          "description": "Most one address may hold in the role, for GPU nodes with one card; zero means\nonly cap applies."
+        },
+        "per_cluster_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most one address may hold in the GPU role with several verified cards, see\nMsgAllocateBootstrap.verified_cards. Zero for the other roles; zero for GPU means\nthat an address counts as one card."
         },
         "role": {
           "$ref": "#/definitions/stakebook.v1.StakeRole"
@@ -7534,6 +7565,10 @@
         "delegated_total": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "delegation_closed": {
+          "description": "Set by the validator: it takes no new delegation. What is delegated stays, and\nearns and leaves as before.",
+          "type": "boolean"
+        },
         "exited": {
           "description": "Set once the validator left the active set in an orderly exit.",
           "type": "boolean"
@@ -7575,6 +7610,10 @@
     "stakebook.v1.ValidatorView": {
       "description": "ValidatorView is one validator with its delegation room.",
       "properties": {
+        "accepts_delegation": {
+          "description": "Whether the validator takes a new delegation now: it is not closed, not jailed and\nhas not left. How much it takes is delegation_remaining.",
+          "type": "boolean"
+        },
         "delegation_cap": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -15573,6 +15612,10 @@
         },
         "params": {
           "$ref": "#/definitions/timelock.v1.TimelockParamsV1"
+        },
+        "pending_canceller_address": {
+          "description": "See GenesisState.pending_canceller_address.",
+          "type": "string"
         }
       },
       "type": "object"
@@ -15664,7 +15707,7 @@
       "description": "TimelockParamsV1 is the governed parameter root of the timelock.",
       "properties": {
         "canceller_address": {
-          "description": "The only address that can cancel a queued operation, meant to be a custody\naccount. Such an account can also let a queued software upgrade run at once\n(custody.v1.MsgCustodyExpediteUpgrade). It can do nothing else here: it cannot\nqueue or change an operation. Empty turns both off.",
+          "description": "The only address that can cancel a queued operation, meant to be a custody\naccount. Such an account can also let a queued software upgrade run at once\n(custody.v1.MsgCustodyExpediteUpgrade). It can do nothing else here: it cannot\nqueue or change an operation. Empty turns both off. An update that names another\naddress does not change it yet: that address has to accept first\n(MsgAcceptTimelockCanceller), and until then the present one keeps its rights.",
           "type": "string"
         },
         "delay_seconds": {
