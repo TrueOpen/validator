@@ -10,6 +10,28 @@ splits or stops.
 
 Do not replay blocks from before the upgrade height with this binary either.
 
+## Upgrading straight from v0.6.19
+
+The binary of v0.6.19 does not contain v0.6.18: its Hub module has version 8 and it
+has no `x/evidence` store. On such a chain this upgrade therefore also brings
+everything v0.6.18 stands for, **whether or not the native token is on**, so on the
+public testnet too:
+
+- the Hub module goes from version 8 to 9;
+- the `x/evidence` store is added. A validator that CometBFT reports for signing two
+  blocks at one height loses `slashing.slash_fraction_double_sign` of its stake and
+  is **removed from the validator set for good**. Before, such evidence had no effect.
+  Every operator must know this before the vote: one consensus key must never run on
+  two machines, not even during a move or a restore;
+- a standalone `BurnBondV1` can retire a validator whatever its stake, and
+  `MintBondV1` refuses a consensus key that was retired or removed.
+
+This binary mounts `x/evidence` and the four economic stores from its first start.
+Put on an older chain outside this upgrade, it does not start (`version of store ...
+mismatch`). So the chain must finish v0.6.19 with the binary built for it, and until
+this upgrade has run, a fix for the running chain is built from a commit before the
+economic model, not from the branch that contains it.
+
 ## What stays the same while Hub schema_version is below 4
 
 - State: no new table is written. Existing rows keep their bytes.
