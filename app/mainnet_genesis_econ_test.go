@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -368,6 +369,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"floor":          func(b *emissiontypes.BucketState) { b.ValidatorFloor = one },
 		"water":          func(b *emissiontypes.BucketState) { b.Water = one },
 		"no genesis day": func(b *emissiontypes.BucketState) { b.GenesisDay = 0 },
+		"day before 0":   func(b *emissiontypes.BucketState) { b.GenesisDay, b.Day = 0, math.MaxUint64 },
 		"last day":       func(b *emissiontypes.BucketState) { b.Day++ },
 	} {
 		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.Bucket) }), "the bucket must be empty", name)
