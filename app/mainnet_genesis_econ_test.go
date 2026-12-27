@@ -57,6 +57,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
+	g.stakebook.Params.ValidatorVotesNeedMajority = true
 	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
@@ -172,6 +173,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"model_profile_registration_fee must be 1000000000uto1": func(g *mainnetGenesis) { g.hub.Params.Treasury.ModelProfileRegistrationFee = one },
 		"worker_quota_period_value_bps_of_bond":                 func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },
 		"allocated or frozen":                                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
+		"validator_votes_need_majority must be true":            func(g *mainnetGenesis) { g.stakebook.Params.ValidatorVotesNeedMajority = false },
 		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
 		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
 		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
