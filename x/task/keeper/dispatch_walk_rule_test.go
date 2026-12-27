@@ -514,9 +514,9 @@ func TestHonestWalksWithstandEveryDrawChallenge(t *testing.T) {
 	}
 }
 
-// Asks the chain cannot tell from honest ones are recorded and bring no penalty:
-// one voided attempt a round, and timeouts within max_skips.
-func TestUnprovableAsksAreRecordedWithoutPenalty(t *testing.T) {
+// Rounds that end with a voided attempt and rounds with timed out attempts are
+// recorded and follow the draw.
+func TestRoundsWithUnansweredAttemptsFollowTheDraw(t *testing.T) {
 	for _, voided := range []bool{true, false} {
 		f := newDispatchFixture(t)
 		f.setWalkHeight(t, 1)
@@ -557,12 +557,12 @@ func TestUnprovableAsksAreRecordedWithoutPenalty(t *testing.T) {
 	}
 }
 
-// TestGatewayWalksFollowTheDraw judges walks written by the gateway's own code
-// (WALKS, one JSON object a line) and the same walks with one ask left out.
+// TestGatewayWalksFollowTheDraw judges walks of the gateway's dispatcher (testdata, or
+// the file WALKS names; one JSON object a line) and the same walks with one ask left out.
 func TestGatewayWalksFollowTheDraw(t *testing.T) {
 	path := os.Getenv("WALKS")
 	if path == "" {
-		t.Skip("WALKS is not set")
+		path = "testdata/gateway_walks.jsonl"
 	}
 	file, err := os.Open(path)
 	require.NoError(t, err)
@@ -657,4 +657,7 @@ func TestGatewayWalksFollowTheDraw(t *testing.T) {
 	}
 	require.NoError(t, lines.Err())
 	t.Log(count)
+	for _, kind := range []string{"several rounds", "walk back", "cross the height", "cross the height and walk back", "with voided", "one left out, found"} {
+		require.Greater(t, count[kind], 20, "%s: %v", kind, count)
+	}
 }

@@ -146,13 +146,17 @@ func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey,
 		}
 		row, err = types.DayDispatchFlow{
 			Day: day, GatewayAddress: gateway, ModelId: flow.ModelID, ProfileVersion: flow.ProfileVersion, WorkerAddress: worker,
-			Amount: zeroAmount, ExcludedAmount: zeroAmount, InferenceAmount: zeroAmount,
+			Amount: zeroAmount, ExcludedAmount: zeroAmount, InferenceAmount: zeroAmount, GatewayAmount: zeroAmount,
 		}, nil
 	}
 	if err != nil {
 		return err
 	}
+	fillGatewayAmount(&row)
 	if err := addToAmount(&row.Amount, flow.ComputeAmount); err != nil {
+		return err
+	}
+	if err := addToAmount(&row.GatewayAmount, flow.ComputeAmount); err != nil {
 		return err
 	}
 	if err := addToAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
@@ -162,4 +166,12 @@ func (k Keeper) addDispatchFlow(ctx context.Context, day uint64, model ModelKey,
 		return err
 	}
 	return k.DayDispatchFlows.Set(ctx, key, row)
+}
+
+// fillGatewayAmount completes a row written before it had this amount, which means
+// all of its flow counts for the gateway.
+func fillGatewayAmount(row *types.DayDispatchFlow) {
+	if row.GatewayAmount.AtomicUnits == "" {
+		row.GatewayAmount = row.Amount
+	}
 }
