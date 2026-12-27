@@ -170,14 +170,16 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		},
 		"bootstrap_operator_address must be a custody":              func(g *mainnetGenesis) { g.stakebook.Params.BootstrapOperatorAddress = oneKey },
 		"must be allowed to CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[1:] },
-		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP":   func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:1] },
-		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES":   func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:2] },
-		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":       func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = nil },
-		"vesting_grants[1].beneficiary_address must be a custody":   func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
-		"no change of beneficiary under way":                        func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
-		"FOUNDATION must be a custody":                              func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
-		"no change of payee under way":                              func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
-		"custody 4: threshold must be at least 3 for 5 members":     func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
+		"must be allowed to CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP": func(g *mainnetGenesis) {
+			custodyOf(g, 3).AllowedActions = slices.Delete(slices.Clone(custodyOf(g, 3).AllowedActions), 1, 2)
+		},
+		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES": func(g *mainnetGenesis) { custodyOf(g, 3).AllowedActions = custodyOf(g, 3).AllowedActions[:2] },
+		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":     func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = nil },
+		"vesting_grants[1].beneficiary_address must be a custody": func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
+		"no change of beneficiary under way":                      func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
+		"FOUNDATION must be a custody":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
+		"no change of payee under way":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
+		"custody 4: threshold must be at least 3 for 5 members":   func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
 		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
 			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
 		},
