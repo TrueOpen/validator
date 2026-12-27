@@ -212,6 +212,10 @@ type ledgerFixture struct {
 	last sdk.Context
 	// unread leaves out the read of the pool that stands behind every order.
 	unread bool
+	// step is how many heights a block moves on; zero is one.
+	step int64
+	// broken names the days that cannot be settled for now.
+	broken func(day uint64) bool
 }
 
 func who(b byte) sdk.AccAddress {
@@ -287,7 +291,7 @@ func (f *ledgerFixture) addValidator(b byte, self, delegated uint64, commission 
 }
 
 func (f *ledgerFixture) at(day, second uint64) sdk.Context {
-	height := f.ctx.BlockHeight() + 1
+	height := f.ctx.BlockHeight() + max(f.step, 1)
 	f.ctx = f.ctx.WithBlockHeight(height)
 	return f.ctx.WithBlockTime(time.Unix(int64(day*secondsPerDay+second), 0).UTC()).WithEventManager(sdk.NewEventManager())
 }
@@ -307,7 +311,12 @@ func (f *ledgerFixture) blockSignedBy(day uint64, signers ...*stakeInfo) sdk.Con
 	}
 	ctx := f.at(day, uint64(f.ctx.BlockHeight())%secondsPerDay).WithVoteInfos(votes)
 	f.keepRunning(ctx)
-	require.NoError(f.t, f.k.advanceDays(ctx, f.gate))
+	require.NoError(f.t, f.k.advanceDays(ctx, func(ctx context.Context, row *types.DayModelFlow, flow uint64) (uint64, error) {
+		if f.broken != nil && f.broken(row.Day) {
+			return 0, errors.New("the day is broken")
+		}
+		return f.gate(ctx, row, flow)
+	}))
 	require.NoError(f.t, f.k.processRewards(ctx))
 	f.last = ctx
 	return ctx
@@ -417,7 +426,7 @@ func (f *ledgerFixture) checkBooks() {
 	require.Equal(t, units(t, vault.Balance), f.bank.get(ctx, types.OverflowVaultModuleName))
 
 	owed, minted, sealed := uint64(0), uint64(0), uint64(0)
-	carried := uint64(0)
+	carried, kept := uint64(0), uint64(0)
 	cursor, err := optional(ctx, k.RemainderCursor)
 	require.NoError(t, err)
 	expired, err := k.sweepState(ctx, expirySweep)
@@ -426,9 +435,24 @@ func (f *ledgerFixture) checkBooks() {
 		if record.Status == types.DayStatus_DAY_STATUS_OPEN {
 			return false, nil
 		}
-		require.Equal(t, sum(t, record.WaterBefore, record.SupplySideStandard), sum(t, record.Pay, record.ValidatorTopUp, record.Overflow, record.WaterAfter))
+		// The remainder of a day is kept until the day that takes it is minted.
+		if record.Status == types.DayStatus_DAY_STATUS_MATURED {
+			kept = 0
+		}
+		owed, kept = owed+kept, 0
+		if awaitsSettlement(record) {
+			require.Equal(t, sum(t, record.WaterBefore, record.SupplySideStandard), sum(t, record.SetAside.Reserved, record.Overflow, record.WaterAfter))
+			require.Zero(t, sum(t, record.Pay, record.ValidatorTopUp))
+			carried = 0
+			return false, nil
+		}
+		returned := uint64(0)
+		if record.SetAside != nil {
+			returned = units(t, record.SetAside.Returned)
+		}
+		require.Equal(t, sum(t, record.WaterBefore, record.SupplySideStandard), returned+sum(t, record.Pay, record.ValidatorTopUp, record.Overflow, record.WaterAfter))
 		require.Equal(t, sum(t, record.Pay)+carried, sum(t, record.GpuAmount, record.ValidatorAmount, record.GatewayAmount))
-		summed := cursor == nil || cursor.Day != day
+		summed := (cursor == nil || cursor.Day != day) && record.Status != types.DayStatus_DAY_STATUS_SET_ASIDE
 		if summed && day >= expired.Day && (day > expired.Day || expired.LastPayeeAddress == "") {
 			// given out + left over = the pools of the day
 			_, unowned, err := k.dayPools(ctx, record)
@@ -450,11 +474,15 @@ func (f *ledgerFixture) checkBooks() {
 		if record.Status == types.DayStatus_DAY_STATUS_MATURED {
 			minted += sum(t, record.Pay, record.ValidatorTopUp, record.Overflow)
 			sealed += sum(t, record.TeamAmount, record.InvestorAmount, record.FoundationAmount, record.OverflowBuilderAmount)
-			owed = units(t, record.RemainderCarried)
+			kept = units(t, record.RemainderCarried)
 		}
 		carried = units(t, record.RemainderCarried)
+		if record.SetAside != nil {
+			carried, kept = 0, 0 // it went to the vault
+		}
 		return false, nil
 	}))
+	owed += kept
 	require.Equal(t, minted, totals.SupplySide)
 	require.Equal(t, sealed, totals.BuilderSide)
 
