@@ -322,6 +322,7 @@ var registryDescriptiveFieldAliases = map[string]string{
 // when it is set. A vector may leave it out; every field before it stays fixed.
 var registryOptionalLastField = map[string]string{
 	"TRUEOPEN_DISPATCH_ACCEPT_V1": "accept_height",
+	"TRUEOPEN_DISPATCH_RECORD_V1": "walk_rule",
 }
 
 var registryDomainFieldAliases = map[string]map[string]string{
