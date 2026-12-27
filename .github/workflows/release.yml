@@ -1,7 +1,7 @@
 # Builds the platform binaries for a release tag and attaches them, with a
 # SHA256SUMS.txt, to a DRAFT release for the maintainer to review and publish.
 #
-# This implements steps 3-5 of "Producing a release" in
+# This implements steps 4-6 of "Producing a release" in
 # docs/runbooks/release_artifacts.md. The artifact names and the checksum file
 # are the ones that runbook tells validators to expect, so changing them here
 # means changing it there too.
