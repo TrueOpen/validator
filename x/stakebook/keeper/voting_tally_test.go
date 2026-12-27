@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand"
 	"testing"
+	"time"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -75,10 +76,22 @@ func vote(option govv1.VoteOption) []*govv1.WeightedVoteOption {
 
 func (f *votingFixture) tally(id uint64) StakeTally {
 	f.t.Helper()
-	tally, active, err := f.StakeTally(f.ctx, id)
+	tally, active, err := f.StakeTally(f.ctx, id, f.voting())
 	require.NoError(f.t, err)
 	require.True(f.t, active)
 	return tally
+}
+
+// voting are the validators x/gov counts.
+func (f *votingFixture) voting() (validators []sdk.AccAddress) {
+	set, err := f.consensusValidators()
+	require.NoError(f.t, err)
+	for address, validator := range set.(*tallyHost).validators {
+		if validator.IsBonded() && !validator.Jailed {
+			validators = append(validators, sdk.AccAddress(address))
+		}
+	}
+	return validators
 }
 
 func TestStakeTallyFollowsEveryVote(t *testing.T) {
@@ -148,7 +161,7 @@ func TestStakeTallyFollowsEveryVote(t *testing.T) {
 	want(107+199+500, 350, 400, 0)
 
 	host.broken = errors.New("staking cannot be read")
-	_, active, err := f.StakeTally(f.ctx, 1)
+	_, active, err := f.StakeTally(f.ctx, 1, nil)
 	require.True(t, active, "never the other tally")
 	require.ErrorIs(t, err, host.broken)
 	host.broken = nil
@@ -276,6 +289,9 @@ func TestStakeVotingSwitchesByItselfOnce(t *testing.T) {
 	require.NoError(t, hooks.AfterProposalSubmission(f.ctx, 1))
 	require.NoError(t, hooks.AfterProposalSubmission(f.ctx, 3), "expedited, before the switch")
 	f.stake(whale, srcChannel, threshold)
+	require.NoError(t, f.EndBlocker(f.ctx))
+	require.False(t, active(), "the stake has to stay")
+	f.ctx = f.ctx.WithBlockTime(time.Unix(14*86_400, 0))
 	require.False(t, active(), "at the end of the block")
 	require.NoError(t, f.EndBlocker(f.ctx))
 	require.True(t, active())
@@ -286,9 +302,6 @@ func TestStakeVotingSwitchesByItselfOnce(t *testing.T) {
 	require.ErrorIs(t, hooks.AfterProposalSubmission(f.ctx, 4), types.ErrProposalSnapshot, "expedited")
 	require.NoError(t, hooks.AfterProposalSubmission(f.ctx, 2))
 	require.NoError(t, hooks.AfterProposalDeposit(f.ctx, 2, whale))
-	f.stake(whale, srcChannel, 0)
-	require.NoError(t, f.EndBlocker(f.ctx))
-	require.True(t, active(), "for good")
 
 	f.at(13)
 	for id := uint64(1); id <= 3; id++ {
@@ -296,8 +309,12 @@ func TestStakeVotingSwitchesByItselfOnce(t *testing.T) {
 	}
 	require.NoError(t, hooks.AfterProposalVote(f.ctx, 9, whale), "a proposal nobody followed")
 	require.Equal(t, StakeTally{Yes: threshold, Total: threshold, Passes: true}, f.tally(2))
+	f.stake(whale, srcChannel, 0)
+	require.NoError(t, f.EndBlocker(f.ctx))
+	require.True(t, active(), "for good")
+	require.Equal(t, StakeTally{}, f.tally(2), "no stake and no validators")
 	for _, id := range []uint64{1, 3, 9} {
-		_, byStake, err := f.StakeTally(f.ctx, id)
+		_, byStake, err := f.StakeTally(f.ctx, id, nil)
 		require.NoError(t, err)
 		require.False(t, byStake, "proposal %d is from before the switch", id)
 	}
@@ -320,6 +337,75 @@ func TestStakeVotingSwitchesByItselfOnce(t *testing.T) {
 	require.NoError(t, hooks.AfterProposalFailedMinDeposit(f.ctx, 9))
 }
 
+// After the switch, stake below the threshold decides only together with more than half
+// of the validators, and no stake at all leaves it to them.
+func TestLittleStakeNeedsMostValidators(t *testing.T) {
+	const yes, abstain, no = govv1.OptionYes, govv1.OptionAbstain, govv1.OptionNo
+	enough, err := shared.ParseAmount(types.DefaultParams().StakeVotingActivationTotal)
+	require.NoError(t, err)
+	whale := voterAddr(9)
+	for name, tc := range map[string]struct {
+		before, after uint64 // the stake at the snapshot and when the voting ends
+		stake         govv1.VoteOption
+		validators    []govv1.VoteOption
+		out           int // validators that are jailed at the end
+		want          bool
+	}{
+		"enough stake":                  {before: enough, after: enough, stake: yes, want: true},
+		"enough stake says no":          {before: enough, after: enough, stake: no, validators: []govv1.VoteOption{yes, yes, yes}},
+		"it left during the voting":     {before: enough, after: enough - 1, stake: yes, validators: []govv1.VoteOption{yes}},
+		"it left, most agree":           {before: enough, after: enough - 1, stake: yes, validators: []govv1.VoteOption{yes, yes}, want: true},
+		"it came during the voting":     {before: enough - 1, after: enough, stake: yes, validators: []govv1.VoteOption{yes, no, abstain}},
+		"it came, most agree":           {before: enough - 1, after: enough, stake: yes, validators: []govv1.VoteOption{yes, no, yes}, want: true},
+		"little stake says no":          {before: 10, after: 10, stake: no, validators: []govv1.VoteOption{yes, yes, yes}},
+		"little stake does not vote":    {before: 10, after: 10, validators: []govv1.VoteOption{yes, yes, yes}},
+		"no stake":                      {validators: []govv1.VoteOption{yes, yes}, want: true},
+		"no stake, one agrees":          {validators: []govv1.VoteOption{yes, abstain, abstain}},
+		"no stake at the end":           {before: enough, stake: no, validators: []govv1.VoteOption{yes, yes}, want: true},
+		"no stake at the snapshot":      {after: enough, validators: []govv1.VoteOption{yes, yes}, want: true},
+		"nobody":                        {},
+		"one of two that are left":      {validators: []govv1.VoteOption{yes, no, yes}, out: 1},
+		"both of the two that are left": {validators: []govv1.VoteOption{yes, yes, no}, out: 1, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, host := newTallyFixture(t)
+			f.activate()
+			for i := range 3 {
+				host.set(voterAddr(i), stakingtypes.Bonded, false)
+			}
+			f.stake(whale, srcChannel, tc.before)
+			f.at(11)
+			f.propose(1, voteRoutine)
+			if tc.stake != 0 {
+				require.NoError(t, f.RecordVote(f.ctx, 1, whale, vote(tc.stake)))
+			}
+			for i, option := range tc.validators {
+				require.NoError(t, f.RecordVote(f.ctx, 1, voterAddr(i), vote(option)), "a validator without stake can vote")
+			}
+			require.ErrorIs(t, f.RecordVote(f.ctx, 1, voterAddr(8), vote(yes)), types.ErrVotePowerTooLow)
+			f.at(12)
+			f.stake(whale, srcChannel, tc.after)
+			for i := range tc.out {
+				host.set(voterAddr(2-i), stakingtypes.Bonded, true)
+			}
+			require.Equal(t, tc.want, f.tally(1).Passes)
+		})
+	}
+
+	f, host := newTallyFixture(t)
+	f.activate()
+	for i := range 3 {
+		host.set(voterAddr(i), stakingtypes.Bonded, false)
+	}
+	f.propose(1, voteHigh)
+	half := []*govv1.WeightedVoteOption{{Option: yes, Weight: "0.5"}, {Option: no, Weight: "0.5"}}
+	require.NoError(t, f.RecordVote(f.ctx, 1, voterAddr(0), vote(yes)))
+	require.NoError(t, f.RecordVote(f.ctx, 1, voterAddr(1), half))
+	require.Equal(t, StakeTally{Yes: 1_500_000, No: 500_000, Total: 3_000_000}, f.tally(1), "half is not enough")
+	require.NoError(t, f.RecordVote(f.ctx, 1, voterAddr(1), vote(yes)))
+	require.Equal(t, StakeTally{Yes: 2_000_000, Total: 3_000_000, Passes: true}, f.tally(1), "a changed vote")
+}
+
 // A chain without the native token has no snapshots, and x/gov never notices.
 func TestGovHooksDoNothingWithoutTheNativeToken(t *testing.T) {
 	f, _ := newTallyFixture(t)
@@ -332,7 +418,7 @@ func TestGovHooksDoNothingWithoutTheNativeToken(t *testing.T) {
 	require.NoError(t, hooks.AfterProposalVotingPeriodEnded(f.ctx, 1))
 	require.NoError(t, hooks.AfterProposalFailedMinDeposit(f.ctx, 1))
 	require.Zero(t, f.writes.sets+f.writes.deletes)
-	_, byStake, err := f.StakeTally(f.ctx, 1)
+	_, byStake, err := f.StakeTally(f.ctx, 1, nil)
 	require.NoError(t, err)
 	require.False(t, byStake)
 }

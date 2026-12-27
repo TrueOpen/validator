@@ -57,6 +57,7 @@ func DefaultParams() StakebookParamsV1 {
 		RoutineTier:                  VoteTierParams{QuorumBps: 1_500, ThresholdNumerator: 1, ThresholdDenominator: 2},
 		HighTier:                     VoteTierParams{QuorumBps: 2_500, ThresholdNumerator: 2, ThresholdDenominator: 3},
 		StakeVotingActivationTotal:   to1(210_000_000),
+		StakeVotingActivationDays:    14,
 		MinVotePower:                 to1(1),
 	}
 }
@@ -83,6 +84,7 @@ func (p StakebookParamsV1) Validate() error {
 		{"gateway_unbond_days", p.GatewayUnbondDays, minUnbondDays},
 		{"validator_unbond_days", p.ValidatorUnbondDays, minUnbondDays},
 		{"commission_notice_days", p.CommissionNoticeDays, 0},
+		{"stake_voting_activation_days", p.StakeVotingActivationDays, 0},
 	} {
 		if days.value < days.least || days.value > maxParamDays {
 			return fmt.Errorf("%s must be in [%d, %d]", days.name, days.least, maxParamDays)

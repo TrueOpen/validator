@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"cosmossdk.io/collections"
@@ -31,7 +32,9 @@ type votingKey = collections.Quad[string, uint32, string, uint64]
 // VotingStore holds the switch from validator voting to stake voting, the
 // voting power snapshots and the tallies.
 type VotingStore struct {
-	StakeVotingActive      collections.Item[bool]
+	StakeVotingActive collections.Item[bool]
+	// StakeVotingSinceTime is not there while the total is below the threshold.
+	StakeVotingSinceTime   collections.Item[uint64]
 	VotingCheckpoints      collections.Map[votingKey, types.VotingCheckpoint]
 	VotingTotalCheckpoints collections.Map[uint64, types.VotingTotalCheckpoint]
 	ProposalVotes          collections.Map[uint64, types.ProposalVoteState]
@@ -59,6 +62,7 @@ func newVotingStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec
 	checkpointKey := collections.QuadKeyCodec(addressKey, collections.Uint32Key, collections.StringKey, collections.Uint64Key)
 	return VotingStore{
 		StakeVotingActive:      collections.NewItem(sb, types.StakeVotingActiveKey, "stake_voting_active", collections.BoolValue),
+		StakeVotingSinceTime:   collections.NewItem(sb, types.StakeVotingSinceTimeKey, "stake_voting_since_time", collections.Uint64Value),
 		VotingCheckpoints:      collections.NewMap(sb, types.VotingCheckpointsPrefix, "voting_checkpoints", checkpointKey, codec.CollValue[types.VotingCheckpoint](cdc)),
 		VotingTotalCheckpoints: collections.NewMap(sb, types.VotingTotalCheckpointsPrefix, "voting_total_checkpoints", collections.Uint64Key, codec.CollValue[types.VotingTotalCheckpoint](cdc)),
 		ProposalVotes:          collections.NewMap(sb, types.ProposalVotesPrefix, "proposal_votes", collections.Uint64Key, codec.CollValue[types.ProposalVoteState](cdc)),
@@ -79,6 +83,11 @@ func votingKeyOf(v types.VotingCheckpoint) votingKey {
 func (s VotingStore) importVoting(ctx context.Context, gs types.GenesisState) error {
 	if err := s.StakeVotingActive.Set(ctx, gs.StakeVotingActive); err != nil {
 		return err
+	}
+	if gs.StakeVotingSinceTime != 0 {
+		if err := s.StakeVotingSinceTime.Set(ctx, gs.StakeVotingSinceTime); err != nil {
+			return err
+		}
 	}
 	// A row at or above the first height of this chain would hide the changes
 	// made below it.
@@ -230,6 +239,9 @@ func (s VotingStore) latestCheckpoints(ctx context.Context) (latest []types.Voti
 
 func (s VotingStore) exportVoting(ctx context.Context, gs *types.GenesisState) (err error) {
 	if gs.StakeVotingActive, err = s.StakeVotingActive.Get(ctx); err != nil {
+		return err
+	}
+	if gs.StakeVotingSinceTime, err = s.StakeVotingSinceTime.Get(ctx); err != nil && !errors.Is(err, collections.ErrNotFound) {
 		return err
 	}
 	if gs.VotingCheckpoints, err = modulekit.ExportRows(ctx, "voting_checkpoints", s.VotingCheckpoints); err != nil {

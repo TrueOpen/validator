@@ -951,6 +951,11 @@ func applySDKGenesisParams(cdc codec.Codec, appState map[string]json.RawMessage,
 	}
 	// Keep the SDK v0.53.6 policy: only a veto result forfeits the deposit.
 	// GovernedGovBankKeeper redirects that forfeiture to trueopen_treasury.
+	if shieldtypes.RequiresMainnetSafeguards(chainID) {
+		// app.CheckMainnetGenesis asks for it: the SDK's 0.334 would apply on top of
+		// the quorums of stake voting.
+		governance.Params.Quorum = "0.15"
+	}
 	governance.Params.BurnVoteQuorum = false
 	governance.Params.BurnProposalDepositPrevote = false
 	governance.Params.BurnVoteVeto = true

@@ -45,10 +45,15 @@ var mainnetVestingTerms = map[emissiontypes.VestingCategory]struct {
 }
 
 // What a proposal on a mainnet needs at least.
-const mainnetMinVotingPeriod = 7 * 24 * time.Hour
+const (
+	mainnetMinVotingPeriod    = 7 * 24 * time.Hour
+	mainnetMinStakeVotingDays = 14
+)
 
 var (
-	mainnetMinQuorum    = sdkmath.LegacyMustNewDecFromStr("0.15")
+	// The quorum of the routine tier. x/gov applies its own quorum on top of the tiers
+	// of stake voting, so a higher one would replace theirs.
+	mainnetQuorum       = sdkmath.LegacyMustNewDecFromStr("0.15")
 	mainnetMinThreshold = sdkmath.LegacyMustNewDecFromStr("0.5")
 )
 
@@ -275,8 +280,11 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 	if !stakebook.Params.ValidatorVotesNeedMajority {
 		return fmt.Errorf("params.validator_votes_need_majority must be true")
 	}
-	if stakebook.StakeVotingActive {
-		return fmt.Errorf("stake_voting_active must be false: the chain switches by itself when enough is staked")
+	if stakebook.StakeVotingActive || stakebook.StakeVotingSinceTime != 0 {
+		return fmt.Errorf("stake_voting_active must be false and stake_voting_since_time 0: the chain switches by itself when enough is staked")
+	}
+	if days := stakebook.Params.StakeVotingActivationDays; days < mainnetMinStakeVotingDays {
+		return fmt.Errorf("stake_voting_activation_days must be at least %d, got %d", mainnetMinStakeVotingDays, days)
 	}
 	return nil
 }
@@ -493,10 +501,13 @@ func checkMainnetGovernance(gov govv1.GenesisState) error {
 	for _, share := range []struct {
 		name, value string
 		least       sdkmath.LegacyDec
-	}{{"quorum", params.Quorum, mainnetMinQuorum}, {"threshold", params.Threshold, mainnetMinThreshold}} {
+	}{{"quorum", params.Quorum, mainnetQuorum}, {"threshold", params.Threshold, mainnetMinThreshold}} {
 		value, err := sdkmath.LegacyNewDecFromStr(share.value)
 		if err != nil {
 			return fmt.Errorf("%s: %w", share.name, err)
+		}
+		if share.name == "quorum" && !value.Equal(share.least) {
+			return fmt.Errorf("quorum must be %s, the quorum of routine proposals, got %s", share.least, value)
 		}
 		if value.LT(share.least) {
 			return fmt.Errorf("%s must be at least %s, got %s", share.name, share.least, value)
