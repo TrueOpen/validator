@@ -38,7 +38,7 @@ func TestActionHashMatchesWire(t *testing.T) {
 	actions := map[string]CustodyAction{
 		"transfer": {Content: &CustodyAction_Transfer{Transfer: &CustodyTransfer{RecipientAddress: third, Amount: shared.NewAmount(10_000_000_000_000)}}},
 		"allocate_bootstrap": {Content: &CustodyAction_AllocateBootstrap{AllocateBootstrap: &CustodyAllocateBootstrap{
-			Address: third, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU, Amount: shared.NewAmount(300_000_000_000), ExpiryDay: 21_000,
+			Address: third, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU, Amount: shared.NewAmount(300_000_000_000), ExpiryDay: 21_000, VerifiedCards: 4,
 		}}},
 		"recall_bootstrap": {Content: &CustodyAction_RecallBootstrap{RecallBootstrap: &CustodyRecallBootstrap{
 			Address: third, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU, Amount: shared.NewAmount(300_000_000_000),
@@ -178,14 +178,20 @@ func TestActionValidate(t *testing.T) {
 		content isCustodyAction_Content
 		ok      bool
 	}{
-		"nothing":                       {nil, false},
-		"transfer":                      {transfer(good, one), true},
-		"transfer nothing":              {transfer(good, zero), false},
-		"transfer without an amount":    {transfer(good, shared.Amount{}), false},
-		"transfer to itself":            {transfer(custody.Address, one), false},
-		"transfer to nobody":            {transfer("", one), false},
-		"allocate":                      {allocate(good, gpu, one, 1), true},
-		"allocate zero extends":         {allocate(good, gpu, zero, 1), true},
+		"nothing":                    {nil, false},
+		"transfer":                   {transfer(good, one), true},
+		"transfer nothing":           {transfer(good, zero), false},
+		"transfer without an amount": {transfer(good, shared.Amount{}), false},
+		"transfer to itself":         {transfer(custody.Address, one), false},
+		"transfer to nobody":         {transfer("", one), false},
+		"allocate":                   {allocate(good, gpu, one, 1), true},
+		"allocate zero extends":      {allocate(good, gpu, zero, 1), true},
+		"allocate to several cards": {&CustodyAction_AllocateBootstrap{AllocateBootstrap: &CustodyAllocateBootstrap{
+			Address: good, Role: gpu, Amount: one, ExpiryDay: 1, VerifiedCards: 4,
+		}}, true},
+		"cards of a gateway": {&CustodyAction_AllocateBootstrap{AllocateBootstrap: &CustodyAllocateBootstrap{
+			Address: good, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GATEWAY, Amount: one, ExpiryDay: 1, VerifiedCards: 1,
+		}}, false},
 		"allocate without a day":        {allocate(good, gpu, one, 0), false},
 		"allocate without a role":       {allocate(good, 0, one, 1), false},
 		"allocate to an unknown role":   {allocate(good, 5, one, 1), false},
