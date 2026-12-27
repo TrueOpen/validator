@@ -125,6 +125,7 @@ one refuses an order, stops a node or changes what it is paid for its orders:
   operator over all models, as a part of its bond. What is above it stays in the bucket.
   The bond of an operator that takes no orders is read when its check fees are recorded:
   its own bond, what it is unbonding until that can be withdrawn, and its bootstrap funds.
+  A bootstrap slot that is being taken back does not count, as for the nodes in the pool.
   Zero sets no limit. A mainnet genesis must set it and starts with 500, which is 5%.
 
 Both belong to the day an order was recorded for dispatch, not to the day it became
