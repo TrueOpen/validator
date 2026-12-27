@@ -334,7 +334,7 @@ func TestSeveralCardsOfOneGPUAddress(t *testing.T) {
 	// Without the cluster cap, cards change nothing.
 	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(t, err)
-	params.BootstrapRoleCaps[0].PerClusterCap = shared.Amount{}
+	params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(0)
 	require.NoError(t, params.Validate())
 	require.NoError(t, f.k.Params.Set(f.ctx, params))
 	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(2), roleGPU, one+1, day, 9), types.ErrBootstrapCap)
