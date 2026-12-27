@@ -187,7 +187,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10}
+var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10, 11}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {
