@@ -102,7 +102,7 @@ func (i NativeTokenIssuer) BlockedAddr(addr sdk.AccAddress) bool { return i.bank
 // follow from the ids, and the genesis has to use these.
 const (
 	liquidityCustodyID = custodytypes.LiquidityCustodyID
-	exchangeCustodyID  = uint64(2)
+	exchangeCustodyID  = custodytypes.ExchangeCustodyID
 )
 
 // NativeModuleBalance and LiquidityCustodyBalance serve the supply query.
