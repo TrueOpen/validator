@@ -261,6 +261,11 @@ func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget
 		if err := setFlowAmount(&flow, budget, counted); err != nil {
 			return err
 		}
+		if earns, err := k.checkerFeesEarn(ctx, basis, compute, counted); err != nil {
+			return err
+		} else if !earns {
+			fees = nil
+		}
 		for _, fee := range fees {
 			if fee.Gross == 0 {
 				continue
@@ -281,6 +286,18 @@ func (k Keeper) reportFlow(ctx context.Context, core types.TaskCoreState, budget
 		return shared.NewAmount(0), types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED, 0
 	}
 	return shared.NewAmount(counted), reason, day
+}
+
+// checkerFeesEarn reports whether the check fees of an order count for emission. They
+// do when the order itself does. One that was not paid, or waits for its settlement,
+// has no amount to tell by: then what is known about its dispatch decides. The ledger
+// leaves out commercial and subsidised orders and models off the whitelist.
+func (k Keeper) checkerFeesEarn(ctx context.Context, basis types.TaskDispatchBasisState, compute, counted uint64) (bool, error) {
+	if compute != 0 {
+		return counted != 0, nil
+	}
+	overturned, err := k.anchorOverturned(ctx, basis)
+	return !overturned && !basis.RenewalOverLimit, err
 }
 
 // orderFlow fills in whose order a flow is, without the amounts.
