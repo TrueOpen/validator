@@ -230,6 +230,8 @@ func (d *txPolicyDecorator) bookFree(ctx sdk.Context, standing txStanding, charg
 	switch {
 	case standing.duty != "":
 		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitDuty(ctx, standing.duty) })
+	case standing.urgent != nil:
+		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitUrgent(ctx, *standing.urgent, standing.holder) })
 	case charge != nil || standing.quota != 0:
 		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitQuota(ctx, standing.quota, standing.holder, gas) })
 	}

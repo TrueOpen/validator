@@ -194,6 +194,33 @@ func TestPoolLimitsAllowanceHolders(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestPoolKeepsAPlaceForUrgentCustodyOperations(t *testing.T) {
+	pool, _, at := poolFixture(t)
+	for _, member := range []string{"a", "b"} {
+		for range poolPerCustodyMember {
+			_, err := pool.admitQuota(at(10, "1"), custodyQuota, member, 10_000_000)
+			require.NoError(t, err)
+		}
+	}
+	_, err := pool.admitQuota(at(10, "1"), custodyQuota, "c", 1)
+	require.ErrorIs(t, err, sdkerrors.ErrMempoolIsFull)
+
+	account := urgentOperation{custodyID: 1, threshold: 2}
+	undo, err := pool.admitUrgent(at(10, "1"), account, "urgent-a")
+	require.NoError(t, err)
+	_, err = pool.admitUrgent(at(10, "1"), account, "urgent-a")
+	require.ErrorIs(t, err, sdkerrors.ErrMempoolIsFull, "one per member")
+	_, err = pool.admitUrgent(at(10, "1"), account, "urgent-b")
+	require.NoError(t, err)
+	_, err = pool.admitUrgent(at(10, "1"), account, "urgent-c")
+	require.ErrorIs(t, err, sdkerrors.ErrMempoolIsFull, "as many as must agree")
+	undo()
+	_, err = pool.admitUrgent(at(10, "1"), account, "urgent-c")
+	require.NoError(t, err)
+	_, err = pool.admitUrgent(at(10, "1"), urgentOperation{custodyID: 2, threshold: 2}, "urgent-d")
+	require.NoError(t, err, "another account")
+}
+
 // signPolicyTx is signFeeExemptTx for several signers and a timeout height.
 func signPolicyTx(t *testing.T, application *App, ctx sdk.Context, keys []feeExemptKey, fee sdk.Coins, gas, timeout uint64, msgs ...sdk.Msg) []byte {
 	t.Helper()

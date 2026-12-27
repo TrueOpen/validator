@@ -39,6 +39,10 @@ const (
 	poolPerCustodyMember     = 2
 	poolChallengeGas         = 40_000_000
 	poolCustodyGas           = 40_000_000
+	// Each member of a custody account has one urgent operation waiting, and an
+	// account as many as its members must send together. Neither the other custody
+	// messages nor a single member can keep them out.
+	poolUrgentPerCustodyMember = 1
 	// poolNewSignerGas limits an account whose balance another transaction of the
 	// same block can take away: the account of an isolated session, and an
 	// account that never sent anything and can still become one.
@@ -88,6 +92,8 @@ type txPolicyPool struct {
 	byHolder map[poolHolder]int
 	// gasByKind is the gas of the challenges and of the custody messages.
 	gasByKind map[hubtypes.ProtocolQuotaBucketKind]uint64
+	// urgentByCustody counts the urgent operations of a custody account.
+	urgentByCustody map[uint64]uint32
 
 	// failedDuties and unpaidPayers survive the block: the height a duty message
 	// failed at, and the height a payer could not pay at.
@@ -106,6 +112,7 @@ func (p *txPolicyPool) reset(height int64) {
 	p.paidBySigner, p.paidSeen = map[string]int{}, map[[sha256.Size]byte]struct{}{}
 	p.byDuty, p.byHolder = map[string]int{}, map[poolHolder]int{}
 	p.gasByKind = map[hubtypes.ProtocolQuotaBucketKind]uint64{}
+	p.urgentByCustody = map[uint64]uint32{}
 	p.paidGas, p.paidBytes, p.paidTxs = 0, 0, 0
 	for duty, failed := range p.failedDuties {
 		if height-failed >= poolDutyRetryInterval {
@@ -234,6 +241,26 @@ func (p *txPolicyPool) admitQuota(ctx sdk.Context, kind hubtypes.ProtocolQuotaBu
 	return p.undo(p.height, func() {
 		p.byHolder[key]--
 		p.gasByKind[kind] -= gas
+	}), nil
+}
+
+// admitUrgent books urgent operations of a custody account.
+func (p *txPolicyPool) admitUrgent(ctx sdk.Context, operation urgentOperation, holder string) (func(), error) {
+	key := poolHolder{kind: custodyQuota, holder: holder}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.startBlock(ctx.BlockHeight())
+	if p.byHolder[key] >= poolUrgentPerCustodyMember {
+		return nil, poolBusy("an urgent operation of this member is waiting for a block")
+	}
+	if p.urgentByCustody[operation.custodyID] >= max(operation.threshold, 1) {
+		return nil, poolBusy("%d urgent operations of custody %d are waiting for a block", p.urgentByCustody[operation.custodyID], operation.custodyID)
+	}
+	p.byHolder[key]++
+	p.urgentByCustody[operation.custodyID]++
+	return p.undo(p.height, func() {
+		p.byHolder[key]--
+		p.urgentByCustody[operation.custodyID]--
 	}), nil
 }
 
