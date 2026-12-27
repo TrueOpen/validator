@@ -255,7 +255,7 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 	want := map[uint64]uint64{liquidityCustodyID: mainnetGenesisLiquidity, exchangeCustodyID: mainnetGenesisExchange}
 	held := sdkmath.ZeroInt()
 	for _, account := range custody.Custodies {
-		if err := custodytypes.PresetRules().ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
+		if err := custodytypes.PresetRules().ValidateThreshold(chainID, account.Id, len(account.MemberAddresses), account.Threshold); err != nil {
 			return fmt.Errorf("custody %d: %w", account.Id, err)
 		}
 		booked, balance := sdkmath.ZeroInt(), sdkmath.ZeroInt()
@@ -326,6 +326,9 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 	type seat struct {
 		name, address string
 		needs         []kind
+		// team is set for what belongs to the team, whose account may not have a lower
+		// bound of its own.
+		team bool
 	}
 	replaceable := []seat{
 		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
@@ -346,6 +349,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		}
 		seats = append(seats, seat{
 			name: fmt.Sprintf("vesting_grants[%d].beneficiary_address", i), address: grant.BeneficiaryAddress,
+			team: grant.Category == emissiontypes.VestingCategory_VESTING_CATEGORY_TEAM,
 			needs: []kind{
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
@@ -356,9 +360,11 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		if payee.PendingPayeeAddress != "" {
 			return fmt.Errorf("the builder payee of %s: a new chain has no change of payee under way", payee.Category)
 		}
-		seats = append(seats, seat{name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress, needs: []kind{
-			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
-		}})
+		seats = append(seats, seat{
+			name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress,
+			team:  payee.Category == emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM,
+			needs: []kind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER},
+		})
 	}
 	accounts := map[string]custodytypes.Custody{}
 	for _, account := range custody.Custodies {
@@ -368,6 +374,9 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		account, ok := accounts[seat.address]
 		if !ok {
 			return fmt.Errorf("%s must be a custody account of this genesis, got %q", seat.name, seat.address)
+		}
+		if seat.team && custodytypes.PresetRules().HasOwnFloor(account.Id) {
+			return fmt.Errorf("%s: custody %d is not for the team, whose account needs more members to agree", seat.name, account.Id)
 		}
 		for _, action := range seat.needs {
 			if !slices.Contains(account.AllowedActions, action) {

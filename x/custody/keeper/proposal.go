@@ -124,7 +124,7 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
 			return types.ErrInvalidAction.Wrap("the members and the threshold are already these")
 		}
-		if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), len(content.MemberAddresses), content.Threshold); err != nil {
+		if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), custody.Id, len(content.MemberAddresses), content.Threshold); err != nil {
 			return types.ErrInvalidAction.Wrap(err.Error())
 		}
 		for _, member := range content.MemberAddresses {
