@@ -63,16 +63,16 @@ func addMainnetGenesisCheck(genesisCmd *cobra.Command) {
 			if err := app.CheckGenesisChainName(genesis.ChainID); err != nil {
 				return err
 			}
-			cdc := client.GetClientContextFromCmd(cmd).Codec
-			if err := app.CheckMainnetGenesis(cdc, genesis.ChainID, genesis.InitialHeight, genesis.AppState); err != nil {
-				return err
-			}
 			// A file without consensus params starts with the defaults of CometBFT.
 			block := cmttypes.DefaultConsensusParams().Block
 			if genesis.Consensus != nil && genesis.Consensus.Params != nil {
 				block = genesis.Consensus.Params.Block
 			}
 			if err := app.CheckMainnetBlockLimits(genesis.ChainID, genesis.InitialHeight, genesis.AppState, block.MaxBytes, block.MaxGas); err != nil {
+				return err
+			}
+			cdc := client.GetClientContextFromCmd(cmd).Codec
+			if err := app.CheckMainnetGenesis(cdc, genesis.ChainID, genesis.InitialHeight, genesis.AppState); err != nil {
 				return err
 			}
 			if app.SkipsMainnetGenesisCheck(genesis.ChainID, genesis.InitialHeight, genesis.AppState) {
