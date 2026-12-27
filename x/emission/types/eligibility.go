@@ -20,6 +20,8 @@ var (
 	OrderLimitsPrefix      = collections.NewPrefix(67)
 	WorkerDayFlowsPrefix   = collections.NewPrefix(68)
 	WorkerBondsPrefix      = collections.NewPrefix(69)
+	DayQuotaBpsPrefix      = collections.NewPrefix(70)
+	ShareWaitKey           = collections.NewPrefix(71)
 )
 
 const (
@@ -36,6 +38,13 @@ const (
 	// weight share of a node is taken from. An order may become final after its
 	// node left the pool.
 	ShareWindowDays = uint64(3)
+
+	// ShareWaitSeconds is how long the close of a day waits for a read of the pool
+	// when the days its shares are taken from had none.
+	ShareWaitSeconds = uint64(3_600)
+	// EventTypeSharesMissing reports a day that is limited without any weight share:
+	// only the exempt amounts count.
+	EventTypeSharesMissing = "weight_shares_missing"
 
 	// EventTypeOrderLimitReference reports a model whose order limits of a day are
 	// the reference values of its whitelist entry, for lack of samples.

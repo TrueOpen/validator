@@ -209,6 +209,8 @@ type ledgerFixture struct {
 	gate   modelGateFunc
 	// last is the state of the block that ran last, with its events.
 	last sdk.Context
+	// unread leaves out the read of the pool that stands behind every order.
+	unread bool
 }
 
 func who(b byte) sdk.AccAddress {
@@ -261,7 +263,7 @@ func newStore(t testing.TB) *ledgerFixture {
 	stores.MountStoreWithDB(bankKey, storetypes.StoreTypeDB, dbm.NewMemDB())
 	require.NoError(t, stores.LoadLatestVersion())
 	ctx := sdk.NewContext(stores, cmtproto.Header{}, false, log.NewNopLogger())
-	bank := &ledgerBank{key: bankKey, refuse: map[string]bool{}}
+	bank := &ledgerBank{key: bankKey, quotaBps: hubtypes.MaxWorkerQuotaPeriodValueBpsOfBond, refuse: map[string]bool{}}
 	stakes := &ledgerStakes{bank: bank, replaceErr: map[string]bool{}, badSnapshot: map[string]bool{}}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()),
 		addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()), address.Module("gov")[:20], bank, bank, bank, stakes)
@@ -331,6 +333,12 @@ func (f *ledgerFixture) order(model, gateway, worker byte, amount uint64, checke
 func (f *ledgerFixture) send(flow types.OrderFlow) {
 	f.t.Helper()
 	require.NoError(f.t, f.k.OnOrderFinal(f.last, flow))
+	if !f.unread {
+		// The node is alone in the pool, so no limit applies.
+		key := modelKey(flow.ModelID, flow.ProfileVersion)
+		require.NoError(f.t, f.k.ShareTotals.Set(f.last, collections.Join(flow.Day, key), 1))
+		require.NoError(f.t, f.k.WorkerShares.Set(f.last, collections.Join3(flow.Day, key, flow.Worker.String()), types.ShareDenominator))
+	}
 }
 
 func (f *ledgerFixture) cash(amount uint64) {

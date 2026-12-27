@@ -14,6 +14,13 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+// newUnreadLedger is a ledger whose pool is read only where the test says so.
+func newUnreadLedger(t *testing.T) *ledgerFixture {
+	f := newLedger(t)
+	f.unread = true
+	return f
+}
+
 // weigh records the dispatch weights of the nodes of model 1 for the last day. Each
 // has a bond large enough for the whole exempt amount.
 func (f *ledgerFixture) weigh(weights map[byte]uint64) { f.weighBonded(300_000*to1, weights) }
@@ -94,7 +101,7 @@ const (
 // Flow above the limit leaves the totals of the day. A gateway within the limit,
 // and its large node, keep all.
 func TestConcentrationLimitAtTheClose(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	day := testGenesisDay
 	f.block(day)
 	f.weigh(map[byte]uint64{10: 10, 11: 50, 12: 40})
@@ -130,17 +137,9 @@ func TestConcentrationLimitAtTheClose(t *testing.T) {
 	f.checkBooks()
 }
 
-// Without a pool read there is nothing to compare with, and a multiple of zero
-// turns the limit off.
-func TestConcentrationLimitStaysAwayWithoutData(t *testing.T) {
-	f := newLedger(t)
-	f.block(testGenesisDay)
-	f.send(f.order(1, 20, 10, 900_000*to1))
-	f.block(testGenesisDay + 1)
-	require.Zero(t, f.excluded(testGenesisDay, 20, 10))
-	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(testGenesisDay).Status)
-
-	f = newLedger(t)
+// A multiple of zero turns the limit off.
+func TestConcentrationLimitWithoutAMultiple(t *testing.T) {
+	f := newUnreadLedger(t)
 	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(t, err)
 	params.ConcentrationMultipleBps = 0
@@ -156,7 +155,7 @@ func TestConcentrationLimitStaysAwayWithoutData(t *testing.T) {
 // before still holds. A node nobody saw is not limited until the pool was read on
 // every day of the window.
 func TestConcentrationShareWindow(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	day := testGenesisDay
 	f.block(day)
 	f.weigh(map[byte]uint64{10: 60, 11: 40})
@@ -191,7 +190,7 @@ func TestConcentrationShareWindow(t *testing.T) {
 // The exempt amount is one for a node and a day, however many gateways and models
 // its flow is spread over, and each part of the flow has its part of it.
 func TestExemptAmountIsOnePerNode(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	day := testGenesisDay
 	f.block(day)
 	sent, excluded := uint64(0), uint64(0)
@@ -225,7 +224,7 @@ func TestExemptAmountIsOnePerNode(t *testing.T) {
 
 // A chain whose orders earn no emission keeps no shares.
 func TestNoSharesBeforeTheFirstFlow(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	f.block(testGenesisDay)
 	require.NoError(t, f.k.recordWorkerShares(f.last, testGenesisDay, modelKey(testModel(1), 1), []workerWeight{{operator: who(10).String(), weight: 1}}))
 	has, err := f.k.ShareTotals.Has(f.last, collections.Join(testGenesisDay, modelKey(testModel(1), 1)))
@@ -264,7 +263,7 @@ func TestFirstFlowReadsThePoolAgain(t *testing.T) {
 
 // The read of the next day limits a day that ended before any read of its own.
 func TestDayWithoutAReadUsesTheNextOne(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	f.block(testGenesisDay)
 	f.send(f.order(1, 20, 10, 900_000*to1))
 	f.last = f.at(testGenesisDay+1, 5)
@@ -274,10 +273,124 @@ func TestDayWithoutAReadUsesTheNextOne(t *testing.T) {
 	f.checkExclusions(testGenesisDay)
 }
 
+// blockAt runs a block at a second of a day.
+func (f *ledgerFixture) blockAt(day, second uint64) {
+	f.t.Helper()
+	f.last = f.at(day, second)
+	f.keepRunning(f.last)
+	require.NoError(f.t, f.k.advanceDays(f.last, f.gate))
+}
+
+// A day whose pool was never read waits for a read, also over a halt and a read that
+// fails. The first one there is limits it, and a node it does not have counts for its
+// exempt amount only.
+func TestDayWaitsForAReadOfThePool(t *testing.T) {
+	f := newUnreadLedger(t)
+	day, later := testGenesisDay, testGenesisDay+5
+	f.block(day)
+	f.send(f.order(1, 20, 10, 900_000*to1))
+	f.send(f.order(1, 21, 15, 900_000*to1))
+	for _, second := range []uint64{100, 200, 3_699} {
+		f.blockAt(later, second)
+		require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day).Status)
+		require.Zero(t, f.excluded(day, 20, 10))
+	}
+	f.weigh(map[byte]uint64{10: 1, 11: 99})
+	f.blockAt(later, 3_699)
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(day).Status)
+	require.Equal(t, 891_000*to1, f.excluded(day, 20, 10))
+	require.Equal(t, 897_000*to1, f.excluded(day, 21, 15))
+	require.Empty(t, f.missingShares())
+	f.checkExclusions(day)
+}
+
+func (f *ledgerFixture) missingShares() (days []string) {
+	for _, event := range f.last.EventManager().Events() {
+		if event.Type == types.EventTypeSharesMissing {
+			attribute, _ := event.GetAttribute(types.AttributeKeyDay)
+			days = append(days, attribute.Value)
+		}
+	}
+	return days
+}
+
+// The wait ends after an hour, or with a read that does not have the model. Then only
+// the exempt amounts count, and later days are not held back.
+func TestDayWithoutAnyReadCountsTheExemptAmount(t *testing.T) {
+	for name, scanned := range map[string]bool{"after an hour": false, "read without the model": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newUnreadLedger(t)
+			day := testGenesisDay
+			f.block(day)
+			f.send(f.order(1, 20, 10, 900_000*to1))
+			f.blockAt(day+1, 100)
+			require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day).Status)
+			second := uint64(3_700)
+			if scanned {
+				second = 101
+				require.NoError(t, f.k.ModelGateScan.Set(f.last, collections.Join3(day+1, uint64(100), shared.Hash32Key(testModel(9)))))
+			}
+			f.blockAt(day+1, second)
+			require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(day).Status)
+			require.Equal(t, 897_000*to1, f.excluded(day, 20, 10))
+			require.Len(t, f.missingShares(), 1)
+			f.checkExclusions(day)
+
+			// The next day has a wait of its own.
+			f.send(f.order(1, 20, 10, 900_000*to1))
+			f.blockAt(day+2, 100)
+			require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day+1).Status)
+		})
+	}
+}
+
+// The quota of the hub binds a day as it was when the day opened. A quota of zero does
+// not take the bound away.
+func TestDailyBoundIsFrozenWithTheDay(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		opened, closing uint32
+		counted         uint64
+	}{
+		{"lowered after the day", 1_000, 1, 60_000},
+		{"turned off after the day", 1_000, 0, 60_000},
+		{"raised after the day", 1_000, 100_000, 60_000},
+		{"off all along", 0, 0, 85_680},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newUnreadLedger(t)
+			f.bank.quotaBps = c.opened
+			f.block(testGenesisDay)
+			f.weigh(map[byte]uint64{10: 1})
+			f.send(f.order(1, 20, 10, 100_000*to1))
+			f.bank.quotaBps = c.closing
+			f.block(testGenesisDay + 1)
+			require.Equal(t, (100_000-c.counted)*to1, f.excluded(testGenesisDay, 20, 10))
+			require.NoError(t, f.k.BeginBlocker(f.last))
+			for back, want := range map[uint64]bool{0: true, 1: false} {
+				has, err := f.k.DayQuotaBps.Has(f.last, testGenesisDay+1-back)
+				require.NoError(t, err)
+				require.Equal(t, want, has)
+			}
+		})
+	}
+
+	// A day from a genesis file takes the first value it is closed with.
+	f := newUnreadLedger(t)
+	f.bank.quotaBps = 1_000
+	require.NoError(t, f.k.DayQuotaBps.Clear(f.ctx, nil))
+	for _, live := range []uint32{1_000, 1} {
+		f.bank.quotaBps = live
+		bps, err := f.k.dayQuotaBps(f.ctx, testGenesisDay)
+		require.NoError(t, err)
+		require.Equal(t, uint32(1_000), bps)
+	}
+}
+
 // A small bond has a small exempt amount.
 func TestExemptAmountFollowsTheBond(t *testing.T) {
 	for bond, exempt := range map[uint64]uint64{0: 0, 120_000 * to1: 1_200 * to1, 300_000 * to1: 3_000 * to1, 900_000 * to1: 3_000 * to1} {
-		f := newLedger(t)
+		f := newUnreadLedger(t)
 		f.block(testGenesisDay)
 		f.weighBonded(bond, map[byte]uint64{10: 1, 11: 999_999_999})
 		f.send(f.order(1, 20, 10, 100_000*to1))
@@ -289,7 +402,7 @@ func TestExemptAmountFollowsTheBond(t *testing.T) {
 // What counts for a node on a day follows its bond, over all its gateways, and what
 // the day before left. The multiple of the concentration limit does not matter.
 func TestFlowOfANodeIsBoundedPerDay(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	f.bank.quotaBps = 1_000
 	params, err := f.k.Params.Get(f.ctx)
 	require.NoError(t, err)
@@ -338,7 +451,7 @@ func TestRevokedOrderIsLimitedAgain(t *testing.T) {
 		f.checkExclusions(testGenesisDay)
 	}
 	limited := func(revoke bool) *ledgerFixture {
-		f := newLedger(t)
+		f := newUnreadLedger(t)
 		f.block(testGenesisDay)
 		f.weigh(map[byte]uint64{10: 1, 11: 999_999})
 		extra := f.order(1, 20, 10, 50_000*to1)
@@ -373,7 +486,7 @@ func TestRevokedOrderIsLimitedAgain(t *testing.T) {
 // A store that cannot be read stops the block. Going on without the limit or the
 // close would give this node a state of its own.
 func TestConcentrationLimitPassesAStoreFaultOn(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	f.block(testGenesisDay)
 	f.weigh(map[byte]uint64{10: 1, 11: 99})
 	f.send(f.order(1, 20, 10, 900_000*to1))
@@ -426,7 +539,7 @@ func (s faultyKV) Get(key []byte) []byte {
 // A day with more rows than one block takes is limited over several, one gateway
 // and model at a time, and closes only then. Doing it again changes nothing.
 func TestConcentrationLimitInParts(t *testing.T) {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	day := testGenesisDay
 	f.block(day)
 	f.weigh(map[byte]uint64{1: 1, 2: 99})
@@ -494,7 +607,7 @@ func (f *ledgerFixture) limit(payer byte, price, quantity, amount uint64) uint64
 }
 
 func newOutlierLedger(t *testing.T) *ledgerFixture {
-	f := newLedger(t)
+	f := newUnreadLedger(t)
 	key := modelKey(testModel(1), 1)
 	entry, err := f.k.Whitelist.Get(f.ctx, key)
 	require.NoError(t, err)

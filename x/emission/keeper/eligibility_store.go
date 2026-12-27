@@ -36,6 +36,12 @@ type EligibilityStore struct {
 	// ShareTotals has a row for every day and model the shares were read for: the
 	// weight of the pool at the last read.
 	ShareTotals collections.Map[collections.Pair[uint64, ModelKey], uint64]
+	// DayQuotaBps is the part of its bond a node's flow of a day may count for, as it
+	// was when the day opened.
+	DayQuotaBps collections.Map[uint64, uint32]
+	// ShareWait is a day whose close waits for a read of the pool, and the second it
+	// stops waiting.
+	ShareWait collections.Item[collections.Pair[uint64, uint64]]
 	// ConcentrationCursor is the last DayDispatchFlow the limit was applied to.
 	ConcentrationCursor collections.Item[dispatchFlowKey]
 	// OrderLimits keeps the unit price and the quantity limit of a day.
@@ -53,6 +59,9 @@ func newEligibilityStore(sb *collections.SchemaBuilder, addressCodec address.Cod
 		WorkerBonds: collections.NewMap(sb, types.WorkerBondsPrefix, "worker_bonds",
 			collections.PairKeyCodec(collections.Uint64Key, collections.StringKey), collections.Uint64Value),
 		ShareTotals: collections.NewMap(sb, types.ShareTotalsPrefix, "share_totals", dayModel, collections.Uint64Value),
+		DayQuotaBps: collections.NewMap(sb, types.DayQuotaBpsPrefix, "day_quota_bps", collections.Uint64Key, collections.Uint32Value),
+		ShareWait: collections.NewItem(sb, types.ShareWaitKey, "share_wait",
+			collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key))),
 		ConcentrationCursor: collections.NewItem(sb, types.ConcentrationCursorKey, "concentration_cursor",
 			collcodec.KeyToValueCodec(collections.QuadKeyCodec(collections.Uint64Key, addressKey, modelKeyCodec, addressKey))),
 		OrderLimits: collections.NewMap(sb, types.OrderLimitsPrefix, "order_limits", dayModel,
@@ -104,6 +113,9 @@ func (k Keeper) pruneEligibility(ctx context.Context) error {
 	next := bucket.Day + 1
 	// It also reads the flow of the day before.
 	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1()+1 < next }); err != nil {
+		return err
+	}
+	if err := pruneDays(ctx, k.DayQuotaBps, func(day uint64) bool { return day < next }); err != nil {
 		return err
 	}
 	if err := pruneDays(ctx, k.WorkerBonds, func(key collections.Pair[uint64, string]) bool { return key.K1()+types.ShareWindowDays <= next }); err != nil {

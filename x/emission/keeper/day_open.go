@@ -161,7 +161,7 @@ func (k Keeper) openDays(ctx context.Context, today uint64) error {
 	return k.LastBlockTime.Set(ctx, uint64(sdk.UnwrapSDKContext(ctx).BlockTime().Unix()))
 }
 
-// writeOpenDay freezes the parameters of the day, after an accepted update that
+// writeOpenDay freezes the parameters of the day, the order quota of the hub included, after an accepted update that
 // applies from it has taken over.
 func (k Keeper) writeOpenDay(ctx context.Context, day uint64, hasBlock bool) error {
 	floor := zeroAmount
@@ -219,6 +219,9 @@ func (k Keeper) writeOpenDay(ctx context.Context, day uint64, hasBlock bool) err
 		ValidatorCashAmount: zeroAmount, RemainderCarried: zeroAmount,
 	}
 	if err := k.startClock(ctx, &record, hasBlock); err != nil {
+		return err
+	}
+	if err := k.DayQuotaBps.Set(ctx, day, k.quotaBpsInForce(ctx)); err != nil {
 		return err
 	}
 	return k.DayRecords.Set(ctx, day, record)
