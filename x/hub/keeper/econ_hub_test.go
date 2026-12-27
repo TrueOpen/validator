@@ -455,6 +455,11 @@ func TestBootstrapFundsAreNotCountedBesideTheDepositThatReplacesThem(t *testing.
 		require.Equal(t, tc.ok, err == nil, "%d with %d lent: %v", tc.amount, tc.funds, err)
 		if tc.ok {
 			require.Equal(t, tc.funds-min(tc.funds, tc.amount), hooks.funds[identity.Address])
+			raw, err := sdk.AccAddressFromBech32(identity.Address)
+			require.NoError(t, err)
+			stored, err := f.keeper.ServiceBond.Get(f.ctx, raw)
+			require.NoError(t, err)
+			require.Equal(t, min(tc.funds, tc.amount), stored.EffectiveActiveBond, "what stood in for the funds is in force at once")
 		}
 	}
 }
