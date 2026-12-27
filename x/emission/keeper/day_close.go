@@ -213,6 +213,18 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 			return err
 		}
 		models[i].GpuAmount, models[i].GatewayAmount = shared.NewAmount(gpu), shared.NewAmount(gateway)
+	}
+	held, done, err := k.capDailyRewards(ctx, record, models)
+	if err != nil || !done {
+		return err
+	}
+	// The carried remainder is minted with the day it comes from and cannot go back.
+	held = min(held, result.GPU)
+	if result, err = result.HoldBack(held, record.Params.DailyParams()); err != nil {
+		return err
+	}
+	gpuPool, next.Water = gpuPool-held, result.WaterAfter
+	for i := range models {
 		key := collections.Join(record.Day, modelKey(models[i].ModelId, models[i].ProfileVersion))
 		if err := k.DayModelFlows.Set(ctx, key, models[i]); err != nil {
 			return err
@@ -328,7 +340,10 @@ func weightShare(model types.DayModelFlow, row types.DayPayeeWeight) (uint64, er
 	if row.ExcludedWeight > row.Weight {
 		return 0, fmt.Errorf("excluded weight %d exceeds the weight %d", row.ExcludedWeight, row.Weight)
 	}
-	pool, total := model.GpuAmount, model.GpuTotalWeight
+	if row.CappedWeight > row.Weight-row.ExcludedWeight || model.CappedGpuWeight > model.GpuTotalWeight {
+		return 0, fmt.Errorf("capped weight %d of %d exceeds what is left of the weight", row.CappedWeight, model.CappedGpuWeight)
+	}
+	pool, total := model.GpuAmount, model.GpuTotalWeight-model.CappedGpuWeight
 	if row.Role == types.RewardRole_REWARD_ROLE_GATEWAY {
 		pool, total = model.GatewayAmount, model.GatewayTotalWeight
 	}
@@ -336,7 +351,7 @@ func weightShare(model types.DayModelFlow, row types.DayPayeeWeight) (uint64, er
 	if err != nil {
 		return 0, err
 	}
-	return types.ShareOf(amount, row.Weight-row.ExcludedWeight, total)
+	return types.ShareOf(amount, row.Weight-row.ExcludedWeight-row.CappedWeight, total)
 }
 
 // sumRemainder adds up what the payees of the last closed day earn, a bounded

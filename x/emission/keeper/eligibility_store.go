@@ -22,23 +22,20 @@ type (
 
 // EligibilityStore holds what the limits on the flow of a day are computed from,
 // next to the samples of DayStore. Nothing is written before orders earn emission.
-// Genesis has no field for these rows: WorkerDayFlows is built again from the
-// flows, the shares and the bonds from the next read of the pool.
+// WorkerDayFlows is built again from the flows after an import; the limits of an order
+// and the cursor come out the same when they are computed again.
 type EligibilityStore struct {
 	// WorkerDayFlows is what all gateways sent a node for all models on a day.
 	WorkerDayFlows collections.Map[collections.Pair[uint64, string], uint64]
 	// WorkerShares is the largest part of a model's dispatch weight a node had on
 	// a day, out of types.ShareDenominator.
 	WorkerShares collections.Map[workerShareKey, uint64]
-	// WorkerBonds is the largest bond a node had in the pool on a day, bootstrap
-	// funds included.
+	// WorkerBonds is the largest bond a node had on a day: in the pool, bootstrap funds
+	// included, or its own when a check fee of it was recorded.
 	WorkerBonds collections.Map[collections.Pair[uint64, string], uint64]
 	// ShareTotals has a row for every day and model the shares were read for: the
 	// weight of the pool at the last read.
 	ShareTotals collections.Map[collections.Pair[uint64, ModelKey], uint64]
-	// DayQuotaBps is the part of its bond a node's flow of a day may count for, as it
-	// was when the day opened.
-	DayQuotaBps collections.Map[uint64, uint32]
 	// ShareWait is a day whose close waits for a read of the pool, and the second it
 	// stops waiting.
 	ShareWait collections.Item[collections.Pair[uint64, uint64]]
@@ -59,7 +56,6 @@ func newEligibilityStore(sb *collections.SchemaBuilder, addressCodec address.Cod
 		WorkerBonds: collections.NewMap(sb, types.WorkerBondsPrefix, "worker_bonds",
 			collections.PairKeyCodec(collections.Uint64Key, collections.StringKey), collections.Uint64Value),
 		ShareTotals: collections.NewMap(sb, types.ShareTotalsPrefix, "share_totals", dayModel, collections.Uint64Value),
-		DayQuotaBps: collections.NewMap(sb, types.DayQuotaBpsPrefix, "day_quota_bps", collections.Uint64Key, collections.Uint32Value),
 		ShareWait: collections.NewItem(sb, types.ShareWaitKey, "share_wait",
 			collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key))),
 		ConcentrationCursor: collections.NewItem(sb, types.ConcentrationCursorKey, "concentration_cursor",
@@ -67,19 +63,6 @@ func newEligibilityStore(sb *collections.SchemaBuilder, addressCodec address.Cod
 		OrderLimits: collections.NewMap(sb, types.OrderLimitsPrefix, "order_limits", dayModel,
 			collcodec.KeyToValueCodec(collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key))),
 	}
-}
-
-func (s EligibilityStore) importEligibility(ctx context.Context, gs types.GenesisState) error {
-	for _, row := range gs.DayDispatchFlows {
-		amount, err := shared.ParseAmount(row.Amount)
-		if err != nil {
-			return err
-		}
-		if err := s.addWorkerDayFlow(ctx, row.Day, row.WorkerAddress, 0, amount); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // addWorkerDayFlow replaces the part before of a node's flow of the day by after.
@@ -111,11 +94,7 @@ func (k Keeper) pruneEligibility(ctx context.Context) error {
 	}
 	// The next day to close is the last one of its ShareWindowDays days.
 	next := bucket.Day + 1
-	// It also reads the flow of the day before.
-	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1()+1 < next }); err != nil {
-		return err
-	}
-	if err := pruneDays(ctx, k.DayQuotaBps, func(day uint64) bool { return day < next }); err != nil {
+	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1() < next }); err != nil {
 		return err
 	}
 	if err := pruneDays(ctx, k.WorkerBonds, func(key collections.Pair[uint64, string]) bool { return key.K1()+types.ShareWindowDays <= next }); err != nil {

@@ -105,20 +105,23 @@ handler that calls `MigrateFeeRuleV5` can start it on a running chain. Set
 `feeRule5Ready` to true only when the limits on concentrated orders are in force
 and every other point of the release checklist is done.
 
-The settlement period of the order quota is a number of blocks, and
-`service.worker_quota_period_value_bps_of_bond` is meant for one day. What an order of
-a node earns emission for is bounded per UTC day, whatever the block time is. So a
-period that takes less than a day costs a fully used node emission: it can take more
-orders than count.
+Two limits decide how much of what a GPU node does earns emission on a UTC day. Neither
+one refuses an order, stops a node or changes what it is paid for its orders:
 
-Rather make the period too long than too short. Set
-`verification.batch_settlement_period_blocks` to 86,400 divided by the block time the
-network really has, plus 2% to 5%. 172,800 is one day at 0.5 seconds, so 180,000 is a
-good value there. Raise it soon after the blocks become faster.
+- `reward_flow_bps_of_bond` of the emission parameters: how much flow counts, as a part
+  of the node's bond. Zero means 2,500 basis points.
+- `operator_daily_reward_bps_of_bond`: the largest INFERENCE and CHECKER reward of one
+  operator over all models, as a part of its bond. What is above it stays in the bucket.
+  The bond of an operator that takes no orders is read when its check fees are recorded:
+  its own bond, what it is unbonding until that can be withdrawn, and its bootstrap funds.
+  A bootstrap slot that is being taken back does not count, as for the nodes in the pool.
+  Zero sets no limit. A mainnet genesis must set it and starts with 500, which is 5%.
 
-A change of `service.worker_quota_period_value_bps_of_bond` moves the bound per UTC day
-from the next day on. Zero turns the order quota off but not that bound, which is then
-1,428 basis points of the bond.
+Both take effect from the next day after a change.
+
+`service.worker_quota_period_value_bps_of_bond` is another limit: above it a node is not
+eligible for an order. It must be 0 in a mainnet genesis. On a running chain set it to 0
+by a vote when nodes are not to be refused orders.
 
 If the candidate pool cannot be read, a day with orders waits up to an hour for its
 close. After that only the exempt amount of each node counts, and the event

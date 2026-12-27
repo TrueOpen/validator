@@ -37,14 +37,13 @@ const testGenesisDay = uint64(20_000)
 type ledgerBank struct {
 	key      *storetypes.KVStoreKey
 	disabled bool
-	quotaBps uint32
 	// refuse names receivers a payment to fails.
 	refuse map[string]bool
 }
 
 func (b *ledgerBank) GetModuleAddress(name string) sdk.AccAddress { return address.Module(name)[:20] }
 func (b *ledgerBank) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
-	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: !b.disabled, WorkerQuota: hubtypes.WorkerQuotaTerms{PeriodValueBpsOfBond: b.quotaBps}}
+	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: !b.disabled}
 }
 
 func (b *ledgerBank) get(ctx context.Context, name string) uint64 {
@@ -201,12 +200,14 @@ func (s *ledgerStakes) DelegationStarts(_ context.Context, delegator sdk.AccAddr
 }
 
 type ledgerFixture struct {
-	t      testing.TB
-	k      Keeper
-	ctx    sdk.Context
-	bank   *ledgerBank
-	stakes *ledgerStakes
-	gate   modelGateFunc
+	// nodeBond is the bond every node is read with, none for zero.
+	nodeBond uint64
+	t        testing.TB
+	k        Keeper
+	ctx      sdk.Context
+	bank     *ledgerBank
+	stakes   *ledgerStakes
+	gate     modelGateFunc
 	// last is the state of the block that ran last, with its events.
 	last sdk.Context
 	// unread leaves out the read of the pool that stands behind every order.
@@ -232,6 +233,7 @@ func countAll(_ context.Context, row *types.DayModelFlow, flow uint64) (uint64, 
 
 func ledgerGenesis() *types.GenesisState {
 	gs := types.DefaultGenesis()
+	gs.Params.RewardFlowBpsOfBond = 100_000
 	gs.Bucket = types.BucketState{
 		Water: shared.NewAmount(0), SupplySideStandard: shared.NewAmount(13_440_000 * types.UTO1PerTO1),
 		BuilderSideStandard: shared.NewAmount(3_780_000 * types.UTO1PerTO1), ValidatorFloor: shared.NewAmount(300_000 * types.UTO1PerTO1),
@@ -263,7 +265,7 @@ func newStore(t testing.TB) *ledgerFixture {
 	stores.MountStoreWithDB(bankKey, storetypes.StoreTypeDB, dbm.NewMemDB())
 	require.NoError(t, stores.LoadLatestVersion())
 	ctx := sdk.NewContext(stores, cmtproto.Header{}, false, log.NewNopLogger())
-	bank := &ledgerBank{key: bankKey, quotaBps: hubtypes.MaxWorkerQuotaPeriodValueBpsOfBond, refuse: map[string]bool{}}
+	bank := &ledgerBank{key: bankKey, refuse: map[string]bool{}}
 	stakes := &ledgerStakes{bank: bank, replaceErr: map[string]bool{}, badSnapshot: map[string]bool{}}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()),
 		addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()), address.Module("gov")[:20], bank, bank, bank, stakes)
@@ -338,6 +340,9 @@ func (f *ledgerFixture) send(flow types.OrderFlow) {
 		key := modelKey(flow.ModelID, flow.ProfileVersion)
 		require.NoError(f.t, f.k.ShareTotals.Set(f.last, collections.Join(flow.Day, key), 1))
 		require.NoError(f.t, f.k.WorkerShares.Set(f.last, collections.Join3(flow.Day, key, flow.Worker.String()), types.ShareDenominator))
+		if f.nodeBond != 0 {
+			require.NoError(f.t, f.k.WorkerBonds.Set(f.last, collections.Join(flow.Day, flow.Worker.String()), f.nodeBond))
+		}
 	}
 }
 

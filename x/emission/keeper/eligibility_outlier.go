@@ -50,7 +50,7 @@ func (k Keeper) LimitOrder(ctx context.Context, order types.OrderSize) (uint64, 
 }
 
 // orderLimits returns the limits of a model for the open day; see
-// types.NewOrderLimits. With too few samples they are the reference values of the
+// EmissionParamsV1.NewOrderLimits. With too few samples they are the reference values of the
 // whitelist entry.
 func (k Keeper) orderLimits(ctx context.Context, record types.DayRecord, entry types.WhitelistEntry) (types.OrderLimits, error) {
 	key := collections.Join(record.Day, whitelistKey(entry))
@@ -73,7 +73,7 @@ func (k Keeper) orderLimits(ctx context.Context, record types.DayRecord, entry t
 	var percentile types.OrderLimits
 	unitPrice, samples := types.SamplePercentile(prices, record.Params.OutlierPercentileBps)
 	quantity, _ := types.SamplePercentile(quantities, record.Params.OutlierPercentileBps)
-	if samples >= types.OutlierMinSamples {
+	if samples >= record.Params.OrderSamplesNeeded() {
 		percentile = types.OrderLimits{UnitPrice: unitPrice, Quantity: quantity}
 	} else {
 		sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(types.EventTypeOrderLimitReference,
@@ -81,7 +81,7 @@ func (k Keeper) orderLimits(ctx context.Context, record types.DayRecord, entry t
 			sdk.NewAttribute(types.AttributeKeyModelID, hex.EncodeToString(entry.ModelId)),
 			sdk.NewAttribute(types.AttributeKeyProfileVersion, strconv.FormatUint(uint64(entry.ProfileVersion), 10))))
 	}
-	limits := types.NewOrderLimits(types.OrderLimits{UnitPrice: price, Quantity: entry.ReferenceQuantity}, percentile)
+	limits := record.Params.NewOrderLimits(types.OrderLimits{UnitPrice: price, Quantity: entry.ReferenceQuantity}, percentile)
 	return limits, k.OrderLimits.Set(ctx, key, collections.Join(limits.UnitPrice, limits.Quantity))
 }
 

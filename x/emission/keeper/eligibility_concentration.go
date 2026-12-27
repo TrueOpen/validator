@@ -12,7 +12,6 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/emission/types"
-	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
@@ -57,15 +56,8 @@ func (k Keeper) recordWorkerShares(ctx context.Context, day uint64, model ModelK
 				return err
 			}
 		}
-		bondKey := collections.Join(day, worker.operator)
-		bond, err := k.WorkerBonds.Get(ctx, bondKey)
-		if err != nil && !errors.Is(err, collections.ErrNotFound) {
+		if err := k.keepLargestBond(ctx, day, worker.operator, worker.bond); err != nil {
 			return err
-		}
-		if err != nil || worker.bond > bond {
-			if err := k.WorkerBonds.Set(ctx, bondKey, worker.bond); err != nil {
-				return err
-			}
 		}
 	}
 	return k.ShareTotals.Set(ctx, collections.Join(day, model), total)
@@ -95,15 +87,22 @@ type shareWindow struct {
 	complete bool
 }
 
+// windowDays returns day and the days before it that count for its limits.
+func windowDays(day uint64) (days []uint64) {
+	for back := uint64(0); back < types.ShareWindowDays && back <= day; back++ {
+		days = append(days, day-back)
+	}
+	return days
+}
+
 // shareWindowOf returns the window of day. When the pool was not read on any of its
 // days, the first read after them stands in: the first order that earns emission may
 // be in the last block of its day. It returns none while there is no read at all.
 func (k Keeper) shareWindowOf(ctx context.Context, day uint64, model ModelKey) (*shareWindow, error) {
-	var window shareWindow
+	window := shareWindow{days: windowDays(day)}
 	read := 0
-	for back := uint64(0); back < types.ShareWindowDays && back <= day; back++ {
-		window.days = append(window.days, day-back)
-		has, err := k.ShareTotals.Has(ctx, collections.Join(day-back, model))
+	for _, at := range window.days {
+		has, err := k.ShareTotals.Has(ctx, collections.Join(at, model))
 		if err != nil {
 			return nil, err
 		}
@@ -147,27 +146,6 @@ func (k Keeper) waitForShares(ctx context.Context, day uint64) (bool, error) {
 	return true, k.ShareWait.Set(ctx, collections.Join(day, now+types.ShareWaitSeconds))
 }
 
-// quotaBpsInForce is the part of its bond the flow of a node may count for on a day
-// that opens now: what one settlement period may carry. Zero turns the order quota of
-// the hub off, but not this bound, which then is the recommended quota.
-func (k Keeper) quotaBpsInForce(ctx context.Context) uint32 {
-	if bps := k.hubKeeper.GetHubParams(sdk.UnwrapSDKContext(ctx)).WorkerQuota.PeriodValueBpsOfBond; bps != 0 {
-		return bps
-	}
-	return hubtypes.RecommendedWorkerQuotaPeriodValueBpsOfBond
-}
-
-// dayQuotaBps returns the value frozen for the day. A day that came with a genesis file
-// has none and takes the one in force when it is first needed.
-func (k Keeper) dayQuotaBps(ctx context.Context, day uint64) (uint32, error) {
-	bps, err := k.DayQuotaBps.Get(ctx, day)
-	if errors.Is(err, collections.ErrNotFound) {
-		bps = k.quotaBpsInForce(ctx)
-		return bps, k.DayQuotaBps.Set(ctx, day, bps)
-	}
-	return bps, err
-}
-
 // largest returns the largest value the days of the window have.
 func (w shareWindow) largest(get func(day uint64) (uint64, error)) (value uint64, known bool, err error) {
 	for _, day := range w.days {
@@ -193,22 +171,22 @@ func (k Keeper) workerShare(ctx context.Context, window shareWindow, model Model
 	return share, known || window.complete, err
 }
 
-// workerLimits returns the exempt amount of a node on a day, and how much of its
-// flow may count: quotaBps of its bond. The settlement period is a number of blocks, so
-// without this the emission a bond can earn per day would follow the block time. A node
-// whose bond is not known has the whole exempt amount and no such bound.
-func (k Keeper) workerLimits(ctx context.Context, window shareWindow, day uint64, worker string, exemptAmount uint64, quotaBps uint32) (exempt, allowance uint64, err error) {
-	bond, known, err := window.largest(func(day uint64) (uint64, error) {
-		return k.WorkerBonds.Get(ctx, collections.Join(day, worker))
-	})
+// workerLimits returns the exempt amount of a node on a day, and how much of its flow may
+// earn emission, a part of its bond. A node whose bond is not known has the whole exempt
+// amount and no such bound.
+func (k Keeper) workerLimits(ctx context.Context, window shareWindow, params types.EmissionParamsV1, worker string, exemptAmount uint64) (exempt, allowance uint64, err error) {
+	bond, known, err := k.largestBond(ctx, window, worker)
 	if err != nil || !known {
 		return exemptAmount, math.MaxUint64, err
 	}
-	before, err := k.WorkerDayFlows.Get(ctx, collections.Join(day-1, worker))
-	if err != nil && !errors.Is(err, collections.ErrNotFound) {
-		return 0, 0, err
-	}
-	return types.ExemptAmount(exemptAmount, bond), types.DailyAllowance(hubtypes.WorkerPeriodQuota(bond, quotaBps), before), nil
+	return params.ExemptAmount(exemptAmount, bond), params.DailyFlowAllowance(bond), nil
+}
+
+// largestBond is the largest bond a node had in the days of the window.
+func (k Keeper) largestBond(ctx context.Context, window shareWindow, worker string) (bond uint64, known bool, err error) {
+	return window.largest(func(day uint64) (uint64, error) {
+		return k.WorkerBonds.Get(ctx, collections.Join(day, worker))
+	})
 }
 
 // limitConcentration writes what the concentration limit excludes from a day that
@@ -251,10 +229,6 @@ func (k Keeper) limitConcentration(ctx context.Context, record types.DayRecord) 
 	if read == 0 {
 		return true, nil
 	}
-	quotaBps, err := k.dayQuotaBps(ctx, record.Day)
-	if err != nil {
-		return false, err
-	}
 	for _, group := range groups {
 		modelRow := collections.Join(record.Day, modelKey(group[0].ModelId, group[0].ProfileVersion))
 		model, err := k.DayModelFlows.Get(ctx, modelRow)
@@ -272,7 +246,7 @@ func (k Keeper) limitConcentration(ctx context.Context, record types.DayRecord) 
 			window = &shareWindow{complete: true}
 			reportMissingShares(ctx, model)
 		}
-		if err := k.limitGroup(ctx, record, *window, quotaBps, group, &model); err != nil {
+		if err := k.limitGroup(ctx, record, *window, group, &model); err != nil {
 			return false, err
 		}
 		if err := k.DayModelFlows.Set(ctx, modelRow, model); err != nil {
@@ -324,7 +298,7 @@ func (k Keeper) takeBackExclusions(ctx context.Context, order types.OrderFlow, m
 
 // limitGroup applies the limit to what one gateway sent the nodes of one model.
 // The caller stores the model.
-func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window shareWindow, quotaBps uint32, group []types.DayDispatchFlow, model *types.DayModelFlow) error {
+func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window shareWindow, group []types.DayDispatchFlow, model *types.DayModelFlow) error {
 	key := modelKey(model.ModelId, model.ProfileVersion)
 	exempt, err := shared.ParseAmount(record.Params.ConcentrationExemptAmount)
 	if err != nil {
@@ -341,7 +315,7 @@ func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window s
 		if err != nil {
 			return err
 		}
-		nodeExempt, allowance, err := k.workerLimits(ctx, window, record.Day, row.WorkerAddress, exempt, quotaBps)
+		nodeExempt, allowance, err := k.workerLimits(ctx, window, record.Params, row.WorkerAddress, exempt)
 		if err != nil {
 			return err
 		}
