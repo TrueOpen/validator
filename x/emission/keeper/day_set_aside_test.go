@@ -146,6 +146,47 @@ func TestFailedDayDoesNotHoldBackLaterDays(t *testing.T) {
 	require.Empty(t, cursor.SkippedMintedDays)
 }
 
+// The rewards of a day that was set aside do not expire before it is settled, and then
+// they have as long as others to be claimed.
+func TestADaySetAsideKeepsItsTimeToBeClaimed(t *testing.T) {
+	f, broken := newLedger(t), true
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.ClaimExpiryDays = 2
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	f.addValidator(100, 1_000, 500, 500)
+	const bad = testGenesisDay + 1
+	f.broken = func(day uint64) bool { return broken && day == bad }
+	expired := func() uint64 {
+		state, err := f.k.sweepState(f.last, expirySweep)
+		require.NoError(t, err)
+		return state.Day
+	}
+	day := testGenesisDay
+	for ; day < testGenesisDay+20; day++ {
+		f.setAsideDay(day)
+	}
+	require.Equal(t, types.DayStatus_DAY_STATUS_SET_ASIDE, f.record(bad).Status)
+	require.Equal(t, uint64(bad), expired(), "the sweep waits in front of it")
+
+	broken = false
+	f.retryNow(day - 1)
+	for ; f.record(bad).Status != types.DayStatus_DAY_STATUS_MATURED; day++ {
+		require.Less(t, day, testGenesisDay+40)
+		f.setAsideDay(day)
+	}
+	require.Equal(t, uint64(bad), expired())
+	require.NotZero(t, f.reward(bad, 20, inferenceRole))
+	before := f.record(bad)
+	f.setAsideDay(day)
+	require.Equal(t, uint64(bad), expired(), "one more day to claim")
+	require.Equal(t, before.Status, f.record(bad).Status)
+	require.NotZero(t, units(t, f.claim(who(20), 30).Amount))
+	f.setAsideDay(day + 1)
+	f.setAsideDay(day + 2)
+	require.Greater(t, expired(), uint64(bad))
+}
+
 // An order of a day that waits for its settlement can still be taken back.
 func TestRevokeOnADaySetAside(t *testing.T) {
 	broken := true

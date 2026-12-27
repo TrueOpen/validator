@@ -277,11 +277,10 @@ func (k Keeper) expireRewards(ctx context.Context, budget *uint32) error {
 		if err != nil {
 			return err
 		}
-		// A day that was set aside keeps its time to be claimed, and the days after it
-		// wait: a claim walks the days from here on.
-		late, err := k.LateDays.Has(ctx, record.Day)
-		if err != nil || late || record.Status != types.DayStatus_DAY_STATUS_MATURED {
-			return err
+		// A day that was set aside keeps its time to be claimed, counted from when it is
+		// minted, and the days after it wait: a claim walks the days from here on.
+		if record.Status != types.DayStatus_DAY_STATUS_MATURED {
+			return nil
 		}
 		if wait, err := k.daysToExpire(ctx, record); err != nil || wait != 0 {
 			return err
