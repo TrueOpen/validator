@@ -54,7 +54,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
-	g.timelock.Params.CancellerAddress = sdk.AccAddress(bytes.Repeat([]byte{7}, 20)).String()
+	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
 		return emissiontypes.VestingGrant{Category: category, BeneficiaryAddress: custodytypes.CustodyAddress(2).String(), Total: shared.NewAmount(total * to1), Released: shared.NewAmount(0), CliffMonths: cliff, LinearMonths: 24}
@@ -69,6 +69,7 @@ func newMainnetGenesis() mainnetGenesis {
 		members = append(members, sdk.AccAddress(bytes.Repeat([]byte{i + 20}, 20)).String())
 	}
 	actions := map[uint64][]custodytypes.CustodyActionKind{
+		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED},
 		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
 		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP},
 	}
@@ -128,7 +129,9 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	one := shared.NewAmount(1)
 	oneKey := sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()
 	for want, change := range map[string]func(*mainnetGenesis){
-		"canceller_address":                     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
+		"canceller_address": func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
+		"timelock canceller_address must be a custody account":     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = oneKey },
+		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = nil },
 		"delay_seconds":                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
 		"fee rule 5 is not ready":               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
@@ -158,6 +161,8 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"custody 1 holds 1uto1":                    func(g *mainnetGenesis) { setCustody(g, 1, 1, false) },
 		"custody 1 must hold the liquidity":        func(g *mainnetGenesis) { setCustody(g, 1, 1, true) },
 		"for liquidity and the foundation":         func(g *mainnetGenesis) { setCustody(g, 2, 1, true) },
+		"has no custody proposals":                 func(g *mainnetGenesis) { g.custody.Proposals = []custodytypes.CustodyProposal{{Id: 1}} },
+		"no used daily limits":                     func(g *mainnetGenesis) { g.custody.DayUsages = []custodytypes.CustodyDayUsage{{CustodyId: 1}} },
 		"has paid before":                          func(g *mainnetGenesis) { g.custody.Totals[0].Paid = one },
 		"cheat_review_authority must be a custody": func(g *mainnetGenesis) { g.task.Params.Verification.CheatReviewAuthority = "" },
 		"cheat_review_authority must be a custody account of this genesis, got \"" + oneKey: func(g *mainnetGenesis) {
