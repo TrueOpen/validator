@@ -12,6 +12,16 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+// newRecordLedger has the recommended limit on the flow: a quarter of the bond.
+func newRecordLedger(t testing.TB, bps uint32) *ledgerFixture {
+	f := newCappedLedger(t, bps)
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.RewardFlowBpsOfBond = 0
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	return f
+}
+
 // sendRecorded reports an order that was recorded for dispatch on recordDay.
 func (f *ledgerFixture) sendRecorded(recordDay uint64, flow types.OrderFlow) types.OrderFlow {
 	f.t.Helper()
@@ -52,7 +62,7 @@ func TestLimitsBelongToTheRecordDay(t *testing.T) {
 	first := testGenesisDay
 	final := first + 2
 	run := func(recordDays ...uint64) *ledgerFixture {
-		f := newCappedLedger(t, 500)
+		f := newRecordLedger(t, 500)
 		f.run(first, final)
 		for day := first; day <= final; day++ {
 			f.bond(day, 20, 60_000)
@@ -94,7 +104,7 @@ func TestLimitsBelongToTheRecordDay(t *testing.T) {
 // do not take from those of another one.
 func TestRecordDayLimitsAreUsedOnce(t *testing.T) {
 	first := testGenesisDay
-	f := newCappedLedger(t, 500)
+	f := newRecordLedger(t, 500)
 	f.block(first)
 	f.bond(first, 20, 60_000)
 	counted, reward := uint64(0), uint64(0)
@@ -128,7 +138,7 @@ func TestRecordDayLimitsAreUsedOnce(t *testing.T) {
 // The flow a record day used is kept without a limit on the reward, too.
 func TestRecordDayFlowWithoutARewardLimit(t *testing.T) {
 	first := testGenesisDay
-	f := newCappedLedger(t, 0)
+	f := newRecordLedger(t, 0)
 	f.run(first, first+1)
 	f.bond(first, 20, 60_000)
 	for day := first + 1; day <= first+2; day++ {
@@ -152,7 +162,7 @@ func TestLimitDay(t *testing.T) {
 // one being closed, but not one that was left halfway.
 func TestUnsettledDaysUseNothing(t *testing.T) {
 	first := testGenesisDay
-	f := newCappedLedger(t, 500)
+	f := newRecordLedger(t, 500)
 	f.run(first, first+4)
 	for day := first; day <= first+3; day++ {
 		require.NoError(t, f.k.RecordDayFlows.Set(f.last, collections.Join3(day, who(20).String(), first), types.NodeRecordDayFlow{
@@ -178,7 +188,7 @@ func TestUnsettledDaysUseNothing(t *testing.T) {
 // The rows go once no order can count for their record day any more.
 func TestRecordDaysArePruned(t *testing.T) {
 	first := testGenesisDay
-	f := newCappedLedger(t, 500)
+	f := newRecordLedger(t, 500)
 	f.block(first)
 	f.bond(first, 20, 60_000)
 	f.send(f.order(1, 10, 20, 100*to1, types.CheckerFee{Checker: who(21), Amount: to1}))
@@ -208,7 +218,7 @@ func TestRecordDaysArePruned(t *testing.T) {
 // of other nodes and of orders that were not paid keep theirs.
 func TestCheckFeesFollowTheFlowLimit(t *testing.T) {
 	day := testGenesisDay
-	f := newCappedLedger(t, 0)
+	f := newRecordLedger(t, 0)
 	f.block(day)
 	f.bond(day, 20, 40_000) // allows 10,000
 	fee := func(checker byte, amount uint64) types.CheckerFee {
@@ -255,7 +265,7 @@ func TestCheckFeesFollowTheFlowLimit(t *testing.T) {
 func TestCheckFeesAreLimitedInParts(t *testing.T) {
 	const workers, checkers = 100, 50
 	day := testGenesisDay
-	f := newCappedLedger(t, 0)
+	f := newRecordLedger(t, 0)
 	f.block(day)
 	for i := uint64(0); i < workers; i++ {
 		order := f.order(1, 10, 20, 1_000*to1)
@@ -273,12 +283,13 @@ func TestCheckFeesAreLimitedInParts(t *testing.T) {
 	done, err := f.k.limitConcentration(f.last, record)
 	require.NoError(t, err)
 	require.True(t, done)
-	done, err = f.k.limitCheckFees(f.last, record)
-	require.NoError(t, err)
-	require.False(t, done)
-	done, err = f.k.limitCheckFees(f.last, record)
-	require.NoError(t, err)
-	require.True(t, done)
+	blocks := 0
+	for done = false; !done; blocks++ {
+		done, err = f.k.limitCheckFees(f.last, record)
+		require.NoError(t, err)
+		require.Less(t, blocks, 10)
+	}
+	require.Equal(t, workers*checkers/maxCheckFeeRowsPerBlock+1, blocks)
 	f.checkExclusions(day)
 	for c := uint64(0); c < checkers; c++ {
 		row, err := f.k.DayPayeeWeights.Get(f.last, collections.Join4(day, modelKey(testModel(1), 1), node(workers+c).String(), uint32(checkerRole)))
@@ -291,7 +302,7 @@ func TestCheckFeesAreLimitedInParts(t *testing.T) {
 func TestRevokedOrderLeavesItsRecordDay(t *testing.T) {
 	first := testGenesisDay
 	run := func(revoke bool) *ledgerFixture {
-		f := newCappedLedger(t, 500)
+		f := newRecordLedger(t, 500)
 		f.run(first, first+1)
 		f.bond(first, 20, 60_000)
 		f.sendRecorded(first, f.order(1, 10, 20, 9_000*to1))
@@ -324,7 +335,7 @@ func TestRevokedOrderLeavesItsRecordDay(t *testing.T) {
 func TestRecordDaysSurviveGenesis(t *testing.T) {
 	first := testGenesisDay
 	start := func() *ledgerFixture {
-		f := newCappedLedger(t, 500)
+		f := newRecordLedger(t, 500)
 		f.run(first, first+1)
 		for day := first; day <= first+2; day++ {
 			f.bond(day, 20, 60_000)
@@ -409,7 +420,7 @@ func BenchmarkCloseOfALargeDay(b *testing.B) {
 	const nodes, models = 4_096, 3
 	for range b.N {
 		b.StopTimer()
-		f := newCappedLedger(b, 500)
+		f := newRecordLedger(b, 500)
 		first := testGenesisDay
 		final := first + 2
 		f.run(first, final)

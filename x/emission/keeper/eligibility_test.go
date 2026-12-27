@@ -81,6 +81,7 @@ func (f *ledgerFixture) checkExclusions(day uint64) {
 		switch row.Role {
 		case types.RewardRole_REWARD_ROLE_GATEWAY:
 			gateway += row.Weight - row.ExcludedWeight
+		case types.RewardRole_REWARD_ROLE_VALIDATOR:
 		case types.RewardRole_REWARD_ROLE_CHECKER:
 			fees += row.ExcludedWeight
 			gpu += row.Weight - row.ExcludedWeight

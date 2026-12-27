@@ -22,6 +22,9 @@ import (
 // leaves is not added to another one. The emission itself is that of the day the orders
 // became final on.
 
+// maxCheckFeeRowsPerBlock bounds the DayCheckFee rows limited per block.
+const maxCheckFeeRowsPerBlock = 1_024
+
 type (
 	recordDayKey = collections.Triple[uint64, string, uint64]
 	checkFeeKey  = collections.Quad[uint64, ModelKey, string, string]
@@ -333,7 +336,7 @@ func (k Keeper) limitCheckFees(ctx context.Context, record types.DayRecord) (don
 		if key.K1() != record.Day {
 			return true, nil
 		}
-		if len(fees) == maxConcentrationRowsPerBlock {
+		if len(fees) == maxCheckFeeRowsPerBlock {
 			done = false
 			return true, nil
 		}
