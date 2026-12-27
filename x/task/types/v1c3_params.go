@@ -163,12 +163,18 @@ func (v VerificationParamsV1) V1PoolSnapshotRetainBlocks() uint64 {
 // (R4-3): upload + verify + re-upload + late window + verify + reference +
 // outage extension. With the Recommended values it is
 // 225 + 2,400 + 150 + 172,800 + 2,400 + 450 + 14,400 = 192,825 blocks.
+// Under MaterialLockRuleWorker the commit window and the reference window may
+// each run once more after the sources open: 194,475 blocks.
 func (v VerificationParamsV1) V1AuditLifecycleFloor() (uint64, bool) {
 	sum := uint64(0)
-	for _, part := range []uint64{
+	parts := []uint64{
 		v.UploadWindowBlocks, v.VerifyWindowBlocks, v.ReuploadWindowBlocks, v.AnchorLateWindowBlocks,
 		v.VerifyWindowBlocks, v.ReferenceWindowBlocks, v.OutageExtensionMaxBlocks,
-	} {
+	}
+	if v.MaterialLockedByWorker() {
+		parts = append(parts, v.PrimaryCommitWindowBlocks, v.ReferenceWindowBlocks)
+	}
+	for _, part := range parts {
 		next, overflow := shared.CheckedHeightAddV1(sum, part)
 		if overflow {
 			return 0, false
@@ -189,7 +195,7 @@ func ValidateV1C3Lifecycle(p TaskParamsV1) error {
 	}
 	floor, ok := v.V1AuditLifecycleFloor()
 	if !ok || v.MaxAuditLifecycleBlocks < floor {
-		return fmt.Errorf("verification.max_audit_lifecycle_blocks must be at least upload + verify + reupload + anchor_late_window + verify + reference + outage_extension_max (%d)", floor)
+		return fmt.Errorf("verification.max_audit_lifecycle_blocks must be at least upload + verify + reupload + anchor_late_window + verify + reference + outage_extension_max, plus primary_commit + reference under material_lock_rule 1 (%d)", floor)
 	}
 	if v.BuilderSilentOutageThresholdBlocks >= v.UploadWindowBlocks {
 		return fmt.Errorf("verification.builder_silent_outage_threshold_blocks must be below verification.upload_window_blocks, the upload window")

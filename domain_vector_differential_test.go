@@ -318,6 +318,12 @@ var registryDescriptiveFieldAliases = map[string]string{
 	"canonical SettlementPlanV1 rule 5": "settlement_plan",
 }
 
+// registryOptionalLastField names, per domain, a last field that is framed only
+// when it is set. A vector may leave it out; every field before it stays fixed.
+var registryOptionalLastField = map[string]string{
+	"TRUEOPEN_DISPATCH_ACCEPT_V1": "accept_height",
+}
+
 var registryDomainFieldAliases = map[string]map[string]string{
 	shared.DomainHubParamsV2: {
 		"new_version": "params_version",
@@ -497,6 +503,12 @@ func assertRegistryFieldOrder(t *testing.T, spec shared.DomainSpec, label, varia
 		return
 	}
 
+	if last, optional := registryOptionalLastField[spec.Domain]; optional {
+		require.Equal(t, last, want[len(want)-1], "%s: the optional field is not the last one of %s", label, spec.Domain)
+		if len(got) == len(want)-1 {
+			want = want[:len(want)-1]
+		}
+	}
 	if !repeatedTail {
 		require.Equal(t, want, got,
 			"%s: the vector's field order does not match DomainRegistryV1[%s].Fields. One of the two is wrong about the frozen preimage; %s decides which.",
@@ -693,6 +705,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	// C6 wire at 4c54295). Node has no producer or consumer; the Wire release
 	// carries no testdata vector, the producers are tested in Wire's dispatch
 	// package (billing_check_test.go, inline_media_test.go).
+	"TRUEOPEN_C4_REPLICA_REQUEST_V1":          "request between two gateways for a copy of audit material; no Node producer, no released testdata vector",
 	"TRUEOPEN_INLINE_MEDIA_DELIVERY_V1":       "D5 off-chain inline media delivery digest; no Node producer, no released testdata vector",
 	"TRUEOPEN_SDK_BODY_FETCH_INLINE_MEDIA_V1": "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",
 	"TRUEOPEN_SDK_BODY_GET_BILLING_USAGE_V1":  "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",

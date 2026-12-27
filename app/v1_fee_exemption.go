@@ -71,6 +71,7 @@ const (
 var v1FeeExemptRoles = map[string]v1FeeRole{
 	// Worker
 	"/task.v1.MsgSubmitSignedMaterialReceipt": v1FeeRoleWorker,
+	"/task.v1.MsgRegisterAuditMaterial":       v1FeeRoleWorker,
 	"/task.v1.MsgSubmitInferReceipt":          v1FeeRoleWorker | v1FeeRoleBuilder,
 	// Verifier
 	"/task.v1.MsgSubmitVerifyCommit":     v1FeeRoleVerifier,

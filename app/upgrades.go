@@ -190,10 +190,11 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: RecordIsolationUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.QueueUnrefundedTasks(ctx)
 		}},
-		// v0.6.20: parameters for the submission of audit material. No
-		// migration, store, module version or parameter change:
-		// late_unsubmitted_rule stays 0, the rule in force before, until
-		// governance changes it.
+		// v0.6.20: parameters for the submission of audit material, and
+		// material committed by the Worker. No migration, store, module
+		// version or parameter change: late_unsubmitted_rule and
+		// material_lock_rule stay 0, the rules in force before, until
+		// governance changes them.
 		//
 		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): an
 		// old binary refuses a parameter update that carries the new fields.

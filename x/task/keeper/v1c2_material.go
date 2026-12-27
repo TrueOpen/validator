@@ -220,6 +220,9 @@ func (k Keeper) v1MaterialWindowDue(ctx context.Context, key types.DeadlineIndex
 		// nothing any more.
 		return k.v1CloseMaterial(ctx, taskKey, meta, height)
 	}
+	if lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+		return k.v1MaterialNoProgressDue(ctx, taskKey, lock, height)
+	}
 	due, outcome, err := k.V1ExtendWorkerSideWindow(ctx, taskKey, lock.DueHeight)
 	if err != nil {
 		return err
@@ -258,7 +261,7 @@ func (k Keeper) v1MaterialWindowDue(ctx context.Context, key types.DeadlineIndex
 // v1ExpireMaterial concludes the audit WORKER_MATERIAL_EXPIRED; the
 // conclusion hook books the pending penalty.
 func (k Keeper) v1ExpireMaterial(ctx context.Context, taskKey types.TaskKey) error {
-	return k.v1ApplyConclusion(ctx, taskKey, V1AuditOutcome{Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED})
+	return k.v1ApplyConclusion(ctx, taskKey, k.v1NoMaterialOutcome(ctx, taskKey))
 }
 
 // v1LifecycleCapDue force-closes an audit that outlived
@@ -280,11 +283,13 @@ func (k Keeper) v1LifecycleCapDue(ctx context.Context, key types.DeadlineIndexKe
 	if err != nil && !errIsNotFound(err) {
 		return err
 	}
-	conclusion := types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED
+	outcome := k.v1NoMaterialOutcome(ctx, taskKey)
 	if err == nil && lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
-		conclusion = types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT
+		if outcome, _, err = k.v1UnresolvedOutcome(ctx, taskKey); err != nil {
+			return err
+		}
 	}
-	return k.v1ApplyConclusion(ctx, taskKey, V1AuditOutcome{Conclusion: conclusion})
+	return k.v1ApplyConclusion(ctx, taskKey, outcome)
 }
 
 // v1MaterialLockInput is one material receipt, from the Task Builder batch or
@@ -300,6 +305,9 @@ type v1MaterialLockInput struct {
 	// object (C4 code audit round 2 N1): the batch submitter's Task Builder,
 	// or the signer of a self-rescued receipt.
 	holder string
+	// committed is set once the Worker's commitment to the bundle was checked,
+	// registered when the Worker registered it itself (material_lock_rule 1).
+	committed, registered bool
 }
 
 // v1LockMaterial applies the phase rules of §6.2 and locks the material.
@@ -319,6 +327,16 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
 	if err != nil {
 		return rejected, errorsmod.Wrap(types.ErrInvalidMaterialReceipt, "task has no material record")
+	}
+	params, err := k.ParamsForTask(ctx, taskKey)
+	if err != nil {
+		return rejected, err
+	}
+	byWorker := params.Verification.MaterialLockedByWorker()
+	if byWorker {
+		if done, mutation, err := k.v1AdmitCommittedMaterial(ctx, in, lock, taskKey); err != nil || done {
+			return mutation, err
+		}
 	}
 	awaitingLate := lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE
 	if !in.isReupload {
@@ -348,10 +366,6 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 			return rejected, status.Error(codes.AlreadyExists, "a different re-upload is already locked")
 		}
 	}
-	params, err := k.ParamsForTask(ctx, taskKey)
-	if err != nil {
-		return rejected, err
-	}
 	// C4 code audit round 1 M1: a receipt the Task Builder received before a
 	// timed-out window closed (its signed height is not after the height the
 	// late window opened at) is on time; only its chain submission was late.
@@ -365,6 +379,16 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	lock.BundleHash, lock.SizeBytes, lock.KeyFingerprint = append([]byte(nil), in.bundleHash...), in.sizeBytes, append([]byte(nil), in.keyFingerprint...)
 	lock.LockedHeight, lock.Phase, lock.DueHeight, lock.AwaitingReuploadReceipt = height, types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED, 0, false
 	lock.HolderBuilder = in.holder
+	if byWorker {
+		lock.WorkerRegistered = in.registered
+		if in.holder != "" {
+			lock.HolderBuilders = []string{in.holder}
+		} else {
+			// Nobody but the Worker holds the bundle.
+			lock.SourcesOpenHeight = height
+			lock.SourcesOpenReason = types.V1MaterialSourcesOpenReasonV1_V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_HOLDER
+		}
+	}
 	if onTime {
 		// Undo the late window: no late period, no forced last verify window.
 		if err := k.V1C2.RecentLate.Remove(ctx, types.NewDeadlineIndexKey(lock.LateOpenedHeight, taskKey)); err != nil {
@@ -407,10 +431,22 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	if err := panel.OnMaterialLocked(ctx, meta, lock, verifyDeadline); err != nil {
 		return rejected, err
 	}
-	return shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, emitTypedEvent(ctx, &types.EventV1MaterialLocked{
+	event := &types.EventV1MaterialLocked{
 		TaskId: append([]byte(nil), taskKey...), Worker: lock.Worker, BundleHash: append([]byte(nil), lock.BundleHash...),
 		VerifyDeadlineHeight: verifyDeadline, IsReupload: in.isReupload,
-	})
+	}
+	if byWorker {
+		event.HolderBuilder, event.RegisteredByWorker = in.holder, in.registered
+	}
+	if err := emitTypedEvent(ctx, event); err != nil {
+		return rejected, err
+	}
+	if lock.SourcesOpenHeight != 0 {
+		if err := v1EmitSourcesOpened(ctx, taskKey, lock); err != nil {
+			return rejected, err
+		}
+	}
+	return shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, nil
 }
 
 // v1ChargeLateSubmission books a late submission in the 7-day ledger (§3.4
@@ -531,15 +567,30 @@ func (m msgServer) BatchAttestMaterialReceipts(ctx context.Context, req *types.M
 		if err != nil || holder == "" {
 			continue
 		}
-		mutation, err := m.k.v1LockMaterial(cache, v1MaterialLockInput{
+		input := v1MaterialLockInput{
 			taskID: item.TaskId, bundleHash: item.MaterialBundleHash, keyFingerprint: item.AuditKeyFingerprint,
 			sizeBytes: item.MaterialSizeBytes, isReupload: item.IsReupload, lockedAt: item.LockedAtHeight, holder: holder,
-		}, height)
+		}
+		taskKey, first := types.NewTaskKey(item.TaskId), true
+		if m.k.v1MaterialByWorker(cache, taskKey) {
+			// The first receipt locks; a later holder's gas is its own.
+			lock, err := m.k.V1C2.MaterialLock.Get(cache, taskKey)
+			if err == nil {
+				first = lock.LockedHeight == 0
+				err = m.k.v1VerifyWorkerCommitment(cache, lock.Worker, input, item.WorkerServiceAuthorizationNonce, item.WorkerServiceSignature, height)
+			}
+			if err != nil {
+				sdkCtx.Logger().Debug("V1 material receipt refused", "index", index, "error", err.Error())
+				continue
+			}
+			input.committed = true
+		}
+		mutation, err := m.k.v1LockMaterial(cache, input, height)
 		if err != nil {
 			sdkCtx.Logger().Debug("V1 material receipt refused", "index", index, "error", err.Error())
 			continue
 		}
-		if mutation == shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED && m.k.v1TaskBudgetReserved(cache, types.NewTaskKey(item.TaskId)) {
+		if first && mutation == shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED && m.k.v1TaskBudgetReserved(cache, taskKey) {
 			// The Task Builder's gas for an item that changed the lock is
 			// reimbursed from the task's reserve, keyed by the item's index
 			// (CHAINFIX1; C4 §3.3 row 1). As for the Worker's self-rescue,
@@ -619,6 +670,9 @@ func (m msgServer) resolveMaterialDispute(ctx context.Context, req *types.MsgRes
 	lock, err := m.k.V1C2.MaterialLock.Get(ctx, taskKey)
 	if err != nil || lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
 		return nil, errorsmod.Wrap(types.ErrInvalidMaterialDispute, "no locked material is under verification")
+	}
+	if params.Verification.MaterialLockedByWorker() {
+		return m.v1HolderRuling(ctx, req, taskKey, lock, ruler, height)
 	}
 	// C4 code audit round 2 N1: only the Task Builder that holds the locked
 	// object can see it, so only it rules on it. A Task Builder that never

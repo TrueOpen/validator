@@ -56,6 +56,9 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	if err != nil {
 		return err
 	}
+	if params.Verification.MaterialLockedByWorker() {
+		judge.MaterialCheckVersion = types.V1MaterialCheckVersion
+	}
 	backlog, err := k.v1Backlog(ctx, core.ModelId, env)
 	if err != nil {
 		return err

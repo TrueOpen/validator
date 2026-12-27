@@ -209,6 +209,10 @@ const (
 // MsgSubmitSignedMaterialReceipt.
 const DomainSignedMaterialReceiptV1 = "TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1"
 
+// DomainV1MaterialCommitment separates the Worker's signature over the audit
+// material bundle it built (wire auditmaterial.CommitmentSigningDigest).
+const DomainV1MaterialCommitment = "TRUEOPEN_V1_MATERIAL_COMMITMENT_V1"
+
 const (
 	BatchResultKindModelSupport   = "MODEL_SUPPORT"
 	BatchResultKindVerifyCommit   = "VERIFY_COMMIT"

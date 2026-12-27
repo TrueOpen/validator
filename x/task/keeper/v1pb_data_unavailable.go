@@ -37,11 +37,19 @@ func (k Keeper) v1TaskForDataUnavailable(ctx context.Context, taskKey types.Task
 }
 
 func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgReportDataUnavailable, taskKey types.TaskKey) (*types.MsgReportDataUnavailableResponse, error) {
+	taskParams, err := m.k.ParamsForTask(ctx, taskKey)
+	if err != nil {
+		return nil, err
+	}
+	byWorker := taskParams.Verification.MaterialLockedByWorker()
+	checkVersion := byWorker && req.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_CHECK_VERSION_UNSUPPORTED
 	switch req.Reason {
 	case types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE,
 		types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID:
 	default:
-		return nil, status.Error(codes.InvalidArgument, "reason is required on a V1 task: BUILDER_UNAVAILABLE or WORKER_EVIDENCE_INVALID")
+		if !checkVersion {
+			return nil, status.Error(codes.InvalidArgument, "reason is required on a V1 task: BUILDER_UNAVAILABLE or WORKER_EVIDENCE_INVALID")
+		}
 	}
 	if req.VerifyRound != 1 {
 		return nil, status.Error(codes.InvalidArgument, "verify_round of a V1 task is 1")
@@ -72,6 +80,13 @@ func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgRe
 	if err != nil {
 		return nil, err
 	}
+	if checkVersion {
+		if err := m.v1ReportCheckVersion(cache, taskKey, reporter, lock, height); err != nil {
+			return nil, err
+		}
+		write()
+		return &types.MsgReportDataUnavailableResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil
+	}
 	reporterKey, err := m.k.v1C3AddrKey("reporter", reporter.Operator)
 	if err != nil {
 		return nil, err
@@ -84,7 +99,13 @@ func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgRe
 		if existing.Reason == req.Reason && (open || req.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID) {
 			return &types.MsgReportDataUnavailableResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP}, nil
 		}
-		if open {
+		invalid := types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID
+		if byWorker && existing.Reason == invalid {
+			return nil, status.Error(codes.FailedPrecondition, "the reporter already found the material invalid")
+		}
+		// Under material_lock_rule 1 a reporter may fetch the bundle after all,
+		// from another source, and find it invalid.
+		if open && !(byWorker && req.Reason == invalid) {
 			return nil, status.Error(codes.FailedPrecondition, "an open report with another reason is recorded for this reporter, stage and material")
 		}
 		// The previous report was ruled on (an infrastructure ruling, say):
@@ -116,6 +137,11 @@ func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgRe
 	if req.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID {
 		report.ResolvedHeight = height
 	}
+	if byWorker && report.ResolvedHeight == 0 {
+		if report.NoProgressDueHeight, err = m.k.v1NoteUnavailableReport(cache, taskKey, reporter, taskParams, height); err != nil {
+			return nil, err
+		}
+	}
 	if err := m.k.V1PB.DataUnavailable.Set(cache, key, report); err != nil {
 		return nil, err
 	}
@@ -130,6 +156,13 @@ func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgRe
 		Stage: reporter.Stage, HolderBuilder: lock.HolderBuilder, MaterialLockedHeight: lock.LockedHeight,
 	}); err != nil {
 		return nil, err
+	}
+	if byWorker && report.ResolvedHeight != 0 && reporter.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_REFERENCE {
+		if err := v1RunUnmetered(cache, func(ctx context.Context) error {
+			return m.k.v1ReferenceMaterialFault(ctx, taskKey, taskParams)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	write()
 	return &types.MsgReportDataUnavailableResponse{Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED}, nil

@@ -288,8 +288,14 @@ func (k Keeper) v1PanelResolve(ctx context.Context, panel types.V1PanelAssignmen
 // v1PanelConcludeUnverified closes a task as UNVERIFIED_TIMEOUT: the
 // reference group did not arbitrate in time (fromReference), or the outage
 // outran the extension allowance. Nobody is judged a wrong voter; every
-// revealed seat is paid (§14).
+// revealed seat is paid (§14). Under material_lock_rule 1 it may conclude
+// MATERIAL_UNAVAILABLE instead, which pays nobody (v1UnresolvedOutcome).
 func (k Keeper) v1PanelConcludeUnverified(ctx context.Context, panel types.V1PanelAssignmentState, fromReference bool) error {
+	outcome, refReported, err := k.v1UnresolvedOutcome(ctx, types.NewTaskKey(panel.TaskId))
+	if err != nil {
+		return err
+	}
+	unavailable := outcome.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE
 	votes, err := k.v1PanelVotes(ctx, panel.TaskId)
 	if err != nil {
 		return err
@@ -300,10 +306,17 @@ func (k Keeper) v1PanelConcludeUnverified(ctx context.Context, panel types.V1Pan
 			paid = append(paid, vote)
 		}
 	}
-	if fromReference {
+	// A reference group that reported the material did not stay silent.
+	if fromReference && !refReported {
 		if err := k.v1BacklogReferenceTimeout(ctx, panel.ModelId, panel.RequiredEnvClassId); err != nil {
 			return err
 		}
+	}
+	if unavailable {
+		if err := emitTypedEvent(ctx, &types.EventV1PanelConcluded{TaskId: v1CloneBytes(panel.TaskId), Conclusion: outcome.Conclusion}); err != nil {
+			return err
+		}
+		return k.ApplyV1AuditConclusion(ctx, panel.TaskId, outcome)
 	}
 	return k.v1PanelConclude(ctx, panel, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, paid, "", 0)
 }

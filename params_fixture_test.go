@@ -677,6 +677,12 @@ func paramsFramedFieldCount(descriptor protoreflect.MessageDescriptor, message p
 		if message.Get(version).Uint() == tasktypes.TaskFeeRuleVersionV3 {
 			return 9
 		}
+	case "task.v1.DispatchParamsV1":
+		// Fields 24 and 25 are framed only when one of them is set.
+		fields := descriptor.Fields()
+		if message.Get(fields.ByName("accept_expiry_blocks")).Uint() == 0 && message.Get(fields.ByName("worker_record_window_blocks")).Uint() == 0 {
+			return 23
+		}
 	case "hub.v1.HubParamsV2":
 		// Field 18 (economics) belongs to schema version 4 and higher.
 		if message.Get(descriptor.Fields().ByName("schema_version")).Uint() < 4 {

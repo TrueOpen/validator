@@ -93,7 +93,8 @@ func (m msgServer) SubmitSignedMaterialReceipt(ctx context.Context, req *types.M
 	mutation, err := m.k.v1LockMaterial(cache, v1MaterialLockInput{
 		taskID: receipt.TaskId, bundleHash: receipt.MaterialBundleHash, keyFingerprint: receipt.AuditKeyFingerprint,
 		sizeBytes: receipt.MaterialSizeBytes, isReupload: receipt.IsReupload, lockedAt: receipt.ReceivedHeightHint,
-		holder: builder,
+		// Submitted by the Worker's own service key: its commitment.
+		holder: builder, committed: true,
 	}, height)
 	if err != nil {
 		return nil, err

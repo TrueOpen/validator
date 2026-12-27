@@ -203,6 +203,11 @@ func CanonicalServiceDescriptorEndpointFields(endpoints []ServiceEndpointV1, par
 				return nil, fmt.Errorf("descriptor endpoint %d tls_pubkey_hash must be a non-zero 32-byte hash", index)
 			}
 		}
+		if endpoint.EndpointKind == ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL && (parsed.Scheme != "https" || len(tlsHash) == 0) {
+			// Its certificate is self-signed: the pinned key is the only thing a
+			// Verifier can check it against.
+			return nil, fmt.Errorf("descriptor endpoint %d must be an https URL with a tls_pubkey_hash", index)
+		}
 		fields = append(fields, shared.EnumBE(uint32(endpoint.EndpointKind)), []byte(endpoint.Uri), []byte(endpoint.ProtocolVersion), append([]byte(nil), tlsHash...))
 		previousKind = endpoint.EndpointKind
 	}
@@ -348,7 +353,8 @@ func isValidServiceEndpointKind(value ServiceEndpointKind) bool {
 	case ServiceEndpointKind_SERVICE_ENDPOINT_KIND_NEXUS_GRPC,
 		ServiceEndpointKind_SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS,
 		ServiceEndpointKind_SERVICE_ENDPOINT_KIND_HEALTH_HTTPS,
-		ServiceEndpointKind_SERVICE_ENDPOINT_KIND_ANCHOR_DA:
+		ServiceEndpointKind_SERVICE_ENDPOINT_KIND_ANCHOR_DA,
+		ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL:
 		return true
 	default:
 		return false

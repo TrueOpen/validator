@@ -248,7 +248,9 @@ func (k Keeper) v1TaskReports(ctx context.Context, taskKey types.TaskKey) ([]typ
 // once its commit is accepted (audit round 1, 问题 5).
 func (k Keeper) v1WithdrawOpenReport(ctx context.Context, taskKey types.TaskKey, verifier string) error {
 	report, found, err := k.v1DataUnavailableReport(ctx, taskKey, verifier, types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL)
-	if err != nil || !found || report.Reason != types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE || report.ResolvedHeight != 0 {
+	// Under material_lock_rule 1 a ruling does not end the report; the commit does.
+	if err != nil || !found || report.Reason != types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE ||
+		(report.ResolvedHeight != 0 && !k.v1MaterialByWorker(ctx, taskKey)) {
 		return err
 	}
 	raw, err := k.v1C3AddrKey("reporter", verifier)
@@ -269,7 +271,8 @@ func (k Keeper) v1DeferMissOnOpenReport(ctx context.Context, taskID []byte, veri
 	if err != nil || !found {
 		return false, err
 	}
-	if report.Reason != types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE || report.ResolvedHeight != 0 {
+	if report.Reason != types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE ||
+		(report.ResolvedHeight != 0 && !k.v1MaterialByWorker(ctx, taskKey)) {
 		return false, nil
 	}
 	lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
