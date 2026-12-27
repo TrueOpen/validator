@@ -21,6 +21,9 @@ type BootstrapFunds interface {
 	// SlashBootstrap freezes up to amount in the bootstrap pool and returns the
 	// frozen part. blacklist bars the holder and takes every slot back.
 	SlashBootstrap(ctx context.Context, holder sdk.AccAddress, role uint32, amount uint64, blacklist bool) (uint64, error)
+	// ReplaceBootstrapByDeposit returns bootstrap funds to the pool for a deposit of
+	// the holder's own coins, one for one, and returns how much.
+	ReplaceBootstrapByDeposit(ctx context.Context, holder sdk.AccAddress, role uint32, deposited uint64) (uint64, error)
 }
 
 // ServiceBondObserver is told the active real bond of an operator after every

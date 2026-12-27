@@ -1,17 +1,20 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 	"time"
 
 	sdkmath "cosmossdk.io/math"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	"github.com/stretchr/testify/require"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
@@ -79,6 +82,49 @@ func TestBootstrapFundsInTheApplication(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(50), taken)
 	require.NoError(t, k.EnsureBootstrapInvariant(ctx))
+}
+
+// The coins a GPU node adds to its bond send the same amount of bootstrap funds
+// back to the pool, through the modules as the application connects them.
+func TestGPUBondReturnsBootstrapFundsToThePool(t *testing.T) {
+	app := newTestApp(t)
+	state, _ := bootstrapGenesis(t, app)
+	require.NoError(t, initChain(app, state))
+	ctx := app.NewContextLegacy(false, cmtproto.Header{ChainID: SimAppChainID, Height: 3, Time: time.Unix(20_600*86_400, 0)})
+	require.NoError(t, app.activateEconomics(ctx, proposedEconomics()))
+
+	raw := make([]byte, 20)
+	raw[0] = 1
+	node, operator := sdk.AccAddress(raw), sdk.AccAddress(raw).String()
+	pub := (&secp256k1.PrivKey{Key: bytes.Repeat([]byte{0x64}, 32)}).PubKey().(*secp256k1.PubKey)
+	require.NoError(t, app.HubKeeper.StoreCortexNode(ctx, operator, hubtypes.CortexNodeState{
+		SchemaVersion: 1, OperatorAddress: operator, CurrentServicePubkey: pub.Key, ServiceAuthorizationNonce: 1,
+		CurrentServiceAddress: sdk.AccAddress(hubtypes.ServicePubKeyAddress(pub)).String(),
+		ServiceKeyStatus:      hubtypes.ServiceKeyStatus_SERVICE_KEY_STATUS_ACTIVE, RegisteredHeight: 1, UpdatedHeight: 1,
+	}))
+	require.NoError(t, app.HubKeeper.WriteServiceBondValue(ctx, hubtypes.NewServiceBondKey(operator), hubtypes.ServiceBondState{
+		OperatorAddress: operator, ActiveBond: 0, BondVersion: 1, Status: hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_REGISTERED,
+	}))
+	params, err := app.StakebookKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	role := uint32(stakebooktypes.StakeRole_STAKE_ROLE_GPU)
+	require.NoError(t, app.StakebookKeeper.AllocateBootstrapFor(ctx, sdk.MustAccAddressFromBech32(params.BootstrapOperatorAddress), node, role, 300, 20_800))
+
+	for _, step := range []struct{ amount, lent, available uint64 }{{100, 200, 400}, {250, 0, 600}} {
+		_, err := app.HubKeeper.StakeService(ctx, operator, step.amount, 3, 0)
+		require.NoError(t, err)
+		lent, err := app.StakebookKeeper.BootstrapOf(ctx, node, role)
+		require.NoError(t, err)
+		require.Equal(t, step.lent, lent)
+		pool, err := app.StakebookKeeper.BootstrapPool.Get(ctx)
+		require.NoError(t, err)
+		require.Equal(t, shared.NewAmount(step.available), pool.Available)
+		require.NoError(t, app.StakebookKeeper.EnsureBootstrapInvariant(ctx))
+	}
+	bond, err := app.HubKeeper.GetServiceBondState(ctx, operator)
+	require.NoError(t, err)
+	require.Equal(t, uint64(350), bond.ActiveBond)
+	require.Equal(t, uint64(300), bond.EffectiveActiveBond, "what replaced the funds is in force at once")
 }
 
 func TestBootstrapPoolMustMatchItsAccount(t *testing.T) {
