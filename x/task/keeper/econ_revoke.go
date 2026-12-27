@@ -299,6 +299,13 @@ func (k Keeper) forfeitDayReward(ctx context.Context, taskID []byte, operator st
 		}
 	}
 	_ = k.runEconHook(ctx, "forfeit_day_reward", taskID, func(ctx context.Context) error {
+		waiting, rowErr := k.forfeitUnreported(ctx, types.NewTaskKey(taskID), operator, checker)
+		if rowErr != nil {
+			return rowErr
+		}
+		if waiting && settlement.EmissionDay == 0 {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -366,7 +373,14 @@ func (k Keeper) forfeitCheckerReward(ctx context.Context, penalty types.V1Verifi
 		return err
 	}
 	_ = k.runEconHook(ctx, "forfeit_day_reward", penalty.TaskId, func(ctx context.Context) error {
-		return k.forfeitReward(ctx, day, penalty.Verifier, true)
+		waiting, err := k.forfeitUnreported(ctx, types.NewTaskKey(penalty.TaskId), penalty.Verifier, true)
+		if err != nil {
+			return err
+		}
+		if err := k.forfeitReward(ctx, day, penalty.Verifier, true); err != nil && !waiting {
+			return err
+		}
+		return nil
 	})
 	return nil
 }

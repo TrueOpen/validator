@@ -174,6 +174,10 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	if _, owed, err := k.revocationOwed(ctx, taskKey); err != nil || owed {
 		return owed, err
 	}
+	// So does one that the day ledger has not taken yet.
+	if waiting, err := k.hasUnreported(ctx, taskKey); err != nil || waiting {
+		return waiting, err
+	}
 	// A task with a Verifier-panel audit keeps its rows while a panel may
 	// still have to read them, for this task or for one proven with it.
 	if height, err := currentBlockHeight(ctx); err != nil {

@@ -49,6 +49,31 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 			return fmt.Errorf("fee rule %d task %s has no dispatch basis", TaskFeeRuleVersionV5, tid)
 		}
 	}
+	unreported := map[string]struct{}{}
+	for _, row := range rows.UnreportedOrders {
+		tid, err := requireHash32("unreported order task_id", row.TaskId)
+		if err != nil {
+			return err
+		}
+		key := fmt.Sprintf("%s/%t", tid, row.CheckersOnly)
+		if err := addUnique(unreported, key, "duplicate unreported order %s", key); err != nil {
+			return err
+		}
+		if _, ok := bases[tid]; !ok {
+			return fmt.Errorf("unreported order %s has no dispatch basis", tid)
+		}
+		if _, err := shared.ParseAmount(row.ComputeAmount); err != nil {
+			return fmt.Errorf("unreported order %s compute_amount: %w", key, err)
+		}
+		for _, fee := range row.CheckerFees {
+			if _, err := CanonicalOperatorAddressBytes("unreported order checker_address", fee.CheckerAddress); err != nil {
+				return err
+			}
+			if _, err := shared.ParseAmount(fee.Amount); err != nil {
+				return fmt.Errorf("unreported order %s checker fee: %w", key, err)
+			}
+		}
+	}
 	groups := map[string]struct{}{}
 	for _, row := range rows.RenewalGroups {
 		anchor, err := requireHash32("renewal group anchor_task_id", row.AnchorTaskId)

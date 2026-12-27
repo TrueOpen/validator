@@ -37,6 +37,10 @@ type econStores struct {
 	// ForfeitDays holds the UTC day a pending Verifier penalty takes the reward of, by
 	// penalty_id; see forfeitCheckerReward.
 	ForfeitDays collections.Map[uint64, uint64]
+	// UnreportedOrders holds the orders the day ledger did not take, and UnreportedDue
+	// (next height, row) of each; see econ_unreported.go.
+	UnreportedOrders collections.Map[unreportedKey, types.UnreportedOrderState]
+	UnreportedDue    collections.KeySet[collections.Pair[uint64, unreportedKey]]
 }
 
 func newEconStores(sb *collections.SchemaBuilder, cdc codec.Codec) econStores {
@@ -50,5 +54,7 @@ func newEconStores(sb *collections.SchemaBuilder, cdc codec.Codec) econStores {
 		PendingRevocations: collections.NewKeySet(sb, types.EconPendingRevocationKey, "econ_pending_revocation", collections.PairKeyCodec(collections.Uint64Key, types.Hash32KeyCodec)),
 		BarredOrders:       collections.NewKeySet(sb, types.EconBarredOrderKey, "econ_barred_order", collections.PairKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec)),
 		ForfeitDays:        collections.NewMap(sb, types.EconForfeitDayKey, "econ_forfeit_day", collections.Uint64Key, collections.Uint64Value),
+		UnreportedOrders:   collections.NewMap(sb, types.EconUnreportedOrderKey, "econ_unreported_order", collections.PairKeyCodec(types.Hash32KeyCodec, collections.BoolKey), codec.CollValue[types.UnreportedOrderState](cdc)),
+		UnreportedDue:      collections.NewKeySet(sb, types.EconUnreportedDueKey, "econ_unreported_due", collections.PairKeyCodec(collections.Uint64Key, collections.PairKeyCodec(types.Hash32KeyCodec, collections.BoolKey))),
 	}
 }
