@@ -107,6 +107,23 @@ func (p EmissionParamsV1) Validate() error {
 	if p.EmissionRatePpm == 0 {
 		return fmt.Errorf("emission_rate_ppm must be positive")
 	}
+	for _, multiple := range []struct {
+		name  string
+		value uint32
+	}{{"outlier_quantity_multiple_bps", p.OutlierQuantityMultipleBps}, {"outlier_price_cap_multiple_bps", p.OutlierPriceCapMultipleBps}} {
+		if multiple.value != 0 && (multiple.value < maxBasisPoints || multiple.value > maxOutlierMultipleBps) {
+			return fmt.Errorf("%s must be 0 or in [%d, %d]", multiple.name, maxBasisPoints, maxOutlierMultipleBps)
+		}
+	}
+	if p.ConcentrationExemptBondBps > maxBasisPoints {
+		return fmt.Errorf("concentration_exempt_bond_bps must be at most %d", maxBasisPoints)
+	}
+	if p.RewardFlowBpsOfBond > maxRewardFlowBpsOfBond {
+		return fmt.Errorf("reward_flow_bps_of_bond must be at most %d", maxRewardFlowBpsOfBond)
+	}
+	if _, err := p.DailyRewardCaps(); err != nil {
+		return err
+	}
 	if p.ValidatorEqualShareBps > maxBasisPoints {
 		return fmt.Errorf("validator_equal_share_bps must be at most %d", maxBasisPoints)
 	}

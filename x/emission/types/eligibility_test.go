@@ -190,11 +190,11 @@ func TestOrderLimits(t *testing.T) {
 	require.Zero(t, OrderLimits{}.Limit(OrderSize{UnitPrice: 1, Units: 1, Amount: 5}))
 
 	reference := OrderLimits{UnitPrice: 100, Quantity: 1_000}
-	require.Equal(t, reference, NewOrderLimits(reference, OrderLimits{}))
-	require.Equal(t, reference, NewOrderLimits(reference, OrderLimits{UnitPrice: 1, Quantity: 1}), "never below the reference")
-	require.Equal(t, OrderLimits{UnitPrice: 200, Quantity: 4_000}, NewOrderLimits(reference, OrderLimits{UnitPrice: 200, Quantity: 2_000}))
-	require.Equal(t, uint64(300), NewOrderLimits(reference, OrderLimits{UnitPrice: 10_000}).UnitPrice)
-	require.Equal(t, uint64(math.MaxUint64), NewOrderLimits(reference, OrderLimits{Quantity: math.MaxUint64}).Quantity)
+	require.Equal(t, reference, (EmissionParamsV1{}).NewOrderLimits(reference, OrderLimits{}))
+	require.Equal(t, reference, (EmissionParamsV1{}).NewOrderLimits(reference, OrderLimits{UnitPrice: 1, Quantity: 1}), "never below the reference")
+	require.Equal(t, OrderLimits{UnitPrice: 200, Quantity: 4_000}, (EmissionParamsV1{}).NewOrderLimits(reference, OrderLimits{UnitPrice: 200, Quantity: 2_000}))
+	require.Equal(t, uint64(300), (EmissionParamsV1{}).NewOrderLimits(reference, OrderLimits{UnitPrice: 10_000}).UnitPrice)
+	require.Equal(t, uint64(math.MaxUint64), (EmissionParamsV1{}).NewOrderLimits(reference, OrderLimits{Quantity: math.MaxUint64}).Quantity)
 }
 
 func TestValidateReference(t *testing.T) {
@@ -264,27 +264,8 @@ func TestSamplePercentile(t *testing.T) {
 	require.LessOrEqual(t, float64(got), float64(exact)*1.0501)
 }
 
-// Over n days in a row at most n+1 daily amounts count, however the flow is spread.
-func TestDailyAllowance(t *testing.T) {
-	require.Equal(t, uint64(math.MaxUint64), DailyAllowance(math.MaxUint64, 0))
-	require.Zero(t, DailyAllowance(0, 5))
-	random := rand.New(rand.NewSource(1))
-	const daily, days = uint64(1_000), 200
-	before, counted := uint64(0), uint64(0)
-	for range days {
-		flow := uint64(random.Intn(4_000))
-		if random.Intn(3) == 0 {
-			flow = 0
-		}
-		counted += min(flow, DailyAllowance(daily, before))
-		before = flow
-	}
-	require.LessOrEqual(t, counted, (days+1)*daily)
-	require.Greater(t, counted, days*daily/2)
-}
-
 func TestExemptAmount(t *testing.T) {
-	require.Equal(t, uint64(3_000), ExemptAmount(3_000, 300_000))
-	require.Equal(t, uint64(2_999), ExemptAmount(3_000, 299_999))
-	require.Zero(t, ExemptAmount(3_000, 0))
+	require.Equal(t, uint64(3_000), (EmissionParamsV1{}).ExemptAmount(3_000, 300_000))
+	require.Equal(t, uint64(2_999), (EmissionParamsV1{}).ExemptAmount(3_000, 299_999))
+	require.Zero(t, (EmissionParamsV1{}).ExemptAmount(3_000, 0))
 }

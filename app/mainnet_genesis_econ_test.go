@@ -54,7 +54,7 @@ func newMainnetGenesis() mainnetGenesis {
 	economics := proposedEconomics()
 	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
 	params.Treasury.ModelProfileRegistrationFee = shared.NewAmount(1_000 * to1)
-	params.Service.WorkerQuotaPeriodValueBpsOfBond = hubtypes.RecommendedWorkerQuotaPeriodValueBpsOfBond
+	params.Service.WorkerQuotaPeriodValueBpsOfBond = 0
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
@@ -172,7 +172,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"native_token_enabled must be true":                     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
 		"with the economics group":                              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"model_profile_registration_fee must be 1000000000uto1": func(g *mainnetGenesis) { g.hub.Params.Treasury.ModelProfileRegistrationFee = one },
-		"worker_quota_period_value_bps_of_bond":                 func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 0 },
+		"worker_quota_period_value_bps_of_bond":                 func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
 		"allocated or frozen":                                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
 		"validator_votes_need_majority must be true":            func(g *mainnetGenesis) { g.stakebook.Params.ValidatorVotesNeedMajority = false },
 		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },

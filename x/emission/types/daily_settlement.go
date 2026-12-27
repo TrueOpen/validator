@@ -211,17 +211,7 @@ func SettleDay(state SettlementState, params DailyParams, flow uint64) (DayResul
 		result.ValidatorTopUp = min(result.ValidatorFloor-result.ValidatorShare, available-result.Paid)
 	}
 
-	result.Team = mulDivFloor(result.Paid, params.BuilderTeam, BuilderRateDenominator)
-	result.Investor = mulDivFloor(result.Paid, params.BuilderInvestor, BuilderRateDenominator)
-	result.Foundation = mulDivFloor(result.Paid, params.builderRate(), BuilderRateDenominator) - result.Team - result.Investor
-
-	rest := available - result.Paid - result.ValidatorTopUp
-	if capacity := shared.SaturatingMulUint64(result.SupplyQuota, params.BucketCapDays); rest > capacity {
-		result.Overflow = rest - capacity
-	}
-	result.OverflowBuilder = mulDivFloor(result.Overflow, params.builderRate(), BuilderRateDenominator)
-	result.WaterAfter = rest - result.Overflow
-
+	result.settleRest(params)
 	if err := result.CheckConservation(); err != nil {
 		return fail(err)
 	}
@@ -229,6 +219,22 @@ func SettleDay(state SettlementState, params DailyParams, flow uint64) (DayResul
 		Day: nextDay, Water: result.WaterAfter,
 		SupplyQuota: result.SupplyQuota, BuilderQuota: result.BuilderQuota, ValidatorFloor: result.ValidatorFloor,
 	}, nil
+}
+
+// settleRest computes what follows from the payout and the top-up: the builders' part,
+// the overflow and the water left.
+func (r *DayResult) settleRest(params DailyParams) {
+	r.Team = mulDivFloor(r.Paid, params.BuilderTeam, BuilderRateDenominator)
+	r.Investor = mulDivFloor(r.Paid, params.BuilderInvestor, BuilderRateDenominator)
+	r.Foundation = mulDivFloor(r.Paid, params.builderRate(), BuilderRateDenominator) - r.Team - r.Investor
+
+	rest := r.WaterBefore + r.SupplyQuota - r.Paid - r.ValidatorTopUp
+	r.Overflow = 0
+	if capacity := shared.SaturatingMulUint64(r.SupplyQuota, params.BucketCapDays); rest > capacity {
+		r.Overflow = rest - capacity
+	}
+	r.OverflowBuilder = mulDivFloor(r.Overflow, params.builderRate(), BuilderRateDenominator)
+	r.WaterAfter = rest - r.Overflow
 }
 
 // mulDivFloor is floor(value * num / den) for num <= den and den > 0, where the
