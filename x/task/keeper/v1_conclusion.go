@@ -20,7 +20,8 @@ import (
 // conclusion instead of by a Verifier cluster:
 //
 //	UNSELECTED_PASS, PASS, UNVERIFIED_TIMEOUT        -> round PASS: the Worker is paid
-//	GRAY, HARD_REJECT, WORKER_MATERIAL_EXPIRED       -> round NO_CONSENSUS: the user is refunded
+//	GRAY, HARD_REJECT, WORKER_MATERIAL_EXPIRED,
+//	MATERIAL_UNAVAILABLE                             -> round NO_CONSENSUS: the user is refunded
 //
 // The settlement then moves the task's funds once, in the block of the
 // conclusion. What a conclusion means for the Worker beyond this one task
@@ -56,6 +57,8 @@ type V1AuditOutcome struct {
 	Conclusion    types.AuditConclusionV1
 	VerifiedUnits uint64
 	Fees          []V1VerifierFee
+	// UnavailableReason is set with MATERIAL_UNAVAILABLE only.
+	UnavailableReason types.V1MaterialUnavailableReasonV1
 }
 
 // ApplyV1AuditConclusion is the entry point of C2 and C3: it applies the
@@ -133,13 +136,17 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED:
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE:
+		if len(outcome.Fees) != 0 || outcome.UnavailableReason == types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED {
+			return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "MATERIAL_UNAVAILABLE carries a reason and pays no Verifier")
+		}
 	default:
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "conclusion is not registered")
 	}
 	if outcome.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS && !meta.Sampled {
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task was not sampled")
 	}
-	meta.Conclusion = outcome.Conclusion
+	meta.Conclusion, meta.UnavailableReason = outcome.Conclusion, outcome.UnavailableReason
 	if !v1ConclusionPaysWorker(outcome.Conclusion) {
 		// C4: the Worker's material self-rescue gas is paid by the user only
 		// when the Worker is paid; otherwise it goes back to the user.

@@ -307,6 +307,7 @@ var v1Signers = map[string]func(sdk.Msg) string{
 	"/task.v1.MsgSetReferenceVerifiers":       func(m sdk.Msg) string { return m.(*tasktypes.MsgSetReferenceVerifiers).Authority },
 	"/task.v1.MsgUpdateTaskParams":            func(m sdk.Msg) string { return m.(*tasktypes.MsgUpdateTaskParams).Authority },
 	"/task.v1.MsgSubmitSignedMaterialReceipt": func(m sdk.Msg) string { return m.(*tasktypes.MsgSubmitSignedMaterialReceipt).SubmitterAddress },
+	"/task.v1.MsgRegisterAuditMaterial":       func(m sdk.Msg) string { return m.(*tasktypes.MsgRegisterAuditMaterial).SubmitterAddress },
 	"/task.v1.MsgResolveMaterialDispute":      func(m sdk.Msg) string { return m.(*tasktypes.MsgResolveMaterialDispute).SubmitterAddress },
 	"/task.v1.MsgAttestSlowReceipts":          func(m sdk.Msg) string { return m.(*tasktypes.MsgAttestSlowReceipts).SubmitterAddress },
 	"/task.v1.MsgSubmitInferReceipt":          func(m sdk.Msg) string { return m.(*tasktypes.MsgSubmitInferReceipt).SubmitterAddress },

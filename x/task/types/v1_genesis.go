@@ -101,6 +101,10 @@ func ValidateV1Genesis(gs GenesisState) error {
 		if meta.SettlementHeldForBilling && (meta.HoldExpireHeight == 0 || meta.Conclusion != AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT) {
 			return fmt.Errorf("task_audit_metas[%d] holds a settlement without an expiry", index)
 		}
+		if (meta.UnavailableReason != V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED) !=
+			(meta.Conclusion == AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE) {
+			return fmt.Errorf("task_audit_metas[%d].unavailable_reason belongs to a MATERIAL_UNAVAILABLE conclusion", index)
+		}
 		if meta.AuditRateBps > BasisPointsMaximum {
 			return fmt.Errorf("task_audit_metas[%d].audit_rate_bps exceeds %d", index, BasisPointsMaximum)
 		}

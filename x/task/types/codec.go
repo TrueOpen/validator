@@ -46,6 +46,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgSubmitWorkerEvidence{}, "trueopen/x/task/MsgSubmitWorkerEvidence"},
 	{&MsgSubmitVerifierHandraises{}, "trueopen/x/task/MsgSubmitVerifierHandraises"},
 	{&MsgReportDataUnavailable{}, "trueopen/x/task/MsgReportDataUnavailable"},
+	{&MsgRegisterAuditMaterial{}, "trueopen/x/task/MsgRegisterAuditMaterial"},
 	{&MsgSubmitAnchorOpening{}, "trueopen/x/task/MsgSubmitAnchorOpening"},
 	{&MsgSubmitAnchorAuditResult{}, "trueopen/x/task/MsgSubmitAnchorAuditResult"},
 	{&MsgSubmitAnchorProof{}, "trueopen/x/task/MsgSubmitAnchorProof"},

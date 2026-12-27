@@ -3392,14 +3392,15 @@
     },
     "hub.v1.ServiceEndpointKind": {
       "default": "SERVICE_ENDPOINT_KIND_UNSPECIFIED",
-      "description": "ServiceEndpointKind is the closed descriptor endpoint kind; numbers are frozen by 9.6b.\n\n - SERVICE_ENDPOINT_KIND_UNSPECIFIED: Never written; rejects zero-value endpoints.\nSERVICE_ENDPOINT_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_NEXUS_GRPC: Nexus gRPC endpoint.\nSERVICE_ENDPOINT_KIND_NEXUS_GRPC identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS: Object gateway HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_HEALTH_HTTPS: Health probe HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_HEALTH_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_DA: Data-availability store a Worker serves its anchor audit material from\n(openings, proofs, epoch manifests). An http:// or https:// URL ending in\n\"/\"; it is used as a prefix of every location the Worker records for an\naudit sampled while this descriptor is current.\nSERVICE_ENDPOINT_KIND_ANCHOR_DA identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_RELAY: Where a panel Verifier serves audit material to the other Verifiers of\nthe same audit, by content hash. An http:// or https:// URL ending in \"/\".",
+      "description": "ServiceEndpointKind is the closed descriptor endpoint kind; numbers are frozen by 9.6b.\n\n - SERVICE_ENDPOINT_KIND_UNSPECIFIED: Never written; rejects zero-value endpoints.\nSERVICE_ENDPOINT_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_NEXUS_GRPC: Nexus gRPC endpoint.\nSERVICE_ENDPOINT_KIND_NEXUS_GRPC identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS: Object gateway HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_HEALTH_HTTPS: Health probe HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_HEALTH_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_DA: Data-availability store a Worker serves its anchor audit material from\n(openings, proofs, epoch manifests). An http:// or https:// URL ending in\n\"/\"; it is used as a prefix of every location the Worker records for an\naudit sampled while this descriptor is current.\nSERVICE_ENDPOINT_KIND_ANCHOR_DA identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_RELAY: Where a panel Verifier serves audit material to the other Verifiers of\nthe same audit, by content hash. An http:// or https:// URL ending in \"/\".\n - SERVICE_ENDPOINT_KIND_WORKER_MATERIAL: Where a Worker serves cortex.v1.WorkerMaterialService. An https:// URL; its\ntls_pubkey_hash is required and is the SHA-256 of the SubjectPublicKeyInfo\n(DER) of the server certificate, which the caller pins.",
       "enum": [
         "SERVICE_ENDPOINT_KIND_UNSPECIFIED",
         "SERVICE_ENDPOINT_KIND_NEXUS_GRPC",
         "SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS",
         "SERVICE_ENDPOINT_KIND_HEALTH_HTTPS",
         "SERVICE_ENDPOINT_KIND_ANCHOR_DA",
-        "SERVICE_ENDPOINT_KIND_ANCHOR_RELAY"
+        "SERVICE_ENDPOINT_KIND_ANCHOR_RELAY",
+        "SERVICE_ENDPOINT_KIND_WORKER_MATERIAL"
       ],
       "type": "string"
     },
@@ -5599,7 +5600,7 @@
     },
     "task.v1.AuditConclusionV1": {
       "default": "AUDIT_CONCLUSION_V1_UNSPECIFIED",
-      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.",
+      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.\n - AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE: material_lock_rule 1: the material could not be verified and the chain\ncannot tell why. The user is refunded in full, the Worker is neither paid\nnor penalised, and no verification fee is paid. The cause is in\nTaskAuditMetaState.unavailable_reason.",
       "enum": [
         "AUDIT_CONCLUSION_V1_UNSPECIFIED",
         "AUDIT_CONCLUSION_V1_UNSELECTED_PASS",
@@ -5607,7 +5608,8 @@
         "AUDIT_CONCLUSION_V1_GRAY",
         "AUDIT_CONCLUSION_V1_HARD_REJECT",
         "AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED",
-        "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT"
+        "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT",
+        "AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE"
       ],
       "type": "string"
     },
@@ -7080,6 +7082,13 @@
           "description": "V1 protocol, C4: operator address of the Task Builder that holds the\nlocked material (the batch submitter, or the signer of a self-rescued\nreceipt). Verifiers download from it and only it rules on the material.",
           "type": "string"
         },
+        "holder_builders": {
+          "description": "material_lock_rule 1: the operator address of every Task Builder that holds\nthe locked bundle, in the order they were recorded; the first is\nholder_builder. Empty when only the Worker registered the bundle.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "key_fingerprint": {
           "description": "Fingerprint of the per-object audit key the locking receipt names.",
           "format": "trueopen-hash32",
@@ -7130,6 +7139,14 @@
           "format": "uint64",
           "type": "string"
         },
+        "sources_open_height": {
+          "description": "Height the sources opened: from then on the Verifiers of the task may also\nfetch the bundle from the Worker. Zero while they are closed; they open at\nmost once.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "sources_open_reason": {
+          "$ref": "#/definitions/task.v1.V1MaterialSourcesOpenReasonV1"
+        },
         "task_id": {
           "format": "trueopen-hash32",
           "maxLength": 66,
@@ -7137,8 +7154,16 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "windows_restarted": {
+          "description": "Opening the sources restarted the commit window of the seats without a\ncommitment, or the reference window.",
+          "type": "boolean"
+        },
         "worker": {
           "type": "string"
+        },
+        "worker_registered": {
+          "description": "The bundle was registered by the Worker with MsgRegisterAuditMaterial.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -10608,6 +10633,11 @@
           "description": "The model had an audit configuration with a deviation configuration.",
           "type": "boolean"
         },
+        "material_check_version": {
+          "description": "Version of the bundle checks the task is judged under; zero on a task\nsampled before the version was recorded. A Verifier whose program does not\nimplement it reports CHECK_VERSION_UNSUPPORTED.",
+          "format": "int64",
+          "type": "integer"
+        },
         "step_hard_reject_min_fp_1e6": {
           "items": {
             "format": "int64",
@@ -10681,6 +10711,18 @@
         "V1_MATERIAL_PHASE_V1_AWAITING_LATE",
         "V1_MATERIAL_PHASE_V1_LOCKED",
         "V1_MATERIAL_PHASE_V1_CLOSED"
+      ],
+      "type": "string"
+    },
+    "task.v1.V1MaterialSourcesOpenReasonV1": {
+      "default": "V1_MATERIAL_SOURCES_OPEN_REASON_V1_UNSPECIFIED",
+      "description": "V1MaterialSourcesOpenReasonV1 is why the material sources of a task opened.\n\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_UNSPECIFIED: The sources are closed.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_HOLDER: The bundle was registered while no Task Builder held it.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_HOLDER_UNAVAILABLE: A holder stated that it cannot serve the bundle.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_PROGRESS: A seat reported the bundle unavailable and still had not committed after\nmaterial_no_progress_blocks, or when its commit window ended.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_REFERENCE_REPORT: A reference Verifier reported the bundle unavailable.",
+      "enum": [
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_UNSPECIFIED",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_HOLDER",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_HOLDER_UNAVAILABLE",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_PROGRESS",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_REFERENCE_REPORT"
       ],
       "type": "string"
     },
@@ -11216,6 +11258,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "escalation_extensions_max": {
+          "description": "Rule 1: times an escalation's supplement phase is extended while orders it\ndrew are given back unverified, or no order comes.",
+          "format": "int64",
+          "type": "integer"
+        },
         "escalation_orders": {
           "description": "Orders audited after a hard reject.",
           "format": "int64",
@@ -11327,6 +11374,21 @@
         "logprob_verifier_wrong_vote_slash_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "material_fault_min_references": {
+          "description": "Rule 1: distinct reference Verifiers that must agree before a bundle that\nmatches its commitment but fails bundle checks 1-4 is a hard reject.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "material_lock_rule": {
+          "description": "V1 protocol: who fixes the audit material of a task. Fields 199, 200, 214\nand 215 are framed in the params hash only when at least one of them is set.\n0: the Task Builder's receipt locks the material; the others must be unset.\n1: a lock needs the Worker's own commitment (WorkerMaterialCommitmentV1).\nThe first valid one fixes the task's only bundle hash, further Task Builders\nmay add themselves as holders of the same bundle, and the Worker may\nregister the bundle itself with MsgRegisterAuditMaterial.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "material_no_progress_blocks": {
+          "description": "Rule 1: blocks after a Verifier's open BUILDER_UNAVAILABLE report from which\nthe material sources open when that Verifier still has not committed.",
+          "format": "uint64",
+          "type": "string"
         },
         "max_audit_lifecycle_blocks": {
           "description": "Hard cap on the life of one audit, counted from its draw height.",
