@@ -21,6 +21,7 @@ import (
 //	                         it) confirms a cheat
 //	WORKER_MATERIAL_EXPIRED  pending material penalty, escalation progress
 //	UNVERIFIED_TIMEOUT       returns the escalation slot (or progresses DRAIN)
+//	MATERIAL_UNAVAILABLE     returns the escalation slot; never a fault
 func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaState) error {
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
@@ -119,6 +120,11 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
 		if bound && meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION {
 			return k.v1EscalationUnverified(ctx, worker, escalation, params, height)
+		}
+		return nil
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE:
+		if bound {
+			return k.v1EscalationReturnSlot(ctx, worker, escalation, params, height)
 		}
 		return nil
 	default:
@@ -349,6 +355,10 @@ func (k Keeper) v1EscalationDeadline(ctx context.Context, worker types.AddrKey, 
 		escalation.Phase, escalation.PhaseDeadlineHeight = types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN, 0
 		return k.V1C2.Escalation.Set(ctx, worker, escalation)
 	case types.EscalationPhaseV1_ESCALATION_PHASE_V1_SUPPLEMENT:
+		if params.Verification.MaterialLockedByWorker() && escalation.DrawnOrders < escalation.TargetOrders &&
+			escalation.Extensions < params.Verification.EscalationExtensionsMax {
+			return k.v1ExtendEscalation(ctx, worker, escalation, params, height)
+		}
 		escalation.TargetOrders = escalation.DrawnOrders
 		if escalation.ResolvedOrders >= escalation.TargetOrders {
 			return k.v1CloseEscalationSafely(ctx, worker, escalation, params, height)

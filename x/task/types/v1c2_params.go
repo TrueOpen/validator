@@ -233,13 +233,16 @@ func (v VerificationParamsV1) v1GrayProbeOrdersFloor() uint32 {
 // the ranges apply once the switch is on.
 func (p TaskParamsV1) validateV1C2Params() error {
 	if p.SchemaVersion < TaskParamsSchemaVersionV3 {
-		if !p.v1C2FieldsUnset() || !p.Verification.lateUnsubmittedFieldsUnset() {
+		if !p.v1C2FieldsUnset() || !p.Verification.lateUnsubmittedFieldsUnset() || !p.Verification.materialLockFieldsUnset() {
 			return fmt.Errorf("V1 protocol parameters require schema_version %d", TaskParamsSchemaVersionV3)
 		}
 		return nil
 	}
 	v := p.Verification
 	if err := v.validateLateUnsubmitted(); err != nil {
+		return err
+	}
+	if err := v.validateMaterialLock(); err != nil {
 		return err
 	}
 	if v.CheatReviewAuthority != "" {
