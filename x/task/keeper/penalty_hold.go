@@ -1,0 +1,309 @@
+package keeper
+
+import (
+	"context"
+
+	"cosmossdk.io/collections"
+	errorsmod "cosmossdk.io/errors"
+
+	"github.com/TrueOpen/node/x/task/types"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
+
+// How long a pending effect that is not executed keeps the bond of its Worker.
+//
+// An effect waits when an account holds it, when the brake of its model froze it, or
+// when its execution failed. From then on withdraw_hold_max_blocks run:
+//
+//   - a hold nobody decided on ends with the effect withdrawn, counted for the account
+//     that set it. Governance can extend it once;
+//   - the other two keep only the amount of the penalty and let go of the rest. A
+//     penalty of the whole bond keeps all of it, for penalty_lock_max_blocks, which
+//     governance can extend once; then it holds nothing and waits for governance.
+//
+// The Worker gets no new orders meanwhile. Without the parameters an effect waits as
+// long as it takes and is computed when it is executed.
+
+// penaltyRetryBlocks is a day at 2.5 blocks a second.
+const penaltyRetryBlocks = uint64(216_000)
+
+func penaltyWaitLimited(v types.VerificationParamsV1) bool { return v.WithdrawHoldMaxBlocks != 0 }
+
+// v1WholeBond reports an effect that takes the whole bond.
+func v1WholeBond(effect types.PendingCheatEffectState) bool {
+	return effect.Tombstone || effect.SlashBps >= types.BasisPointsMaximum
+}
+
+// v1WaitEnd is the height a wait has its consequence at, or zero when the effect does
+// not wait or has had it. A wait that began under the limits keeps them when they are
+// taken away later.
+func v1WaitEnd(effect types.PendingCheatEffectState, v types.VerificationParamsV1) uint64 {
+	if effect.LockReduced || effect.LockReleased {
+		return 0
+	}
+	return penaltyWaitEnd(v, effect.WaitingSinceHeight, effect.ManualHold, v1WholeBond(effect), effect.Extended)
+}
+
+func penaltyWaitEnd(v types.VerificationParamsV1, since uint64, held, wholeBond, extended bool) uint64 {
+	if since == 0 {
+		return 0
+	}
+	blocks := v.WithdrawHoldMaxBlocks
+	if blocks == 0 {
+		blocks = types.RecommendedWithdrawHoldMaxBlocks
+	}
+	if !held && wholeBond {
+		if blocks = v.PenaltyLockMaxBlocks; blocks == 0 {
+			blocks = types.RecommendedPenaltyLockMaxBlocks
+		}
+	}
+	if extended {
+		blocks *= 2
+	}
+	end, overflow := checkedHeightAdd(since, blocks)
+	if overflow {
+		return ^uint64(0)
+	}
+	return end
+}
+
+// v1FixPenalty stores the slash of an effect at its confirmation. Part of the bond may
+// leave before the effect is executed, and that must not make it smaller.
+func (k Keeper) v1FixPenalty(ctx context.Context, v types.VerificationParamsV1, effect *types.PendingCheatEffectState) error {
+	if !penaltyWaitLimited(v) || effect.FixedAmount != nil {
+		return nil
+	}
+	amount, err := k.v1SlashOf(ctx, effect.Worker, effect.SlashBps)
+	if err != nil {
+		return err
+	}
+	fixed := shared.NewAmount(amount)
+	effect.FixedAmount = &fixed
+	return nil
+}
+
+// v1SlashOf is a slash computed on the bond of now.
+func (k Keeper) v1SlashOf(ctx context.Context, operator string, bps uint32) (uint64, error) {
+	hub, ok := k.v1C2Hub()
+	if !ok {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "the Hub keeper does not support V1 penalties")
+	}
+	base, err := hub.V1BondSlashBase(ctx, operator)
+	if err != nil {
+		return 0, err
+	}
+	amount, ok := mulDivFloorRound(base, uint64(bps), uint64(types.BasisPointsMaximum))
+	if !ok {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 slash overflows")
+	}
+	return amount, nil
+}
+
+// v1BeginWait starts the wait of an effect that has none yet, and stores the effect.
+func (k Keeper) v1BeginWait(ctx context.Context, v types.VerificationParamsV1, effect *types.PendingCheatEffectState, height uint64) error {
+	if penaltyWaitLimited(v) && effect.WaitingSinceHeight == 0 {
+		effect.WaitingSinceHeight = height
+		if err := k.Penalty.WaitDue.Set(ctx, collections.Join(v1WaitEnd(*effect, v), effect.EffectId)); err != nil {
+			return err
+		}
+	}
+	return k.V1C2.PendingEffect.Set(ctx, effect.EffectId, *effect)
+}
+
+// endPenaltyWaits runs the consequence of the waits that are over. A row whose effect
+// is gone, or was extended meanwhile, is only taken out or moved.
+func (k Keeper) endPenaltyWaits(ctx context.Context, params types.TaskParamsV1, height uint64, limit int) error {
+	return sweepDueRows(ctx, k, k.Penalty.WaitDue, dueBy(pairHeight[uint64], height), height, limit, func(ctx context.Context, key collections.Pair[uint64, uint64]) error {
+		if err := k.Penalty.WaitDue.Remove(ctx, key); err != nil {
+			return err
+		}
+		effect, err := k.V1C2.PendingEffect.Get(ctx, key.K2())
+		if errIsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		end := v1WaitEnd(effect, params.Verification)
+		switch {
+		case end == 0:
+			return nil
+		case end > height:
+			return k.Penalty.WaitDue.Set(ctx, collections.Join(end, effect.EffectId))
+		case effect.ManualHold:
+			return k.v1HoldExpired(ctx, effect, height)
+		}
+		locked := uint64(0)
+		if v1WholeBond(effect) {
+			effect.LockReleased = true
+		} else {
+			// Confirmed before the limits were set.
+			if err := k.v1FixPenalty(ctx, params.Verification, &effect); err != nil {
+				return err
+			}
+			effect.LockReduced = true
+			if locked, err = k.v1EffectLock(ctx, effect, nil); err != nil {
+				return err
+			}
+		}
+		if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
+			return err
+		}
+		return emitTypedEvent(ctx, &types.EventPenaltyLockReleased{
+			EffectId: effect.EffectId, OperatorAddress: effect.Worker, LockedAmount: shared.NewAmount(locked),
+		})
+	}, nil)
+}
+
+func (k Keeper) v1HoldExpired(ctx context.Context, effect types.PendingCheatEffectState, height uint64) error {
+	if err := k.countExpiredHold(ctx, effect.HeldByAddress); err != nil {
+		return err
+	}
+	if err := k.v1CancelEffect(ctx, effect, height); err != nil {
+		return err
+	}
+	return emitTypedEvent(ctx, &types.EventPenaltyHoldExpired{
+		EffectId: effect.EffectId, OperatorAddress: effect.Worker, HeldByAddress: effect.HeldByAddress,
+	})
+}
+
+func (k Keeper) countExpiredHold(ctx context.Context, authority string) error {
+	expired, err := k.Penalty.ExpiredHolds.Get(ctx, authority)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	return k.Penalty.ExpiredHolds.Set(ctx, authority, expired+1)
+}
+
+// v1HoldEffect sets a manual hold. Under the limits an account cannot hold a penalty
+// of its own, and an effect that waits already gets no second wait.
+func (k Keeper) v1HoldEffect(ctx context.Context, v types.VerificationParamsV1, effect types.PendingCheatEffectState, authority string, height uint64) error {
+	if penaltyWaitLimited(v) {
+		if authority == effect.Worker {
+			return errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d is a penalty of its signer", effect.EffectId)
+		}
+		if effect.HoldUsed || effect.WaitingSinceHeight != 0 {
+			return errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d waits for a decision already", effect.EffectId)
+		}
+		effect.HeldByAddress, effect.HoldUsed = authority, true
+	}
+	effect.ManualHold = true
+	return k.v1BeginWait(ctx, v, &effect, height)
+}
+
+// v1ExtendWait gives a hold, or the lock of a penalty of the whole bond, its time once
+// more.
+func (k Keeper) v1ExtendWait(ctx context.Context, v types.VerificationParamsV1, effect types.PendingCheatEffectState) error {
+	if v1WaitEnd(effect, v) == 0 || effect.Extended || !effect.ManualHold && !v1WholeBond(effect) {
+		return errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d has no wait to extend", effect.EffectId)
+	}
+	effect.Extended = true
+	return k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect)
+}
+
+// v1EffectLock is what an effect can still take from the bond: its slash and a paid
+// trigger batch. Several effects take the same batch back once; seen carries the
+// periods counted before.
+func (k Keeper) v1EffectLock(ctx context.Context, effect types.PendingCheatEffectState, seen map[uint64]bool) (uint64, error) {
+	locked := uint64(0)
+	if effect.FixedAmount != nil {
+		var err error
+		if locked, err = shared.ParseAmount(*effect.FixedAmount); err != nil {
+			return 0, err
+		}
+	}
+	if effect.KeepBatch || seen[effect.TriggerPeriod] {
+		return locked, nil
+	}
+	if seen != nil {
+		seen[effect.TriggerPeriod] = true
+	}
+	worker, err := k.v1WorkerKey(effect.Worker)
+	if err != nil {
+		return 0, err
+	}
+	batch, err := k.WorkerBatch.Get(ctx, collections.Join(worker, effect.TriggerPeriod))
+	if errIsNotFound(err) || err == nil && batch.Status != batchSettled {
+		return locked, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	paid, err := shared.ParseAmount(types.V1Amount(batch.PaidAmount))
+	if err != nil {
+		return 0, err
+	}
+	taken, err := shared.ParseAmount(types.V1Amount(batch.ClawbackAmount))
+	if err != nil {
+		return 0, err
+	}
+	return saturatingAdd(locked, paid-min(paid, taken)), nil
+}
+
+func saturatingAdd(a, b uint64) uint64 {
+	if sum, overflow := checkedAddUint64(a, b); !overflow {
+		return sum
+	}
+	return ^uint64(0)
+}
+
+// WorkerWithdrawalLock is what the penalties of an operator keep of its own bond, or
+// blocked when something else, or a penalty that is still to be decided in time, keeps
+// all of it.
+func (k Keeper) WorkerWithdrawalLock(ctx context.Context, operator string) (locked uint64, blocked bool, err error) {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if !penaltyWaitLimited(params.Verification) {
+		blocked, err = k.WorkerHasOpenObligations(ctx, operator)
+		return 0, blocked, err
+	}
+	worker, err := k.sessionAddressToStore("worker obligations", operator)
+	if err != nil {
+		return 0, false, err
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	key := types.AddrKey(worker)
+	limit := withdrawalLimit{height: height, blocks: params.Verification.WithdrawHoldMaxBlocks}
+	for _, open := range []func() (bool, error){
+		func() (bool, error) { return k.workerHasOpenBaseObligations(ctx, key) },
+		func() (bool, error) { return k.v1WorkerOpenObligations(ctx, key, limit) },
+		func() (bool, error) { return k.v1VerifierHasSeats(ctx, key) },
+	} {
+		if blocked, err = open(); err != nil || blocked {
+			return 0, blocked, err
+		}
+	}
+	periods := map[uint64]bool{}
+	err = k.V1C2.WorkerPendingIdx.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](key), func(at collections.Pair[types.AddrKey, uint64]) (bool, error) {
+		effect, err := k.V1C2.PendingEffect.Get(ctx, at.K2())
+		if err != nil || effect.LockReleased {
+			return false, err
+		}
+		if !effect.LockReduced {
+			blocked = true
+			return true, nil
+		}
+		amount, err := k.v1EffectLock(ctx, effect, periods)
+		locked = saturatingAdd(locked, amount)
+		return false, err
+	})
+	if err != nil || blocked {
+		return 0, blocked, err
+	}
+	verifier, blocked, err := k.v1VerifierPenaltyLock(ctx, key, operator)
+	return saturatingAdd(locked, verifier), blocked, err
+}
+
+// withdrawalLimit is how long an additional audit or a gray review keeps a bond that
+// is to be withdrawn. The zero value sets no limit.
+type withdrawalLimit struct{ height, blocks uint64 }
+
+func (l withdrawalLimit) over(since uint64) bool {
+	return l.blocks != 0 && since != 0 && l.height-min(l.height, since) >= l.blocks
+}

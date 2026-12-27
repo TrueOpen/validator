@@ -37,6 +37,7 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 		unknownRecord, unknownReject  bool
 	}{
 		{name: "current"},
+		{name: "on the ladder"},
 		{name: "previous Builder", builderRetired: 240},
 		{name: "previous Cortex", workerRetired: 245},
 		{name: "both previous", builderRetired: 240, workerRetired: 245},
@@ -67,6 +68,13 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 			}
 			f.resignEntry(t, entry)
 			f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(260))
+			onLadder := tc.name == "on the ladder"
+			if onLadder {
+				params, err := f.keeper.Params.Get(f.ctx)
+				require.NoError(t, err)
+				params.Verification.ObjectiveFaultLadderKinds = 2
+				require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+			}
 			server := NewMsgServerImpl(f.keeper)
 			claim, err := server.ClaimDispatchCompensation(f.ctx, &types.MsgClaimDispatchCompensation{Order: entry.SignedOrder, Ticket: entry.WinnerTicket, Accept: entry.Accept, SubmitterAddress: workerService})
 			require.NoError(t, err)
@@ -121,6 +129,22 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 			require.Equal(t, hubtypes.FaultTypeWorkerDispatchContradiction, hub.facts[0].FaultType)
 			require.Equal(t, f.worker, hub.facts[0].OperatorAddress)
 			require.Equal(t, digest[:], hub.facts[0].EvidenceDigest)
+			require.Equal(t, onLadder, hub.facts[0].CountOnly)
+			var effects []types.PendingCheatEffectState
+			require.NoError(t, f.keeper.V1C2.PendingEffect.Walk(f.ctx, nil, func(_ uint64, effect types.PendingCheatEffectState) (bool, error) {
+				effects = append(effects, effect)
+				return false, nil
+			}))
+			if onLadder {
+				require.Zero(t, hub.facts[0].SlashBps)
+				require.Equal(t, entry.Accept.AcceptHeight, after.AcceptHeight)
+				require.Len(t, effects, 1)
+				require.Equal(t, types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION, effects[0].EffectKind)
+				require.Equal(t, f.worker, effects[0].Worker)
+			} else {
+				require.Zero(t, after.AcceptHeight)
+				require.Empty(t, effects)
+			}
 			_, err = server.RebutDispatchCompensation(f.ctx, request)
 			require.Error(t, err)
 			require.Len(t, hub.facts, 1, "replay cannot punish the Worker twice")

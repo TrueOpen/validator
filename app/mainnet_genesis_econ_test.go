@@ -180,6 +180,10 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"stake_voting_activation_days must be at least 14":      func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 13 },
 		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
 		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
+		"reward_debts and day_clawbacks":                        func(g *mainnetGenesis) { g.emission.DayClawbacks = []emissiontypes.DayClawback{{}} },
+		"penalty_rules must be empty": func(g *mainnetGenesis) {
+			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
+		},
 		"must start unreleased":                                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
 		"tx_policy.params.rule_version":                         func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
 		"business_denom must be uto1":                           func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },

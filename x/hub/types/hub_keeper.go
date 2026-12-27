@@ -238,6 +238,9 @@ type TaskRoleFaultFact struct {
 	// jail starts its episode there, not at the (later) height the fault is
 	// applied, so seats taken after the miss are not covered.
 	DutyMissHeight uint64
+	// CountOnly records a fault that Task penalizes itself: no slash, no jail and
+	// no change of the weight.
+	CountOnly bool
 }
 
 // ServiceBondFacts is the slashable bond of one operator at the current epoch,

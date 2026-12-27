@@ -265,7 +265,10 @@ func (k Keeper) v1LastCheatConfirmedHeight(ctx context.Context, worker types.Add
 	}
 	var last uint64
 	for _, entry := range history.Entries {
-		last = max(last, entry.Height)
+		// A fault with evidence of its own does not stand in for a hard reject.
+		if !entry.Kind.OwnLadderFault() {
+			last = max(last, entry.Height)
+		}
 	}
 	return last, nil
 }

@@ -182,6 +182,25 @@ func (k Keeper) applyPreVerificationFailure(
 			return preVerificationFailureResult{}, fmt.Errorf("Hub returned a non-canonical worker timeout fault")
 		}
 		faults = append(faults, fault)
+		_ = k.runEconHook(ctx, "infer_timeout", core.TaskId, func(ctx context.Context) error {
+			current, err := k.Params.Get(ctx)
+			if err != nil {
+				return err
+			}
+			if err := k.noteInferTimeout(ctx, current, core, assignment.WinnerWorker, currentHeight); err != nil {
+				return err
+			}
+			kind := types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_INFER_TIMEOUT
+			if !current.Verification.FaultOnLadder(kind) {
+				return nil
+			}
+			missed, err := k.recordedTaskFault(ctx, current, core, assignment.WinnerWorker)
+			if err != nil {
+				return err
+			}
+			missed.kind = kind
+			return k.v1RecordObjectiveFault(ctx, current, missed, currentHeight)
+		})
 		// A missed receipt counts as one reject of the winner.
 		k.notePerformance(ctx, "infer timeout", func(ctx context.Context) error {
 			bucket, _, err := k.taskPerformanceBucket(ctx, core.ModelId, core.ProfileVersion)

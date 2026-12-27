@@ -41,17 +41,23 @@ func ValidateV1C2Genesis(gs V1ConsequenceGenesisState) error {
 			return fmt.Errorf("pending cheat effect id %d is invalid or repeated", effect.EffectId)
 		}
 		seenEffect[effect.EffectId] = true
-		if len(effect.TriggerTaskId) != 0 {
-			if len(effect.TriggerTaskId) != Hash32Len || seenTrigger[string(effect.TriggerTaskId)] {
+		ownFault := effect.EffectKind.OwnLadderFault()
+		if len(effect.TriggerTaskId) != 0 || ownFault {
+			if len(effect.TriggerTaskId) != Hash32Len || !ownFault && seenTrigger[string(effect.TriggerTaskId)] {
 				return fmt.Errorf("pending cheat effect trigger task is invalid or repeated")
 			}
-			seenTrigger[string(effect.TriggerTaskId)] = true
+			seenTrigger[string(effect.TriggerTaskId)] = seenTrigger[string(effect.TriggerTaskId)] || !ownFault
 		}
-		if effect.EffectKind != PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT &&
+		if !ownFault && effect.EffectKind != PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT &&
 			effect.EffectKind != PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED {
 			return fmt.Errorf("pending cheat effect kind is not registered")
 		}
-		if effect.SlashBps > BasisPointsMaximum || effect.ExecuteAtHeight == 0 || len(effect.ModelId) != Hash32Len {
+		if ownFault && !effect.KeepBatch || !ownFault && effect.RewardDay != 0 {
+			return fmt.Errorf("pending cheat effect %d has fields of another kind", effect.EffectId)
+		}
+		// An order that was never recorded has no model on the chain.
+		noModel := effect.EffectKind == PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION && len(effect.ModelId) == 0
+		if effect.SlashBps > BasisPointsMaximum || effect.ExecuteAtHeight == 0 || len(effect.ModelId) != Hash32Len && !noModel {
 			return fmt.Errorf("pending cheat effect %d is malformed", effect.EffectId)
 		}
 	}

@@ -36,11 +36,11 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 		return nil, status.Error(codes.InvalidArgument, "authority is not an address")
 	}
 	governance := bytes.Equal(authority, m.k.authority)
+	params, err := m.k.v1C2Params(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if !governance {
-		params, err := m.k.v1C2Params(ctx)
-		if err != nil {
-			return nil, err
-		}
 		review := params.Verification.CheatReviewAuthority
 		if review == "" || review != req.Authority {
 			return nil, status.Error(codes.PermissionDenied, "signer is neither x/gov nor the cheat review authority")
@@ -52,6 +52,10 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 	case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY:
 		if !governance {
 			return nil, status.Error(codes.PermissionDenied, "only x/gov may apply a pending Verifier penalty")
+		}
+	case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND:
+		if !governance {
+			return nil, status.Error(codes.PermissionDenied, "only x/gov may extend the wait of a pending Verifier penalty")
 		}
 	default:
 		return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "action is not registered")
@@ -81,7 +85,9 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 			if penalty.ManualHold {
 				continue
 			}
-			err = m.k.v1HoldVerifierPenalty(ctx, penalty)
+			err = m.k.v1HoldVerifierPenalty(ctx, params.Verification, penalty, req.Authority, height)
+		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND:
+			err = m.k.v1ExtendVerifierWait(ctx, params.Verification, penalty)
 		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY:
 			err = m.k.v1ExecutePenalty(ctx, id, height)
 		}
@@ -99,8 +105,20 @@ func (m msgServer) ResolveVerifierPenalty(ctx context.Context, req *types.MsgRes
 }
 
 // v1HoldVerifierPenalty takes a pending penalty off the execution schedule;
-// only x/gov's APPLY or CANCEL ends it.
-func (k Keeper) v1HoldVerifierPenalty(ctx context.Context, penalty types.V1VerifierPendingPenaltyState) error {
+// only x/gov's APPLY or CANCEL ends it, or the time limit of penalty_hold.go.
+func (k Keeper) v1HoldVerifierPenalty(ctx context.Context, v types.VerificationParamsV1, penalty types.V1VerifierPendingPenaltyState, authority string, height uint64) error {
+	if penaltyWaitLimited(v) {
+		if authority == penalty.Verifier {
+			return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "penalty %d is a penalty of its signer", penalty.PenaltyId)
+		}
+		if penalty.HoldUsed || penalty.WaitingSinceHeight != 0 {
+			return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "penalty %d waits for a decision already", penalty.PenaltyId)
+		}
+		penalty.HeldByAddress, penalty.HoldUsed = authority, true
+		if err := k.v1BeginVerifierWait(ctx, v, &penalty, height); err != nil {
+			return err
+		}
+	}
 	if err := k.V1C3.PenaltyDue.Remove(ctx, collections.Join(penalty.ExecuteAtHeight, penalty.PenaltyId)); err != nil {
 		return err
 	}

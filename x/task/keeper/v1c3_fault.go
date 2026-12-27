@@ -363,6 +363,14 @@ func (k Keeper) v1QueuePenalty(ctx context.Context, verifier string, taskID []by
 		PenaltyId: id, Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, SlashBps: bps, Tombstone: tombstone,
 		CreatedHeight: height, ExecuteAtHeight: execute,
 	}
+	if penaltyWaitLimited(params.Verification) {
+		amount, err := k.v1SlashOf(ctx, verifier, bps)
+		if err != nil {
+			return 0, err
+		}
+		fixed := shared.NewAmount(amount)
+		penalty.FixedAmount = &fixed
+	}
 	if err := k.V1C3.Penalty.Set(ctx, id, penalty); err != nil {
 		return 0, err
 	}
@@ -402,6 +410,11 @@ func (k Keeper) v1ExecutePenalty(ctx context.Context, id, height uint64) error {
 	requested, ok := mulDivFloorRound(base, uint64(penalty.SlashBps), uint64(types.BasisPointsMaximum))
 	if !ok {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "Verifier penalty overflows")
+	}
+	if penalty.FixedAmount != nil {
+		if requested, err = shared.ParseAmount(*penalty.FixedAmount); err != nil {
+			return err
+		}
 	}
 	source := v1VerifierPenaltySourceID(sdk.UnwrapSDKContext(ctx).ChainID(), id)
 	applied, _, err := hub.ApplyV1VerifierPenalty(ctx, penalty.Verifier, penalty.TaskId, source, requested, height)
@@ -452,22 +465,36 @@ func (k Keeper) v1DropPenalty(ctx context.Context, penalty types.V1VerifierPendi
 // pending penalty, or a suspension in force: each keeps its bond in until it
 // ends (C3 counterpart of the Worker's obligations).
 func (k Keeper) v1VerifierHasOpenObligations(ctx context.Context, raw types.AddrKey, operator string) (bool, error) {
+	penalties, err := k.V1C3.VerifierPenaltyIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](raw))
+	if err != nil {
+		return false, err
+	}
+	open := penalties.Valid()
+	if err := penalties.Close(); err != nil || open {
+		return open, err
+	}
+	return k.v1VerifierOpenObligations(ctx, raw, operator)
+}
+
+// v1VerifierOpenObligations is v1VerifierHasOpenObligations without the pending
+// penalties.
+func (k Keeper) v1VerifierOpenObligations(ctx context.Context, raw types.AddrKey, operator string) (bool, error) {
+	if seats, err := k.v1VerifierHasSeats(ctx, raw); err != nil || seats {
+		return seats, err
+	}
+	return k.v1VerifierSuspended(ctx, operator)
+}
+
+func (k Keeper) v1VerifierHasSeats(ctx context.Context, raw types.AddrKey) (bool, error) {
 	seats, err := k.V1C3.VerifierTaskIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](raw))
 	if err != nil {
 		return false, err
 	}
 	open := seats.Valid()
-	if err := seats.Close(); err != nil || open {
-		return open, err
-	}
-	penalties, err := k.V1C3.VerifierPenaltyIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](raw))
-	if err != nil {
-		return false, err
-	}
-	open = penalties.Valid()
-	if err := penalties.Close(); err != nil || open {
-		return open, err
-	}
+	return open, seats.Close()
+}
+
+func (k Keeper) v1VerifierSuspended(ctx context.Context, operator string) (bool, error) {
 	hub, err := k.v1C3Hub()
 	if err != nil {
 		return false, nil
