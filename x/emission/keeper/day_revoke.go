@@ -79,6 +79,9 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 		if err := k.ConcentrationCursor.Remove(ctx); err != nil {
 			return err
 		}
+		if err := k.restartRewardCap(ctx); err != nil {
+			return err
+		}
 	}
 	for _, part := range []struct {
 		payee  sdk.AccAddress

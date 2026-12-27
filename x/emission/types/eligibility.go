@@ -21,6 +21,10 @@ var (
 	WorkerDayFlowsPrefix   = collections.NewPrefix(68)
 	WorkerBondsPrefix      = collections.NewPrefix(69)
 	ShareWaitKey           = collections.NewPrefix(71)
+	CapCursorKey           = collections.NewPrefix(72)
+	CapRewardsPrefix       = collections.NewPrefix(73)
+	CapSummedKey           = collections.NewPrefix(74)
+	CapModelsPrefix        = collections.NewPrefix(75)
 )
 
 const (
