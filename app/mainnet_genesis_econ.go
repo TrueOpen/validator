@@ -9,6 +9,7 @@ import (
 	sdkmath "cosmossdk.io/math"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -68,6 +69,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		emission  emissiontypes.GenesisState
 		stakebook stakebooktypes.GenesisState
 		custody   custodytypes.GenesisState
+		auth      authtypes.GenesisState
 		bank      banktypes.GenesisState
 		gov       govv1.GenesisState
 		slashing  slashingtypes.GenesisState
@@ -83,8 +85,12 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		{emissiontypes.ModuleName, &emission, func() error { return checkMainnetEmission(emission) }},
 		{stakebooktypes.ModuleName, &stakebook, func() error { return checkMainnetStakebook(stakebook) }},
 		{banktypes.ModuleName, &bank, nil},
+		{authtypes.ModuleName, &auth, nil},
 		{custodytypes.ModuleName, &custody, func() error {
 			if err := checkMainnetCustody(chainID, custody, bank); err != nil {
+				return err
+			}
+			if err := checkMainnetSigners(custody, auth, hub.Params); err != nil {
 				return err
 			}
 			return checkMainnetSeats(custody, task, stakebook, emission)
@@ -326,6 +332,32 @@ func checkMainnetSeats(custody custodytypes.GenesisState, task tasktypes.Genesis
 			if !slices.Contains(account.AllowedActions, action) {
 				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
 			}
+		}
+	}
+	return nil
+}
+
+// checkMainnetSigners requires what the first transaction of a member needs while
+// all tokens are in accounts without a key: an account, and a message without a fee.
+func checkMainnetSigners(custody custodytypes.GenesisState, auth authtypes.GenesisState, params hubtypes.HubParamsV2) error {
+	accounts, err := authtypes.UnpackAccounts(auth.Accounts)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, account := range accounts {
+		known[account.GetAddress().String()] = true
+	}
+	for _, account := range custody.Custodies {
+		for _, signer := range append([]string{account.Limits.HotOperatorAddress}, account.MemberAddresses...) {
+			if signer != "" && !known[signer] {
+				return fmt.Errorf("custody %d: %s needs an account in the auth genesis", account.Id, signer)
+			}
+		}
+	}
+	for _, url := range hubtypes.CustodyFeeBypassTypeURLs {
+		if !slices.Contains(params.Phase0.FeeBypassTypeUrls, url) {
+			return fmt.Errorf("fee_bypass_type_urls must contain %s: the members have no tokens for a fee", url)
 		}
 	}
 	return nil

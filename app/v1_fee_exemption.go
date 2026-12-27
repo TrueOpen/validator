@@ -37,6 +37,8 @@ import (
 //     VERIFIER for a Worker; a Task Builder is the current service address of a
 //     Builder in the BuilderSet in force (the authority the chain admits V1
 //     Builder messages under);
+//     a custody signer is a current member or the hot operator of a custody
+//     account;
 //   - its gas_wanted is at most the per-transaction cap of the signer's role;
 //   - in this node's mempool, the signer has fewer exempt transactions admitted
 //     for this block than its role's per-block cap and the exempt gas admitted
@@ -56,6 +58,7 @@ const (
 	v1FeeRoleVerifier
 	v1FeeRoleBuilder
 	v1FeeRoleReferenceVerifier
+	v1FeeRoleCustody
 )
 
 // v1FeeExemptRoles names, for each V1 protocol message the exemption may
@@ -87,6 +90,20 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/task.v1.MsgReportProbeRefusal":          v1FeeRoleBuilder,
 	"/task.v1.MsgRespondDispatchChallenge":    v1FeeRoleBuilder,
 	"/task.v1.MsgRebutDispatchCompensation":   v1FeeRoleBuilder,
+	// Members and hot operators of custody accounts
+	"/custody.v1.MsgCustodyAllocateBootstrap": v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyApprove":           v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyBeneficiary":       v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyBuilderPayee":      v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyCancel":            v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyCancelTimelocked":  v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyClaimVested":       v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyHotWithdraw":       v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyRecallBootstrap":   v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyReviewPenalties":   v1FeeRoleCustody,
+	"/custody.v1.MsgCustodySetLimits":         v1FeeRoleCustody,
+	"/custody.v1.MsgCustodySetMembers":        v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyTransfer":          v1FeeRoleCustody,
 }
 
 // v1FeeExemptionState is what the decorator reads from the chain.
@@ -107,12 +124,19 @@ type v1ReferenceVerifierState interface {
 	IsActiveV1ReferenceSigner(ctx context.Context, signer string) bool
 }
 
+// custodySignerState answers whether an address signs for a custody account.
+type custodySignerState interface {
+	IsCustodySigner(ctx context.Context, address string) (bool, error)
+}
+
 // v1FeeExemptionLimits are the mempool admission bounds of exempt transactions.
 type v1FeeExemptionLimits struct {
 	maxTxsPerCortexSigner  uint32
 	maxTxsPerBuilderSigner uint32
+	maxTxsPerCustodySigner uint32
 	maxGasPerCortexTx      uint64
 	maxGasPerBuilderTx     uint64
+	maxGasPerCustodyTx     uint64
 	maxMsgsPerTx           int
 }
 
@@ -120,6 +144,8 @@ func recommendedV1FeeExemptionLimits() v1FeeExemptionLimits {
 	return v1FeeExemptionLimits{
 		maxTxsPerCortexSigner:  hubtypes.RecommendedV1FeeBypassMaxTxsPerCortexSignerPerBlock,
 		maxTxsPerBuilderSigner: hubtypes.RecommendedV1FeeBypassMaxTxsPerBuilderSignerPerBlock,
+		maxTxsPerCustodySigner: hubtypes.RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock,
+		maxGasPerCustodyTx:     hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx,
 		maxGasPerCortexTx:      hubtypes.RecommendedV1FeeBypassMaxGasPerCortexTx,
 		maxGasPerBuilderTx:     hubtypes.RecommendedV1FeeBypassMaxGasPerBuilderTx,
 		maxMsgsPerTx:           hubtypes.V1FeeBypassMaxMsgsPerTx,
@@ -131,6 +157,7 @@ func recommendedV1FeeExemptionLimits() v1FeeExemptionLimits {
 type v1FeeExemptionDecorator struct {
 	hub     v1FeeExemptionState
 	builder v1BuilderServiceState
+	custody custodySignerState
 	codec   address.Codec
 	limits  v1FeeExemptionLimits
 
@@ -143,8 +170,8 @@ type v1FeeExemptionDecorator struct {
 	gas       uint64
 }
 
-func newV1FeeExemptionDecorator(hub v1FeeExemptionState, builder v1BuilderServiceState, codec address.Codec, limits v1FeeExemptionLimits) *v1FeeExemptionDecorator {
-	return &v1FeeExemptionDecorator{hub: hub, builder: builder, codec: codec, limits: limits, perSigner: map[string]uint32{}}
+func newV1FeeExemptionDecorator(hub v1FeeExemptionState, builder v1BuilderServiceState, custody custodySignerState, codec address.Codec, limits v1FeeExemptionLimits) *v1FeeExemptionDecorator {
+	return &v1FeeExemptionDecorator{hub: hub, builder: builder, custody: custody, codec: codec, limits: limits, perSigner: map[string]uint32{}}
 }
 
 // v1FeeExemptCandidate is a transaction whose messages are all exemptable and
@@ -152,6 +179,7 @@ func newV1FeeExemptionDecorator(hub v1FeeExemptionState, builder v1BuilderServic
 type v1FeeExemptCandidate struct {
 	signer         string
 	builder        bool
+	custody        bool
 	gasWanted      uint64
 	zeroFee        bool
 	maxGasPerBlock uint64
@@ -203,6 +231,9 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 		return none, false
 	}
 	// The role lookups below are metered on ctx, for every listed transaction.
+	if needs[0] == v1FeeRoleCustody {
+		return d.evaluateCustody(ctx, needs, feeTx, signer, maxGasPerBlock)
+	}
 	cortexRole, isCortex := d.hub.V1FeeExemptCortexRole(ctx, signer)
 	isBuilder := false
 	builderChecked := false
@@ -251,6 +282,24 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 	return candidate, true
 }
 
+// evaluateCustody is the rest of evaluate for the messages of custody accounts. They
+// share a transaction with no other kind.
+func (d *v1FeeExemptionDecorator) evaluateCustody(ctx sdk.Context, needs []v1FeeRole, feeTx sdk.FeeTx, signer string, maxGasPerBlock uint64) (v1FeeExemptCandidate, bool) {
+	for _, roles := range needs {
+		if roles != v1FeeRoleCustody {
+			return v1FeeExemptCandidate{}, false
+		}
+	}
+	signs, err := d.custody.IsCustodySigner(ctx, signer)
+	gas := feeTx.GetGas()
+	if err != nil || !signs || gas == 0 || gas > d.limits.maxGasPerCustodyTx {
+		return v1FeeExemptCandidate{}, false
+	}
+	return v1FeeExemptCandidate{
+		signer: signer, custody: true, gasWanted: gas, zeroFee: feeTx.GetFee().IsZero(), maxGasPerBlock: maxGasPerBlock,
+	}, true
+}
+
 // reserve books one exempt admission of c for the CheckTx height of ctx.
 func (d *v1FeeExemptionDecorator) reserve(ctx sdk.Context, c v1FeeExemptCandidate) bool {
 	d.mu.Lock()
@@ -261,6 +310,9 @@ func (d *v1FeeExemptionDecorator) reserve(ctx sdk.Context, c v1FeeExemptCandidat
 	limit := d.limits.maxTxsPerCortexSigner
 	if c.builder {
 		limit = d.limits.maxTxsPerBuilderSigner
+	}
+	if c.custody {
+		limit = d.limits.maxTxsPerCustodySigner
 	}
 	if d.perSigner[c.signer] >= limit || c.gasWanted > c.maxGasPerBlock || d.gas > c.maxGasPerBlock-c.gasWanted {
 		return false

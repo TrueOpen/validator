@@ -128,6 +128,9 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := p.Action.GetSetMembers()
+		if err := k.openAccounts(ctx, content.MemberAddresses...); err != nil {
+			return still, err
+		}
 		custody.MemberAddresses = content.MemberAddresses
 		custody.Threshold = content.Threshold
 		custody.MemberVersion++
@@ -139,6 +142,9 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		next := *p.Action.GetSetLimits()
+		if err := k.openAccounts(ctx, next.HotOperatorAddress); err != nil {
+			return still, err
+		}
 		tightens, err := custody.Limits.Tightens(next)
 		if err != nil {
 			return still, err

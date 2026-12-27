@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -67,7 +68,7 @@ func feeExemptApp(t *testing.T, verifier, worker, stranger, builder feeExemptKey
 	require.NoError(t, err)
 	var hub hubtypes.GenesisState
 	application.AppCodec().MustUnmarshalJSON(genesis[hubtypes.ModuleName], &hub)
-	hub.Params = hub.Params.WithV1FeeBypassRecommended()
+	hub.Params = hub.Params.WithV1FeeBypassRecommended().WithCustodyFeeBypass()
 	for _, key := range []feeExemptKey{verifier, worker} {
 		address := key.addr.String()
 		hub.CortexNodes = append(hub.CortexNodes, hubtypes.CortexNodeState{
@@ -189,6 +190,19 @@ func TestV1FeeExemptionThroughTheAppAnteHandler(t *testing.T) {
 	_, err = ante(check, signFeeExemptTx(t, application, check, builder, nil, gas,
 		&tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 1}), false)
 	require.NoError(t, err)
+
+	// So is what a member of a custody account sends for it, and nobody else.
+	cancel := func(key feeExemptKey) sdk.Msg { return &custodytypes.MsgCustodyCancel{MemberAddress: key.addr.String(), ProposalId: 1} }
+	require.NoError(t, application.CustodyKeeper.Custodies.Set(checkCtx, 1, custodytypes.Custody{
+		Id: 1, MemberAddresses: []string{stranger.addr.String()},
+		Limits: custodytypes.CustodyLimits{DailyLimit: shared.NewAmount(0), HotDailyLimit: shared.NewAmount(0), HotOperatorAddress: worker.addr.String()},
+	}))
+	for _, key := range []feeExemptKey{stranger, worker} {
+		_, err = ante(check, signFeeExemptTx(t, application, check, key, nil, gas, cancel(key)), false)
+		require.NoError(t, err)
+	}
+	_, err = ante(check, signFeeExemptTx(t, application, check, verifier, nil, gas, cancel(verifier)), false)
+	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
 
 	// A non-bonded account sending the same message type with no fee is refused in CheckTx.
 	_, err = ante(check, signFeeExemptTx(t, application, check, stranger, nil, gas, commit(stranger)), false)

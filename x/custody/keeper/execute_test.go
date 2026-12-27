@@ -280,3 +280,42 @@ func TestBlockWorkIsBounded(t *testing.T) {
 	require.Equal(t, expiring, statuses())
 	require.Equal(t, uint64(count)*(dailyLimit+1), f.balance(f.to))
 }
+
+// A new member or hot operator gets an account when it becomes one, and counts as a
+// signer from then on. The one it replaces no longer does.
+func TestNewSignersGetAnAccount(t *testing.T) {
+	f := newFixture(t)
+	signs := func(address string) bool {
+		found, err := f.k.IsCustodySigner(f.ctx, address)
+		require.NoError(t, err)
+		return found
+	}
+	member, operator := addressOf(6), addressOf(0x72)
+	require.True(t, signs(f.members[4]))
+	require.True(t, signs(f.hot))
+	for _, address := range []string{member, operator, ""} {
+		require.False(t, signs(address))
+	}
+	change := f.setMembers(0, 3, sorted(append([]string{member}, f.members[:4]...)...)...)
+	limits, err := f.msg.CustodySetLimits(f.ctx, &types.MsgCustodySetLimits{
+		MemberAddress: f.members[0], CustodyId: 1, DailyLimit: shared.NewAmount(dailyLimit), DelaySeconds: delaySeconds, ProposalLifetimeSeconds: lifetimeSeconds,
+		HotOperatorAddress: operator, HotDailyLimit: shared.NewAmount(hotLimit), HotDestinationAddresses: []string{f.to},
+	})
+	require.NoError(t, err)
+	require.Equal(t, waiting, f.pass(f.get(limits.ProposalId)).Status)
+	f.at(1)
+	require.Equal(t, waiting, f.pass(change).Status)
+	require.Empty(t, f.host.accounts)
+	f.at(delaySeconds)
+	f.endBlock()
+	require.Equal(t, map[string]bool{operator: true}, f.host.accounts)
+	f.at(delaySeconds + 1)
+	f.endBlock()
+	for _, address := range append([]string{member}, f.members[:4]...) {
+		require.True(t, f.host.accounts[address])
+	}
+	require.True(t, signs(member))
+	require.True(t, signs(operator))
+	require.False(t, signs(f.members[4]))
+	require.False(t, signs(f.hot))
+}

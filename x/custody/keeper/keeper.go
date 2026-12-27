@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/core/address"
@@ -28,6 +29,7 @@ type (
 // Dependencies are the other keepers custody calls. BuilderPayee and Timelock
 // may be nil: the actions that need them are then refused.
 type Dependencies struct {
+	Account      types.AccountKeeper
 	Bank         types.BankKeeper
 	Hub          types.HubKeeper
 	Emission     types.EmissionKeeper
@@ -172,6 +174,35 @@ func (k Keeper) IsCustodyAccount(ctx context.Context, addr sdk.AccAddress) (bool
 		return false, nil
 	}
 	return k.CustodyByAddress.Has(ctx, addr)
+}
+
+// IsCustodySigner reports whether address is a current member or the hot operator of
+// a custody account. Accounts come only from genesis, so there are few.
+func (k Keeper) IsCustodySigner(ctx context.Context, address string) (bool, error) {
+	found := false
+	err := k.Custodies.Walk(ctx, nil, func(_ uint64, custody types.Custody) (bool, error) {
+		found = address != "" && (custody.Limits.HotOperatorAddress == address || slices.Contains(custody.MemberAddresses, address))
+		return found, nil
+	})
+	return found, err
+}
+
+// openAccounts gives each new signer an account in x/auth. Without one its first
+// transaction is refused, and it may have no tokens that would open one.
+func (k Keeper) openAccounts(ctx context.Context, addresses ...string) error {
+	for _, value := range addresses {
+		if value == "" {
+			continue
+		}
+		address, err := types.ParseAddress("address", value)
+		if err != nil {
+			return err
+		}
+		if !k.deps.Account.HasAccount(ctx, address) {
+			k.deps.Account.SetAccount(ctx, k.deps.Account.NewAccountWithAddress(ctx, address))
+		}
+	}
+	return nil
 }
 
 func (k Keeper) custody(ctx context.Context, id uint64) (types.Custody, error) {

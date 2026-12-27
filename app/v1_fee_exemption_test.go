@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	protov2 "google.golang.org/protobuf/proto"
 
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -76,6 +77,14 @@ func (b feeExemptTestBuilders) IsActiveTaskBuilderService(ctx context.Context, s
 	return b[submitter]
 }
 
+// feeExemptTestCustody are the signers of custody accounts.
+type feeExemptTestCustody map[string]bool
+
+func (c feeExemptTestCustody) IsCustodySigner(ctx context.Context, address string) (bool, error) {
+	sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(feeExemptTestReadGas, "custody")
+	return c[address], nil
+}
+
 const feeExemptTestDenom = "uusdc"
 
 var feeExemptTestCodec = addresscodec.NewBech32Codec("trueopen")
@@ -118,7 +127,7 @@ func newFeeExemptFixture(t *testing.T) *feeExemptFixture {
 	builders := feeExemptTestBuilders{builder: true}
 	return &feeExemptFixture{
 		t: t, hub: hub, builders: builders,
-		dec:      newV1FeeExemptionDecorator(hub, builders, feeExemptTestCodec, recommendedV1FeeExemptionLimits()),
+		dec:      newV1FeeExemptionDecorator(hub, builders, feeExemptTestCustody{}, feeExemptTestCodec, recommendedV1FeeExemptionLimits()),
 		verifier: verifierRaw, worker: workerRaw, builder: builderRaw, stranger: strangerRaw,
 	}
 }
@@ -199,7 +208,10 @@ func paidTx(signer []byte, gas uint64, price float64, msgs ...sdk.Msg) feeExempt
 // and every type with a role is listed, strictly sorted, and the defaults are
 // untouched.
 func TestV1FeeBypassRecommendedListMatchesRoleTable(t *testing.T) {
-	require.Len(t, hubtypes.RecommendedV1FeeBypassTypeURLs, len(v1FeeExemptRoles))
+	require.Len(t, v1FeeExemptRoles, len(hubtypes.RecommendedV1FeeBypassTypeURLs)+len(hubtypes.CustodyFeeBypassTypeURLs))
+	for _, url := range hubtypes.CustodyFeeBypassTypeURLs {
+		require.Equal(t, v1FeeRoleCustody, v1FeeExemptRoles[url], url)
+	}
 	for i, url := range hubtypes.RecommendedV1FeeBypassTypeURLs {
 		_, ok := v1FeeExemptRoles[url]
 		require.Truef(t, ok, "%s has no role", url)
@@ -446,4 +458,33 @@ func TestV1FeeExemptionConcurrentCheckTx(t *testing.T) {
 		}
 	}
 	require.Equal(t, limit, accepted, fmt.Sprintf("exactly the cap of %d is admitted", limit))
+}
+
+// Members of a custody account pay nothing for its messages, within their own caps,
+// and for nothing else.
+func TestFeeExemptionOfCustodySigners(t *testing.T) {
+	f := newFeeExemptFixture(t)
+	memberRaw, member := feeExemptTestAddr(t, 0x66)
+	f.dec.custody = feeExemptTestCustody{member: true}
+	approve := &custodytypes.MsgCustodyApprove{MemberAddress: member}
+	ctx := f.ctx(10, "0.005")
+	require.ErrorIs(t, f.run(ctx, zeroFeeTx(memberRaw, 300_000, approve), false), sdkerrors.ErrInsufficientFee, "not listed")
+	f.hub.listed = hubtypes.DefaultHubParams().WithV1FeeBypassRecommended().WithCustodyFeeBypass().Phase0.FeeBypassTypeUrls
+
+	for name, tx := range map[string]feeExemptTestTx{
+		"not a member":         zeroFeeTx(f.verifier, 300_000, approve),
+		"with a transfer":      zeroFeeTx(memberRaw, 300_000, approve, sendMsg(t, memberRaw)),
+		"with a task message":  zeroFeeTx(memberRaw, 300_000, approve, commitMsg(t, memberRaw)),
+		"after a task message": zeroFeeTx(memberRaw, 300_000, commitMsg(t, memberRaw), approve),
+		"a task message alone": zeroFeeTx(memberRaw, 300_000, commitMsg(t, memberRaw)),
+		"without gas":          zeroFeeTx(memberRaw, 0, approve),
+		"over the gas of a tx": zeroFeeTx(memberRaw, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx+1, approve),
+	} {
+		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+	}
+	for range hubtypes.RecommendedV1FeeBypassMaxTxsPerCustodySignerPerBlock {
+		require.NoError(t, f.run(ctx, zeroFeeTx(memberRaw, hubtypes.RecommendedV1FeeBypassMaxGasPerCustodyTx, approve), false))
+	}
+	require.ErrorIs(t, f.run(ctx, zeroFeeTx(memberRaw, 300_000, approve), false), sdkerrors.ErrInsufficientFee, "over the cap of a block")
+	require.NoError(t, f.run(f.ctx(11, "0.005"), zeroFeeTx(memberRaw, 300_000, approve), false))
 }

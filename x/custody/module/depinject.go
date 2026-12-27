@@ -26,6 +26,7 @@ type ModuleInputs struct {
 	Cdc          codec.Codec
 	AddressCodec address.Codec
 
+	AccountKeeper   types.AccountKeeper
 	BankKeeper      types.BankKeeper
 	HubKeeper       types.HubKeeper
 	EmissionKeeper  types.EmissionKeeper
@@ -49,7 +50,7 @@ type ModuleOutputs struct {
 
 func ProvideModule(in ModuleInputs) ModuleOutputs {
 	k := keeper.NewKeeper(in.StoreService, in.Cdc, in.AddressCodec, keeper.Dependencies{
-		Bank: in.BankKeeper, Hub: in.HubKeeper, Emission: in.EmissionKeeper, Stakebook: in.StakebookKeeper,
+		Account: in.AccountKeeper, Bank: in.BankKeeper, Hub: in.HubKeeper, Emission: in.EmissionKeeper, Stakebook: in.StakebookKeeper,
 		BuilderPayee: in.BuilderPayeeKeeper, Timelock: in.TimelockKeeper,
 	})
 	return ModuleOutputs{CustodyKeeper: k, Module: NewAppModule(in.Cdc, k), SendRestriction: k.BookTransfer}
