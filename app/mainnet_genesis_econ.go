@@ -327,7 +327,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		name, address string
 		needs         []kind
 	}
-	seats := []seat{
+	replaceable := []seat{
 		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		}},
@@ -339,6 +339,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
 		}},
 	}
+	seats := slices.Clone(replaceable)
 	for i, grant := range emission.VestingGrants {
 		if grant.PendingBeneficiaryAddress != "" {
 			return fmt.Errorf("vesting_grants[%d]: a new chain has no change of beneficiary under way", i)
@@ -374,16 +375,19 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 			}
 		}
 	}
-	// The allowed actions are fixed at genesis, so an account that can take over the
-	// review has to exist from the start.
-	reviewers := 0
-	for _, account := range custody.Custodies {
-		if slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES) {
-			reviewers++
+	// Governance may give these three only to another account that has the actions, and
+	// the allowed actions are fixed at genesis. With a single one, lost or stolen keys
+	// could never be replaced.
+	for _, seat := range replaceable {
+		able := 0
+		for _, account := range custody.Custodies {
+			if !slices.ContainsFunc(seat.needs, func(action kind) bool { return !slices.Contains(account.AllowedActions, action) }) {
+				able++
+			}
 		}
-	}
-	if reviewers < 2 {
-		return fmt.Errorf("at least two custody accounts must be allowed to REVIEW_PENALTIES, got %d", reviewers)
+		if able < 2 {
+			return fmt.Errorf("%s: at least two custody accounts must be allowed to %s, got %d", seat.name, seat.needs, able)
+		}
 	}
 	return nil
 }
