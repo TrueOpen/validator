@@ -19,6 +19,9 @@ var (
 	ConcentrationCursorKey = collections.NewPrefix(66)
 	OrderLimitsPrefix      = collections.NewPrefix(67)
 	WorkerDayFlowsPrefix   = collections.NewPrefix(68)
+	WorkerBondsPrefix      = collections.NewPrefix(69)
+	DayQuotaBpsPrefix      = collections.NewPrefix(70)
+	ShareWaitKey           = collections.NewPrefix(71)
 )
 
 const (
@@ -36,11 +39,18 @@ const (
 	// node left the pool.
 	ShareWindowDays = uint64(3)
 
+	// ShareWaitSeconds is how long the close of a day waits for a read of the pool
+	// when the days its shares are taken from had none.
+	ShareWaitSeconds = uint64(3_600)
+	// EventTypeSharesMissing reports a day that is limited without any weight share:
+	// only the exempt amounts count.
+	EventTypeSharesMissing = "weight_shares_missing"
+
 	// EventTypeOrderLimitReference reports a model whose order limits of a day are
 	// the reference values of its whitelist entry, for lack of samples.
 	EventTypeOrderLimitReference = "order_limit_reference"
 
-	// The next three belong into EmissionParamsV1, which has no fields for them yet.
+	// The next four belong into EmissionParamsV1, which has no fields for them yet.
 
 	// OutlierMinSamples is how many samples the days of the window need together
 	// before their percentile is used.
@@ -49,6 +59,9 @@ const (
 	OutlierQuantityMultiple = uint64(2)
 	// OutlierPriceCapMultiple times the reference price bounds the price limit.
 	OutlierPriceCapMultiple = uint64(3)
+	// ConcentrationExemptBondBps of a node's bond is the most that is exempt from
+	// the concentration limit for it, next to concentration_exempt_amount.
+	ConcentrationExemptBondBps = uint64(100)
 
 	// MinReferenceOrder and MaxReferenceOrder bound what an order of the reference
 	// price and quantity costs.
@@ -68,6 +81,19 @@ type WorkerFlow struct {
 	Share uint64
 	// Unlimited marks a node whose share is not known.
 	Unlimited bool
+}
+
+// ExemptAmount is what a node with this bond has exempt on a day.
+func ExemptAmount(amount, bond uint64) uint64 {
+	return min(amount, mulDivSaturating(bond, ConcentrationExemptBondBps, uint64(maxBasisPoints)))
+}
+
+// DailyAllowance is how much of a node's flow of a day may count. daily is the
+// amount for one day, and what the flow of the day before left of its own is added:
+// orders of one settlement period can become final on either side of midnight. Over
+// n days in a row no more than n+1 daily amounts count.
+func DailyAllowance(daily, flowBefore uint64) uint64 {
+	return shared.SaturatingAddUint64(daily, daily-min(daily, flowBefore))
 }
 
 // LimitConcentration returns how much of each flow counts. A node counts for at

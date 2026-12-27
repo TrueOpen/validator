@@ -263,3 +263,28 @@ func TestSamplePercentile(t *testing.T) {
 	require.GreaterOrEqual(t, got, exact)
 	require.LessOrEqual(t, float64(got), float64(exact)*1.0501)
 }
+
+// Over n days in a row at most n+1 daily amounts count, however the flow is spread.
+func TestDailyAllowance(t *testing.T) {
+	require.Equal(t, uint64(math.MaxUint64), DailyAllowance(math.MaxUint64, 0))
+	require.Zero(t, DailyAllowance(0, 5))
+	random := rand.New(rand.NewSource(1))
+	const daily, days = uint64(1_000), 200
+	before, counted := uint64(0), uint64(0)
+	for range days {
+		flow := uint64(random.Intn(4_000))
+		if random.Intn(3) == 0 {
+			flow = 0
+		}
+		counted += min(flow, DailyAllowance(daily, before))
+		before = flow
+	}
+	require.LessOrEqual(t, counted, (days+1)*daily)
+	require.Greater(t, counted, days*daily/2)
+}
+
+func TestExemptAmount(t *testing.T) {
+	require.Equal(t, uint64(3_000), ExemptAmount(3_000, 300_000))
+	require.Equal(t, uint64(2_999), ExemptAmount(3_000, 299_999))
+	require.Zero(t, ExemptAmount(3_000, 0))
+}
