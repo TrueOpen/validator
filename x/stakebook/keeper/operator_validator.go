@@ -67,7 +67,7 @@ func (k Keeper) ValidatorWeightedStake(ctx context.Context, validator sdk.AccAdd
 	if err != nil {
 		return 0, err
 	}
-	return sumUnits(self, min(book.delegated, delegationCap(params, self)))
+	return sumUnits(self, min(book.delegated, book.delegationCap(params)))
 }
 
 // undoToday puts the delegated total and the shares of a book back to what counts

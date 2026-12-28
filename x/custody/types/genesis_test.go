@@ -148,16 +148,16 @@ func TestGenesisValidatesProposals(t *testing.T) {
 func TestTheLeastThresholdHoldsForAnyShare(t *testing.T) {
 	rules := PresetRules()
 	rules.MainnetMinThresholdBps = 1
-	require.Error(t, rules.ValidateThreshold("trueopen-1", 5, 5, 2))
-	require.NoError(t, rules.ValidateThreshold("trueopen-1", 5, 5, 3))
-	require.Error(t, rules.ValidateThreshold("trueopen-1", 3, 5, 1))
-	require.NoError(t, rules.ValidateThreshold("trueopen-1", 3, 5, 2))
+	require.Error(t, rules.ValidateThreshold("trueopen-1", 3, 5, 2))
+	require.NoError(t, rules.ValidateThreshold("trueopen-1", 3, 5, 3))
+	require.Error(t, rules.ValidateThreshold("trueopen-1", 4, 5, 1))
+	require.NoError(t, rules.ValidateThreshold("trueopen-1", 4, 5, 2))
 }
 
-// Two of three is enough for the foundation and the investors only. Everything else,
-// an account nobody has thought of included, needs three of five.
+// Two of three is enough for the investors and the team only. Everything else, an
+// account nobody has thought of included, needs three of five.
 func TestTheLeastThresholdOfEachAccount(t *testing.T) {
-	small := map[uint64]bool{1: true, 2: true, 3: true, 4: true}
+	small := map[uint64]bool{4: true, 5: true}
 	for id := range uint64(8) {
 		for _, tc := range []struct {
 			members       int

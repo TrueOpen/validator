@@ -117,6 +117,11 @@ func (h *gateHost) ResolveCandidatePoolMember(_ context.Context, _ []byte, slot 
 	return hubtypes.CandidatePoolMemberState{Slot: slot, OperatorAddress: nodeName(slot), WeightInputs: inputs}, hubtypes.CandidateSlotBindingState{}, nil
 }
 
+func (h *gateHost) CommittedServiceBond(ctx context.Context, operator string) (uint64, error) {
+	bond, err := h.GetServiceBondState(ctx, operator)
+	return bond.ActiveBond, err
+}
+
 func (h *gateHost) GetServiceBondState(_ context.Context, operator string) (hubtypes.ServiceBondState, error) {
 	for slot, node := range h.nodes {
 		if nodeName(slot) == operator {

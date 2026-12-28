@@ -218,8 +218,8 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 		}
 		models[i].GpuAmount, models[i].GatewayAmount = shared.NewAmount(gpu), shared.NewAmount(gateway)
 	}
-	held, err := k.capDailyRewards(ctx, record, models)
-	if err != nil {
+	held, done, err := k.capDailyRewards(ctx, record, models)
+	if err != nil || !done {
 		return err
 	}
 	// The carried remainder is minted with the day it comes from and cannot go back.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -129,6 +130,40 @@ func (k Keeper) replaceBootstrapByDeposit(ctx context.Context, operator string, 
 	return inForce, before - inForce, nil
 }
 
+// CommittedServiceBond is the bond an operator has at stake: its own, what it is
+// unbonding, and its usable bootstrap funds. A slash reaches the unbonding part, too.
+// What has matured is left out: the operator can withdraw it at any time.
+func (k Keeper) CommittedServiceBond(ctx context.Context, operatorAddress string) (uint64, error) {
+	bond, err := k.GetServiceBondState(ctx, operatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	total, err := k.usableBootstrap(ctx, bond.OperatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	total = saturatingAdd(total, bond.ActiveBond)
+	if bond.PendingUnbondingTotal == 0 {
+		return total, nil
+	}
+	rows, err := k.serviceUnbondingsForOperator(ctx, bond.OperatorAddress)
+	if err != nil {
+		return 0, err
+	}
+	height := uint64(max(sdk.UnwrapSDKContext(ctx).BlockHeight(), 0))
+	for _, row := range rows {
+		if row.Matured(height, blockSeconds(ctx)) {
+			continue
+		}
+		remaining, err := unwithdrawnServiceUnbondingAmount(row)
+		if err != nil {
+			return 0, err
+		}
+		total = saturatingAdd(total, remaining)
+	}
+	return total, nil
+}
+
 // effectiveServiceBond is the bond admission and dispatch count: the real bond
 // in force in the epoch plus the usable bootstrap funds, and what is left of the
 // sum after open reservations.
@@ -223,6 +258,68 @@ func (k Keeper) recordBondFloors(ctx context.Context, bond *types.ServiceBondSta
 		bond.BondFloorSnapshots, params.Service.WorkerBondFloorByTier, held, candidatePoolContextHeight(ctx),
 	)
 	return err
+}
+
+// leaveBondFloors checks a withdrawal of a part of the real bond against the raised
+// floors. A Worker that serves a tier under the lower floor it joined under can add to
+// its bond or take out all of it, but not a part, until it meets the floor in force.
+// One that goes below a floor in force gives up the lower floor of that tier.
+func (k Keeper) leaveBondFloors(ctx context.Context, params types.HubParamsV2, bond *types.ServiceBondState, amount uint64) error {
+	if !params.EconomicsEnabled() || amount >= bond.ActiveBond || len(bond.BondFloorSnapshots) == 0 {
+		return nil
+	}
+	bootstrap, err := k.usableBootstrap(ctx, bond.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	held, err := checkedAdd(bond.ActiveBond, bootstrap)
+	if err != nil {
+		return err
+	}
+	served, err := k.servedTiers(ctx, *bond)
+	if err != nil {
+		return err
+	}
+	terms := types.WorkerQuotaTerms{BondFloorByTier: params.Service.WorkerBondFloorByTier}
+	joined := types.ServiceBondSnapshot{BondFloorSnapshots: bond.BondFloorSnapshots}
+	var kept []types.BondFloorSnapshotV1
+	for _, row := range bond.BondFloorSnapshots {
+		floor, earlier := terms.BondFloor(row.ResourceTier), joined.BondFloorFor(terms, row.ResourceTier)
+		if earlier < floor && held-amount < floor {
+			if served[row.ResourceTier] && held >= earlier && held < floor {
+				return types.ErrBelowRaisedBondFloor.Wrapf("tier %d now needs %d uto1, the node holds %d", row.ResourceTier, floor, held)
+			}
+			continue
+		}
+		kept = append(kept, row)
+	}
+	bond.BondFloorSnapshots = kept
+	return nil
+}
+
+// servedTiers are the resource tiers of the models a Worker declares. The floors do
+// not apply to a Verifier.
+func (k Keeper) servedTiers(ctx context.Context, bond types.ServiceBondState) (map[uint32]bool, error) {
+	served := map[uint32]bool{}
+	if bond.RoleLock == types.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
+		return served, nil
+	}
+	supports, err := k.collectDeclaredSupports(ctx, bond.OperatorAddress)
+	if err != nil {
+		return nil, err
+	}
+	for _, support := range supports {
+		if err := k.Profile.Walk(ctx, collections.NewPrefixedPairRange[shared.Hash32Key, uint32](support.ModelId),
+			func(_ collections.Pair[shared.Hash32Key, uint32], profile types.ProfileState) (bool, error) {
+				if profile.Status != types.ModelStatusDelisted {
+					served[profile.ResourceTier] = true
+				}
+				return false, nil
+			}); err != nil {
+			return nil, err
+		}
+	}
+	return served, nil
 }
 
 // notifyServiceBondChanged passes a changed active real bond on to voting power,

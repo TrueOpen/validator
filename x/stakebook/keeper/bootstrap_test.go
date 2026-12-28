@@ -21,6 +21,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/address"
 	authkeeper "github.com/cosmos/cosmos-sdk/x/auth/keeper"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -90,6 +91,7 @@ type bootstrapFakeHub struct {
 	*bootstrapFakeBase
 	busy      map[string]bool
 	covered   map[string]bool
+	stranger  map[string]bool // not registered
 	unknown   map[string]bool
 	bonds     map[string]uint64
 	refuse    bool
@@ -126,6 +128,26 @@ func (f *bootstrapFakeHub) HasOpenGatewayOrders(_ context.Context, gateway sdk.A
 	return f.busy[string(gateway)], nil
 }
 
+func (f *bootstrapFakeHub) IsGateway(_ context.Context, address sdk.AccAddress) (bool, error) {
+	return !f.stranger[string(address)], nil
+}
+func (f *bootstrapFakeHub) IsGPUNode(ctx context.Context, address sdk.AccAddress) (bool, error) {
+	return f.IsGateway(ctx, address)
+}
+
+// bootstrapConsensus knows the same strangers as the hub.
+type bootstrapConsensus struct {
+	types.ConsensusValidators
+	hub *bootstrapFakeHub
+}
+
+func (c bootstrapConsensus) GetValidator(_ context.Context, address sdk.ValAddress) (stakingtypes.Validator, error) {
+	if c.hub.stranger[string(address)] {
+		return stakingtypes.Validator{}, stakingtypes.ErrNoValidatorFound
+	}
+	return stakingtypes.Validator{}, nil
+}
+
 type bootstrapFixture struct {
 	k        Keeper
 	ctx      sdk.Context
@@ -154,9 +176,10 @@ func newBootstrapFixture(t *testing.T, change ...func(*types.GenesisState)) *boo
 	base := &bootstrapFakeBase{enabled: true, accounts: map[string]sdk.AccountI{}, modules: map[string]uint64{
 		types.BootstrapPoolModuleName: bootstrapPoolSize, "emission": 10 * bootstrapPoolSize,
 	}}
-	hub := &bootstrapFakeHub{bootstrapFakeBase: base, busy: map[string]bool{}, covered: map[string]bool{}, unknown: map[string]bool{}, bonds: map[string]uint64{}}
+	hub := &bootstrapFakeHub{bootstrapFakeBase: base, busy: map[string]bool{}, covered: map[string]bool{}, stranger: map[string]bool{}, unknown: map[string]bool{}, bonds: map[string]uint64{}}
 	f := &bootstrapFixture{hub: hub, operator: bootstrapHolder(60_000)}
 	f.k, f.ctx, f.key = newBootstrapKeeper(t, base, hub)
+	f.k.SetOperatorLinks(bootstrapConsensus{hub: hub}, nil)
 	gs := types.DefaultGenesis()
 	gs.BootstrapPool.Available = shared.NewAmount(bootstrapPoolSize)
 	gs.Params.BootstrapOperatorAddress = f.address(t, f.operator)
@@ -735,11 +758,22 @@ func TestBusySlotsDoNotBlockTheOthers(t *testing.T) {
 	require.False(t, set)
 }
 
-// TestWithoutTheHubNothingIsTakenBack uses the hub as it is today, which cannot
-// tell whether a node has open work.
+// bootstrapRegistryHub knows who is registered and nothing else.
+type bootstrapRegistryHub struct{ *bootstrapFakeBase }
+
+func (bootstrapRegistryHub) IsGateway(context.Context, sdk.AccAddress) (bool, error) {
+	return true, nil
+}
+func (bootstrapRegistryHub) IsGPUNode(context.Context, sdk.AccAddress) (bool, error) {
+	return true, nil
+}
+
+// TestWithoutTheHubNothingIsTakenBack uses a hub that cannot tell whether a node has
+// open work.
 func TestWithoutTheHubNothingIsTakenBack(t *testing.T) {
 	base := &bootstrapFakeBase{enabled: true, modules: map[string]uint64{types.BootstrapPoolModuleName: bootstrapPoolSize, "emission": 10}}
-	k, ctx, _ := newBootstrapKeeper(t, base, base)
+	k, ctx, _ := newBootstrapKeeper(t, base, bootstrapRegistryHub{base})
+	k.SetOperatorLinks(bootstrapConsensus{hub: &bootstrapFakeHub{}}, nil)
 	operator := bootstrapHolder(9)
 	gs := types.DefaultGenesis()
 	gs.BootstrapPool.Available = shared.NewAmount(bootstrapPoolSize)

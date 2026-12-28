@@ -112,7 +112,8 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 			Status:                   shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP,
 		}, nil
 	}
-	if err := m.k.requireInferReceiptSubmitter(ctx, taskKey, receipt.TaskId, worker, req.SubmitterAddress); err != nil {
+	byWorker, err := m.k.requireInferReceiptSubmitter(ctx, taskKey, receipt.TaskId, worker, req.SubmitterAddress)
+	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
 	}
 	params, err := m.k.ParamsForTask(ctx, taskKey)
@@ -156,6 +157,7 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	if !bytes.Equal(receipt.DispatchTicketHash, assignment.DispatchTicketHash) {
 		return nil, invalidDispatchTicket("infer receipt does not bind the accepted dispatch attempt")
 	}
+	afterBuilderWindow := height > params.Verification.BuilderReceiptWindowEnd(assignment.RecordHeight, assignment.InferDeadlineHeight)
 	// V1 protocol, C6: a speech receipt (TTS or ASR) states the audio duration
 	// in milliseconds, so it is bounded by speech_max_billing_duration_ms, not
 	// by the order's work units. With the V1 protocol off every receipt keeps
@@ -187,12 +189,17 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		// a Task Builder, which checked the delivered file against it before
 		// submitting; its count is the spec's work units, which the order
 		// fixed; and its output is one whole file.
-		if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
-			return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
-		}
-		if v1 && attest == nil {
-			// V1 protocol: such a receipt has no slow channel.
-			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "a receipt of anchor commitment schema version 3 is submitted through MsgBatchSubmitInferReceipts")
+		// Under receipt_worker_window_blocks the Worker may submit it as well
+		// once the Task Builders' window has passed. Nobody has then checked
+		// the file: without a later check the slow channel always audits it.
+		if !v1 || attest != nil || !afterBuilderWindow || !byWorker {
+			if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
+				return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
+			}
+			if v1 && attest == nil {
+				// V1 protocol: such a receipt has no slow channel.
+				return nil, errorsmod.Wrap(types.ErrInvalidAssignment, "a receipt of anchor commitment schema version 3 is submitted through MsgBatchSubmitInferReceipts")
+			}
 		}
 		// A V1 speech receipt counts milliseconds, bounded above; every other
 		// one counts the order's work units.
@@ -230,6 +237,10 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		// audit draw; no Verifier window and no sampling height is scheduled.
 		if v1Meta, err = m.k.v1ReceiptAdmission(ctx, taskKey, worker, attest, params, height); err != nil {
 			return nil, err
+		}
+		if byWorker && afterBuilderWindow {
+			// The Task Builders left their window unused.
+			v1Meta.GatewayShareRule = params.Verification.UnsubmittedGatewayShareRule
 		}
 	}
 	hubParams := m.k.hubKeeper.GetHubParams(sdkCtx)
@@ -535,18 +546,20 @@ func bitmapIsZero(bitmap []byte) bool {
 	return true
 }
 
-func (k Keeper) requireInferReceiptSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, worker, submitter string) error {
+// requireInferReceiptSubmitter accepts the current service address of the winner
+// Worker or of a selected Task Builder, and reports whether it is the Worker's.
+func (k Keeper) requireInferReceiptSubmitter(ctx context.Context, taskKey types.TaskKey, taskID []byte, worker, submitter string) (byWorker bool, err error) {
 	if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeCortexNode, worker, submitter); err == nil {
-		return nil
+		return true, nil
 	}
 	builder, err := k.isTaskBuilderSubmitter(ctx, taskKey, taskID, submitter)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !builder {
-		return errorsmod.Wrap(types.ErrInvalidAssignment, "submitter is neither the winner Worker nor a selected Task Builder current service")
+		return false, errorsmod.Wrap(types.ErrInvalidAssignment, "submitter is neither the winner Worker nor a selected Task Builder current service")
 	}
-	return nil
+	return false, nil
 }
 
 // requireTaskBuilderSubmitter accepts only the current service address of one
@@ -580,6 +593,9 @@ func (k Keeper) taskBuilderOfSubmitter(ctx context.Context, taskKey types.TaskKe
 	}
 	for _, builder := range selection.SelectedTaskBuilders {
 		if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeBuilder, builder, submitter); err == nil {
+			if err := k.requireTaskBuilderDuty(ctx, taskID, builder); err != nil {
+				return "", err
+			}
 			return builder, nil
 		}
 	}

@@ -174,7 +174,8 @@ func requireFeeRule5PlanFields(plan SettlementPlanV1) error {
 	return nil
 }
 
-// appendFeeRule5PlanFields frames SettlementPlanV1 fields 29-42.
+// appendFeeRule5PlanFields frames SettlementPlanV1 fields 29-42 and, only when it
+// is true, field 43.
 func appendFeeRule5PlanFields(builder *shared.CanonicalFrameBuilderV1, plan SettlementPlanV1) error {
 	gateway, err := CanonicalOperatorAddressBytes("gateway_fee_payee", plan.GatewayFeePayee)
 	if err != nil {
@@ -208,6 +209,9 @@ func appendFeeRule5PlanFields(builder *shared.CanonicalFrameBuilderV1, plan Sett
 		Raw(shared.Uint32BE(plan.GatewayFeeBps), gateway).Nested(amounts[3]).
 		Raw(shared.Uint32BE(plan.ValidatorFeeBps)).Nested(amounts[4], amounts[5]).
 		Raw(shared.Uint32BE(plan.VerifyShareBps)).Nested(amounts[6]).Raw(channel)
+	if plan.GatewayFeeToSecurityFund {
+		builder.Raw(shared.Uint32BE(43), shared.Uint32BE(1))
+	}
 	return nil
 }
 
@@ -396,22 +400,24 @@ func FeeRule5PlanOfSettlement(s TaskSettlementState) SettlementPlanV1 {
 	return plan
 }
 
-// CopyFeeRule5SettlementFields copies TaskSettlementState fields 39-52 into
-// SettlementPlanV1 fields 29-42.
+// CopyFeeRule5SettlementFields copies TaskSettlementState fields 39-52 and 56 into
+// SettlementPlanV1 fields 29-43.
 func CopyFeeRule5SettlementFields(plan *SettlementPlanV1, s TaskSettlementState) {
 	plan.ComputeAmount, plan.InQuotaAmount = s.ComputeAmount, s.InQuotaAmount
 	plan.FeeInQuotaBps, plan.FeeOverQuotaBps, plan.ProtocolFee = s.FeeInQuotaBps, s.FeeOverQuotaBps, s.ProtocolFee
 	plan.GatewayFeeBps, plan.GatewayFeePayee, plan.GatewayFee = s.GatewayFeeBps, s.GatewayFeePayee, s.GatewayFee
 	plan.ValidatorFeeBps, plan.ValidatorFee, plan.TreasuryFee = s.ValidatorFeeBps, s.ValidatorFee, s.TreasuryFee
 	plan.VerifyShareBps, plan.VerifyPoolAmount, plan.ChannelAddress = s.VerifyShareBps, s.VerifyPoolAmount, s.ChannelAddress
+	plan.GatewayFeeToSecurityFund = s.GatewayFeeToSecurityFund
 }
 
-// CopyFeeRule5PlanFields copies SettlementPlanV1 fields 29-42 into
-// TaskSettlementState fields 39-52, so the plan can be rebuilt from the row.
+// CopyFeeRule5PlanFields copies SettlementPlanV1 fields 29-43 into
+// TaskSettlementState fields 39-52 and 56, so the plan can be rebuilt from the row.
 func CopyFeeRule5PlanFields(s *TaskSettlementState, plan SettlementPlanV1) {
 	s.ComputeAmount, s.InQuotaAmount = plan.ComputeAmount, plan.InQuotaAmount
 	s.FeeInQuotaBps, s.FeeOverQuotaBps, s.ProtocolFee = plan.FeeInQuotaBps, plan.FeeOverQuotaBps, plan.ProtocolFee
 	s.GatewayFeeBps, s.GatewayFeePayee, s.GatewayFee = plan.GatewayFeeBps, plan.GatewayFeePayee, plan.GatewayFee
 	s.ValidatorFeeBps, s.ValidatorFee, s.TreasuryFee = plan.ValidatorFeeBps, plan.ValidatorFee, plan.TreasuryFee
 	s.VerifyShareBps, s.VerifyPoolAmount, s.ChannelAddress = plan.VerifyShareBps, plan.VerifyPoolAmount, plan.ChannelAddress
+	s.GatewayFeeToSecurityFund = plan.GatewayFeeToSecurityFund
 }

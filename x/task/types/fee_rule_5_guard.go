@@ -27,16 +27,19 @@ func noFeeRule5Values(where string, numbers []uint64, amounts []shared.Amount, t
 	return nil
 }
 
+func boolValue(set bool) uint64 {
+	if set {
+		return 1
+	}
+	return 0
+}
+
 func requireNoFeeRule5Params(p TaskFeeParamsV1) error {
 	if p.FeeRuleVersion == TaskFeeRuleVersionV5 {
 		return nil
 	}
-	enabled := uint64(0)
-	if p.ImmediateSettlementEnabled {
-		enabled = 1
-	}
 	return noFeeRule5Values("fee",
-		[]uint64{uint64(p.GatewayFeeBps), uint64(p.ValidatorFeeBps), p.RenewalWindowSeconds, enabled, uint64(p.ImmediateExposureBps)},
+		[]uint64{uint64(p.GatewayFeeBps), uint64(p.ValidatorFeeBps), p.RenewalWindowSeconds, boolValue(p.ImmediateSettlementEnabled), uint64(p.ImmediateExposureBps)},
 		[]shared.Amount{p.RenewalMaxAmount})
 }
 
@@ -54,7 +57,7 @@ func requireNoFeeRule5Plan(p SettlementPlanV1) error {
 		return nil
 	}
 	return noFeeRule5Values("settlement plan",
-		[]uint64{uint64(p.FeeInQuotaBps), uint64(p.FeeOverQuotaBps), uint64(p.GatewayFeeBps), uint64(p.ValidatorFeeBps), uint64(p.VerifyShareBps)},
+		[]uint64{uint64(p.FeeInQuotaBps), uint64(p.FeeOverQuotaBps), uint64(p.GatewayFeeBps), uint64(p.ValidatorFeeBps), uint64(p.VerifyShareBps), boolValue(p.GatewayFeeToSecurityFund)},
 		[]shared.Amount{p.ComputeAmount, p.InQuotaAmount, p.ProtocolFee, p.GatewayFee, p.ValidatorFee, p.TreasuryFee, p.VerifyPoolAmount},
 		p.GatewayFeePayee, p.ChannelAddress)
 }
@@ -64,7 +67,7 @@ func requireNoFeeRule5Settlement(s TaskSettlementState) error {
 		return nil
 	}
 	return noFeeRule5Values("task settlement",
-		[]uint64{uint64(s.FeeInQuotaBps), uint64(s.FeeOverQuotaBps), uint64(s.GatewayFeeBps), uint64(s.ValidatorFeeBps), uint64(s.VerifyShareBps), uint64(s.EmissionExclusionReason), s.EmissionDay},
+		[]uint64{uint64(s.FeeInQuotaBps), uint64(s.FeeOverQuotaBps), uint64(s.GatewayFeeBps), uint64(s.ValidatorFeeBps), uint64(s.VerifyShareBps), uint64(s.EmissionExclusionReason), s.EmissionDay, boolValue(s.GatewayFeeToSecurityFund)},
 		[]shared.Amount{s.EmissionAmount, s.ComputeAmount, s.InQuotaAmount, s.ProtocolFee, s.GatewayFee, s.ValidatorFee, s.TreasuryFee, s.VerifyPoolAmount},
 		s.GatewayFeePayee, s.ChannelAddress)
 }

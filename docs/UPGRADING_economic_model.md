@@ -140,6 +140,17 @@ handler that calls `MigrateFeeRuleV5` can start it on a running chain. Set
 `feeRule5Ready` to true only when the limits on concentrated orders are in force
 and every other point of the release checklist is done.
 
+From fee rule 5 on a reference Verifier needs a bond of its own of at least the floor of
+the resource tier of the model's profile, or the lower one it joined under. Bootstrap
+funds do not count. Before turning it on, check `active_bond` of every active reference
+Verifier for every model and environment class it covers. When none of them reaches the
+floor, new orders of that model and environment class are paused.
+
+**Such a pause does not end when the bond is topped up.** After the top-up, a governance
+message has to lift it: set the list again with `MsgSetReferenceVerifiers`, or send
+`MsgResumeModelEnvDispatch` for the model and the environment class. The event
+`EventModelEnvDispatchResumed` confirms it. Alert on paused model and environment classes.
+
 Two limits decide how much of what a GPU node does earns emission on a UTC day. Neither
 one refuses an order, stops a node or changes what it is paid for its orders:
 
@@ -147,6 +158,9 @@ one refuses an order, stops a node or changes what it is paid for its orders:
   of the node's bond. Zero means 2,500 basis points.
 - `operator_daily_reward_bps_of_bond`: the largest INFERENCE and CHECKER reward of one
   operator over all models, as a part of its bond. What is above it stays in the bucket.
+  The bond of an operator that takes no orders is read when its check fees are recorded:
+  its own bond, what it is unbonding until that can be withdrawn, and its bootstrap funds.
+  A bootstrap slot that is being taken back does not count, as for the nodes in the pool.
   Zero sets no limit. A mainnet genesis must set it and starts with 500, which is 5%.
 
 Both take effect from the next day after a change.

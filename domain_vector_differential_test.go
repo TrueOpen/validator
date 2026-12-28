@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -318,11 +319,12 @@ var registryDescriptiveFieldAliases = map[string]string{
 	"canonical SettlementPlanV1 rule 5": "settlement_plan",
 }
 
-// registryOptionalLastField names, per domain, a last field that is framed only
-// when it is set. A vector may leave it out; every field before it stays fixed.
-var registryOptionalLastField = map[string]string{
-	"TRUEOPEN_DISPATCH_ACCEPT_V1": "accept_height",
-	"TRUEOPEN_DISPATCH_RECORD_V1": "walk_rule",
+// registryOptionalLastFields names, per domain, the last fields that are framed
+// only when set. A vector may leave them out; every field before them stays fixed.
+var registryOptionalLastFields = map[string][]string{
+	"TRUEOPEN_DISPATCH_ACCEPT_V1": {"accept_height", "input_held"},
+	"TRUEOPEN_DISPATCH_RECORD_V1": {"walk_rule"},
+	"TRUEOPEN_DISPATCH_TICKET_V1": {"issue_height", "answer_by_ms"},
 }
 
 var registryDomainFieldAliases = map[string]map[string]string{
@@ -504,10 +506,14 @@ func assertRegistryFieldOrder(t *testing.T, spec shared.DomainSpec, label, varia
 		return
 	}
 
-	if last, optional := registryOptionalLastField[spec.Domain]; optional {
-		require.Equal(t, last, want[len(want)-1], "%s: the optional field is not the last one of %s", label, spec.Domain)
-		if len(got) == len(want)-1 {
-			want = want[:len(want)-1]
+	if last := registryOptionalLastFields[spec.Domain]; len(last) != 0 {
+		fixed := want[:len(want)-len(last)]
+		require.Equal(t, last, want[len(fixed):], "%s: the optional fields are not the last ones of %s", label, spec.Domain)
+		want = slices.Clone(fixed)
+		for _, name := range last {
+			if slices.Contains(got, name) {
+				want = append(want, name)
+			}
 		}
 	}
 	if !repeatedTail {

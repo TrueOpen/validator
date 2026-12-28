@@ -83,6 +83,22 @@ func TestSettlementPlanHashV3MatchesWireVector(t *testing.T) {
 	}
 }
 
+// The destination of the gateway fee is in the hash only when it is the security
+// fund, and survives the way through the settlement row.
+func TestSettlementPlanHashOfTheSecurityFundShare(t *testing.T) {
+	plan := feeRule5VectorPlan(t)
+	recorder := planDigest(t, plan)
+	plan.GatewayFeeToSecurityFund = true
+	toFund := planDigest(t, plan)
+	require.NotEqual(t, recorder, toFund)
+
+	var row tasktypes.TaskSettlementState
+	tasktypes.CopyFeeRule5PlanFields(&row, plan)
+	rebuilt := feeRule5VectorPlan(t)
+	tasktypes.CopyFeeRule5SettlementFields(&rebuilt, row)
+	require.Equal(t, toFund, planDigest(t, rebuilt))
+}
+
 func TestSettlementPlanV3RefusesWhatTheVectorRefuses(t *testing.T) {
 	address := settlementAddress(t, revenueAddress1)
 	for name, change := range map[string]func(*tasktypes.SettlementPlanV1){
