@@ -247,6 +247,74 @@ func TestBusObjectiveEvidenceResponsibilitiesFollowRetainedTaskSelection(t *test
 	require.NoError(t, application.ensureBusObjectiveEvidenceResponsibilities(ctx))
 }
 
+// A selected Builder may be without a responsibility only when it can have had
+// no active service key at the admission, and never the one that recorded it.
+func TestBusObjectiveEvidenceResponsibilityMayBeMissingWithoutAnActiveKey(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		position int
+		change   func(*hubtypes.BuilderState)
+		ok       bool
+	}{
+		{"active, first generation", 1, func(*hubtypes.BuilderState) {}, false},
+		{"revoked", 1, func(b *hubtypes.BuilderState) {
+			b.CurrentServiceKeyStatus = hubtypes.ServiceKeyStatusRevoked
+			b.XRevokedHeight = &hubtypes.BuilderState_RevokedHeight{RevokedHeight: 5}
+		}, true},
+		{"a later generation", 1, func(b *hubtypes.BuilderState) {
+			b.XPreviousServicePubkey = &hubtypes.BuilderState_PreviousServicePubkey{PreviousServicePubkey: b.CurrentServicePubkey}
+			b.XPreviousServiceAuthorizationNonce = &hubtypes.BuilderState_PreviousServiceAuthorizationNonce{PreviousServiceAuthorizationNonce: b.ServiceAuthorizationNonce}
+			b.XPreviousRetiredHeight = &hubtypes.BuilderState_PreviousRetiredHeight{PreviousRetiredHeight: 5}
+			b.CurrentServicePubkey = secp256k1.GenPrivKeyFromSecret([]byte("evidence-next")).PubKey().Bytes()
+			b.ServiceAuthorizationNonce++
+		}, true},
+		{"revoked, but it recorded the task", 0, func(b *hubtypes.BuilderState) {
+			b.CurrentServiceKeyStatus = hubtypes.ServiceKeyStatusRevoked
+			b.XRevokedHeight = &hubtypes.BuilderState_RevokedHeight{RevokedHeight: 5}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			application := bootAppMinimal(t)
+			ctx := application.NewContextLegacy(true, cmtproto.Header{Height: 10}).WithChainID("bus-objective-evidence-missing")
+			taskID, sessionID := bytes.Repeat([]byte{0x91}, tasktypes.Hash32Len), bytes.Repeat([]byte{0x92}, tasktypes.Hash32Len)
+			setHash := bytes.Repeat([]byte{0x94}, tasktypes.Hash32Len)
+			builders := []string{sdk.AccAddress(bytes.Repeat([]byte{0x93}, 20)).String(), sdk.AccAddress(bytes.Repeat([]byte{0x95}, 20)).String()}
+			selectedHash, err := tasktypes.SelectedTaskBuildersHash(ctx.ChainID(), taskID, "1", setHash, builders)
+			require.NoError(t, err)
+			taskKey := tasktypes.NewTaskKey(taskID)
+			require.NoError(t, application.TaskKeeper.TaskCore.Set(ctx, taskKey, tasktypes.TaskCoreState{TaskId: taskID, SessionId: sessionID, TaskPhase: tasktypes.TaskPhase_TASK_PHASE_INFER_PENDING}))
+			require.NoError(t, application.TaskKeeper.StoreTaskBuilderSelection(ctx, taskKey, tasktypes.TaskBuilderSelectionState{
+				TaskId: taskID, BuilderSetId: "1", BuilderSetHash: setHash, SelectedTaskBuilders: builders, SelectedTaskBuilderCount: 2,
+				SelectedTaskBuildersHash: selectedHash, CreatedHeight: 7, BodyStatus: shared.StoredBodyStatus_STORED_BODY_STATUS_ACTIVE,
+			}))
+			for position, builder := range builders {
+				state := hubtypes.BuilderState{BuilderAddress: builder, ServiceAuthorizationNonce: 1, CurrentServiceKeyStatus: hubtypes.ServiceKeyStatusActive,
+					CurrentServicePubkey: secp256k1.GenPrivKeyFromSecret([]byte(builder)).PubKey().Bytes()}
+				if position != tc.position {
+					state.PendingEvidenceSubmissionCount = 1
+					id, err := application.HubKeeper.BusObjectiveEvidenceResponsibilityID(shared.BusObjectiveEvidenceResponsibilityV1{SchemaVersion: 1, BuilderOperator: builder, SessionId: sessionID, TaskId: taskID, ServiceAuthorizationNonce: 1})
+					require.NoError(t, err)
+					row := hubtypes.ServiceKeyResponsibilityState{
+						ParticipantType: shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, OperatorAddress: builder, ResponsibilityId: id,
+						ResponsibilityKind: hubtypes.ServiceKeyResponsibilityKind_SERVICE_KEY_RESPONSIBILITY_KIND_BUS_OBJECTIVE_EVIDENCE,
+						SessionId:          sessionID, TaskId: taskID, CreatedHeight: 7, ServiceAuthorizationNonce: 1,
+					}
+					require.NoError(t, application.HubKeeper.WriteServiceKeyResponsibilityValue(ctx, hubtypes.NewServiceKeyResponsibilityKey(row.ParticipantType, builder, id), row))
+					require.NoError(t, application.HubKeeper.ServiceKeyResponsibilityByTaskIndex.Set(ctx, hubtypes.NewServiceKeyResponsibilityByTaskKey(sessionID, taskID, row.ParticipantType, builder, id)))
+				} else {
+					tc.change(&state)
+				}
+				require.NoError(t, application.HubKeeper.StoreBuilder(ctx, builder, state))
+			}
+			if err := application.ensureBusObjectiveEvidenceResponsibilities(ctx); tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "has no frozen evidence responsibility")
+			}
+		})
+	}
+}
+
 func TestCrossModuleReferencesRejectOrphanTaskRetentionReferences(t *testing.T) {
 	// The store key and the row's own two ids are the same raw Hash32 now, so a
 	// mismatch is checkable directly. Nothing exercised that branch before this
