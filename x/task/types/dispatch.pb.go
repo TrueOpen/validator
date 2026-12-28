@@ -1982,12 +1982,13 @@ type DispatchAcceptV1 struct {
 	// when unset, so accepts without it keep their digest. An encoded zero is
 	// rejected.
 	AcceptHeight uint64 `protobuf:"varint,9,opt,name=accept_height,json=acceptHeight,proto3" json:"accept_height,omitempty"`
-	// The Worker states that it holds the complete order input: every part the
-	// Task Builder provides has arrived, its size and hash match the ticket and the
-	// order, and it is stored durably. Set only for a ticket that carries
-	// issue_height. It follows the other fields in the signing projection and is
-	// left out of it when unset, so accepts without it keep their digest. An
-	// encoded false is rejected.
+	// The Worker states that it has received the complete order input: every part
+	// the Task Builder provides has arrived, and its size and hash match the ticket
+	// and the order. It does not state that the input is stored: keeping it is the
+	// Worker's own responsibility. Set only for a ticket that carries issue_height.
+	// It follows the other fields in the signing projection and is left out of it
+	// when unset, so accepts without it keep their digest. An encoded false is
+	// rejected.
 	InputHeld bool `protobuf:"varint,10,opt,name=input_held,json=inputHeld,proto3" json:"input_held,omitempty"`
 }
 
