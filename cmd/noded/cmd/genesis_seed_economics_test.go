@@ -142,6 +142,7 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	require.ErrorContains(t, err, "verification.material_lock_rule must be 1")
 	lock := tasktypes.DefaultTaskParams().WithRecommendedMaterialLock().Verification
 	seed.TaskParams, err = json.Marshal(map[string]any{"verification": map[string]any{
+		"late_unsubmitted_rule": lock.LateUnsubmittedRule, "late_unsubmitted_slash_tier1_bps": lock.LateUnsubmittedSlashTier1Bps,
 		"material_lock_rule": lock.MaterialLockRule, "material_no_progress_blocks": fmt.Sprint(lock.MaterialNoProgressBlocks),
 		"escalation_extensions_max": lock.EscalationExtensionsMax, "material_fault_min_references": lock.MaterialFaultMinReferences,
 	}})
