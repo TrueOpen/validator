@@ -94,6 +94,41 @@ A failed read of the store is not such a failure: the node stops with the error,
 it does elsewhere, because going on would give it a state of its own. Restart it, and
 restore the data directory if it stops again at the same place.
 
+## A day of the emission that does not settle
+
+Alert on these events of `x/emission`:
+
+| Event | Meaning |
+| --- | --- |
+| `EventDaySettlementFailed` | A day could not be settled. The next block tries again. |
+| `EventLedgerStepFailed` | Another step of a day failed; `step` names it. |
+| `model_gate_failed` | The limits of a model could not be computed for a day. It is emitted in every block until the day is finished, so group the alerts by day. |
+| `day_set_aside` | The day failed ten times. The days after it go on, and the most it can pay is reserved. |
+
+The count of ten includes failures of other steps of the same day, so a day can be set
+aside at its first failed settlement. That does no harm. A day that was set aside is
+tried again every 1,000 blocks. When it succeeds, it is paid like any other day, later.
+
+While a day is set aside no later day expires, each claim starts at the oldest day that
+has not expired, and its reserve stays out of the bucket. Nobody loses anything, but
+state and the gas of a claim grow. Do not leave it for more than a few days:
+
+1. Read `last_failure_reason` of the day record, and find the row that cannot be read or
+   does not add up. The log of any node has the text of a panic, which the event has not.
+2. Prepare an upgrade whose handler repairs the row. The next attempt settles the day.
+3. Only if the row cannot be repaired, let the handler call `EmissionKeeper.VoidDay`. The
+   day then pays no reward to anybody, its reserve goes back into the bucket, and the
+   days after it can expire. Announce it before the vote: this cannot be undone.
+
+Two failures still hold back the days after them, both only when a stored row is damaged:
+
+- `step` is `set the day aside`: the parameters or the bucket the day needs cannot be
+  read, so its reserve is unknown. No later day settles.
+- `step` is `mature rewards` and no day after it matures: the day could not be minted.
+
+`VoidDay` does not help with these. Orders are paid as usual meanwhile, and the days wait
+with their rows. Repair the row in an upgrade; the chain catches up by itself.
+
 ## Before turning fee rule 5 on
 
 Fee rule 5 lets orders earn emission. It needs dispatch challenge windows of at least
