@@ -85,6 +85,9 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task has no V1 audit record")
 	}
+	if meta.RecheckOpen {
+		return k.v1ApplyRecheckConclusion(ctx, taskKey, meta, outcome, height)
+	}
 	if meta.DrawHeight == 0 || meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task is not drawn or already has a conclusion")
 	}

@@ -27,28 +27,6 @@ func penaltyCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
 	)
 }
 
-// recheckCanonicalFields frames fields 209, 211-213 and 240-244 when one of them is
-// set, led by 209 and after field 238.
-func recheckCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
-	if v.MustAuditOrders == 0 && v.MustAuditOrdersMax == 0 && v.RecheckUnpaidOrders == 0 && v.MustAuditNetworkMaxOpen == 0 &&
-		v.RecheckMaxOrderAgeBlocks == 0 && v.RecheckHoldMaxBlocks == 0 && v.RecheckCountReferenceReports == 0 &&
-		v.MustAuditDecayBlocks == 0 && v.RecheckUnseatedReferenceReports == 0 {
-		return nil
-	}
-	return shared.RawCanonicalFieldsV1(
-		shared.Uint32BE(209),
-		shared.Uint32BE(v.MustAuditOrders),
-		shared.Uint32BE(v.MustAuditOrdersMax),
-		shared.Uint32BE(v.RecheckUnpaidOrders),
-		shared.Uint32BE(v.MustAuditNetworkMaxOpen),
-		shared.Uint64BE(v.RecheckMaxOrderAgeBlocks),
-		shared.Uint64BE(v.RecheckHoldMaxBlocks),
-		shared.Uint32BE(v.RecheckCountReferenceReports),
-		shared.Uint64BE(v.MustAuditDecayBlocks),
-		shared.Uint32BE(v.RecheckUnseatedReferenceReports),
-	)
-}
-
 // timeoutFaultCanonicalFields frames fields 246-249 when one of them is set, led by
 // 246.
 func timeoutFaultCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
@@ -93,7 +71,6 @@ func (v VerificationParamsV1) refuseReservedFields() error {
 		set  bool
 	}{
 		{"232-237", len(penaltyCanonicalFields(v)) != 0},
-		{"209, 211-213 and 240-244", len(recheckCanonicalFields(v)) != 0},
 		{"246-249", len(timeoutFaultCanonicalFields(v)) != 0},
 		{"251", len(refusedReceiptCanonicalFields(v)) != 0},
 	} {
@@ -108,9 +85,6 @@ func (v VerificationParamsV1) refuseReservedFields() error {
 func (gs GenesisState) refuseReservedGenesis() error {
 	if gs.PenaltyRules != nil && gs.PenaltyRules.Size() != 0 {
 		return fmt.Errorf("penalty_rules is not supported by this version")
-	}
-	if gs.Recheck != nil && gs.Recheck.Size() != 0 {
-		return fmt.Errorf("recheck is not supported by this version")
 	}
 	if len(gs.WorkerRefusedReceiptCounts)+len(gs.RefusedReceiptTaskIds) != 0 {
 		return fmt.Errorf("worker_refused_receipt_counts and refused_receipt_task_ids are not supported by this version")

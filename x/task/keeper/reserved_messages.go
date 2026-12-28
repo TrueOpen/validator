@@ -37,16 +37,6 @@ func (q *queryServer) PenaltyHoldCount(context.Context, *types.QueryPenaltyHoldC
 	return nil, status.Error(codes.Unimplemented, "PenaltyHoldCount is not enabled in this version")
 }
 
-// RecheckOrder refuses every request.
-func (q *queryServer) RecheckOrder(context.Context, *types.QueryRecheckOrderRequest) (*types.QueryRecheckOrderResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "RecheckOrder is not enabled in this version")
-}
-
-// WorkerRecheck refuses every request.
-func (q *queryServer) WorkerRecheck(context.Context, *types.QueryWorkerRecheckRequest) (*types.QueryWorkerRecheckResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "WorkerRecheck is not enabled in this version")
-}
-
 // WorkerRefusedReceipts refuses every request.
 func (q *queryServer) WorkerRefusedReceipts(context.Context, *types.QueryWorkerRefusedReceiptsRequest) (*types.QueryWorkerRefusedReceiptsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "WorkerRefusedReceipts is not enabled in this version")
