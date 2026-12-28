@@ -28,6 +28,9 @@ func (k Keeper) initFeeRule5Genesis(ctx context.Context, genesis types.GenesisSt
 		if err := setUnique(ctx, k.Econ.DispatchBasis, types.NewTaskKey(row.TaskId), row, "dispatch basis"); err != nil {
 			return err
 		}
+		if err := k.addRenewal(ctx, row); err != nil {
+			return err
+		}
 	}
 	for _, row := range genesis.FeeRule_5.RenewalGroups {
 		if err := setUnique(ctx, k.Econ.RenewalGroups, types.NewTaskKey(row.AnchorTaskId), row, "renewal group"); err != nil {

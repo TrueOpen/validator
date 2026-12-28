@@ -40,6 +40,15 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 			return fmt.Errorf("dispatch basis %s: %w", tid, err)
 		}
 	}
+	// An anchor stays until its renewals are gone: their limit is counted in its group.
+	for _, row := range rows.DispatchBases {
+		if row.Kind != DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL {
+			continue
+		}
+		if _, ok := bases[hex.EncodeToString(row.AnchorTaskIdOrZero32)]; !ok {
+			return fmt.Errorf("the anchor of renewal %x has no dispatch basis", row.TaskId)
+		}
+	}
 	for _, budget := range gs.TaskBudgets {
 		if budget.FeeRuleVersion != TaskFeeRuleVersionV5 {
 			continue
