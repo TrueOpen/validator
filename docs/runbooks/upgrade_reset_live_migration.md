@@ -184,6 +184,11 @@ see the previous layout and the beacon write sees the migrated one.
 The upgrade module refuses a handler that is registered before the plan height,
 so a binary containing a handler must not be started ahead of the halt.
 
+An upgrade handler that calls `EnsureCrossModuleReferences` applies the strict
+check: it passes over no held record and ignores the operator switch, so a
+failure stops every node at the upgrade height. Call it only when the drill on a
+copy of the live state shows that it passes, held records included.
+
 ## Live migration
 
 For a mainnet incident — misdirected funds, a consensus fork, a payload
@@ -247,32 +252,42 @@ and refuses with `refusing to load inconsistent ...` when they do not. Records
 that the chain holds (`noded query held-rows`) are passed over: every node has
 the same list, and the node logs `the loaded state has records that are held`.
 
+The held records named there must be the same on every node; compare them when
+nodes restart.
+
 `TRUEOPEN_ACCEPT_INCONSISTENT_STATE=1` lets a node start on any other
-inconsistency. Decide in this order, and do not set it on one node to see
-whether it helps:
+inconsistency. **Never set it because one node, or only some nodes, refuse to
+start.** Decide in this order:
 
 1. Leave the node stopped. Save the full error line, the last committed height
-   and the sha256 of the binary.
-2. Ask the operator of every validator for the same check. Validators that are
-   still running stay up; they are compared through step 3.
-3. Compare the app hash of the last common height on every node
-   (`noded query block --type=height <height>` on running nodes, the last
-   `committed state` log line on stopped ones).
-4. **One node, or only some, reports the error, or the texts or the app hashes
-   differ:** the data of that node is damaged. Do not set the switch. Restore
-   the node from a snapshot of a healthy one and keep its current
-   `priv_validator_state.json`. With the switch the node would start, but it
-   could not follow the chain.
-5. **Every validator that was stopped at the same height reports the same error
-   with the same binary, and the app hashes are equal:** the state of the chain
-   itself has the inconsistency. Two people confirm this from the saved lines.
-   Then every operator sets the switch, and the nodes start together.
+   and the sha256 of the binary. Validators that are still running stay up and
+   are not restarted.
+2. Treat it as damaged data on this node first: restore a snapshot of a healthy
+   node and keep the current `priv_validator_state.json`. If the node starts,
+   the case is closed.
+3. If it reports the same error, restore a snapshot of a second, independent
+   node. If that one starts, the first snapshot was damaged. Only when both
+   give the same error is the state of the chain itself in question. Escalate.
+4. Check every other validator. One that is stopped reports its own error line.
+   For one that is running, take a filesystem snapshot of its data directory
+   and start the same binary on that copy in isolation: no network, and none of
+   the validator's keys.
+5. The switch may be set only when **every** validator, or its copy, gives the
+   same error with the same binary at the same height. Two people confirm this
+   from the saved lines. Nodes that are running do not need it until they
+   restart. If a single result differs, go back to step 2 for that node.
 6. Remove the switch as soon as nodes start without it. Until then each start
    logs `starting because the operator accepted it`; report that line, because
    the cause still needs a fix.
 
+Equal app hashes do not prove that the data of a node is intact: the hashes of
+stored records are not computed again when the state is loaded. On a damaged
+node the switch does not help either; the node starts but cannot follow the
+chain.
+
 The switch does not change how blocks are computed. It has no effect on the
-checks of the chain-id, the store version or a scheduled upgrade.
+checks of the chain-id, the store version or the configuration of a scheduled
+upgrade.
 
 ## Common checks
 
