@@ -101,7 +101,8 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 }
 
 // On a chain with real value, whose nodes ask for a fee, three of the five members
-// of the review authority hold a penalty of each kind. None of them owns a token.
+// of the review authority hold a penalty of each kind, and withdraw another. None of them
+// owns a token.
 func TestThreeOfFiveReviewPenaltiesOnAMainnet(t *testing.T) {
 	var members []feeExemptKey
 	for seed := range byte(5) {
@@ -119,8 +120,10 @@ func TestThreeOfFiveReviewPenaltiesOnAMainnet(t *testing.T) {
 	id, err := app.CustodyKeeper.CustodyByAddress.Get(ctx, authority)
 	require.NoError(t, err)
 	worker := members[0].addr.String()
-	require.NoError(t, app.TaskKeeper.V1C2.PendingEffect.Set(ctx, 5, tasktypes.PendingCheatEffectState{EffectId: 5, Worker: worker}))
-	require.NoError(t, app.TaskKeeper.V1C3.Penalty.Set(ctx, 5, tasktypes.V1VerifierPendingPenaltyState{PenaltyId: 5, Verifier: worker}))
+	for _, id := range []uint64{5, 6} {
+		require.NoError(t, app.TaskKeeper.V1C2.PendingEffect.Set(ctx, id, tasktypes.PendingCheatEffectState{EffectId: id, Worker: worker}))
+		require.NoError(t, app.TaskKeeper.V1C3.Penalty.Set(ctx, id, tasktypes.V1VerifierPendingPenaltyState{PenaltyId: id, Verifier: worker}))
+	}
 
 	send := func(ctx sdk.Context, member feeExemptKey, msg sdk.Msg) {
 		t.Helper()
@@ -131,13 +134,19 @@ func TestThreeOfFiveReviewPenaltiesOnAMainnet(t *testing.T) {
 		_, err = app.MsgServiceRouter().Handler(msg)(ctx, msg)
 		require.NoError(t, err)
 	}
-	for i, kind := range []custodytypes.CustodyPenaltyKind{
-		custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER,
-	} {
+	const (
+		effects, penalties = custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, custodytypes.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER
+		hold, withdraw     = custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD, custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL
+	)
+	for i, review := range []struct {
+		kind     custodytypes.CustodyPenaltyKind
+		decision custodytypes.CustodyPenaltyDecision
+		id       uint64
+	}{{effects, hold, 5}, {penalties, hold, 5}, {effects, withdraw, 6}, {penalties, withdraw, 6}} {
 		ctx, proposalID := at(int64(i+2)), uint64(i+1)
 		send(ctx, members[0], &custodytypes.MsgCustodyReviewPenalties{
-			MemberAddress: members[0].addr.String(), CustodyId: id, PenaltyKind: kind,
-			Decision: custodytypes.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_HOLD, PenaltyIds: []uint64{5}, Reason: "checker release",
+			MemberAddress: members[0].addr.String(), CustodyId: id, PenaltyKind: review.kind,
+			Decision: review.decision, PenaltyIds: []uint64{review.id}, Reason: "checker release",
 		})
 		for approvals, member := range members[1:3] {
 			proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposalID)
@@ -149,8 +158,14 @@ func TestThreeOfFiveReviewPenaltiesOnAMainnet(t *testing.T) {
 		}
 		proposal, err := app.CustodyKeeper.Proposals.Get(ctx, proposalID)
 		require.NoError(t, err)
-		require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED, proposal.Status)
+		require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_EXECUTED, proposal.Status, proposal.FailureReason)
 	}
+	withdrawn, err := app.TaskKeeper.V1C2.PendingEffect.Has(ctx, 6)
+	require.NoError(t, err)
+	require.False(t, withdrawn)
+	withdrawn, err = app.TaskKeeper.V1C3.Penalty.Has(ctx, 6)
+	require.NoError(t, err)
+	require.False(t, withdrawn)
 	effect, err := app.TaskKeeper.V1C2.PendingEffect.Get(ctx, 5)
 	require.NoError(t, err)
 	require.True(t, effect.ManualHold)
