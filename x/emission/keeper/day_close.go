@@ -84,15 +84,60 @@ func (k Keeper) closeNextDay(ctx context.Context, today uint64, gate modelGateFu
 		return err
 	}
 	if failure := blockstep.Run(ctx, func(ctx context.Context) error {
-		if limited, err := k.limitConcentration(ctx, record); err != nil || !limited {
-			return err
-		}
-		return k.settleDay(ctx, record, bucket, gate)
+		return k.limitAndSettle(ctx, record, bucket, gate)
 	}); failure != nil {
 		k.countFailure(ctx, ledgerFailure{day: day, step: stepClose}, failure)
 		k.setAsideAfterFailures(ctx, day, bucket)
 	}
 	return nil
+}
+
+// limitAndSettle applies the limits of a day and settles it. The rows of a large day take
+// several blocks, and the day stays as it is until the last of them.
+func (k Keeper) limitAndSettle(ctx context.Context, record types.DayRecord, bucket types.BucketState, gate modelGateFunc) error {
+	if limited, err := k.limitConcentration(ctx, record); err != nil || !limited {
+		return err
+	}
+	if limited, err := k.limitCheckFees(ctx, record); err != nil || !limited {
+		return err
+	}
+	return k.settleDay(ctx, record, bucket, gate)
+}
+
+// restartLimits has the limits of a day applied from the start. What one step finds
+// depends on the steps before it, so they start over together.
+func (k Keeper) restartLimits(ctx context.Context) error {
+	if err := k.ConcentrationCursor.Remove(ctx); err != nil {
+		return err
+	}
+	if err := k.CheckFeeCursor.Remove(ctx); err != nil {
+		return err
+	}
+	return k.restartRewardCap(ctx)
+}
+
+// limitedDay is the day the limits are being applied to, or were last.
+func (k Keeper) limitedDay(ctx context.Context) (day uint64, found bool, err error) {
+	flow, err := optional(ctx, k.ConcentrationCursor)
+	if err != nil {
+		return 0, false, err
+	}
+	if flow != nil {
+		return flow.K1(), true, nil
+	}
+	// A day without paid orders has rewards of Checkers only.
+	summing, err := optional(ctx, k.CapCursor)
+	if err != nil {
+		return 0, false, err
+	}
+	if summing != nil {
+		return summing.K1(), true, nil
+	}
+	summed, err := optional(ctx, k.CapSummed)
+	if err != nil || summed == nil {
+		return 0, false, err
+	}
+	return summed.K1(), true, nil
 }
 
 // settlementState converts the bucket. The settlement numbers days from zero at

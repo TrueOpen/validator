@@ -42,6 +42,9 @@ func (k Keeper) setAsideAfterFailures(ctx context.Context, day uint64, bucket ty
 		if err != nil || record.FailedAttempts < closeAttempts {
 			return err
 		}
+		if err := k.restartLimits(ctx); err != nil {
+			return err
+		}
 		return k.setAside(ctx, record, bucket)
 	}); err != nil {
 		k.countFailure(ctx, ledgerFailure{day: day, step: "set the day aside"}, err)
@@ -133,7 +136,7 @@ func (k Keeper) sumRemainderOrSetAside(ctx context.Context) error {
 }
 
 // retrySetAside tries one day that was set aside again. It only runs in a block
-// that has no day to close, since both use the concentration cursor.
+// that has no day to close, since both use the cursors of the limits.
 func (k Keeper) retrySetAside(ctx context.Context, gate modelGateFunc) error {
 	var waiting []types.DayRecord
 	if err := k.LateDays.Walk(ctx, nil, func(day uint64, _ types.RewardSweepState) (bool, error) {
@@ -145,20 +148,24 @@ func (k Keeper) retrySetAside(ctx context.Context, gate modelGateFunc) error {
 	}); err != nil || len(waiting) == 0 {
 		return err
 	}
-	cursor, err := optional(ctx, k.ConcentrationCursor)
+	limited, started, err := k.limitedDay(ctx)
 	if err != nil {
 		return err
 	}
 	// The rows of a large day take several blocks, which follow each other.
 	next := -1
-	if cursor != nil {
-		next = slices.IndexFunc(waiting, func(record types.DayRecord) bool { return record.Day == cursor.K1() })
+	if started {
+		next = slices.IndexFunc(waiting, func(record types.DayRecord) bool { return record.Day == limited && awaitsSettlement(record) })
 	}
 	if height := uint64(sdk.UnwrapSDKContext(ctx).BlockHeight()); next < 0 {
 		if height%setAsideRetryBlocks != 0 {
 			return nil
 		}
 		next = int(height / setAsideRetryBlocks % uint64(len(waiting)))
+		// Later days were closed since, and what they used of the limits counts now.
+		if err := k.restartLimits(ctx); err != nil {
+			return err
+		}
 	}
 	record := waiting[next]
 	if !awaitsSettlement(record) {
@@ -168,16 +175,16 @@ func (k Keeper) retrySetAside(ctx context.Context, gate modelGateFunc) error {
 		return fmt.Errorf("day %d was set aside without its bucket", record.Day)
 	}
 	if failure := blockstep.Run(ctx, func(ctx context.Context) error {
-		if limited, err := k.limitConcentration(ctx, record); err != nil || !limited {
+		if err := k.limitAndSettle(ctx, record, *record.SetAside.Bucket, gate); err != nil {
 			return err
 		}
-		if err := k.settleDay(ctx, record, *record.SetAside.Bucket, gate); err != nil {
+		if settled, err := k.DayRecords.Get(ctx, record.Day); err != nil || awaitsSettlement(settled) {
 			return err
 		}
-		return k.ConcentrationCursor.Remove(ctx)
+		return k.restartLimits(ctx)
 	}); failure != nil {
 		k.countFailure(ctx, ledgerFailure{day: record.Day, step: stepClose}, failure)
-		return k.ConcentrationCursor.Remove(ctx)
+		return k.restartLimits(ctx)
 	}
 	return nil
 }

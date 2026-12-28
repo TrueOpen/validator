@@ -539,7 +539,7 @@ func TestRemainderIsSummedInPieces(t *testing.T) {
 		flow.Worker[1], flow.Worker[2] = byte(i>>8), byte(i)
 		f.send(flow)
 	}
-	f.block(testGenesisDay + 1)
+	f.closeCrowded(testGenesisDay)
 	require.Zero(t, units(t, f.record(testGenesisDay).RemainderCarried))
 	pending, err := f.k.RemainderCursor.Has(f.last)
 	require.NoError(t, err)

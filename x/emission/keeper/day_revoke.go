@@ -76,10 +76,7 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 		if err := k.takeBackExclusions(ctx, flow, &model); err != nil {
 			return err
 		}
-		if err := k.ConcentrationCursor.Remove(ctx); err != nil {
-			return err
-		}
-		if err := k.restartRewardCap(ctx); err != nil {
+		if err := k.restartLimits(ctx); err != nil {
 			return err
 		}
 	}
@@ -185,6 +182,9 @@ func (k Keeper) subtractDispatchFlow(ctx context.Context, flow types.OrderFlow) 
 		return err
 	}
 	if err := subtractAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
+		return err
+	}
+	if err := k.subtractRecordDay(ctx, flow, worker); err != nil {
 		return err
 	}
 	if err := k.addWorkerDayFlow(ctx, flow.Day, worker, flow.ComputeAmount, 0); err != nil {

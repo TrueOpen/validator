@@ -18,7 +18,7 @@ import (
 const checkerRole = types.RewardRole_REWARD_ROLE_CHECKER
 
 // newCappedLedger limits the reward of a day to bps of the bond.
-func newCappedLedger(t *testing.T, bps uint32) *ledgerFixture {
+func newCappedLedger(t testing.TB, bps uint32) *ledgerFixture {
 	f := newLedger(t)
 	f.addValidator(100, 500_000*to1, 0, 0)
 	params, err := f.k.Params.Get(f.ctx)
