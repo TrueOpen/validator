@@ -132,9 +132,6 @@ func TestTaskEconHooksReachTheModules(t *testing.T) {
 	require.Equal(t, sampled+1, samples())
 }
 
-// Every field is set to a value of its own, so a field the conversion forgets or
-// swaps shows up.
-// The penalties of x/task reach the rewards of x/emission.
 func TestTaskEconHooksKeepV1OnWhereThereIsRealValue(t *testing.T) {
 	keepsV1On := newTestApp(t).taskEconHooks().KeepsV1On
 	for chainID, keeps := range map[string]bool{
@@ -144,6 +141,9 @@ func TestTaskEconHooksKeepV1OnWhereThereIsRealValue(t *testing.T) {
 	}
 }
 
+// Every field is set to a value of its own, so a field the conversion forgets or
+// swaps shows up.
+// The penalties of x/task reach the rewards of x/emission.
 func TestTaskPenaltiesReachTheDayLedger(t *testing.T) {
 	const day = uint64(20_600)
 	app := newTestApp(t)
