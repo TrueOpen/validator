@@ -66,4 +66,6 @@ message TaskSettlementStoreState {
   string emission_amount_atomic_units = 54;
   int32 emission_exclusion_reason = 55;
   uint64 emission_day = 56;
+  // TaskSettlementState field 56.
+  bool gateway_fee_to_security_fund = 57;
 }

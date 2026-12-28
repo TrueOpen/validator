@@ -132,6 +132,15 @@ func TestTaskEconHooksReachTheModules(t *testing.T) {
 	require.Equal(t, sampled+1, samples())
 }
 
+func TestTaskEconHooksKeepV1OnWhereThereIsRealValue(t *testing.T) {
+	keepsV1On := newTestApp(t).taskEconHooks().KeepsV1On
+	for chainID, keeps := range map[string]bool{
+		"trueopen-1": true, "trueopen-rehearsal-1": true, "trueopen-testnet-1": false, "trueopen-localnet-1": false, "trueopen-test-1": false,
+	} {
+		require.Equal(t, keeps, keepsV1On(chainID), chainID)
+	}
+}
+
 // Every field is set to a value of its own, so a field the conversion forgets or
 // swaps shows up.
 // The penalties of x/task reach the rewards of x/emission.

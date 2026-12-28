@@ -46,9 +46,21 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyAcceptCanceller": {
+      "description": "CustodyAcceptCanceller is the content of an ACCEPT_CANCELLER proposal.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyAction": {
       "description": "CustodyAction is the stored content of one proposal. No signed message\ncontains it.",
       "properties": {
+        "accept_canceller": {
+          "$ref": "#/definitions/custody.v1.CustodyAcceptCanceller"
+        },
         "allocate_bootstrap": {
           "$ref": "#/definitions/custody.v1.CustodyAllocateBootstrap"
         },
@@ -67,6 +79,9 @@
         "expedite_upgrade": {
           "$ref": "#/definitions/custody.v1.CustodyExpediteUpgrade"
         },
+        "propose_emergency": {
+          "$ref": "#/definitions/custody.v1.CustodyProposeEmergency"
+        },
         "recall_bootstrap": {
           "$ref": "#/definitions/custody.v1.CustodyRecallBootstrap"
         },
@@ -81,13 +96,19 @@
         },
         "transfer": {
           "$ref": "#/definitions/custody.v1.CustodyTransfer"
+        },
+        "veto_emergency": {
+          "$ref": "#/definitions/custody.v1.CustodyVetoEmergency"
+        },
+        "withdraw_emergency": {
+          "$ref": "#/definitions/custody.v1.CustodyWithdrawEmergency"
         }
       },
       "type": "object"
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Let one software upgrade in the timelock run at once. It has no delay.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Retired: the emergency upgrade replaced it. Every proposal of it is refused.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY: Propose an emergency upgrade; for the foundation's account. It has no delay.\n - CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY: Take back the foundation's emergency upgrade. It has no delay.\n - CUSTODY_ACTION_KIND_VETO_EMERGENCY: Refuse an emergency upgrade as the timelock's canceller. It has no delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -100,7 +121,11 @@
         "CUSTODY_ACTION_KIND_BUILDER_PAYEE",
         "CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED",
         "CUSTODY_ACTION_KIND_REVIEW_PENALTIES",
-        "CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE"
+        "CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE",
+        "CUSTODY_ACTION_KIND_ACCEPT_CANCELLER",
+        "CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY",
+        "CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY",
+        "CUSTODY_ACTION_KIND_VETO_EMERGENCY"
       ],
       "type": "string"
     },
@@ -119,6 +144,11 @@
         },
         "role": {
           "$ref": "#/definitions/custody.v1.CustodyStakeRole"
+        },
+        "verified_cards": {
+          "description": "See stakebook.v1.MsgAllocateBootstrap.verified_cards.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -376,6 +406,34 @@
       ],
       "type": "string"
     },
+    "custody.v1.CustodyProposeEmergency": {
+      "description": "CustodyProposeEmergency is the content of a PROPOSE_EMERGENCY. The fields are those of\ntimelock.v1.EmergencyUpgradeContentV1.",
+      "properties": {
+        "binaries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "replaces_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "replaces_info": {
+          "type": "string"
+        },
+        "replaces_name": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyRecallBootstrap": {
       "description": "CustodyRecallBootstrap is the content of a RECALL_BOOTSTRAP proposal.",
       "properties": {
@@ -470,6 +528,19 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyVetoEmergency": {
+      "description": "CustodyVetoEmergency is the content of a VETO_EMERGENCY.",
+      "properties": {
+        "emergency_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyView": {
       "description": "CustodyView is one account with its balance and today's usage.",
       "properties": {
@@ -484,6 +555,19 @@
         },
         "totals": {
           "$ref": "#/definitions/custody.v1.CustodyTotals"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyWithdrawEmergency": {
+      "description": "CustodyWithdrawEmergency is the content of a WITHDRAW_EMERGENCY.",
+      "properties": {
+        "emergency_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
         }
       },
       "type": "object"
@@ -746,12 +830,16 @@
         },
         "remainder_carried": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Rounding remainder of both division steps, carried into the next day's GPU\nnode pool."
+          "description": "Rounding remainder of both division steps, carried into the next day's GPU\nnode pool. That of a day that was set aside goes to the overflow vault."
         },
         "running_days": {
           "description": "Days the chain ran, so that a halt shortens neither the wait before the day's\nrewards are minted nor the period to claim them. running_days counts the days\nup to and including this one that had a block; the wait uses it. full_days\ncounts the days before this one that no halt touched; the claim period uses\nit, from matured_full_days, its value on the day of the minting.",
           "format": "uint64",
           "type": "string"
+        },
+        "set_aside": {
+          "$ref": "#/definitions/emission.v1.DaySetAside",
+          "description": "Set once later days stopped waiting for this one, and kept."
         },
         "status": {
           "$ref": "#/definitions/emission.v1.DayStatus"
@@ -794,14 +882,37 @@
       },
       "type": "object"
     },
+    "emission.v1.DaySetAside": {
+      "description": "DaySetAside is kept in the record of a day that later days did not wait for.\n\nWhile the day is set aside, water_before + supply_side_standard = reserved +\noverflow + water_after. After its settlement, reserved = pay + validator_top_up +\nreturned + what the overflow grew by, and the wait before its rewards are minted\ncounts from the day it was settled on.",
+      "properties": {
+        "bucket": {
+          "$ref": "#/definitions/emission.v1.BucketState",
+          "description": "The bucket the day is settled with. Unset when the amounts of the day were\ncomputed already and only their division among the payees failed."
+        },
+        "height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reserved": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The most the day can pay, validator top-up included. It left the bucket."
+        },
+        "returned": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The unused part that went back into the bucket. What found no room under the\ncapacity of the bucket is part of the overflow of the day."
+        }
+      },
+      "type": "object"
+    },
     "emission.v1.DayStatus": {
       "default": "DAY_STATUS_UNSPECIFIED",
-      "description": "DayStatus is the lifecycle of one UTC day.\n\n - DAY_STATUS_UNSPECIFIED: Never stored.\n - DAY_STATUS_OPEN: The day is still collecting flow, or its settlement failed and is retried\non the next block. Later days wait until it succeeds.\n - DAY_STATUS_PUBLISHED: The day is closed and its result is public; nothing is minted yet.\n - DAY_STATUS_MATURED: The day's rewards are minted and claimable.",
+      "description": "DayStatus is the lifecycle of one UTC day.\n\n - DAY_STATUS_UNSPECIFIED: Never stored.\n - DAY_STATUS_OPEN: The day is still collecting flow, or its settlement failed and is retried\non the next block. After repeated failures it is set aside.\n - DAY_STATUS_PUBLISHED: The day is closed and its result is public; nothing is minted yet.\n - DAY_STATUS_MATURED: The day's rewards are minted and claimable.\n - DAY_STATUS_SET_ASIDE: The settlement of the day failed repeatedly. The most the day can pay is\nreserved (DayRecord.set_aside), later days go on, and the settlement is tried\nagain from time to time. Once it succeeds the day is PUBLISHED.",
       "enum": [
         "DAY_STATUS_UNSPECIFIED",
         "DAY_STATUS_OPEN",
         "DAY_STATUS_PUBLISHED",
-        "DAY_STATUS_MATURED"
+        "DAY_STATUS_MATURED",
+        "DAY_STATUS_SET_ASIDE"
       ],
       "type": "string"
     },
@@ -882,6 +993,10 @@
           "description": "Largest number of reward days one MsgClaimRewards may cover.",
           "format": "int64",
           "type": "integer"
+        },
+        "max_order_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most of the compute amount of one order that earns emission. The rest is paid as\nbefore and earns nothing. Zero sets no limit."
         },
         "max_reward_rows_per_block": {
           "description": "Reward rows converted into stake or expired per block.",
@@ -6747,6 +6862,11 @@
         },
         "role": {
           "$ref": "#/definitions/stakebook.v1.StakeRole"
+        },
+        "verified_cards": {
+          "description": "Cards of the holder that were verified when funds were last allocated, in the GPU\nrole; zero reads as one.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -7294,7 +7414,11 @@
         },
         "per_address_cap": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Most one address may hold in the role; zero means only cap applies."
+          "description": "Most one address may hold in the role, for GPU nodes with one card; zero means\nonly cap applies."
+        },
+        "per_cluster_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most one address may hold in the GPU role with several verified cards, see\nMsgAllocateBootstrap.verified_cards. Zero for the other roles; zero for GPU means\nthat an address counts as one card."
         },
         "role": {
           "$ref": "#/definitions/stakebook.v1.StakeRole"
@@ -7507,6 +7631,10 @@
         "delegated_total": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
+        "delegation_closed": {
+          "description": "Set by the validator: it takes no new delegation. What is delegated stays, and\nearns and leaves as before.",
+          "type": "boolean"
+        },
         "exited": {
           "description": "Set once the validator left the active set in an orderly exit.",
           "type": "boolean"
@@ -7548,6 +7676,10 @@
     "stakebook.v1.ValidatorView": {
       "description": "ValidatorView is one validator with its delegation room.",
       "properties": {
+        "accepts_delegation": {
+          "description": "Whether the validator takes a new delegation now: it is not closed, not jailed and\nhas not left. How much it takes is delegation_remaining.",
+          "type": "boolean"
+        },
         "delegation_cap": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -9128,6 +9260,14 @@
           "format": "uint64",
           "type": "string"
         },
+        "input_attestation_schedule": {
+          "description": "From which height an order is dispatched with an input attestation. Rows are\nin strictly increasing order of effective_height. The row of an order is the\nlast one at or below max(earliest_submit_height, bound_change_height); an\norder before the first row is under mode 0. The chain, Task Builders and\nWorkers read the current list, never the one a Session froze. Outside genesis\nrows are only appended, with notice; see docs/PHASE1_CONTRACT.md. The list is\nframed in the params hash only when it is not empty.",
+          "items": {
+            "$ref": "#/definitions/task.v1.InputAttestationRowV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
         "max_dispatch_entries_per_record": {
           "format": "int64",
           "type": "integer"
@@ -9338,14 +9478,15 @@
     },
     "task.v1.DispatchRejectReasonV1": {
       "default": "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
-      "description": "DispatchRejectReasonV1 is the closed DispatchRejectReasonV1 registry.\n\n - DISPATCH_REJECT_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_REJECT_REASON_V1_NO_CAPACITY: NO_CAPACITY is the no capacity value.\n - DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE: PROFILE_UNAVAILABLE is the profile unavailable value.\n - DISPATCH_REJECT_REASON_V1_EXPIRED: EXPIRED is the expired value.\n - DISPATCH_REJECT_REASON_V1_INVALID_TICKET: INVALID_TICKET is the invalid ticket value.\n - DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED: LIABILITY_EXHAUSTED means the Worker cannot reserve the liability this\norder needs: its bond in force is below worker_bond_order_value_multiple\ntimes the order's value, a bonded Worker's available bond is below the\norder's required liability, or an unbonded Worker is at the in-flight duty\ncap. The chain checks the claim at record height and counts the reject\nonly when it does not hold.",
+      "description": "DispatchRejectReasonV1 is the closed DispatchRejectReasonV1 registry.\n\n - DISPATCH_REJECT_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_REJECT_REASON_V1_NO_CAPACITY: NO_CAPACITY is the no capacity value.\n - DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE: PROFILE_UNAVAILABLE is the profile unavailable value.\n - DISPATCH_REJECT_REASON_V1_EXPIRED: EXPIRED is the expired value.\n - DISPATCH_REJECT_REASON_V1_INVALID_TICKET: INVALID_TICKET is the invalid ticket value.\n - DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED: LIABILITY_EXHAUSTED means the Worker cannot reserve the liability this\norder needs: its bond in force is below worker_bond_order_value_multiple\ntimes the order's value, a bonded Worker's available bond is below the\norder's required liability, or an unbonded Worker is at the in-flight duty\ncap. The chain checks the claim at record height and counts the reject\nonly when it does not hold.\n - DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED: INPUT_NOT_RECEIVED means the complete order input was not at the Worker when\nit had to answer. Used only for orders under a row of\nDispatchParamsV1.input_attestation_schedule.",
       "enum": [
         "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
         "DISPATCH_REJECT_REASON_V1_NO_CAPACITY",
         "DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE",
         "DISPATCH_REJECT_REASON_V1_EXPIRED",
         "DISPATCH_REJECT_REASON_V1_INVALID_TICKET",
-        "DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED"
+        "DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED",
+        "DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED"
       ],
       "type": "string"
     },
@@ -9895,6 +10036,36 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.InputAttestationRowV1": {
+      "description": "InputAttestationRowV1 is one row of DispatchParamsV1.input_attestation_schedule.",
+      "properties": {
+        "attested_record_lag_blocks": {
+          "description": "Largest distance between a ticket's issue_height and the height that records\nit for the attestation to count toward the inference deadline.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "dispatch_walk_max_blocks": {
+          "description": "How far before the winner ticket's issue_height the dispatch of an order may\nhave begun.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "effective_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_unwitnessed_skips": {
+          "description": "Largest number of passed-over members of an order that carry no statement of\na second Task Builder. 0: not limited by this rule.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "mode": {
+          "description": "0: no attestation. 1: a Worker may attest that it holds the order input.\n2: only an accept that attests it can be recorded.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -15499,6 +15670,238 @@
       },
       "type": "object"
     },
+    "timelock.v1.EmergencyLaneState": {
+      "description": "EmergencyLaneState is everything the emergency lane stores.",
+      "properties": {
+        "cooldown_until_time": {
+          "description": "UNIX seconds before which there is no new proposal.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "latest": {
+          "$ref": "#/definitions/timelock.v1.EmergencyUpgrade",
+          "description": "The latest proposal, whatever its status is; absent before the first."
+        },
+        "next_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "recent_proposal_times": {
+          "description": "UNIX seconds of the proposals of the last 24 hours, at most 3.",
+          "items": {
+            "format": "uint64",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "refusals": {
+          "description": "The latest 32, oldest first.",
+          "items": {
+            "$ref": "#/definitions/timelock.v1.EmergencyRefusalV1",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.EmergencyRefusalV1": {
+      "description": "EmergencyRefusalV1 remembers a binary the canceller refused.",
+      "properties": {
+        "emergency_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "program_hash": {
+          "description": "Digest under TRUEOPEN_EMERGENCY_PROGRAM_V1, 64 lowercase hex digits.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.EmergencySignerV1": {
+      "description": "EmergencySignerV1 is one validator that was active when the upgrade was proposed.",
+      "properties": {
+        "signed": {
+          "description": "Whether it agrees now.",
+          "type": "boolean"
+        },
+        "times_signed": {
+          "description": "How often it agreed so far, at most 3.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "validator_address": {
+          "description": "Account address of the operator.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.EmergencyStatus": {
+      "default": "EMERGENCY_STATUS_UNSPECIFIED",
+      "description": "EmergencyStatus is the lifecycle of one emergency upgrade.\n\n - EMERGENCY_STATUS_UNSPECIFIED: Never stored.\n - EMERGENCY_STATUS_SIGNING: Collects the consent of the validators, and then waits.\n - EMERGENCY_STATUS_PLANNED: The upgrade plan is written and runs at planned_height.\n - EMERGENCY_STATUS_EXECUTED: The upgrade ran.\n - EMERGENCY_STATUS_VETOED: The timelock's canceller refused it.\n - EMERGENCY_STATUS_WITHDRAWN: The foundation took it back.\n - EMERGENCY_STATUS_EXPIRED: Too few validators agreed in time.\n - EMERGENCY_STATUS_OBSOLETE: The state of the chain it was made for is gone; finish_reason says what changed.",
+      "enum": [
+        "EMERGENCY_STATUS_UNSPECIFIED",
+        "EMERGENCY_STATUS_SIGNING",
+        "EMERGENCY_STATUS_PLANNED",
+        "EMERGENCY_STATUS_EXECUTED",
+        "EMERGENCY_STATUS_VETOED",
+        "EMERGENCY_STATUS_WITHDRAWN",
+        "EMERGENCY_STATUS_EXPIRED",
+        "EMERGENCY_STATUS_OBSOLETE"
+      ],
+      "type": "string"
+    },
+    "timelock.v1.EmergencyTally": {
+      "description": "EmergencyTally counts the validators that agree to an emergency upgrade.",
+      "properties": {
+        "agreed": {
+          "description": "Of those that agreed, the ones that still count.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "agreed_power": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "earliest_plan_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "earliest_plan_time": {
+          "description": "When the plan may be written at the earliest; zero while too few agree.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "enough": {
+          "type": "boolean"
+        },
+        "needed": {
+          "description": "How many have to.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "total_power": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.EmergencyUpgrade": {
+      "description": "EmergencyUpgrade is one proposal of the foundation to replace the binary without a\nvote of governance.",
+      "properties": {
+        "agreed_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "agreed_time": {
+          "description": "Since when enough validators agree without a break and nobody took another seat;\nzero while too few agree.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "canceller_address": {
+          "description": "Who held the seats at agreed_height. A change starts the wait again.",
+          "type": "string"
+        },
+        "canceller_member_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "content": {
+          "$ref": "#/definitions/timelock.v1.EmergencyUpgradeContentV1"
+        },
+        "content_hash": {
+          "description": "Digest under TRUEOPEN_EMERGENCY_UPGRADE_V1, 64 lowercase hex digits.",
+          "type": "string"
+        },
+        "finish_reason": {
+          "type": "string"
+        },
+        "finished_height": {
+          "description": "Set with the final status.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "foundation_member_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "id": {
+          "description": "Never used again.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "planned_height": {
+          "description": "Set when the plan is written.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposed_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposed_time": {
+          "description": "UNIX seconds and height of the proposal.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "same_group": {
+          "description": "Set once the canceller was not independent of the foundation. The wait is the\nlonger one from then on.",
+          "type": "boolean"
+        },
+        "signers": {
+          "description": "In ascending order of the address. A validator that joins later cannot agree, but\ncounts towards the number that has to.",
+          "items": {
+            "$ref": "#/definitions/timelock.v1.EmergencySignerV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/definitions/timelock.v1.EmergencyStatus"
+        },
+        "validator_count": {
+          "description": "Validators at the proposal, those included that are jailed and have not left. The\nnumber that has to agree never goes by fewer.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "timelock.v1.EmergencyUpgradeContentV1": {
+      "description": "EmergencyUpgradeContentV1 is what the foundation proposes, its members approve and\nthe validators agree to. It carries no message, amount or parameter.",
+      "properties": {
+        "binaries": {
+          "description": "The binary of each platform as \"linux/amd64:\" and its SHA-256 in 64 lowercase hex\ndigits; 1-8, in ascending order, one per platform.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Name of the upgrade; the new binary has the handler of this name.",
+          "type": "string"
+        },
+        "reference": {
+          "description": "Number of the notice that explains it, 1-64 bytes of A-Z, a-z, 0-9, \"-\", \"_\"\nand \".\". A link is refused.",
+          "type": "string"
+        },
+        "replaces_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "replaces_info": {
+          "type": "string"
+        },
+        "replaces_name": {
+          "description": "The plan of x/upgrade in force that it replaces, whose three fields have to match;\nempty, zero and empty when there is none.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "timelock.v1.OperationStatus": {
       "default": "OPERATION_STATUS_UNSPECIFIED",
       "description": "OperationStatus is the lifecycle of one queued operation.\n\n - OPERATION_STATUS_UNSPECIFIED: Never stored.\n - OPERATION_STATUS_QUEUED: Waiting for executable_time.\n - OPERATION_STATUS_EXECUTED: Every message was executed.\n - OPERATION_STATUS_FAILED: A message failed, so none of them took effect.\n - OPERATION_STATUS_CANCELLED: Cancelled by the canceller before it was executed.",
@@ -15510,6 +15913,22 @@
         "OPERATION_STATUS_CANCELLED"
       ],
       "type": "string"
+    },
+    "timelock.v1.QueryEmergencyUpgradeResponse": {
+      "description": "QueryEmergencyUpgradeResponse returns the state of the emergency lane.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/definitions/timelock.v1.EmergencyLaneState"
+        },
+        "tally": {
+          "$ref": "#/definitions/timelock.v1.EmergencyTally",
+          "description": "The count of the latest proposal as it is now; empty when it is not open."
+        }
+      },
+      "type": "object"
     },
     "timelock.v1.QueryOperationResponse": {
       "description": "QueryOperationResponse returns the operation.",
@@ -15546,6 +15965,10 @@
         },
         "params": {
           "$ref": "#/definitions/timelock.v1.TimelockParamsV1"
+        },
+        "pending_canceller_address": {
+          "description": "See GenesisState.pending_canceller_address.",
+          "type": "string"
         }
       },
       "type": "object"
@@ -15568,7 +15991,7 @@
           "type": "string"
         },
         "expedited_by_address": {
-          "description": "Set when the canceller let the operation, a software upgrade, run without the\nrest of its wait.",
+          "description": "No longer written: the emergency lane replaced the early release of an upgrade.",
           "type": "string"
         },
         "expedited_height": {
@@ -15609,7 +16032,7 @@
           "type": "string"
         },
         "queued_time": {
-          "description": "UNIX seconds. executable_time moves only when the operation is expedited, to\nthe block time of that moment.",
+          "description": "UNIX seconds.",
           "format": "uint64",
           "type": "string"
         },
@@ -15637,13 +16060,17 @@
       "description": "TimelockParamsV1 is the governed parameter root of the timelock.",
       "properties": {
         "canceller_address": {
-          "description": "The only address that can cancel a queued operation, meant to be a custody\naccount. Such an account can also let a queued software upgrade run at once\n(custody.v1.MsgCustodyExpediteUpgrade). It can do nothing else here: it cannot\nqueue or change an operation. Empty turns both off.",
+          "description": "The only address that can cancel a queued operation, meant to be a custody\naccount. Such an account can also refuse an emergency upgrade\n(custody.v1.MsgCustodyVetoEmergency). It can do nothing else here: it cannot queue\nor change an operation. Empty turns both off, and then nobody can propose an\nemergency upgrade. An update that names another address does not change it yet:\nthat address has to accept first (MsgAcceptTimelockCanceller), and until then the\npresent one keeps its rights.",
           "type": "string"
         },
         "delay_seconds": {
           "description": "Time between queueing and execution. A change does not move operations that\nare already queued.",
           "format": "uint64",
           "type": "string"
+        },
+        "emergency_lane_enabled": {
+          "description": "Opens the emergency lane on a network without real value, for a drill. A mainnet\nalways has it.",
+          "type": "boolean"
         },
         "max_executions_per_block": {
           "description": "Operations executed per block; the rest wait for the next block.",
@@ -21125,6 +21552,29 @@
           }
         },
         "summary": "WorkerLateSubmissions lists a Worker's audits that await or carry a late submission.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/timelock/v1/emergency": {
+      "get": {
+        "operationId": "Query_EmergencyUpgrade",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/timelock.v1.QueryEmergencyUpgradeResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "EmergencyUpgrade returns the latest emergency upgrade and what the lane remembers.",
         "tags": [
           "Query"
         ]

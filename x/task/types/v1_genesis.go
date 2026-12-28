@@ -111,6 +111,9 @@ func ValidateV1Genesis(gs GenesisState) error {
 		if !v1QuarantineMatchesMeta(meta) {
 			return fmt.Errorf("task_audit_metas[%d].quarantined_queue does not match where the task stands", index)
 		}
+		if meta.GatewayShareRule > UnsubmittedGatewayShareSecurityFund {
+			return fmt.Errorf("task_audit_metas[%d].gateway_share_rule %d is not registered", index, meta.GatewayShareRule)
+		}
 		if err := validateV1GenesisMetaBilling(meta); err != nil {
 			return fmt.Errorf("task_audit_metas[%d]: %w", index, err)
 		}

@@ -69,6 +69,11 @@ func (p DailyParams) builderRate() uint64 {
 	return p.BuilderTeam + p.BuilderInvestor + p.BuilderFoundation
 }
 
+// OverflowBuilderPart is the builder quota that goes with an overflow.
+func (p DailyParams) OverflowBuilderPart(overflow uint64) uint64 {
+	return mulDivFloor(overflow, p.builderRate(), BuilderRateDenominator)
+}
+
 // SettlementState is what one day hands to the next. All amounts are uto1.
 type SettlementState struct {
 	// Day is the day to settle next, counted from 0 at genesis.
@@ -233,7 +238,7 @@ func (r *DayResult) settleRest(params DailyParams) {
 	if capacity := shared.SaturatingMulUint64(r.SupplyQuota, params.BucketCapDays); rest > capacity {
 		r.Overflow = rest - capacity
 	}
-	r.OverflowBuilder = mulDivFloor(r.Overflow, params.builderRate(), BuilderRateDenominator)
+	r.OverflowBuilder = params.OverflowBuilderPart(r.Overflow)
 	r.WaterAfter = rest - r.Overflow
 }
 

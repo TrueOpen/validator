@@ -24,4 +24,5 @@ var (
 	ErrHotLimit           = errorsmod.Register(ModuleName, 21, "above what is left of the day's hot limit")
 	ErrRecipientForbidden = errorsmod.Register(ModuleName, 22, "the address may not receive custody funds")
 	ErrInvalidBlockTime   = errorsmod.Register(ModuleName, 23, "block time is before 1970")
+	ErrActionRetired      = errorsmod.Register(ModuleName, 24, "custody accounts no longer take this action")
 )

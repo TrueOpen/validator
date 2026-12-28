@@ -30,8 +30,8 @@ type EligibilityStore struct {
 	// WorkerShares is the largest part of a model's dispatch weight a node had on
 	// a day, out of types.ShareDenominator.
 	WorkerShares collections.Map[workerShareKey, uint64]
-	// WorkerBonds is the largest bond a node had in the pool on a day, bootstrap
-	// funds included.
+	// WorkerBonds is the largest bond a node had on a day: in the pool, bootstrap funds
+	// included, or its own when a check fee of it was recorded.
 	WorkerBonds collections.Map[collections.Pair[uint64, string], uint64]
 	// ShareTotals has a row for every day and model the shares were read for: the
 	// weight of the pool at the last read.
@@ -80,7 +80,8 @@ func (s EligibilityStore) addWorkerDayFlow(ctx context.Context, day uint64, work
 
 // pruneEligibility removes the rows no later day reads.
 func (k Keeper) pruneEligibility(ctx context.Context) error {
-	bucket, err := k.Bucket.Get(ctx)
+	// The next day to settle is the last one of its ShareWindowDays days.
+	next, err := k.oldestUnsettledDay(ctx)
 	if err != nil {
 		return err
 	}
@@ -92,8 +93,6 @@ func (k Keeper) pruneEligibility(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The next day to close is the last one of its ShareWindowDays days.
-	next := bucket.Day + 1
 	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1() < next }); err != nil {
 		return err
 	}

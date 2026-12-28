@@ -14,8 +14,8 @@ import (
 )
 
 // LimitOrder returns the part of a final order's compute amount that is within
-// the unit price and quantity limits of its model, and counts the order as a
-// sample for the days after. x/task calls it once for each order that earns
+// the unit price and quantity limits of its model and within max_order_amount, and
+// counts the order as a sample for the days after. x/task calls it once for each order that earns
 // emission otherwise. What is cut settles as usual.
 //
 // The limits of a day do not depend on the orders of the day, so neither its own
@@ -46,7 +46,7 @@ func (k Keeper) LimitOrder(ctx context.Context, order types.OrderSize) (uint64, 
 	if err := k.sampleOrder(ctx, record, key, order); err != nil {
 		return 0, err
 	}
-	return limits.Limit(order), nil
+	return record.Params.LimitOrderAmount(limits.Limit(order))
 }
 
 // orderLimits returns the limits of a model for the open day; see

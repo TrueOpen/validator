@@ -29,6 +29,20 @@
   proof.** Same plan, in force from the upgrade. A root newer than the round's
   own counts for the last round only, and has to be ten blocks below
   `earliest_submit_height` instead of two.
+- **Consensus-breaking: input attestation on an accept.** Upgrade plan
+  `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
+  while the list below is empty, the value of every existing parameter body.
+  - New Task parameter `dispatch.input_attestation_schedule`: from which height a
+    Worker may state on its accept that it holds the order input. Governance only
+    appends rows, at least one epoch and `record_deadline_blocks` ahead; a
+    published row is never changed or removed. Rows of mode 2 and rows with
+    `max_unwitnessed_skips` are refused by this version.
+  - The row of an order is the last one at or below the larger of its
+    `earliest_submit_height` and the ticket's `bound_change_height`, read from
+    the current parameters, not from those the session froze.
+  - Under mode 1 the chain accepts `DispatchTicketV1.issue_height` and
+    `answer_by_ms` and `DispatchAcceptV1.input_held`, and stores them with the
+    task. An order under mode 0 with one of these fields is refused.
 - **Parameters for the submission of audit material.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,
