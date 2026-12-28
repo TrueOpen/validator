@@ -250,7 +250,7 @@ func TestGenesisSeedForMainnetRefusesDevelopmentSettings(t *testing.T) {
 	section := `"app_state":{"` + timelocktypes.ModuleName + `":` + string(cdc.MustMarshalJSON(timelock)) + `,`
 	raw = bytes.Replace(raw, []byte(`"app_state":{`), []byte(section), 1)
 	_, err = applyGenesisSeed(cdc, raw, seed)
-	require.ErrorContains(t, err, "a dispatch must stay open to challenge", "the timelock is accepted and the next section is checked")
+	require.ErrorContains(t, err, "task schema_version must be at least 3", "the timelock is accepted and the next section is checked")
 }
 
 func TestGenesisSeedRejectsFaucetAccountWithZeroBalance(t *testing.T) {

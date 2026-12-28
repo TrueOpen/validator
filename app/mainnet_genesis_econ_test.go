@@ -57,6 +57,8 @@ func newMainnetGenesis() mainnetGenesis {
 	params.Treasury.ModelProfileRegistrationFee = shared.NewAmount(1_000 * to1)
 	params.Service.WorkerQuotaPeriodValueBpsOfBond = 0
 	params.Service.ServiceUnbondingPeriodBlocks, params.Service.RecordRetentionBlocks = 3_628_800, 3_628_800
+	params.Service.StopDispatchOnUnbondRequest, params.Service.UnbondRequiresNoOpenTasks, params.Service.MinValidatorSeparation = true, true, true
+	params.DispatchWeight.StakelessAdmission = false
 	for i, bond := range []uint64{120_000, 180_000, 250_000, 300_000, 300_000} {
 		params.Service.WorkerBondFloorByTier = append(params.Service.WorkerBondFloorByTier, hubtypes.WorkerBondFloorV1{ResourceTier: uint32(i + 1), MinBond: shared.NewAmount(bond * to1)})
 	}
