@@ -9128,6 +9128,14 @@
           "format": "uint64",
           "type": "string"
         },
+        "input_attestation_schedule": {
+          "description": "From which height an order is dispatched with an input attestation. Rows are\nin strictly increasing order of effective_height. The row of an order is the\nlast one at or below max(earliest_submit_height, bound_change_height); an\norder before the first row is under mode 0. The chain, Task Builders and\nWorkers read the current list, never the one a Session froze. Outside genesis\nrows are only appended, with notice; see docs/PHASE1_CONTRACT.md. The list is\nframed in the params hash only when it is not empty.",
+          "items": {
+            "$ref": "#/definitions/task.v1.InputAttestationRowV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
         "max_dispatch_entries_per_record": {
           "format": "int64",
           "type": "integer"
@@ -9338,14 +9346,15 @@
     },
     "task.v1.DispatchRejectReasonV1": {
       "default": "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
-      "description": "DispatchRejectReasonV1 is the closed DispatchRejectReasonV1 registry.\n\n - DISPATCH_REJECT_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_REJECT_REASON_V1_NO_CAPACITY: NO_CAPACITY is the no capacity value.\n - DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE: PROFILE_UNAVAILABLE is the profile unavailable value.\n - DISPATCH_REJECT_REASON_V1_EXPIRED: EXPIRED is the expired value.\n - DISPATCH_REJECT_REASON_V1_INVALID_TICKET: INVALID_TICKET is the invalid ticket value.\n - DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED: LIABILITY_EXHAUSTED means the Worker cannot reserve the liability this\norder needs: its bond in force is below worker_bond_order_value_multiple\ntimes the order's value, a bonded Worker's available bond is below the\norder's required liability, or an unbonded Worker is at the in-flight duty\ncap. The chain checks the claim at record height and counts the reject\nonly when it does not hold.",
+      "description": "DispatchRejectReasonV1 is the closed DispatchRejectReasonV1 registry.\n\n - DISPATCH_REJECT_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_REJECT_REASON_V1_NO_CAPACITY: NO_CAPACITY is the no capacity value.\n - DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE: PROFILE_UNAVAILABLE is the profile unavailable value.\n - DISPATCH_REJECT_REASON_V1_EXPIRED: EXPIRED is the expired value.\n - DISPATCH_REJECT_REASON_V1_INVALID_TICKET: INVALID_TICKET is the invalid ticket value.\n - DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED: LIABILITY_EXHAUSTED means the Worker cannot reserve the liability this\norder needs: its bond in force is below worker_bond_order_value_multiple\ntimes the order's value, a bonded Worker's available bond is below the\norder's required liability, or an unbonded Worker is at the in-flight duty\ncap. The chain checks the claim at record height and counts the reject\nonly when it does not hold.\n - DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED: INPUT_NOT_RECEIVED means the complete order input was not at the Worker when\nit had to answer. Used only for orders under a row of\nDispatchParamsV1.input_attestation_schedule.",
       "enum": [
         "DISPATCH_REJECT_REASON_V1_UNSPECIFIED",
         "DISPATCH_REJECT_REASON_V1_NO_CAPACITY",
         "DISPATCH_REJECT_REASON_V1_PROFILE_UNAVAILABLE",
         "DISPATCH_REJECT_REASON_V1_EXPIRED",
         "DISPATCH_REJECT_REASON_V1_INVALID_TICKET",
-        "DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED"
+        "DISPATCH_REJECT_REASON_V1_LIABILITY_EXHAUSTED",
+        "DISPATCH_REJECT_REASON_V1_INPUT_NOT_RECEIVED"
       ],
       "type": "string"
     },
@@ -9895,6 +9904,36 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.InputAttestationRowV1": {
+      "description": "InputAttestationRowV1 is one row of DispatchParamsV1.input_attestation_schedule.",
+      "properties": {
+        "attested_record_lag_blocks": {
+          "description": "Largest distance between a ticket's issue_height and the height that records\nit for the attestation to count toward the inference deadline.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "dispatch_walk_max_blocks": {
+          "description": "How far before the winner ticket's issue_height the dispatch of an order may\nhave begun.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "effective_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "max_unwitnessed_skips": {
+          "description": "Largest number of passed-over members of an order that carry no statement of\na second Task Builder. 0: not limited by this rule.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "mode": {
+          "description": "0: no attestation. 1: a Worker may attest that it holds the order input.\n2: only an accept that attests it can be recorded.",
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
