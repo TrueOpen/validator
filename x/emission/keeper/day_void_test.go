@@ -15,17 +15,13 @@ func TestVoidDay(t *testing.T) {
 	const bad = testGenesisDay + 1
 	for name, undivided := range map[string]bool{"never settled": false, "not divided": true} {
 		t.Run(name, func(t *testing.T) {
-			broken := !undivided
-			f := setAsideLedger(t, &broken)
-			require.ErrorIs(t, f.k.VoidDay(f.last, testGenesisDay+2), types.ErrInvalidRequest, "a day that is fine")
 			key := collections.Join(bad, modelKey(testModel(1), 1))
-			if undivided {
-				record := f.record(bad)
-				record.FailedAttempts = closeAttempts
-				require.NoError(t, f.k.DayRecords.Set(f.last, bad, record))
-				require.NoError(t, f.k.RemainderCursor.Set(f.last, types.DayPayeeWeight{Day: bad}))
-				require.NoError(t, f.k.setAsideUndivided(f.last))
+			broken := true
+			f := undividedLedger(t, key)
+			if !undivided {
+				f = setAsideLedger(t, &broken)
 			}
+			require.ErrorIs(t, f.k.VoidDay(f.last, testGenesisDay+2), types.ErrInvalidRequest, "a day that is fine")
 			raw, err := collections.EncodeKeyWithPrefix(types.DayModelFlowsPrefix, f.k.DayModelFlows.KeyCodec(), key)
 			require.NoError(t, err)
 			f.last.KVStore(f.store).Set(raw, []byte{0xff})
@@ -68,7 +64,7 @@ func TestVoidDay(t *testing.T) {
 				f.setAsideDay(day)
 			}
 			require.Equal(t, types.DayStatus_DAY_STATUS_MATURED, f.record(bad).Status)
-			require.Equal(t, uint32(4), f.claim(who(20), 30).DaysClaimed, "the days next to it, and none for it")
+			require.Equal(t, uint32(5), f.claim(who(20), 30).DaysClaimed, "the days next to it, and none for it")
 			for day := testGenesisDay + 13; day <= testGenesisDay+110; day++ {
 				f.block(day)
 			}
@@ -81,4 +77,23 @@ func TestVoidDay(t *testing.T) {
 			require.Empty(t, models)
 		})
 	}
+}
+
+// undividedLedger is setAsideLedger with a second day whose amounts are out, but whose
+// pools cannot be added up over the payees.
+func undividedLedger(t *testing.T, model collections.Pair[uint64, ModelKey]) *ledgerFixture {
+	f := newLedger(t)
+	f.addValidator(100, 1_000, 500, 500).shares[who(150).String()] = "500"
+	f.setAsideDay(testGenesisDay)
+	f.setAsideDay(testGenesisDay + 1)
+	f.block(testGenesisDay + 2)
+	damaged, err := f.k.DayModelFlows.Get(f.last, model)
+	require.NoError(t, err)
+	damaged.GpuTotalWeight = 1
+	require.NoError(t, f.k.DayModelFlows.Set(f.last, model, damaged))
+	require.NoError(t, f.k.RemainderCursor.Set(f.last, types.DayPayeeWeight{Day: model.K1()}))
+	f.setAsideDay(testGenesisDay + 2)
+	f.setAsideDay(testGenesisDay + 3)
+	require.NotZero(t, f.record(model.K1()).ClosedHeight)
+	return f
 }
