@@ -33,9 +33,9 @@
 - **Consensus-breaking: every round of an order can start at the first rank of
   the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
   module version change. All validators have to change versions at the upgrade
-  height: the gas of a dispatch challenge and of a compensation rebuttal
-  differs from earlier versions even while the height is unset. A chain that
-  has already executed a plan of this name needs a new one.
+  height. While the height is unset a dispatch challenge and a compensation
+  rebuttal use the same gas as before. A chain that has already executed a plan
+  of this name needs a new one.
   - New Task parameter `dispatch.full_walk_height`, 0 for unset. At 0 orders are
     dispatched as before and the parameter hash is the same.
   - Orders with an `earliest_submit_height` at or above it are dispatched again
