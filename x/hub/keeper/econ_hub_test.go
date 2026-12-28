@@ -188,12 +188,16 @@ func TestEconParamsHashFramesTheGroupOnlyFromSchemaV4(t *testing.T) {
 	missing.Economics = nil
 	require.ErrorContains(t, missing.Validate(), "requires economics")
 	stakeless := econTestParams()
+	require.False(t, stakeless.DispatchWeight.StakelessAdmission, "off unless somebody chooses it")
 	stakeless.DispatchWeight.WeightRuleVersion, stakeless.DispatchWeight.StakelessAdmission = types.WeightRuleVersionV2, true
-	require.ErrorContains(t, stakeless.Validate(), "exclude each other")
-	stakeless.SchemaVersion, stakeless.Economics = types.HubParamsSchemaVersionV3, nil
-	require.NoError(t, stakeless.Validate())
-	stakeless.Phase0.BusinessDenom, stakeless.Phase0.NativeTokenEnabled = shared.NativeDenom, true
-	require.ErrorContains(t, stakeless.Validate(), "exclude each other", "a native token chain is refused before schema v4 too")
+	require.NoError(t, stakeless.Validate(), "a chain without the native token may choose it")
+	native := stakeless
+	native.Phase0.BusinessDenom, native.Phase0.NativeTokenEnabled = shared.NativeDenom, true
+	const refused = "a chain with the native token must not have it"
+	require.ErrorContains(t, native.Validate(), refused)
+	native.SchemaVersion, native.Economics = types.HubParamsSchemaVersionV3, nil
+	require.ErrorContains(t, native.Validate(), refused, "a native token chain is refused before schema v4 too")
+	stakeless = native
 	stakeless.DispatchWeight.StakelessAdmission = false
 	require.NoError(t, stakeless.Validate())
 	short := econTestParams()
@@ -214,8 +218,9 @@ func TestEconParamsHashFramesTheGroupOnlyFromSchemaV4(t *testing.T) {
 	}
 }
 
-// The upgrade refuses a chain that admits nodes without a bond, by name and
-// before it writes anything. The genesis of a native token chain is refused too.
+// The upgrade refuses a native token chain that admits nodes without a bond, by
+// name and before it writes anything. The genesis of such a chain is refused too.
+// A chain without the native token upgrades either way.
 func TestEconomicsRefuseStakelessAdmission(t *testing.T) {
 	f := initFixture(t)
 	f.at(1, econStart)
@@ -223,12 +228,16 @@ func TestEconomicsRefuseStakelessAdmission(t *testing.T) {
 	params, err := f.keeper.Params.Get(f.ctx)
 	require.NoError(t, err)
 	params.DispatchWeight.WeightRuleVersion, params.DispatchWeight.StakelessAdmission = types.WeightRuleVersionV2, true
+	withoutNative := params
+	params.Phase0.BusinessDenom, params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
 	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 	err = f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics, shared.NewAmount(7))
 	require.ErrorContains(t, err, "economics upgrade refused: dispatch_weight.stakeless_admission is true")
 	after, err := f.keeper.Params.Get(f.ctx)
 	require.NoError(t, err)
 	require.Equal(t, params, after)
+	require.NoError(t, f.keeper.Params.Set(f.ctx, withoutNative))
+	require.NoError(t, f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics, shared.NewAmount(7)))
 
 	genesis := types.DefaultGenesis()
 	genesis.Params.DispatchWeight = params.DispatchWeight
@@ -772,6 +781,9 @@ func TestDelistingLeavesAcceptedOrdersAlone(t *testing.T) {
 			params.SchemaVersion = types.HubParamsSchemaVersionV3
 			require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 			require.NoError(t, f.keeper.MigrateHubEconomics(f.ctx, *econTestParams().Economics, shared.NewAmount(7)))
+			good, err := f.keeper.Model.Get(f.ctx, request.ModelID)
+			require.NoError(t, err)
+			require.Equal(t, uint64(econStart), good.StatusSinceTime)
 			migrated, err := f.keeper.Params.Get(f.ctx)
 			require.NoError(t, err)
 			require.Equal(t, shared.NewAmount(7), migrated.Treasury.ModelProfileRegistrationFee)

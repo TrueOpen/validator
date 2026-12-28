@@ -8,18 +8,17 @@ import (
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/TrueOpen/node/x/custody/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
-// actionCase is an action, the call it makes on another module and whether it
-// waits.
+// actionCase is an action and the call it makes on another module.
 type actionCase struct {
 	content types.CustodyAction
 	call    string
-	waits   bool
-	amount  uint64
 }
 
 var emergencyContent = types.CustodyProposeEmergency{
@@ -28,40 +27,20 @@ var emergencyContent = types.CustodyProposeEmergency{
 }
 
 func actionCases(f *fixture) map[string]actionCase {
-	const (
-		gpu     = types.CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU
-		propose = types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_PROPOSE
-		accept  = types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT
-		invest  = types.CustodyBuilderCategory_CUSTODY_BUILDER_CATEGORY_INVESTOR
-	)
 	return map[string]actionCase{
-		"allocate": {types.CustodyAction{Content: &types.CustodyAction_AllocateBootstrap{AllocateBootstrap: &types.CustodyAllocateBootstrap{
-			Address: f.to, Role: gpu, Amount: shared.NewAmount(30), ExpiryDay: 21_000, VerifiedCards: 4}}}, fmt.Sprintf("allocate %s %s 1 30 21000 4", f.self, f.to), false, 30},
-		"recall": {types.CustodyAction{Content: &types.CustodyAction_RecallBootstrap{RecallBootstrap: &types.CustodyRecallBootstrap{
-			Address: f.to, Role: gpu, Amount: shared.NewAmount(30)}}}, fmt.Sprintf("recall %s %s 1 30", f.self, f.to), false, 30},
-		"claim": {types.CustodyAction{Content: &types.CustodyAction_ClaimVested{ClaimVested: &types.CustodyClaimVested{GrantId: 4}}},
-			fmt.Sprintf("claim %s 4", f.self), false, 77},
-		"propose beneficiary": {types.CustodyAction{Content: &types.CustodyAction_Beneficiary{Beneficiary: &types.CustodyBeneficiary{
-			GrantId: 4, Step: propose, NewBeneficiaryAddress: f.to}}}, fmt.Sprintf("propose beneficiary %s 4 %s", f.self, f.to), true, 0},
-		"accept beneficiary": {types.CustodyAction{Content: &types.CustodyAction_Beneficiary{Beneficiary: &types.CustodyBeneficiary{
-			GrantId: 4, Step: accept}}}, fmt.Sprintf("accept beneficiary %s 4", f.self), false, 0},
-		"propose payee": {types.CustodyAction{Content: &types.CustodyAction_BuilderPayee{BuilderPayee: &types.CustodyBuilderPayee{
-			Category: invest, Step: propose, NewPayeeAddress: f.to}}}, fmt.Sprintf("propose payee %s 2 %s", f.self, f.to), true, 0},
-		"accept payee": {types.CustodyAction{Content: &types.CustodyAction_BuilderPayee{BuilderPayee: &types.CustodyBuilderPayee{
-			Category: invest, Step: accept}}}, fmt.Sprintf("accept payee %s 2", f.self), false, 0},
 		"cancel timelocked": {types.CustodyAction{Content: &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{
-			OperationId: 7, Reason: "wrong"}}}, fmt.Sprintf("cancel %s 7 wrong", f.self), false, 0},
+			OperationId: 7, Reason: "wrong"}}}, fmt.Sprintf("cancel %s 7 wrong", f.self)},
 		"propose emergency": {types.CustodyAction{Content: &types.CustodyAction_ProposeEmergency{ProposeEmergency: &emergencyContent}},
-			fmt.Sprintf("propose emergency %s %v", f.self, emergencyContent.Upgrade()), false, 0},
+			fmt.Sprintf("propose emergency %s %v", f.self, emergencyContent.Upgrade())},
 		"withdraw emergency": {types.CustodyAction{Content: &types.CustodyAction_WithdrawEmergency{WithdrawEmergency: &types.CustodyWithdrawEmergency{
-			EmergencyId: 7, Reason: "wrong digest"}}}, fmt.Sprintf("withdraw emergency %s 7 wrong digest", f.self), false, 0},
+			EmergencyId: 7, Reason: "wrong digest"}}}, fmt.Sprintf("withdraw emergency %s 7 wrong digest", f.self)},
 		"veto emergency": {types.CustodyAction{Content: &types.CustodyAction_VetoEmergency{VetoEmergency: &types.CustodyVetoEmergency{
-			EmergencyId: 7, Reason: "not this"}}}, fmt.Sprintf("veto emergency %s 7 not this", f.self), false, 0},
+			EmergencyId: 7, Reason: "not this"}}}, fmt.Sprintf("veto emergency %s 7 not this", f.self)},
 		"accept canceller": {types.CustodyAction{Content: &types.CustodyAction_AcceptCanceller{AcceptCanceller: &types.CustodyAcceptCanceller{
-			Reason: "takes over"}}}, fmt.Sprintf("accept canceller %s", f.self), false, 0},
+			Reason: "takes over"}}}, fmt.Sprintf("accept canceller %s", f.self)},
 		"review penalties": {types.CustodyAction{Content: &types.CustodyAction_ReviewPenalties{ReviewPenalties: &types.CustodyReviewPenalties{
 			PenaltyKind: types.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER, Decision: types.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
-			PenaltyIds: []uint64{5, 8}, Reason: "faulty"}}}, fmt.Sprintf("review %s 2 1 [5 8] faulty", f.self), false, 0},
+			PenaltyIds: []uint64{5, 8}, Reason: "faulty"}}}, fmt.Sprintf("review %s 2 1 [5 8] faulty", f.self)},
 	}
 }
 
@@ -73,20 +52,6 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 	}
 	var err error
 	switch content := action.Content.(type) {
-	case *types.CustodyAction_AllocateBootstrap:
-		c := content.AllocateBootstrap
-		_, err = f.msg.CustodyAllocateBootstrap(f.ctx, &types.MsgCustodyAllocateBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount, ExpiryDay: c.ExpiryDay, VerifiedCards: c.VerifiedCards})
-	case *types.CustodyAction_RecallBootstrap:
-		c := content.RecallBootstrap
-		_, err = f.msg.CustodyRecallBootstrap(f.ctx, &types.MsgCustodyRecallBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount})
-	case *types.CustodyAction_ClaimVested:
-		_, err = f.msg.CustodyClaimVested(f.ctx, &types.MsgCustodyClaimVested{MemberAddress: member, CustodyId: 1, GrantId: content.ClaimVested.GrantId})
-	case *types.CustodyAction_Beneficiary:
-		c := content.Beneficiary
-		_, err = f.msg.CustodyBeneficiary(f.ctx, &types.MsgCustodyBeneficiary{MemberAddress: member, CustodyId: 1, GrantId: c.GrantId, Step: c.Step, NewBeneficiaryAddress: c.NewBeneficiaryAddress})
-	case *types.CustodyAction_BuilderPayee:
-		c := content.BuilderPayee
-		_, err = f.msg.CustodyBuilderPayee(f.ctx, &types.MsgCustodyBuilderPayee{MemberAddress: member, CustodyId: 1, Category: c.Category, Step: c.Step, NewPayeeAddress: c.NewPayeeAddress})
 	case *types.CustodyAction_CancelTimelocked:
 		c := content.CancelTimelocked
 		_, err = f.msg.CustodyCancelTimelocked(f.ctx, &types.MsgCustodyCancelTimelocked{MemberAddress: member, CustodyId: 1, OperationId: c.OperationId, Reason: c.Reason})
@@ -119,11 +84,7 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 func TestEveryActionReachesItsModule(t *testing.T) {
 	for name := range actionCases(newFixture(t)) {
 		t.Run(name, func(t *testing.T) {
-			// Even an account without a transfer limit waits before giving a stream away.
-			f := newFixture(t, func(c *types.Custody) {
-				c.Limits.DailyLimit, c.Limits.UnlimitedDaily = shared.NewAmount(0), true
-			})
-			f.host.vested = 77
+			f := newFixture(t)
 			tc := actionCases(f)[name]
 			p, err := f.send(tc.content)
 			require.NoError(t, err)
@@ -131,18 +92,9 @@ func TestEveryActionReachesItsModule(t *testing.T) {
 			require.Empty(t, f.host.calls)
 			f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
 			p = f.pass(p)
-			if tc.waits {
-				require.Equal(t, waiting, p.Status)
-				require.Empty(t, f.host.calls)
-				f.at(delaySeconds)
-				f.endBlock()
-				p = f.get(p.Id)
-			}
 			require.Equal(t, executed, p.Status)
 			require.Equal(t, []string{tc.call}, f.host.calls)
-			event := f.executedEvent()
-			require.Equal(t, shared.NewAmount(tc.amount), event.Amount)
-			require.Equal(t, tc.amount != 0, event.DestinationAddress != "")
+			require.Empty(t, f.executedEvent().DestinationAddress)
 		})
 	}
 }
@@ -161,25 +113,6 @@ func (f *fixture) executedEvent() (event *types.EventCustodyExecuted) {
 	return event
 }
 
-func TestARecallReportsOnlyWhatCameBack(t *testing.T) {
-	for _, tc := range []struct{ inUse, returned uint64 }{{0, 30}, {1_000, 0}, {980, 20}} {
-		f := newFixture(t)
-		f.host.inUse = tc.inUse
-		p, err := f.send(actionCases(f)["recall"].content)
-		require.NoError(t, err)
-		require.Equal(t, executed, f.pass(p).Status)
-		event := f.executedEvent()
-		require.Equal(t, shared.NewAmount(tc.returned), event.Amount)
-		if tc.returned == 0 {
-			require.Equal(t, f.self.String(), event.SourceAddress)
-			require.Empty(t, event.DestinationAddress)
-		} else {
-			require.Equal(t, f.to, event.SourceAddress)
-			require.NotEmpty(t, event.DestinationAddress)
-		}
-	}
-}
-
 func TestActionsNeedToBeAllowedAndWired(t *testing.T) {
 	bare := newFixture(t, func(c *types.Custody) {
 		c.AllowedActions = nil
@@ -192,13 +125,13 @@ func TestActionsNeedToBeAllowedAndWired(t *testing.T) {
 	require.Equal(t, waiting, bare.pass(bare.setMembers(0, 1, bare.members...)).Status, "always allowed")
 
 	f := newFixture(t)
-	f.k.deps.BuilderPayee, f.k.deps.Timelock = nil, nil
+	f.k.deps.Timelock = nil
 	require.NoError(t, f.k.CheckPenaltyWiring())
 	f.k.SetPenaltyReviewer(nil)
 	require.Error(t, f.k.CheckPenaltyWiring())
 	f.msg = NewMsgServerImpl(f.k)
 	before := dump(f.ctx, f.key)
-	for _, name := range []string{"propose payee", "accept payee", "cancel timelocked", "accept canceller", "propose emergency", "withdraw emergency", "veto emergency", "review penalties"} {
+	for _, name := range []string{"cancel timelocked", "accept canceller", "propose emergency", "withdraw emergency", "veto emergency", "review penalties"} {
 		_, err := f.send(actionCases(f)[name].content)
 		require.ErrorIs(t, err, types.ErrNotImplemented, name)
 	}
@@ -228,7 +161,7 @@ func TestARefusedActionFailsAlone(t *testing.T) {
 	require.NoError(t, f.k.CheckTotals(f.ctx))
 
 	f.host.refuse = errRefused
-	p, err = f.send(actionCases(f)["claim"].content)
+	p, err = f.send(actionCases(f)["cancel timelocked"].content)
 	require.NoError(t, err)
 	p = f.pass(p)
 	require.Equal(t, failed, p.Status)
@@ -237,11 +170,12 @@ func TestARefusedActionFailsAlone(t *testing.T) {
 
 func TestAPanicInABlockFailsOnlyItsProposal(t *testing.T) {
 	f := newFixture(t)
-	p, err := f.send(actionCases(f)["propose beneficiary"].content)
+	recipient := addressOf(0x73)
+	response, err := f.msg.CustodyTransfer(f.ctx, &types.MsgCustodyTransfer{MemberAddress: f.members[0], CustodyId: 1, RecipientAddress: recipient, Amount: shared.NewAmount(dailyLimit + 1)})
 	require.NoError(t, err)
-	p = f.pass(p)
+	p := f.pass(f.get(response.ProposalId))
 	good := f.pass(f.transfer(0, dailyLimit+1))
-	f.host.panicking = true
+	f.host.panicking, f.host.panicsFor = true, recipient
 	f.at(delaySeconds)
 	f.endBlock()
 	require.Equal(t, failed, f.get(p.Id).Status)
@@ -249,7 +183,7 @@ func TestAPanicInABlockFailsOnlyItsProposal(t *testing.T) {
 	require.Equal(t, executed, f.get(good.Id).Status)
 
 	// In a transaction the panic belongs to the transaction, out of gas included.
-	p, err = f.send(actionCases(f)["claim"].content)
+	p, err = f.send(actionCases(f)["cancel timelocked"].content)
 	require.NoError(t, err)
 	require.Panics(t, func() { f.pass(p) })
 }
@@ -346,4 +280,54 @@ func TestNewSignersGetAnAccount(t *testing.T) {
 	require.True(t, signs(operator))
 	require.False(t, signs(f.members[4]))
 	require.False(t, signs(f.hot))
+}
+
+// custody.v1 also has messages for modules this chain does not have. None opens a
+// proposal, and one that is open from elsewhere has no effect.
+func TestOtherActionsAreRefused(t *testing.T) {
+	f := newFixture(t)
+	before := dump(f.ctx, f.key)
+	member := f.members[0]
+	for name, call := range map[string]func() error{
+		"allocate": func() error {
+			_, err := f.msg.CustodyAllocateBootstrap(f.ctx, &types.MsgCustodyAllocateBootstrap{MemberAddress: member, CustodyId: 1})
+			return err
+		},
+		"recall": func() error {
+			_, err := f.msg.CustodyRecallBootstrap(f.ctx, &types.MsgCustodyRecallBootstrap{MemberAddress: member, CustodyId: 1})
+			return err
+		},
+		"claim": func() error {
+			_, err := f.msg.CustodyClaimVested(f.ctx, &types.MsgCustodyClaimVested{MemberAddress: member, CustodyId: 1})
+			return err
+		},
+		"beneficiary": func() error {
+			_, err := f.msg.CustodyBeneficiary(f.ctx, &types.MsgCustodyBeneficiary{MemberAddress: member, CustodyId: 1})
+			return err
+		},
+		"payee": func() error {
+			_, err := f.msg.CustodyBuilderPayee(f.ctx, &types.MsgCustodyBuilderPayee{MemberAddress: member, CustodyId: 1})
+			return err
+		},
+		"expedite": func() error {
+			_, err := f.msg.CustodyExpediteUpgrade(f.ctx, &types.MsgCustodyExpediteUpgrade{MemberAddress: member, CustodyId: 1})
+			return err
+		},
+	} {
+		require.Equal(t, codes.Unimplemented, status.Code(call()), name)
+	}
+	require.Equal(t, before, dump(f.ctx, f.key))
+
+	p := f.transfer(0, 1)
+	p.Kind = types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE
+	p.Action = types.CustodyAction{Content: &types.CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &types.CustodyExpediteUpgrade{OperationId: 7, Reason: "fault"}}}
+	var err error
+	p.ActionHash, err = types.ActionHash(f.ctx.ChainID(), 1, p.Id, p.MemberVersion, p.Action)
+	require.NoError(t, err)
+	require.NoError(t, f.k.Proposals.Set(f.ctx, p.Id, p))
+	for _, member := range f.members[1:3] {
+		_, _ = f.approve(member, p)
+	}
+	require.NotEqual(t, executed, f.get(p.Id).Status)
+	require.Empty(t, f.host.calls)
 }

@@ -56,7 +56,9 @@ func TestReceiptWindowCanonicalFields(t *testing.T) {
 	require.NotEqual(t, receiptWindowCanonicalFields(VerificationParamsV1{ReceiptWorkerWindowBlocks: 150, UnsubmittedGatewayShareRule: 1}),
 		receiptWindowCanonicalFields(VerificationParamsV1{ReceiptWorkerWindowBlocks: 150}))
 	require.Len(t, receiptWindowCanonicalFields(VerificationParamsV1{ReceiptWorkerWindowBlocks: 150}), 3)
-	require.Len(t, receiptWindowCanonicalFields(VerificationParamsV1{ReceiptWorkerWindowBlocks: 150, ReceiptPendingBlocks: 9_000}), 5)
+	require.Len(t, receiptWindowCanonicalFields(VerificationParamsV1{ReceiptWorkerWindowBlocks: 150, ReceiptPendingBlocks: 9_000}), 3, "field 238 is framed apart")
+	require.Nil(t, receiptPendingCanonicalFields(VerificationParamsV1{ReceiptWorkerWindowBlocks: 150}))
+	require.Len(t, receiptPendingCanonicalFields(VerificationParamsV1{ReceiptPendingBlocks: 9_000}), 2)
 }
 
 func TestBuilderReceiptWindowEnd(t *testing.T) {

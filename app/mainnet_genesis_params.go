@@ -1,0 +1,546 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"time"
+
+	sdkmath "cosmossdk.io/math"
+	"github.com/cosmos/cosmos-sdk/codec"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
+
+	hlwarptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
+
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
+)
+
+// mainnetMinVotingPeriod is the shortest vote on a mainnet.
+const mainnetMinVotingPeriod = 7 * 24 * time.Hour
+
+// mainnetWorkerTiers is the number of resource tiers a model may have.
+const mainnetWorkerTiers = 5
+
+const (
+	// mainnetServiceUnbondingBlocks is fourteen days at three blocks a second, faster
+	// than the chain has run.
+	mainnetServiceUnbondingBlocks = uint64(3_628_800)
+	// mainnetFaultRetentionBlocks keeps the faults of a gateway as long as those of a
+	// GPU node.
+	mainnetFaultRetentionBlocks = uint64(3_628_800)
+	// mainnetCheatWindowBlocks is thirty days at two and a half blocks a second.
+	mainnetCheatWindowBlocks = uint64(6_480_000)
+	// mainnetMinSettlementBlocks is one day at two and a half blocks a second.
+	mainnetMinSettlementBlocks = uint64(216_000)
+	// mainnetEvidenceRetentionBlocks is one day at two and a half blocks a second.
+	mainnetEvidenceRetentionBlocks = uint64(216_000)
+	// A GPU node has mainnetCompensationClaimBlocks to ask for the compensation of a
+	// dispatch without a record, and the gateway mainnetCompensationRebuttalBlocks to
+	// object: forty and ten minutes at three blocks a second.
+	mainnetCompensationClaimBlocks    = uint64(7_200)
+	mainnetCompensationRebuttalBlocks = uint64(1_800)
+)
+
+// mainnetCheatSlashBps is what a GPU node loses the first, the second and the third
+// time it cheats.
+var mainnetCheatSlashBps = [3]uint32{500, 2_000, 10_000}
+
+var (
+	// A proposal needs a yes from more than half of all validators as well, see
+	// gov_majority.go.
+	mainnetMinQuorum    = sdkmath.LegacyMustNewDecFromStr("0.334")
+	mainnetMinThreshold = sdkmath.LegacyMustNewDecFromStr("0.5")
+	// MainnetMinDoubleSignSlash is the least a validator that signs two blocks at one
+	// height loses of its bond.
+	MainnetMinDoubleSignSlash = sdkmath.LegacyMustNewDecFromStr("0.20")
+)
+
+// materialLockReady says whether a chain with real value may start with
+// tasktypes.MaterialLockRuleWorker, the only rule it may have. The rule needs the recheck
+// of unpaid orders first, so until then no such chain starts. Only tests set it.
+var materialLockReady = false
+
+// checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the parameters of
+// the modules and about who may move money or decide penalties.
+func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules map[string]json.RawMessage, hub hubtypes.GenesisState) error {
+	var (
+		timelock timelocktypes.GenesisState
+		task     tasktypes.GenesisState
+		custody  custodytypes.GenesisState
+		auth     authtypes.GenesisState
+		bank     banktypes.GenesisState
+		gov      govv1.GenesisState
+		slashing slashingtypes.GenesisState
+	)
+	// Genesis import would skip a section without a module and say nothing.
+	for _, name := range modulesLeftOut {
+		if _, ok := modules[name]; ok {
+			return fmt.Errorf("genesis of chain %q has a section %s, which this program has no module for", chainID, name)
+		}
+	}
+	if err := checkMainnetNoWarpTokens(modules, cdc); err != nil {
+		return err
+	}
+	for _, section := range []struct {
+		name  string
+		state codec.ProtoMarshaler
+		check func() error
+	}{
+		{timelocktypes.ModuleName, &timelock, func() error { return timelock.ValidateMainnetGenesis() }},
+		{tasktypes.ModuleName, &task, func() error { return checkMainnetTaskParams(task.Params) }},
+		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},
+		{hubtypes.ModuleName, nil, func() error { return checkMainnetTxPolicy(hub) }},
+		{banktypes.ModuleName, &bank, func() error { return checkMainnetSupply(bank) }},
+		{authtypes.ModuleName, &auth, func() error { return checkMainnetNodeSigners(auth, hub) }},
+		{custodytypes.ModuleName, &custody, func() error {
+			if err := checkMainnetCustody(chainID, custody, bank); err != nil {
+				return err
+			}
+			if err := checkMainnetSigners(custody, auth, hub.Params); err != nil {
+				return err
+			}
+			return checkMainnetSeats(custody, timelock, task)
+		}},
+		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
+		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
+	} {
+		if section.state != nil {
+			raw, ok := modules[section.name]
+			if !ok {
+				return fmt.Errorf("genesis of chain %q has no %s section", chainID, section.name)
+			}
+			if err := cdc.UnmarshalJSON(raw, section.state); err != nil {
+				return fmt.Errorf("decode %s genesis: %w", section.name, err)
+			}
+		}
+		if section.check == nil {
+			continue
+		}
+		if err := section.check(); err != nil {
+			return fmt.Errorf("%s genesis of chain %q: %w", section.name, chainID, err)
+		}
+	}
+	// Last, so that whoever gets this answer knows that nothing else is wrong.
+	if !materialLockReady {
+		return fmt.Errorf("verification.material_lock_rule %d is not ready: no mainnet can start until this program has the parameters for the recheck of unpaid orders", tasktypes.MaterialLockRuleWorker)
+	}
+	return nil
+}
+
+// modulesLeftOut are the modules of the source tree that are not in this program.
+var modulesLeftOut = []string{"emission", "stakebook"}
+
+func checkFeeRuleReady(params tasktypes.TaskParamsV1) error {
+	if params.Fee.FeeRuleVersion == tasktypes.TaskFeeRuleVersionV5 {
+		return fmt.Errorf("fee rule %d needs the native token", tasktypes.TaskFeeRuleVersionV5)
+	}
+	return nil
+}
+
+// checkMainnetSupply refuses the native token. The business denom may start at zero.
+func checkMainnetSupply(bank banktypes.GenesisState) error {
+	coins := bank.Supply
+	for _, balance := range bank.Balances {
+		coins = coins.Add(balance.Coins...)
+	}
+	if amount := coins.AmountOf(shared.NativeDenom); !amount.IsZero() {
+		return fmt.Errorf("the chain has no native token, but there are %s%s", amount, shared.NativeDenom)
+	}
+	return nil
+}
+
+// checkExportedFeeRule refuses an export with a fee rule this binary must not run.
+// No chain can have got there by itself: only an upgrade handler starts the rule.
+func checkExportedFeeRule(cdc codec.JSONCodec, chainID string, modules map[string]json.RawMessage) error {
+	raw, ok := modules[tasktypes.ModuleName]
+	if !ok {
+		return nil
+	}
+	var task tasktypes.GenesisState
+	if err := cdc.UnmarshalJSON(raw, &task); err != nil {
+		return fmt.Errorf("decode task genesis: %w", err)
+	}
+	if err := checkFeeRuleReady(task.Params); err != nil {
+		return fmt.Errorf("exported genesis of chain %q: %w", chainID, err)
+	}
+	return nil
+}
+
+func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
+	if err := checkFeeRuleReady(params); err != nil {
+		return err
+	}
+	if params.SchemaVersion < tasktypes.TaskParamsSchemaVersionV3 {
+		return fmt.Errorf("task schema_version must be at least %d, got %d", tasktypes.TaskParamsSchemaVersionV3, params.SchemaVersion)
+	}
+	if !params.Verification.V1ProtocolEnabled {
+		return fmt.Errorf("verification.v1_protocol_enabled must be true")
+	}
+	dispatch := params.Dispatch
+	if dispatch.DispatchChallengeWindowBlocks < tasktypes.RecommendedDispatchChallengeWindowBlocks ||
+		dispatch.DispatchChallengeResponseBlocks < tasktypes.RecommendedDispatchChallengeResponseBlocks {
+		return fmt.Errorf("a dispatch must stay open to challenge for %d blocks and to an answer for %d, got %d and %d",
+			tasktypes.RecommendedDispatchChallengeWindowBlocks, tasktypes.RecommendedDispatchChallengeResponseBlocks,
+			dispatch.DispatchChallengeWindowBlocks, dispatch.DispatchChallengeResponseBlocks)
+	}
+	if err := checkMainnetCompensation(dispatch); err != nil {
+		return err
+	}
+	if period := params.Verification.BatchSettlementPeriodBlocks; period < mainnetMinSettlementBlocks {
+		return fmt.Errorf("verification.batch_settlement_period_blocks must be at least %d, got %d", mainnetMinSettlementBlocks, period)
+	}
+	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
+		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
+	}
+	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
+		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
+	}
+	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
+		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
+	}
+	verification := params.Verification
+	tiers := [3]uint32{verification.TransitionCheatSlashTier1Bps, verification.TransitionCheatSlashTier2Bps, verification.TransitionCheatSlashTier3Bps}
+	if tiers != mainnetCheatSlashBps {
+		return fmt.Errorf("verification.transition_cheat_slash_tier1_bps to tier3 must be %v, got %v", mainnetCheatSlashBps, tiers)
+	}
+	return nil
+}
+
+// checkMainnetCompensation requires that a GPU node whose dispatch never got a record
+// has the time to claim, and that every tier pays.
+func checkMainnetCompensation(dispatch tasktypes.DispatchParamsV1) error {
+	if dispatch.DispatchCompensationClaimWindowBlocks < mainnetCompensationClaimBlocks ||
+		dispatch.DispatchCompensationRebuttalBlocks < mainnetCompensationRebuttalBlocks {
+		return fmt.Errorf("a compensation needs %d blocks to claim and %d to object, got %d and %d", mainnetCompensationClaimBlocks, mainnetCompensationRebuttalBlocks,
+			dispatch.DispatchCompensationClaimWindowBlocks, dispatch.DispatchCompensationRebuttalBlocks)
+	}
+	for tier := uint32(1); tier <= uint32(mainnetWorkerTiers); tier++ {
+		paid := false
+		for _, entry := range dispatch.PrefillCompensationByModelTier {
+			amount, err := shared.ParseAmount(entry.Amount)
+			paid = paid || err == nil && amount != 0 && entry.ResourceTier == tier
+		}
+		if !paid {
+			return fmt.Errorf("dispatch.prefill_compensation_by_model_tier pays nothing for tier %d", tier)
+		}
+	}
+	// A gateway below it cannot send records, so its account can always pay something.
+	if least, err := shared.ParseAmount(dispatch.BuilderCompensationAccountMinBalance); err != nil || least == 0 {
+		return fmt.Errorf("dispatch.builder_compensation_account_min_balance must be positive")
+	}
+	return nil
+}
+
+func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
+	if params.Phase0.NativeTokenEnabled {
+		return fmt.Errorf("phase0.native_token_enabled must be false: this program has no native token")
+	}
+	if !params.EconomicsEnabled() {
+		return fmt.Errorf("schema_version must be at least %d, with the economics group", hubtypes.HubParamsSchemaVersionV4)
+	}
+	if params.Service.WorkerQuotaPeriodValueBpsOfBond != 0 {
+		return fmt.Errorf("service.worker_quota_period_value_bps_of_bond must be 0: a GPU node takes orders without a quota")
+	}
+	if most, err := shared.ParseAmount(params.Economics.TreasuryAnnualSpendCap); err != nil || most == 0 {
+		return fmt.Errorf("economics.treasury_annual_spend_cap must be positive: zero sets no limit")
+	}
+	// Some rules still compare this one with their own windows, next to the time of
+	// economics.service_unbonding_seconds, which the parameters themselves bound.
+	if blocks := params.Service.ServiceUnbondingPeriodBlocks; blocks < mainnetServiceUnbondingBlocks {
+		return fmt.Errorf("service.service_unbonding_period_blocks must be at least %d, got %d", mainnetServiceUnbondingBlocks, blocks)
+	}
+	if blocks := params.Builder.BuilderFaultRetentionBlocks; blocks != mainnetFaultRetentionBlocks {
+		return fmt.Errorf("builder.builder_fault_retention_blocks must be %d, got %d", mainnetFaultRetentionBlocks, blocks)
+	}
+	for tier := uint32(1); tier <= mainnetWorkerTiers; tier++ {
+		if !slices.ContainsFunc(params.Service.WorkerBondFloorByTier, func(floor hubtypes.WorkerBondFloorV1) bool {
+			bond, err := shared.ParseAmount(floor.MinBond)
+			return floor.ResourceTier == tier && err == nil && bond != 0
+		}) {
+			return fmt.Errorf("service.worker_bond_floor_by_tier asks for no bond in tier %d", tier)
+		}
+	}
+	return nil
+}
+
+// checkMainnetTxPolicy requires blocks that enforce a fee from the start, in the
+// business denom, and no bridge: only custody members may create that denom.
+func checkMainnetTxPolicy(hub hubtypes.GenesisState) error {
+	if hub.TxPolicy == nil || !hub.TxPolicy.Params.Enabled() {
+		return fmt.Errorf("tx_policy.params.rule_version must be %d, or blocks take transactions without a fee", hubtypes.TxPolicyRuleVersionV1)
+	}
+	price, want := hub.TxPolicy.Params, hubtypes.RecommendedTxPolicyParams()
+	if price.MinGasPriceNumerator != want.MinGasPriceNumerator || price.MinGasPriceDenominator != want.MinGasPriceDenominator {
+		return fmt.Errorf("tx_policy.params: the gas price must be %d/%d, got %d/%d",
+			want.MinGasPriceNumerator, want.MinGasPriceDenominator, price.MinGasPriceNumerator, price.MinGasPriceDenominator)
+	}
+	if denom := hub.Params.Phase0.BusinessDenom; denom != hubtypes.DefaultBusinessDenom {
+		return fmt.Errorf("phase0.business_denom must be %s, the denom of the fees, got %q", hubtypes.DefaultBusinessDenom, denom)
+	}
+	if err := checkMainnetNoBridge(hub.Bridge); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkMainnetNoBridge requires a hub that knows no route. A new mainnet has no bridge,
+// and a coin that came over one would not be backed by what the members created.
+func checkMainnetNoBridge(bridge hubtypes.BridgeGenesisV1) error {
+	// In bytes, because a list that is absent and one that is empty are the same here.
+	none := hubtypes.DefaultGenesis().Bridge
+	got, err := bridge.Marshal()
+	if err != nil {
+		return err
+	}
+	want, err := none.Marshal()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("bridge must be left as in a default genesis: this chain has no bridge")
+	}
+	return nil
+}
+
+// checkMainnetNoWarpTokens requires the same of the module that would create the coins.
+func checkMainnetNoWarpTokens(modules map[string]json.RawMessage, cdc codec.JSONCodec) error {
+	raw, ok := modules[hlwarptypes.ModuleName]
+	if !ok {
+		return nil
+	}
+	var warp hlwarptypes.GenesisState
+	if err := cdc.UnmarshalJSON(raw, &warp); err != nil {
+		return fmt.Errorf("decode warp genesis: %w", err)
+	}
+	if len(warp.Tokens)+len(warp.RemoteRouters) != 0 {
+		return fmt.Errorf("warp genesis must have no tokens and no remote routers: this chain has no bridge")
+	}
+	return nil
+}
+
+// checkMainnetNodeSigners requires an account for every gateway and GPU node, whose
+// protocol messages need no fee. The chain cannot check a signature of an address that has none.
+func checkMainnetNodeSigners(auth authtypes.GenesisState, hub hubtypes.GenesisState) error {
+	accounts, err := authtypes.UnpackAccounts(auth.Accounts)
+	if err != nil {
+		return err
+	}
+	exists := make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		exists[account.GetAddress().String()] = true
+	}
+	need := func(who, address string) error {
+		if address != "" && !exists[address] {
+			return fmt.Errorf("%s %s has no account", who, address)
+		}
+		return nil
+	}
+	for _, builder := range hub.Builders {
+		if err := need("the service address of a gateway", builder.CurrentServiceAddress); err != nil {
+			return err
+		}
+	}
+	for _, node := range hub.CortexNodes {
+		if err := need("the service address of a GPU node", node.CurrentServiceAddress); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkMainnetCustody requires the totals of the accounts to say what they hold.
+// x/custody only reports a difference, because a running chain must not stop over one.
+func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank banktypes.GenesisState) error {
+	if len(custody.Proposals)+len(custody.DayUsages) != 0 {
+		return fmt.Errorf("a new chain has no custody proposals and no used daily limits")
+	}
+	balances := map[string]sdkmath.Int{}
+	for _, balance := range bank.Balances {
+		balances[balance.Address] = balance.Coins.AmountOf(hubtypes.DefaultBusinessDenom)
+	}
+	received := map[uint64]shared.Amount{}
+	none := shared.NewAmount(0)
+	for _, totals := range custody.Totals {
+		if totals.Paid != none {
+			return fmt.Errorf("custody %d has paid before the chain started", totals.CustodyId)
+		}
+		received[totals.CustodyId] = totals.Received
+	}
+	for _, account := range custody.Custodies {
+		if err := custodytypes.PresetRules().ValidateThreshold(chainID, len(account.MemberAddresses), account.Threshold); err != nil {
+			return fmt.Errorf("custody %d: %w", account.Id, err)
+		}
+		if err := custodytypes.PresetRules().ValidateHotKey(chainID, account.Id, account.Limits); err != nil {
+			return fmt.Errorf("custody %d: %w", account.Id, err)
+		}
+		booked, balance := sdkmath.ZeroInt(), sdkmath.ZeroInt()
+		if amount, ok := received[account.Id]; ok {
+			units, err := shared.ParseAmount(amount)
+			if err != nil {
+				return fmt.Errorf("custody %d: received: %w", account.Id, err)
+			}
+			booked = sdkmath.NewIntFromUint64(units)
+		}
+		if amount, ok := balances[account.Address]; ok {
+			balance = amount
+		}
+		if !balance.Equal(booked) {
+			return fmt.Errorf("custody %d holds %s%s but its totals say %s", account.Id, balance, hubtypes.DefaultBusinessDenom, booked)
+		}
+		// The allowed actions are fixed at genesis.
+		if balance.IsPositive() && !slices.Contains(account.AllowedActions, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER) {
+			return fmt.Errorf("custody %d holds coins and must be allowed to TRANSFER", account.Id)
+		}
+	}
+	return nil
+}
+
+// checkMainnetSeats requires a custody account, which acts only when several members
+// agree, wherever one address holds a power over other people's money: a single key
+// must not. The chain has no multisig keys, so nothing else can stand for several. The
+// account must also be able to give its place to another one, since what an account may
+// do is fixed at genesis.
+func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes.GenesisState, task tasktypes.GenesisState) error {
+	type kind = custodytypes.CustodyActionKind
+	type seat struct {
+		name, address string
+		needs         []kind
+	}
+	seats := []seat{
+		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		}},
+		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
+		}},
+	}
+	accounts := map[string]custodytypes.Custody{}
+	for _, account := range custody.Custodies {
+		accounts[account.Address] = account
+	}
+	for _, seat := range seats {
+		account, ok := accounts[seat.address]
+		if !ok {
+			return fmt.Errorf("%s must be a custody account of this genesis, got %q", seat.name, seat.address)
+		}
+		for _, action := range seat.needs {
+			if !slices.Contains(account.AllowedActions, action) {
+				return fmt.Errorf("%s: custody %d must be allowed to %s", seat.name, account.Id, action)
+			}
+		}
+	}
+	// The number of the foundation's account is a constant of the emergency lane, and the
+	// allowed actions are fixed at genesis.
+	foundation := accounts[custodytypes.CustodyAddress(timelocktypes.EmergencyFoundationCustodyID).String()]
+	for _, action := range []kind{
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+	} {
+		if !slices.Contains(foundation.AllowedActions, action) {
+			return fmt.Errorf("emergency upgrades: custody %d must exist and be allowed to %s", timelocktypes.EmergencyFoundationCustodyID, action)
+		}
+	}
+	// Governance may give these two only to another account that has the actions, and
+	// the allowed actions are fixed at genesis. With a single one, lost or stolen keys
+	// could never be replaced.
+	for _, seat := range seats {
+		able := 0
+		for _, account := range custody.Custodies {
+			if !slices.ContainsFunc(seat.needs, func(action kind) bool { return !slices.Contains(account.AllowedActions, action) }) {
+				able++
+			}
+		}
+		if able < 2 {
+			return fmt.Errorf("%s: at least two custody accounts must be allowed to %s, got %d", seat.name, seat.needs, able)
+		}
+	}
+	return nil
+}
+
+// checkMainnetSigners requires what the first transaction of a member needs while
+// all coins are in accounts without a key: an account, and a message without a fee.
+func checkMainnetSigners(custody custodytypes.GenesisState, auth authtypes.GenesisState, params hubtypes.HubParamsV2) error {
+	accounts, err := authtypes.UnpackAccounts(auth.Accounts)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, account := range accounts {
+		known[account.GetAddress().String()] = true
+	}
+	for _, account := range custody.Custodies {
+		for _, signer := range append([]string{account.Limits.HotOperatorAddress}, account.MemberAddresses...) {
+			if signer != "" && !known[signer] {
+				return fmt.Errorf("custody %d: %s needs an account in the auth genesis", account.Id, signer)
+			}
+		}
+	}
+	for _, url := range hubtypes.CustodyFeeBypassTypeURLs {
+		if !slices.Contains(params.Phase0.FeeBypassTypeUrls, url) {
+			return fmt.Errorf("fee_bypass_type_urls must contain %s: the members have no coins for a fee", url)
+		}
+	}
+	return nil
+}
+
+func checkMainnetSlashing(params slashingtypes.Params) error {
+	if params.SlashFractionDoubleSign.IsNil() || params.SlashFractionDoubleSign.LT(MainnetMinDoubleSignSlash) {
+		return fmt.Errorf("slash_fraction_double_sign must be at least %s, got %s", MainnetMinDoubleSignSlash, params.SlashFractionDoubleSign)
+	}
+	if params.SlashFractionDowntime.IsNil() || !params.SlashFractionDowntime.IsZero() {
+		return fmt.Errorf("slash_fraction_downtime must be 0: a validator that is offline is jailed and loses no stake")
+	}
+	return nil
+}
+
+// checkMainnetGovernance refuses test values. An expedited proposal would have less
+// than the full voting period, and x/gov has no switch for them, so their deposit
+// must be more than anyone can hold: amounts of this chain fit in 64 bits.
+func checkMainnetGovernance(gov govv1.GenesisState) error {
+	params := gov.Params
+	if params == nil || params.VotingPeriod == nil {
+		return fmt.Errorf("the parameters are missing")
+	}
+	if len(gov.Proposals) != 0 {
+		return fmt.Errorf("a new chain has no proposals: they would skip the checks made at submission")
+	}
+	for _, deposit := range []struct {
+		name  string
+		coins sdk.Coins
+	}{{"min_deposit", params.MinDeposit}, {"expedited_min_deposit", params.ExpeditedMinDeposit}} {
+		if len(deposit.coins) != 1 || deposit.coins[0].Denom != hubtypes.DefaultBusinessDenom || !deposit.coins[0].Amount.IsPositive() {
+			return fmt.Errorf("%s must be a positive amount of %s, got %s", deposit.name, hubtypes.DefaultBusinessDenom, deposit.coins)
+		}
+	}
+	if most := sdkmath.NewIntFromUint64(math.MaxUint64); params.ExpeditedMinDeposit[0].Amount.LTE(most) {
+		return fmt.Errorf("expedited_min_deposit must be above %s%s, which turns expedited proposals off", most, hubtypes.DefaultBusinessDenom)
+	}
+	if *params.VotingPeriod < mainnetMinVotingPeriod {
+		return fmt.Errorf("voting_period must be at least %s, got %s", mainnetMinVotingPeriod, *params.VotingPeriod)
+	}
+	for _, share := range []struct {
+		name, value string
+		least       sdkmath.LegacyDec
+	}{{"quorum", params.Quorum, mainnetMinQuorum}, {"threshold", params.Threshold, mainnetMinThreshold}} {
+		value, err := sdkmath.LegacyNewDecFromStr(share.value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", share.name, err)
+		}
+		if value.LT(share.least) {
+			return fmt.Errorf("%s must be at least %s, got %s", share.name, share.least, value)
+		}
+	}
+	return nil
+}

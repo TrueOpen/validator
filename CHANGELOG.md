@@ -23,17 +23,37 @@
   - Set the height only when every active Builder states rule 1 in its records.
     A Builder that does not know the later rule has its records refused from the
     height on, and owes compensation for the tickets it sent.
+  - A genesis may carry any height. Every Builder then has to know the later rule
+    from its first order.
   - While stakeless admission is on, a record whose later pass starts at a
     lower rank is accepted; earlier versions refuse it.
 - **Consensus-breaking: a closer bound on the handraise roots of an omission
   proof.** Same plan, in force from the upgrade. A root newer than the round's
   own counts for the last round only, and has to be ten blocks below
   `earliest_submit_height` instead of two.
-- **A chain can start with the native token.** `noded genesis apply-seed` takes an
-  `economics` section: it turns on the native token, the economic model and fee rule 5
-  with the values of a mainnet, prices every amount in `uto1`, and issues the genesis
-  supply. Everything the seed gives to other accounts comes out of the foundation's part.
-  A seed without the section gives the same genesis file as before.
+
+- **The version of a Builder set is kept with the task.** The terminal summary
+  takes it from the task instead of the Hub. New store row
+  `task_builder_set_version`, removed with the task. Consensus-breaking; not in
+  the genesis file, which is unchanged.
+
+- **The program for a chain without the native token.** Upgrade plan `usdc-modules`.
+  `x/emission` and `x/stakebook` are not part of the program, and a genesis or an
+  upgrade of a chain whose business denom is not `uusdc`, or with the native token or
+  fee rule 5, is refused. The upgrade adds the stores of `x/custody` and `x/timelock` and puts Hub parameter schema
+  version 4 in force. The `economics` section of a genesis seed writes the values of a
+  mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
+  The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
+  with another price is refused.
+
+- **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
+  and messages of rules that this version does not have yet are refused: Task
+  verification 209, 211-213, 232-237, 240-244, 246-249 and 251, dispatch 33-35, fee 16
+  and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
+  `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
+  enabled. The params hash frames every one of these groups and is compared with
+  wire's vectors; no existing hash changes.
+
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
   while the list below is empty, the value of every existing parameter body.
@@ -78,6 +98,12 @@
   - an audit whose material was not verified concludes `MATERIAL_UNAVAILABLE`:
     the user is refunded, nobody is paid and nobody is at fault;
   - a bundle is found invalid by at least two reference Verifiers.
+- **Start-up passes over held records.** The consistency checks at start no
+  longer refuse a state for records the chain itself holds
+  (`noded query held-rows`); the node logs them. For any other inconsistency
+  the start is still refused, and `TRUEOPEN_ACCEPT_INCONSISTENT_STATE=1` lets
+  the operator accept it; the upgrade runbook says when. Blocks are computed as
+  before, so nodes can switch one at a time.
 - **Configurable write buffer for application.db.** The new `app.toml` setting
   `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
   the state database in MiB (at most 256). The default 0 keeps the database's

@@ -58,17 +58,16 @@ func TestEndBlockContainsExactlyExpectedModules(t *testing.T) {
 	// Merkle insertions queued by task.EndBlocker; it never reads or mutates
 	// PerformanceScore or MarkGate state.
 	//
-	// "timelock", "stakebook" and "custody" move governance messages, stakes and
-	// shared accounts; none of them reads or writes PerformanceScore or MarkGate.
+	// "timelock" and "custody" move governance messages and shared accounts; neither
+	// reads or writes PerformanceScore or MarkGate.
 	expected := map[string]bool{
-		"custody":   true,
-		"gov":       true,
-		"hub":       true,
-		"shield":    true,
-		"stakebook": true,
-		"staking":   true,
-		"task":      true,
-		"timelock":  true,
+		"custody":  true,
+		"gov":      true,
+		"hub":      true,
+		"shield":   true,
+		"staking":  true,
+		"task":     true,
+		"timelock": true,
 	}
 
 	// Every module in the frozen EndBlockOrder must be in expected.
@@ -95,7 +94,6 @@ func TestEndBlockContainsExactlyExpectedModules(t *testing.T) {
 func TestBeginBlockContainsExactlyExpectedModules(t *testing.T) {
 	expected := map[string]bool{
 		"distribution": true,
-		"emission":     true,
 		"slashing":     true,
 		"evidence":     true,
 		"hub":          true,

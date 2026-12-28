@@ -3,10 +3,13 @@ package app
 import (
 	"testing"
 
-	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	"github.com/stretchr/testify/require"
+
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
-	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -32,13 +35,6 @@ func TestTrueOpenModuleAccountsAreRegisteredAndBlocked(t *testing.T) {
 		// shield-owned accounts.
 		{name: shieldtypes.ModuleName, wantBlocked: true, wantNoPerms: true},
 		{name: shieldtypes.PoolModuleName, wantBlocked: true, wantNoPerms: true},
-		// economic model accounts; emission is the issuer.
-		{name: emissiontypes.ModuleName, wantBlocked: true},
-		{name: emissiontypes.VestingModuleName, wantBlocked: true, wantNoPerms: true},
-		{name: emissiontypes.OverflowVaultModuleName, wantBlocked: true, wantNoPerms: true},
-		{name: emissiontypes.ValidatorCashModuleName, wantBlocked: true, wantNoPerms: true},
-		{name: stakebooktypes.ModuleName, wantBlocked: true, wantNoPerms: true},
-		{name: stakebooktypes.BootstrapPoolModuleName, wantBlocked: true, wantNoPerms: true},
 	}
 
 	for _, tc := range cases {
@@ -54,5 +50,17 @@ func TestTrueOpenModuleAccountsAreRegisteredAndBlocked(t *testing.T) {
 				t.Fatalf("blocked[%q] = %v, want %v", tc.name, blocked[tc.name], tc.wantBlocked)
 			}
 		})
+	}
+}
+
+// Coins sent to the account of a module that is left out could never leave it, and a
+// later upgrade that adds the module could not open its account.
+func TestTheAccountsOfTheModulesLeftOutTakeNoCoins(t *testing.T) {
+	app, ctx := custodyChain(t)
+	for _, name := range []string{"emission", "vesting", "overflow_vault", "validator_cash_pool", "stakebook", "bootstrap_pool"} {
+		require.NotContains(t, GetMaccPerms(), name)
+		send := banktypes.NewMsgSend(testAccount(1), authtypes.NewModuleAddress(name), sdk.NewCoins(sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, 1)))
+		_, err := app.MsgServiceRouter().Handler(send)(ctx, send)
+		require.ErrorContains(t, err, "not allowed to receive funds", name)
 	}
 }

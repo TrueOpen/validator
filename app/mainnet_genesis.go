@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -136,7 +137,7 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 		return checkExportedFeeRule(cdc, chainID, modules)
 	}
 	lower := bytes.ToLower(appState)
-	for _, address := range developmentAddresses {
+	for _, address := range slices.Concat(developmentAddresses, testnetCustodyAddresses()) {
 		raw, err := sdk.GetFromBech32(address, AccountAddressPrefix)
 		if err != nil {
 			return fmt.Errorf("development address %s: %w", address, err)

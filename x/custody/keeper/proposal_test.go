@@ -365,29 +365,6 @@ func TestARefusalHasAPlaceOfItsOwn(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrTooManyProposals)
 }
 
-// An account whose genesis still lists the retired action cannot take it, and a
-// proposal of it that is open from before has no effect.
-func TestExpeditingAnUpgradeIsRetired(t *testing.T) {
-	f := newFixture(t)
-	before := dump(f.ctx, f.key)
-	_, err := f.msg.CustodyExpediteUpgrade(f.ctx, &types.MsgCustodyExpediteUpgrade{MemberAddress: f.members[0], CustodyId: 1, OperationId: 7, Reason: "fault"})
-	require.ErrorIs(t, err, types.ErrActionRetired)
-	require.Equal(t, before, dump(f.ctx, f.key))
-
-	p := f.transfer(0, 1)
-	p.Kind = types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE
-	p.Action = types.CustodyAction{Content: &types.CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &types.CustodyExpediteUpgrade{OperationId: 7, Reason: "fault"}}}
-	p.ActionHash, err = types.ActionHash(f.ctx.ChainID(), 1, p.Id, p.MemberVersion, p.Action)
-	require.NoError(t, err)
-	require.NoError(t, f.k.Proposals.Set(f.ctx, p.Id, p))
-	for _, member := range f.members[1:3] {
-		_, err = f.approve(member, p)
-		require.NoError(t, err)
-	}
-	require.NotEqual(t, executed, f.get(p.Id).Status)
-	require.Empty(t, f.host.calls)
-}
-
 func TestSettingLimits(t *testing.T) {
 	f := newFixture(t)
 	valid := types.MsgCustodySetLimits{
@@ -420,7 +397,7 @@ func TestSettingLimits(t *testing.T) {
 	require.Equal(t, uint64(f.ctx.BlockTime().Unix())+2*delaySeconds, later.ExecutableTime)
 
 	bound := newFixture(t, func(c *types.Custody) {
-		c.AllowedActions = []types.CustodyActionKind{types.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP}
+		c.AllowedActions = []types.CustodyActionKind{types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES}
 		c.Limits.HotOperatorAddress, c.Limits.HotDestinationAddresses = "", nil
 	})
 	valid.HotOperatorAddress = bound.hot
@@ -638,16 +615,6 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 		}
 	}
 
-	// The account of the team has a bound of its own, two of three.
-	team := f.custody()
-	team.Id = types.TeamCustodyID
-	for members, ok := range map[int]bool{2: false, 3: true, 4: false} {
-		err := f.k.checkAction(f.ctx, team, types.CustodyAction{Content: &types.CustodyAction_SetMembers{
-			SetMembers: &types.CustodySetMembers{MemberAddresses: f.members[:members], Threshold: 2},
-		}})
-		require.Equal(t, ok, err == nil, "2 of %d: %v", members, err)
-	}
-
 	for chainID, refused := range map[string]bool{"trueopen-1": true, "": true, "trueopen-testnet-1": false, "trueopen-devnet-1": false} {
 		source := newFixture(t, func(c *types.Custody) { c.Threshold = 1 })
 		gs, err := source.k.ExportGenesis(source.ctx)
@@ -661,7 +628,7 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 		}
 	}
 
-	// The import takes the bound of the account itself, too.
+	// The import has the least number of members, too.
 	source := newFixture(t, func(c *types.Custody) { c.MemberAddresses, c.Threshold = c.MemberAddresses[:3], 2 })
 	gs, err := source.k.ExportGenesis(source.ctx)
 	require.NoError(t, err)
@@ -669,10 +636,13 @@ func TestAMainnetBoundsTheThreshold(t *testing.T) {
 	require.ErrorContains(t, target.k.InitGenesis(target.ctx.WithChainID("trueopen-1"), *gs), "at least 5 members")
 }
 
-func TestOnlyTheExchangeGetsAHotKeyOnAMainnet(t *testing.T) {
-	const most = uint64(50_000_000_000_000)
-	limits := func(chainID string, id uint64, operator string, daily uint64) error {
+// No account of a mainnet has a hot key until it is decided what one may take out. Then
+// only the operations account gets one.
+func TestAMainnetHasNoHotKeyYet(t *testing.T) {
+	const most = uint64(50_000)
+	limits := func(rules types.Rules, chainID string, id uint64, operator string, daily uint64) error {
 		f := newFixture(t)
+		f.k.rules = rules
 		custody := f.custody()
 		custody.Id = id
 		return f.k.checkAction(f.ctx.WithChainID(chainID), custody, types.CustodyAction{Content: &types.CustodyAction_SetLimits{
@@ -680,15 +650,19 @@ func TestOnlyTheExchangeGetsAHotKeyOnAMainnet(t *testing.T) {
 		}})
 	}
 	hot := addressOf(0x72)
-	for _, id := range []uint64{types.LiquidityCustodyID, types.FoundationCustodyID, types.InvestorCustodyID, 5} {
-		require.ErrorContains(t, limits("trueopen-1", id, hot, 1), "must have no hot operator")
-		require.NoError(t, limits("trueopen-1", id, "", 0))
-		require.NoError(t, limits("trueopen-testnet-1", id, hot, most+1))
+	now, later := types.PresetRules(), types.PresetRules()
+	later.MainnetMaxHotDailyLimit = most
+	for _, id := range []uint64{types.IssuerCustodyID, types.OperationsCustodyID, types.FoundationCustodyID, 4} {
+		require.ErrorContains(t, limits(now, "trueopen-1", id, hot, 1), "must have no hot operator")
+		require.NoError(t, limits(now, "trueopen-1", id, "", 0))
+		require.NoError(t, limits(now, "trueopen-testnet-1", id, hot, most+1))
+		if id != types.OperationsCustodyID {
+			require.ErrorContains(t, limits(later, "trueopen-1", id, hot, 1), "must have no hot operator")
+		}
 	}
-	require.NoError(t, limits("trueopen-1", types.ExchangeCustodyID, hot, most))
-	require.NoError(t, limits("trueopen-1", types.ExchangeCustodyID, "", 0))
+	require.NoError(t, limits(later, "trueopen-1", types.OperationsCustodyID, hot, most))
 	for _, daily := range []uint64{0, most + 1} {
-		require.ErrorContains(t, limits("trueopen-1", types.ExchangeCustodyID, hot, daily), "hot_daily_limit must be in [1, 50000000000000]")
+		require.ErrorContains(t, limits(later, "trueopen-1", types.OperationsCustodyID, hot, daily), "hot_daily_limit must be in [1, 50000]")
 	}
 }
 

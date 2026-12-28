@@ -67,7 +67,7 @@ type genesisSeed struct {
 	VrfKeys []genesisSeedVrfKey `json:"vrf_keys,omitempty"`
 	// SlashingParams sets what a Validator loses for misbehaving.
 	SlashingParams genesisSeedSlashingParams `json:"slashing_params"`
-	// Economics, when set, starts the chain with the native token.
+	// Economics, when set, starts the chain at the values of a mainnet.
 	Economics *genesisSeedEconomics `json:"economics,omitempty"`
 }
 
@@ -889,7 +889,7 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 		return nil, fmt.Errorf("validate seeded hub genesis: %w", err)
 	}
 	if seed.Economics != nil {
-		if err := seed.Economics.issue(cdc, document, appState, chainID, &auth, &bank); err != nil {
+		if err := seed.Economics.addCustody(cdc, appState, businessDenom, &auth, &bank); err != nil {
 			return nil, fmt.Errorf("economics: %w", err)
 		}
 	}
@@ -965,11 +965,6 @@ func applySDKGenesisParams(cdc codec.Codec, appState map[string]json.RawMessage,
 	}
 	// Keep the SDK v0.53.6 policy: only a veto result forfeits the deposit.
 	// GovernedGovBankKeeper redirects that forfeiture to trueopen_treasury.
-	if shieldtypes.RequiresMainnetSafeguards(chainID) {
-		// app.CheckMainnetGenesis asks for it: the SDK's 0.334 would apply on top of
-		// the quorums of stake voting.
-		governance.Params.Quorum = "0.15"
-	}
 	governance.Params.BurnVoteQuorum = false
 	governance.Params.BurnProposalDepositPrevote = false
 	governance.Params.BurnVoteVeto = true
