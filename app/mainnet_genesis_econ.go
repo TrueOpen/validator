@@ -112,9 +112,10 @@ var (
 // See docs/UPGRADING_economic_model.md for what has to be done first.
 const feeRule5Ready = false
 
-// materialLockReady says whether a chain with real value may use
-// tasktypes.MaterialLockRuleWorker. It needs the recheck of earlier orders first.
-const materialLockReady = false
+// materialLockReady says whether a chain with real value may start with
+// tasktypes.MaterialLockRuleWorker, the only rule it may have. The rule needs the recheck
+// of unpaid orders first, so until then no such chain starts. Only tests set it.
+var materialLockReady = false
 
 // checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the
 // economic model and the parameters it relies on. Genesis import compares the
@@ -231,7 +232,10 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
 	}
-	if params.Verification.MaterialLockRule == tasktypes.MaterialLockRuleWorker && !materialLockReady {
+	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
+		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
+	}
+	if !materialLockReady {
 		return fmt.Errorf("verification.material_lock_rule %d is not ready", tasktypes.MaterialLockRuleWorker)
 	}
 	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {

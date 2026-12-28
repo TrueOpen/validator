@@ -75,6 +75,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
+	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
 	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
 	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
@@ -144,6 +145,20 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		authtypes.ModuleName: cdc.MustMarshalJSON(g.auth), banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
 		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
 	}
+}
+
+// The other tests of a mainnet genesis are about the chain that may start.
+var materialLockShipped = materialLockReady
+
+func init() { materialLockReady = true }
+
+func TestNoMainnetStartsBeforeTheRecheckOfUnpaidOrders(t *testing.T) {
+	require.False(t, materialLockShipped, "set it only together with the recheck")
+	params := newMainnetGenesis().task.Params
+	require.NoError(t, checkMainnetTaskParams(params))
+	materialLockReady = false
+	t.Cleanup(func() { materialLockReady = true })
+	require.ErrorContains(t, checkMainnetTaskParams(params), "material_lock_rule 1 is not ready")
 }
 
 func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
@@ -309,7 +324,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"v1_protocol_enabled must be true":        func(g *mainnetGenesis) { g.task.Params.Verification.V1ProtocolEnabled = false },
 		"task schema_version must be at least 3":  func(g *mainnetGenesis) { g.task.Params.SchemaVersion = 2 },
 		"max_evidence_retention_blocks must be 2": func(g *mainnetGenesis) { g.task.Params.Evidence.MaxEvidenceRetentionBlocks-- },
-		"material_lock_rule 1 is not ready":       func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithRecommendedMaterialLock() },
+		"material_lock_rule must be 1":            func(g *mainnetGenesis) { g.task.Params.Verification.MaterialLockRule = 0 },
 		"must be [500 2000 10000], got [500 1999": func(g *mainnetGenesis) { g.task.Params.Verification.TransitionCheatSlashTier2Bps-- },
 		"builder_fault_retention_blocks must be":  func(g *mainnetGenesis) { g.hub.Params.Builder.BuilderFaultRetentionBlocks-- },
 		"cheat_rolling_window_blocks must be 648": func(g *mainnetGenesis) { g.task.Params.Verification.CheatRollingWindowBlocks-- },
