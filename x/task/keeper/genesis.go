@@ -389,6 +389,11 @@ func (k Keeper) initGenesisPrimaries(ctx context.Context, genesis types.GenesisS
 		if has {
 			return fmt.Errorf("duplicate task builder selection primary key")
 		}
+		if state.BuilderSetRefReleased {
+			if err := k.keepTaskBuilderSetVersion(ctx, taskID, state); err != nil {
+				return err
+			}
+		}
 		if err := k.StoreTaskBuilderSelection(ctx, taskID, state); err != nil {
 			return err
 		}
@@ -724,6 +729,10 @@ func (k Keeper) validateGenesisHubRefs(ctx context.Context, genesis types.Genesi
 		setPruned := errors.Is(err, collections.ErrNotFound) && state.BuilderSetRefReleased
 		if !setPruned && (err != nil || !bytes.Equal(set.BuilderSetHash, state.BuilderSetHash)) {
 			return fmt.Errorf("task Builder selection references a missing or conflicting Hub BuilderSet")
+		}
+		if setPruned {
+			// A ref is found through the set's own record.
+			continue
 		}
 		held, err := k.hubKeeper.HasBuilderSetTaskRef(ctx, state.TaskId, state.BuilderSetId)
 		if err != nil {

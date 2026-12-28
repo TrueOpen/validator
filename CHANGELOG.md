@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The version of a Builder set is kept with the task.** The terminal summary
+  takes it from the task instead of the Hub. New store row
+  `task_builder_set_version`, removed with the task. Consensus-breaking; not in
+  the genesis file, which is unchanged.
+
 - **The program for a chain without the native token.** Upgrade plan `usdc-modules`.
   `x/emission` and `x/stakebook` are not part of the program, and a genesis or an
   upgrade of a chain whose business denom is not `uusdc`, or with the native token or
