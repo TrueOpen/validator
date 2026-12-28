@@ -47,6 +47,14 @@ func fundMintAccount(tb testing.TB, app *App, ctx sdk.Context, coins sdk.Coins) 
 	require.True(tb, ok)
 	require.NoError(tb, guard.Keeper.MintCoins(ctx, hlwarptypes.ModuleName, coins))
 	require.NoError(tb, app.BankKeeper.SendCoinsFromModuleToModule(ctx, hlwarptypes.ModuleName, minttypes.ModuleName, coins))
+
+	// No record says where these coins come from, so count them as there from the start.
+	totals, err := app.IssuanceKeeper.Totals.Get(ctx)
+	require.NoError(tb, err)
+	opening, err := shared.ParseAmount(totals.OpeningSupply)
+	require.NoError(tb, err)
+	totals.OpeningSupply = shared.NewAmount(opening + coins.AmountOf(hubtypes.DefaultBusinessDenom).Uint64())
+	require.NoError(tb, app.IssuanceKeeper.Totals.Set(ctx, totals))
 }
 
 func newTestApp(t *testing.T) *App {
@@ -108,6 +116,9 @@ func custodyGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []byte)
 
 	addBankSupply(t, app, state, sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, 1_000_000_000), testAccount(1).String())
 	addBankSupply(t, app, state, sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, 7), custodytypes.CustodyAddress(1).String())
+	issuance := issuancetypes.DefaultGenesis()
+	issuance.Totals.OpeningSupply = shared.NewAmount(1_000_000_007)
+	state[issuancetypes.ModuleName] = cdc.MustMarshalJSON(issuance)
 	return state, valHash
 }
 
