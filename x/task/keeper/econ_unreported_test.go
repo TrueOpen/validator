@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -139,7 +140,7 @@ func TestAWaitingOrderCanLoseItsEmission(t *testing.T) {
 			require.Empty(t, hookFailures(sdk.UnwrapSDKContext(f.ctx).EventManager().Events()))
 			require.Len(t, stub.forfeited, tc.forfeited)
 			for _, taken := range stub.forfeited {
-				require.Equal(t, econTestDay, taken.day, "the day the Worker took the order on")
+				require.Equal(t, fmt.Sprint(econTestDay, " ", f.worker, " ", false), taken, "the day the Worker took the order on")
 			}
 			compute, paid := uint64(0), 0
 			for _, flow := range stub.flows {
