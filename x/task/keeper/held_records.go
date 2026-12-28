@@ -2,11 +2,15 @@ package keeper
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"math"
 
 	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -16,9 +20,41 @@ type heldRecordKey struct {
 	raw        []byte
 }
 
-// SetHeldRecordsAside removes from ctx what the held rows leave behind: the
-// records of a held session, task or ticket that cannot be read, and a held
-// index row whose record does not exist. It returns their names. A consistency
+// HoldStageDutyRecords holds the records that a recount of the stage duties
+// passed over, in place of those the recount before held. No queue tries them
+// again; the next recount does.
+func (k Keeper) HoldStageDutyRecords(ctx context.Context, skipped []hubtypes.SkippedRecord) error {
+	for _, name := range []string{k.TaskCandidateFact.GetName(), k.TaskStageHandraiseUnion.GetName(), hubtypes.CortexNodeRecords} {
+		if err := k.Sweep.RowHolds.Clear(ctx, collections.NewPrefixedPairRange[string, []byte](name)); err != nil {
+			return err
+		}
+	}
+	height := uint64(sdk.UnwrapSDKContext(ctx).BlockHeight())
+	for _, record := range skipped {
+		const attempts, retry = 1, math.MaxUint64
+		if err := k.Sweep.RowHolds.Set(ctx, collections.Join(record.Collection, record.Key), collections.Join[uint64, uint64](attempts, retry)); err != nil {
+			return err
+		}
+		if err := k.reportSweepRow(ctx, record.Collection, hex.EncodeToString(record.Key), attempts, height, retry, record.Cause); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// IsRecordHeld tells whether the record itself is held.
+func (k Keeper) IsRecordHeld(ctx context.Context, record hubtypes.SkippedRecord) (bool, error) {
+	return k.Sweep.RowHolds.Has(ctx, collections.Join(record.Collection, record.Key))
+}
+
+func appendSkipped[K, V any](skipped []hubtypes.SkippedRecord, records collections.Map[K, V], key K, cause error) ([]hubtypes.SkippedRecord, error) {
+	raw, err := encodeSweepKey(records, key)
+	return append(skipped, hubtypes.SkippedRecord{Collection: records.GetName(), Key: raw, Cause: cause}), err
+}
+
+// SetHeldRecordsAside removes from ctx what the held rows leave behind: a held
+// record that cannot be read, the records of a held session, task or ticket that
+// cannot be read, and a held index row whose record does not exist. It returns their names. A consistency
 // check that passes afterwards has found nothing else.
 //
 // ctx must be a cache that is thrown away.
@@ -38,9 +74,16 @@ func (k Keeper) SetHeldRecordsAside(ctx context.Context) ([]string, error) {
 		heldRecordKey
 		id [types.Hash32Len]byte
 	}
-	var rows []heldRow
+	var (
+		rows    []heldRow
+		records []heldRecordKey
+	)
 	if err := k.Sweep.RowHolds.Walk(ctx, nil, func(key sweepRowHoldKey, _ uint64Pair) (bool, error) {
 		index, found := collectionByName[key.K1()]
+		if found && !isIndex(index) {
+			records = append(records, heldRecordKey{key.K1(), append(append([]byte(nil), index.GetPrefix()...), key.K2()...)})
+			return false, nil
+		}
 		// Every index with an identifier starts with the height of the row.
 		const heightLen = 8
 		if !found || len(key.K2()) < heightLen+types.Hash32Len {
@@ -65,14 +108,26 @@ func (k Keeper) SetHeldRecordsAside(ctx context.Context) ([]string, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if len(hasRecord) == 0 {
-		return nil, nil
-	}
-
 	store := k.storeService.OpenKVStore(ctx)
 	var aside []heldRecordKey
+	for _, record := range records {
+		value, err := store.Get(record.raw)
+		if err != nil {
+			return nil, err
+		}
+		if value == nil || k.recordIsReadable(collectionByName[record.collection], value) {
+			continue
+		}
+		if err := store.Delete(record.raw); err != nil {
+			return nil, err
+		}
+		aside = append(aside, record)
+	}
 	for _, collection := range k.Schema.ListCollections() {
-		if working[collection.GetName()] || collection.ValueCodec().ValueType() == (collections.NoValue{}).ValueType() {
+		if len(hasRecord) == 0 {
+			break
+		}
+		if working[collection.GetName()] || isIndex(collection) {
 			continue
 		}
 		prefix := collection.GetPrefix()
@@ -115,15 +170,28 @@ func (k Keeper) SetHeldRecordsAside(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
+// isIndex tells whether the rows of a collection are keys without a record.
+func isIndex(collection collections.Collection) bool {
+	return collection.ValueCodec().ValueType() == (collections.NoValue{}).ValueType()
+}
+
 func (k Keeper) recordIsReadable(collection collections.Collection, value []byte) bool {
-	if collection.GetName() == k.Stream.GetName() {
-		stored, err := k.Stream.ValueCodec().Decode(value)
-		if err != nil {
-			return false
-		}
-		_, err = k.ProjectStreamStore(stored)
-		return err == nil
+	var err error
+	switch collection.GetName() {
+	case k.Stream.GetName():
+		err = readable(k.Stream, value, k.ProjectStreamStore)
+	case k.TaskCandidateFact.GetName():
+		err = readable(k.TaskCandidateFact, value, k.ProjectTaskCandidateFactStore)
+	default:
+		_, err = collection.ValueCodec().Decode(value)
 	}
-	_, err := collection.ValueCodec().Decode(value)
 	return err == nil
+}
+
+func readable[K, V, S any](records collections.Map[K, V], value []byte, project func(V) (S, error)) error {
+	stored, err := records.ValueCodec().Decode(value)
+	if err == nil {
+		_, err = project(stored)
+	}
+	return err
 }

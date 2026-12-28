@@ -306,7 +306,7 @@ func New(
 		// imported round closes without it, ending its hand-raises, while the
 		// Hub count exported with them stays. Rebuild the count from the
 		// imported Task state before anything checks or uses it.
-		if err := app.reconcilePendingStageDuties(ctx, "genesis"); err != nil {
+		if err := app.reconcilePendingStageDuties(ctx, "genesis", nil); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis stage duties: %w", err)
 		}
 		if err := app.reconcileShieldReservedPartialWithdrawSlots(ctx); err != nil {
@@ -445,7 +445,12 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if duePlan, due, err := app.upgradeDueAtNextBlock(sdkCtx); err != nil {
 		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
 	} else if !due {
-		if err := state.ensureConsistent("TrueOpen stage duties", app.ensurePendingStageDutyCounts); err != nil {
+		if err := state.ensureConsistent("TrueOpen stage duties", func(ctx sdk.Context) error {
+			return app.ensurePendingStageDutyCounts(ctx, func() ([]string, error) {
+				_, held, err := state.withoutHeldRecords()
+				return held, err
+			})
+		}); err != nil {
 			return err
 		}
 	} else if (duePlan.Name == ShieldedPoolV2UpgradeName || duePlan.Name == UnifiedDevnetV0611UpgradeName) &&
