@@ -5,7 +5,8 @@
 - `x/emission` and `x/stakebook` are not part of it: no store, no messages, no queries,
   no block steps. Their source stays in the repository. `make check-split` fails when
   the program is built with them again.
-- It refuses to start a chain that has `native_token_enabled`, any `uto1`, or fee rule 5.
+- It refuses a genesis, and the upgrade below refuses a chain, with
+  `native_token_enabled`, any `uto1`, or fee rule 5. An ordinary start does not look.
 - `x/custody` and `x/timelock` work without them. A custody account holds `uusdc`. Of
   its messages the router refuses the six that belong to a module left out, or to the
   retired way past the wait: AllocateBootstrap, RecallBootstrap, ClaimVested,
@@ -29,6 +30,10 @@ force. From then on:
 A record or a proposal that cannot be read or written stays as it is, and the upgrade
 goes on. The events `hub_upgrade_record_skipped` and `upgrade_proposal_fault` name each
 one; look for them after the upgrade.
+
+On `trueopen-testnet-1`, and on no other chain, the upgrade also opens the custody
+accounts 1 to 3, each with five test keys of which three have to agree. Governance gives
+them their seats afterwards.
 
 The program mounts both stores from its first start, so it does not start on an older
 chain outside this upgrade. All validators change to it at one height.

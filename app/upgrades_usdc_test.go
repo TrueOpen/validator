@@ -13,6 +13,8 @@ import (
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/stretchr/testify/require"
 
+	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -176,6 +178,51 @@ func TestUsdcModulesUpgradeShortensTheTestnetTimelock(t *testing.T) {
 		params, err := app.TimelockKeeper.Params.Get(ctx)
 		require.NoError(t, err)
 		require.Equal(t, want, params.DelaySeconds, chainID)
+	}
+}
+
+// Only the public testnet gets custody accounts from the upgrade. A mainnet has them
+// from its genesis.
+func TestUsdcModulesUpgradeOpensCustodyOnTheTestnetOnly(t *testing.T) {
+	app := bootAppMinimal(t)
+	for chainID, opened := range map[string]bool{"trueopen-testnet-1": true, "trueopen-testnet-2": false, "trueopen-1": false, SimAppChainID: false} {
+		ctx, _ := app.NewUncachedContext(false, cmtproto.Header{ChainID: chainID, Height: 2}).CacheContext()
+		require.NoError(t, app.usdcModulesUpgrade().afterMigrations(ctx))
+		genesis, err := app.CustodyKeeper.ExportGenesis(ctx)
+		require.NoError(t, err)
+		if !opened {
+			require.Empty(t, genesis.Custodies, chainID)
+			continue
+		}
+		require.Len(t, genesis.Custodies, 3)
+		seen := map[string]bool{}
+		for i, custody := range genesis.Custodies {
+			require.Equal(t, uint64(i+1), custody.Id)
+			require.Equal(t, uint32(3), custody.Threshold)
+			require.Len(t, custody.MemberAddresses, 5)
+			require.Equal(t, mainnetCustodyActions[custody.Id], custody.AllowedActions)
+			for _, member := range custody.MemberAddresses {
+				require.False(t, seen[member], "no key signs for two accounts")
+				seen[member] = true
+				require.True(t, app.AuthKeeper.HasAccount(ctx, sdk.MustAccAddressFromBech32(member)))
+			}
+		}
+		// They work: a member proposes and two others agree.
+		members := genesis.Custodies[0].MemberAddresses
+		msgs := custodykeeper.NewMsgServerImpl(app.CustodyKeeper)
+		proposal, err := msgs.CustodySetMembers(ctx, &custodytypes.MsgCustodySetMembers{
+			MemberAddress: members[0], CustodyId: 1, MemberAddresses: members, Threshold: 4,
+		})
+		require.NoError(t, err)
+		stored, err := app.CustodyKeeper.Proposals.Get(ctx, proposal.ProposalId)
+		require.NoError(t, err)
+		for _, member := range members[1:3] {
+			_, err = msgs.CustodyApprove(ctx, &custodytypes.MsgCustodyApprove{MemberAddress: member, CustodyId: 1, ProposalId: stored.Id, ActionHash: stored.ActionHash})
+			require.NoError(t, err)
+		}
+		stored, err = app.CustodyKeeper.Proposals.Get(ctx, stored.Id)
+		require.NoError(t, err)
+		require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_WAITING, stored.Status)
 	}
 }
 

@@ -19,6 +19,8 @@ const UsdcModulesUpgradeName = "usdc-modules"
 //   - ends the open proposals that skip the timelock. That comes after schema version 4,
 //     because it decides which proposal contents are retired.
 //
+// On the public testnet it also opens the three custody accounts, with test keys.
+//
 // It does not check the references between modules. An error here stops the chain, and
 // every node checks them when it starts.
 func (app *App) usdcModulesUpgrade() upgrade {
@@ -27,6 +29,9 @@ func (app *App) usdcModulesUpgrade() upgrade {
 		storeUpgrades: &storetypes.StoreUpgrades{Added: []string{custodytypes.StoreKey, timelocktypes.StoreKey}},
 		afterMigrations: func(ctx sdk.Context) error {
 			if err := app.shortenTestnetTimelock(ctx); err != nil {
+				return err
+			}
+			if err := app.openTestnetCustody(ctx); err != nil {
 				return err
 			}
 			if err := app.TaskKeeper.QueueUnrefundedTasks(ctx); err != nil {
