@@ -99,6 +99,10 @@ func (m msgServer) ReportProbeRefusal(ctx context.Context, req *types.MsgReportP
 	if !sameCandidateMember(ticket.Target, reject.Member) || !sameCandidateMember(ticket.Target, req.StandingHandraise.Member) {
 		return nil, errorsmod.Wrap(types.ErrInvalidProbeRefusal, "the reject, the handraise and the ticket name different Workers")
 	}
+	if ticket.IssueHeight != 0 || ticket.AnswerByMs != 0 {
+		// This report covers tickets without an input attestation only.
+		return nil, errorsmod.Wrap(types.ErrInvalidProbeRefusal, "a probe ticket carries no issue_height")
+	}
 	// The report comes while the order could still be recorded.
 	deadline, overflow := checkedHeightAdd(issued, params.Dispatch.RecordDeadlineBlocks)
 	if overflow || height < issued || height > deadline {

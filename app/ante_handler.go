@@ -21,7 +21,7 @@ func (app *App) installBridgeAnteHandler() error {
 	}
 	bootstrap := appbridge.NewBootstrapFeeExemption(app.HubKeeper)
 	app.txPolicy = &txPolicyDecorator{
-		hub: app.HubKeeper, task: app.TaskKeeper, custody: app.CustodyKeeper, codec: app.AuthKeeper.AddressCodec(),
+		hub: app.HubKeeper, task: policyDuties{app.TaskKeeper, app.TimelockKeeper}, custody: app.CustodyKeeper, codec: app.AuthKeeper.AddressCodec(),
 		bridgeBootstrap: bootstrap.IsExempt, whileOff: app.v1FeeExemption,
 		pool: newTxPolicyPool(app.HubKeeper, app.TaskKeeper, app.AuthKeeper),
 	}

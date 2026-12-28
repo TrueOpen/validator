@@ -95,13 +95,14 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/task.v1.MsgRespondDispatchChallenge":    v1FeeRoleBuilder,
 	"/task.v1.MsgRebutDispatchCompensation":   v1FeeRoleBuilder,
 	// Members and hot operators of custody accounts
+	"/custody.v1.MsgCustodyAcceptCanceller":   v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyAllocateBootstrap": v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyApprove":           v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyBeneficiary":       v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyBuilderPayee":      v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyCancel":            v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyCancelTimelocked":  v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyExpediteUpgrade":   v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyProposeEmergency":  v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyClaimVested":       v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyHotWithdraw":       v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyRecallBootstrap":   v1FeeRoleCustody,
@@ -109,6 +110,8 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/custody.v1.MsgCustodySetLimits":         v1FeeRoleCustody,
 	"/custody.v1.MsgCustodySetMembers":        v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyTransfer":          v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyVetoEmergency":     v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyWithdrawEmergency": v1FeeRoleCustody,
 }
 
 // v1FeeExemptionState is what the decorator reads from the chain.

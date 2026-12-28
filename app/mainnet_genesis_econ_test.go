@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -48,6 +49,7 @@ func newMainnetGenesis() mainnetGenesis {
 		auth: authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
 	}
 	g.hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
+	g.hub.Params = g.hub.Params.WithV1C3Recommended()
 	params := &g.hub.Params
 	params.Beacon.VrfRequiredFromHeight = 1
 	params.Phase0.BusinessDenom, params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
@@ -55,12 +57,36 @@ func newMainnetGenesis() mainnetGenesis {
 	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
 	params.Treasury.ModelProfileRegistrationFee = shared.NewAmount(1_000 * to1)
 	params.Service.WorkerQuotaPeriodValueBpsOfBond = 0
+	params.Service.ServiceUnbondingPeriodBlocks, params.Service.RecordRetentionBlocks = 3_628_800, 3_628_800
+	params.Service.StopDispatchOnUnbondRequest, params.Service.UnbondRequiresNoOpenTasks, params.Service.MinValidatorSeparation = true, true, true
+	params.DispatchWeight.StakelessAdmission = false
+	for i, bond := range []uint64{120_000, 180_000, 250_000, 300_000, 300_000} {
+		params.Service.WorkerBondFloorByTier = append(params.Service.WorkerBondFloorByTier, hubtypes.WorkerBondFloorV1{ResourceTier: uint32(i + 1), MinBond: shared.NewAmount(bond * to1)})
+	}
+	params.Builder.BuilderFaultRetentionBlocks = 3_628_800
+	g.slashing.Params.SlashFractionDowntime = sdkmath.LegacyZeroDec()
+	g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(20, 2)
+	g.emission.Bucket = emissiontypes.BucketState{
+		Water: shared.NewAmount(0), SupplySideStandard: shared.NewAmount(13_440_000 * to1), BuilderSideStandard: shared.NewAmount(3_780_000 * to1),
+		ValidatorFloor: shared.NewAmount(300_000 * to1), Day: 20_832, GenesisDay: 20_833,
+	}
+	g.task.Params = g.task.Params.WithV1Recommended(1)
+	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 216_000
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
+	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
+	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
+	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
+	g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
 	g.stakebook.Params.ValidatorVotesNeedMajority = true
+	for i, limit := range []uint64{300_000, 30_000_000, 30_000_000, 150_000_000} { // GPU, validator, gateway, channel
+		g.stakebook.Params.BootstrapRoleCaps[i].PerAddressCap = shared.NewAmount(limit * to1)
+	}
+	g.stakebook.Params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(10_000_000 * to1)
 	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
 	g.emission.Params.OperatorDailyRewardBpsOfBond = emissiontypes.RecommendedOperatorDailyRewardBpsOfBond
+	g.emission.Params.MaxOrderAmount = shared.NewAmount(50_000_000_000)
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
 		beneficiary := custodytypes.CustodyAddress(4)
@@ -81,19 +107,19 @@ func newMainnetGenesis() mainnetGenesis {
 	*params = params.WithCustodyFeeBypass()
 	setAccounts(&g, append(members, sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String())...)
 	actions := map[uint64][]custodytypes.CustodyActionKind{
-		1: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE},
-		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE},
-		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES},
-		4: {
+		1: {
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
-			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
 		},
+		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY},
+		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY},
+		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
 		5: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
 	}
 	g.stakebook.Params.BootstrapOperatorAddress = custodytypes.CustodyAddress(3).String()
 	g.task.Params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(3).String()
 	g.emission.BuilderPayees = []emissiontypes.BuilderPayee{{
-		Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION, PayeeAddress: custodytypes.CustodyAddress(4).String(),
+		Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION, PayeeAddress: custodytypes.CustodyAddress(3).String(),
 	}}
 	g.stakebook.BootstrapPool.Available = shared.NewAmount(300_000_000 * to1)
 	for id, amount := range map[uint64]uint64{1: 250_000_000 * to1, 2: 210_000_000 * to1, 3: 500_000_000 * to1, 4: 0, 5: 0} {
@@ -121,6 +147,20 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		authtypes.ModuleName: cdc.MustMarshalJSON(g.auth), banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
 		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
 	}
+}
+
+// The other tests of a mainnet genesis are about the chain that may start.
+var materialLockShipped = materialLockReady
+
+func init() { materialLockReady = true }
+
+func TestNoMainnetStartsBeforeTheRecheckOfUnpaidOrders(t *testing.T) {
+	require.False(t, materialLockShipped, "set it only together with the recheck")
+	params := newMainnetGenesis().task.Params
+	require.NoError(t, checkMainnetTaskParams(params))
+	materialLockReady = false
+	t.Cleanup(func() { materialLockReady = true })
+	require.ErrorContains(t, checkMainnetTaskParams(params), "until this program has the parameters for the recheck of unpaid orders")
 }
 
 func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
@@ -162,9 +202,23 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	oneKey := sdk.AccAddress(bytes.Repeat([]byte{8}, 20)).String()
 	for want, change := range map[string]func(*mainnetGenesis){
 		"canceller_address": func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = "" },
-		"timelock canceller_address must be a custody account":     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = oneKey },
-		"must be allowed to CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE":  func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:2] },
-		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:1] },
+		"timelock canceller_address must be a custody account": func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = oneKey },
+		"must be allowed to CUSTODY_ACTION_KIND_ACCEPT_CANCELLER": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER)
+		},
+		"no change of the timelock canceller": func(g *mainnetGenesis) { g.timelock.PendingCancellerAddress = custodytypes.CustodyAddress(2).String() },
+		"must be allowed to CUSTODY_ACTION_KIND_VETO_EMERGENCY": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY)
+		},
+		"custody 3 must exist and be allowed to CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY)
+		},
+		"custody 3 must exist and be allowed to CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY)
+		},
+		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
+		},
 		"delay_seconds": func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
 		"infer_timeout_pause fields must be zero": func(g *mainnetGenesis) {
 			v := &g.task.Params.Verification
@@ -183,16 +237,27 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
 		"stake_voting_since_time 0":                             func(g *mainnetGenesis) { g.stakebook.StakeVotingSinceTime = 1 },
 		"stake_voting_activation_days must be at least 14":      func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 13 },
-		"operator_daily_reward_bps_of_bond":                     func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond = 0 },
-		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
-		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
-		"reward_debts and day_clawbacks":                        func(g *mainnetGenesis) { g.emission.DayClawbacks = []emissiontypes.DayClawback{{}} },
-		"penalty_rules must be empty": func(g *mainnetGenesis) {
-			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
+		"params: bootstrap_role_caps must be":                   func(g *mainnetGenesis) { g.stakebook.Params.BootstrapRoleCaps[2].PerAddressCap = shared.NewAmount(0) },
+		"operator_daily_reward_bps_of_bond must be 500":         func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond++ },
+		"operator_daily_reward_bps_of_bond must be 500, got 0":  func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond = 0 },
+		"slash_fraction_double_sign": func(g *mainnetGenesis) {
+			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
+		"12 cliff and 24 linear months": func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
 		"must start unreleased":         func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
 		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
 		"business_denom must be uto1":   func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },
+		"per_cluster_cap of a GPU node must be 10000000000000uto1, got 0": func(g *mainnetGenesis) {
+			g.stakebook.Params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(0)
+		},
+		"per_cluster_cap of a GPU node must be 10000000000000uto1, got 9": func(g *mainnetGenesis) {
+			g.stakebook.Params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(9_999_999_999_999)
+		},
+		"max_order_amount":               func(g *mainnetGenesis) { g.emission.Params.MaxOrderAmount = shared.NewAmount(0) },
+		"reward_debts and day_clawbacks": func(g *mainnetGenesis) { g.emission.DayClawbacks = []emissiontypes.DayClawback{{}} },
+		"penalty_rules must be empty": func(g *mainnetGenesis) {
+			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
+		},
 		"bridge.bootstrap must not be armed": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},
@@ -263,27 +328,55 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"FOUNDATION must be a custody":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },
 		"no change of payee under way":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PendingPayeeAddress = oneKey },
 		"custody 4: threshold must be at least 3 for 5 members":   func(g *mainnetGenesis) { custodyOf(g, 4).Threshold = 2 },
-		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES], got 1": func(g *mainnetGenesis) {
-			disallow(g, 4, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
+		"verification.cheat_review_authority: at least two custody accounts of the foundation must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES], got 1": func(g *mainnetGenesis) {
+			// An account of the investors does not count.
+			custodyOf(g, 4).AllowedActions = append(slices.Clone(custodyOf(g, 4).AllowedActions), custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 		},
-		"timelock canceller_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE], got 1": func(g *mainnetGenesis) {
+		"timelock canceller_address: at least two custody accounts of the foundation must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED CUSTODY_ACTION_KIND_VETO_EMERGENCY CUSTODY_ACTION_KIND_ACCEPT_CANCELLER], got 1": func(g *mainnetGenesis) {
 			disallow(g, 2, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
 		},
-		"bootstrap_operator_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP], got 1": func(g *mainnetGenesis) {
-			disallow(g, 4, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP)
+		"bootstrap_operator_address: at least two custody accounts of the foundation must be allowed to [CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP], got 1": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP)
 		},
-		"custody 3: an account needs at least 3 members": func(g *mainnetGenesis) {
-			custodyOf(g, 3).MemberAddresses, custodyOf(g, 3).Threshold = custodyOf(g, 3).MemberAddresses[:2], 2
+		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
+			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
 		},
-		"custody 5: an account needs at least 5 members": func(g *mainnetGenesis) {
-			custodyOf(g, 5).MemberAddresses = custodyOf(g, 5).MemberAddresses[:4]
+		"custody 5: an account needs at least 3 members": func(g *mainnetGenesis) {
+			custodyOf(g, 5).MemberAddresses, custodyOf(g, 5).Threshold = custodyOf(g, 5).MemberAddresses[:2], 2
 		},
-		"vesting_grants[0].beneficiary_address: custody 4 is not for the team": func(g *mainnetGenesis) {
-			g.emission.VestingGrants[0].BeneficiaryAddress = custodytypes.CustodyAddress(4).String()
+		"the builder payee of BUILDER_CATEGORY_FOUNDATION: custody 4 is of the team or the investors": func(g *mainnetGenesis) {
+			g.emission.BuilderPayees[0].PayeeAddress = custodytypes.CustodyAddress(4).String()
 		},
-		"the builder payee of BUILDER_CATEGORY_TEAM: custody 4 is not for the team": func(g *mainnetGenesis) {
-			g.emission.BuilderPayees[0].Category = emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM
+		"timelock canceller_address: custody 5 is of the team or the investors": func(g *mainnetGenesis) {
+			custodyOf(g, 5).AllowedActions = custodyOf(g, 1).AllowedActions
+			g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(5).String()
 		},
+		"v1_protocol_enabled must be true":        func(g *mainnetGenesis) { g.task.Params.Verification.V1ProtocolEnabled = false },
+		"task schema_version must be at least 3":  func(g *mainnetGenesis) { g.task.Params.SchemaVersion = 2 },
+		"max_evidence_retention_blocks must be 2": func(g *mainnetGenesis) { g.task.Params.Evidence.MaxEvidenceRetentionBlocks-- },
+		"material_lock_rule must be 1":            func(g *mainnetGenesis) { g.task.Params.Verification.MaterialLockRule = 0 },
+		"must be [500 2000 10000], got [500 1999": func(g *mainnetGenesis) { g.task.Params.Verification.TransitionCheatSlashTier2Bps-- },
+		"builder_fault_retention_blocks must be":  func(g *mainnetGenesis) { g.hub.Params.Builder.BuilderFaultRetentionBlocks-- },
+		"cheat_rolling_window_blocks must be 648": func(g *mainnetGenesis) { g.task.Params.Verification.CheatRollingWindowBlocks-- },
+		"a compensation needs 7200 blocks":        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks-- },
+		"and 1800 to object":                      func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks-- },
+		"pays nothing for tier 3": func(g *mainnetGenesis) {
+			g.task.Params.Dispatch.PrefillCompensationByModelTier[2].Amount = shared.NewAmount(0)
+		},
+		"pays nothing for tier 5": func(g *mainnetGenesis) {
+			rows := &g.task.Params.Dispatch.PrefillCompensationByModelTier
+			*rows = (*rows)[:4]
+		},
+		"builder_compensation_account_min_balance": func(g *mainnetGenesis) {
+			g.task.Params.Dispatch.BuilderCompensationAccountMinBalance = shared.NewAmount(0)
+		},
+		"service_unbonding_period_blocks": func(g *mainnetGenesis) { g.hub.Params.Service.ServiceUnbondingPeriodBlocks-- },
+		"treasury_annual_spend_cap": func(g *mainnetGenesis) {
+			g.hub.Params.Economics.TreasuryAnnualSpendCap = shared.NewAmount(210_000_000*emissiontypes.UTO1PerTO1 + 1)
+		},
+		"overflow_annual_spend_cap":            func(g *mainnetGenesis) { g.emission.Params.OverflowAnnualSpendCap = one },
+		"slash_fraction_downtime":              func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDowntime = sdkmath.LegacyNewDecWithPrec(1, 4) },
 		"needs an account in the auth genesis": func(g *mainnetGenesis) { setAccounts(g, custodyOf(g, 1).MemberAddresses[:4]...) },
 		"custody 2: " + oneKey + " needs an account": func(g *mainnetGenesis) {
 			custodyOf(g, 2).Limits.HotOperatorAddress, custodyOf(g, 2).Limits.HotDailyLimit = oneKey, one
@@ -315,10 +408,64 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		require.NoError(t, check("trueopen-testnet-1", change), "a chain without real value may do as it likes")
 	}
 	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) {
-		for id := range uint64(4) {
-			custodyOf(g, id+1).MemberAddresses, custodyOf(g, id+1).Threshold = custodyOf(g, id+1).MemberAddresses[:3], 2
+		for _, id := range []uint64{4, 5} {
+			custodyOf(g, id).MemberAddresses, custodyOf(g, id).Threshold = custodyOf(g, id).MemberAddresses[:3], 2
 		}
-	}), "two of three is enough for the foundation and the investors")
+	}), "two of three is enough for the investors and the team")
+	for name, change := range map[string]func([]hubtypes.WorkerBondFloorV1) []hubtypes.WorkerBondFloorV1{
+		"no bond":         func([]hubtypes.WorkerBondFloorV1) []hubtypes.WorkerBondFloorV1 { return nil },
+		"a tier less":     func(f []hubtypes.WorkerBondFloorV1) []hubtypes.WorkerBondFloorV1 { return f[:4] },
+		"a wrong amount":  func(f []hubtypes.WorkerBondFloorV1) []hubtypes.WorkerBondFloorV1 { f[1].MinBond = one; return f },
+		"the wrong tiers": func(f []hubtypes.WorkerBondFloorV1) []hubtypes.WorkerBondFloorV1 { f[4].ResourceTier = 4; return f },
+	} {
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) {
+			g.hub.Params.Service.WorkerBondFloorByTier = change(g.hub.Params.Service.WorkerBondFloorByTier)
+		}), "service.worker_bond_floor_by_tier must be", name)
+	}
+	for name, change := range map[string]func(*emissiontypes.BucketState){
+		"supply side":    func(b *emissiontypes.BucketState) { b.SupplySideStandard = one },
+		"builder side":   func(b *emissiontypes.BucketState) { b.BuilderSideStandard = one },
+		"floor":          func(b *emissiontypes.BucketState) { b.ValidatorFloor = one },
+		"water":          func(b *emissiontypes.BucketState) { b.Water = one },
+		"no genesis day": func(b *emissiontypes.BucketState) { b.GenesisDay = 0 },
+		"day before 0":   func(b *emissiontypes.BucketState) { b.GenesisDay, b.Day = 0, math.MaxUint64 },
+		"last day":       func(b *emissiontypes.BucketState) { b.Day++ },
+	} {
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.Bucket) }), "the bucket must be empty", name)
+	}
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) { g.emission.Params.RewardFlowBpsOfBond = 2_500 }), "the constant, written out")
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 30 }))
+	for want, change := range map[string]func(*emissiontypes.EmissionParamsV1){
+		"emission_rate_ppm must be 330000, got 329999": func(p *emissiontypes.EmissionParamsV1) { p.EmissionRatePpm-- },
+		"gateway_split_parts must be 2, got 3":         func(p *emissiontypes.EmissionParamsV1) { p.GatewaySplitParts++ },
+		"claim_expiry_days must be 90":                 func(p *emissiontypes.EmissionParamsV1) { p.ClaimExpiryDays-- },
+		"validator_equal_share_bps must be 5000":       func(p *emissiontypes.EmissionParamsV1) { p.ValidatorEqualShareBps-- },
+		"concentration_multiple_bps must be 30000":     func(p *emissiontypes.EmissionParamsV1) { p.ConcentrationMultipleBps++ },
+		"reward_flow_bps_of_bond must be 0, got 2501":  func(p *emissiontypes.EmissionParamsV1) { p.RewardFlowBpsOfBond = 2_501 },
+	} {
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.Params) }), want)
+	}
+	for want, change := range map[string]func(*stakebooktypes.StakebookParamsV1){
+		"stake_voting_activation_total must be": func(p *stakebooktypes.StakebookParamsV1) { p.StakeVotingActivationTotal = one },
+		"routine_tier must be":                  func(p *stakebooktypes.StakebookParamsV1) { p.RoutineTier.QuorumBps-- },
+		"high_tier must be": func(p *stakebooktypes.StakebookParamsV1) {
+			p.HighTier.ThresholdNumerator, p.HighTier.ThresholdDenominator = 1, 2
+		},
+		"channel_stake_multiple must be 15":  func(p *stakebooktypes.StakebookParamsV1) { p.ChannelStakeMultiple-- },
+		"fee_over_quota_bps must be 2100":    func(p *stakebooktypes.StakebookParamsV1) { p.FeeOverQuotaBps++ },
+		"delegation_cap_multiple must be 10": func(p *stakebooktypes.StakebookParamsV1) { p.DelegationCapMultiple++ },
+		"frozen_releases_role_cap must be":   func(p *stakebooktypes.StakebookParamsV1) { p.FrozenReleasesRoleCap = true },
+	} {
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.stakebook.Params) }), want)
+		require.NoError(t, check("trueopen-testnet-1", func(g *mainnetGenesis) { change(&g.stakebook.Params) }))
+	}
+	for name, change := range map[string]func(*emissiontypes.GenesisState){
+		"day":    func(e *emissiontypes.GenesisState) { e.DayRecords = make([]emissiontypes.DayRecord, 1) },
+		"debt":   func(e *emissiontypes.GenesisState) { e.RewardDebts = make([]emissiontypes.RewardDebt, 1) },
+		"params": func(e *emissiontypes.GenesisState) { next := e.Params; e.NextParams = &next },
+	} {
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(g.emission) }), "no rows of days", name)
+	}
 	for _, change := range []func(*emissiontypes.MintLedger){
 		func(l *emissiontypes.MintLedger) { l.GenesisMinted = shared.NewAmount(nativeGenesisSupply - 1) },
 		func(l *emissiontypes.MintLedger) { l.SupplySideMinted = one },

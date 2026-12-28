@@ -309,6 +309,10 @@ func (k Keeper) v1UnpaidRoutingFee(ctx context.Context, taskKey types.TaskKey) (
 	if err != nil {
 		return 0, "", err
 	}
+	if meta.GatewayShareRule == types.UnsubmittedGatewayShareSecurityFund {
+		// The gateway would not have had it from the settlement either.
+		return 0, "", nil
+	}
 	// Only a refunded task leaves its routing fee unpaid.
 	switch meta.Conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT,

@@ -68,6 +68,9 @@ var timelockedMsgTypeURLs = map[string]bool{
 	"/cosmos.slashing.v1beta1.MsgUpdateParams":   true,
 	"/cosmos.consensus.v1.MsgUpdateParams":       true,
 	"/cosmos.auth.v1beta1.MsgUpdateParams":       true,
+	// A circuit that is disabled never comes back, and what is still in the pool may
+	// need it to leave. In a hurry MsgUpdateShieldParams pauses the pool at once.
+	"/shield.v1.MsgUpdateShieldCircuitStatus": true,
 	// The community pool collects a share of the transaction fees.
 	"/cosmos.distribution.v1beta1.MsgCommunityPoolSpend": true,
 }

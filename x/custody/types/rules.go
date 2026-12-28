@@ -12,17 +12,17 @@ const basisPoints = 10_000
 
 // The accounts of a mainnet with a number of their own. The numbers are part of the
 // rules because an account does not say what it is for: whoever writes a mainnet
-// genesis has to use them. Every other account, that of the team included, falls
-// under the general bounds.
+// genesis has to use them. Every other account falls under the general bounds.
 const (
 	// LiquidityCustodyID is the account that holds the tokens for the liquidity pool.
 	LiquidityCustodyID = uint64(1)
 	// ExchangeCustodyID supplies the exchange and alone may have a hot key.
 	ExchangeCustodyID = uint64(2)
-	// FoundationCustodyID and InvestorCustodyID belong to the foundation and to the
-	// investors.
+	// FoundationCustodyID, InvestorCustodyID and TeamCustodyID belong to the
+	// foundation, to the investors and to the team.
 	FoundationCustodyID = uint64(3)
 	InvestorCustodyID   = uint64(4)
+	TeamCustodyID       = uint64(5)
 )
 
 // ThresholdFloor is the fewest members an account may have and the fewest of them
@@ -54,9 +54,10 @@ type Rules struct {
 	MainnetMaxHotDailyLimit uint64
 }
 
-// PresetRules are preset values. Decided are three of five members for the team and
-// for whatever has no bound of its own, and two of three for the foundation and the
-// investors. The rest is still to be confirmed.
+// PresetRules are preset values. Decided are three of five members for the
+// foundation, whose are the liquidity and the exchange account too, and two of three
+// for the team and the investors. Whatever has no bound of its own needs what the
+// foundation needs. The rest is still to be confirmed.
 func PresetRules() Rules {
 	twoOfThree := ThresholdFloor{Members: 3, Threshold: 2}
 	return Rules{
@@ -64,8 +65,7 @@ func PresetRules() Rules {
 		TighteningCancelNeedsThreshold: true,
 		MainnetFloor:                   ThresholdFloor{Members: 5, Threshold: 3},
 		MainnetFloorOf: map[uint64]ThresholdFloor{
-			LiquidityCustodyID: twoOfThree, ExchangeCustodyID: twoOfThree,
-			FoundationCustodyID: twoOfThree, InvestorCustodyID: twoOfThree,
+			InvestorCustodyID: twoOfThree, TeamCustodyID: twoOfThree,
 		},
 		// More than half, so that two of four is not enough either.
 		MainnetMinThresholdBps:  5_001,

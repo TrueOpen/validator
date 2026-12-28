@@ -28,7 +28,7 @@ func (m *msgServer) AllocateBootstrap(ctx context.Context, msg *types.MsgAllocat
 	if err != nil {
 		return nil, err
 	}
-	slot, err := m.k.allocateBootstrap(ctx, operator, holder, uint32(msg.Role), amount, msg.ExpiryDay)
+	slot, err := m.k.allocateBootstrap(ctx, operator, holder, uint32(msg.Role), amount, msg.ExpiryDay, msg.VerifiedCards)
 	if err != nil {
 		return nil, err
 	}

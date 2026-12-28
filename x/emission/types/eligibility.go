@@ -21,6 +21,10 @@ var (
 	WorkerDayFlowsPrefix   = collections.NewPrefix(68)
 	WorkerBondsPrefix      = collections.NewPrefix(69)
 	ShareWaitKey           = collections.NewPrefix(71)
+	CapCursorKey           = collections.NewPrefix(72)
+	CapRewardsPrefix       = collections.NewPrefix(73)
+	CapSummedKey           = collections.NewPrefix(74)
+	CapModelsPrefix        = collections.NewPrefix(75)
 )
 
 const (
@@ -184,8 +188,8 @@ func mulDivCeil(a, b, divisor uint64) uint64 {
 	return quotient
 }
 
-// ExcludedInference is the part of an inference amount that leaves with excluded
-// out of amount, rounded up.
+// ExcludedInference is the part of an inference amount, or of a gateway amount,
+// that leaves with excluded out of amount, rounded up.
 func ExcludedInference(excluded, inference, amount uint64) (uint64, error) {
 	if excluded > amount || inference > amount {
 		return 0, fmt.Errorf("excluded %d and inference %d must be within the amount %d", excluded, inference, amount)
@@ -244,6 +248,23 @@ func (l OrderLimits) Limit(order OrderSize) uint64 {
 		amount = mulDivSaturating(amount, l.Quantity, order.Units)
 	}
 	return amount
+}
+
+// OrderCap is max_order_amount. Empty or zero sets no limit.
+func (p EmissionParamsV1) OrderCap() (uint64, error) {
+	if p.MaxOrderAmount.AtomicUnits == "" {
+		return 0, nil
+	}
+	return shared.ParseAmount(p.MaxOrderAmount)
+}
+
+// LimitOrderAmount cuts an amount to max_order_amount.
+func (p EmissionParamsV1) LimitOrderAmount(amount uint64) (uint64, error) {
+	most, err := p.OrderCap()
+	if err != nil || most == 0 {
+		return amount, err
+	}
+	return min(amount, most), nil
 }
 
 // nextBucketBound returns the largest value of the bucket after the one that ends

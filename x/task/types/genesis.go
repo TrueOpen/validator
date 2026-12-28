@@ -431,6 +431,9 @@ func validateTaskAssignments(states []TaskAssignmentState, cores map[string]Task
 		if s.WorkerInferTimeoutSlashBps > BasisPointsMaximum || s.ResultRevealMissingSlashBps > BasisPointsMaximum {
 			return nil, fmt.Errorf("task assignment %s frozen fault slash bps exceed %d", tid, BasisPointsMaximum)
 		}
+		if err := s.validateInputAttestation(); err != nil {
+			return nil, fmt.Errorf("task assignment %s: %w", tid, err)
+		}
 		if s.WinnerWorker != "" {
 			if _, err := requireCanonicalNonEmpty("task assignment winner_worker", s.WinnerWorker); err != nil {
 				return nil, err

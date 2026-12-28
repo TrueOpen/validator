@@ -250,6 +250,224 @@ func (m *MsgCancelTimelockedResponse) GetStatus() types.MutationStatusV1 {
 	return types.MutationStatusV1_MUTATION_STATUS_V1_UNSPECIFIED
 }
 
+// MsgAcceptTimelockCanceller makes the signer the canceller. Governance must have named
+// it with MsgUpdateTimelockParams. A custody account accepts with
+// custody.v1.MsgCustodyAcceptCanceller.
+type MsgAcceptTimelockCanceller struct {
+	CancellerAddress string `protobuf:"bytes,1,opt,name=canceller_address,json=cancellerAddress,proto3" json:"canceller_address,omitempty"`
+}
+
+func (m *MsgAcceptTimelockCanceller) Reset()         { *m = MsgAcceptTimelockCanceller{} }
+func (m *MsgAcceptTimelockCanceller) String() string { return proto.CompactTextString(m) }
+func (*MsgAcceptTimelockCanceller) ProtoMessage()    {}
+func (*MsgAcceptTimelockCanceller) Descriptor() ([]byte, []int) {
+	return fileDescriptor_04dc41ec63d9f0a5, []int{4}
+}
+func (m *MsgAcceptTimelockCanceller) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *MsgAcceptTimelockCanceller) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_MsgAcceptTimelockCanceller.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *MsgAcceptTimelockCanceller) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_MsgAcceptTimelockCanceller.Merge(m, src)
+}
+func (m *MsgAcceptTimelockCanceller) XXX_Size() int {
+	return m.Size()
+}
+func (m *MsgAcceptTimelockCanceller) XXX_DiscardUnknown() {
+	xxx_messageInfo_MsgAcceptTimelockCanceller.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_MsgAcceptTimelockCanceller proto.InternalMessageInfo
+
+func (m *MsgAcceptTimelockCanceller) GetCancellerAddress() string {
+	if m != nil {
+		return m.CancellerAddress
+	}
+	return ""
+}
+
+// MsgAcceptTimelockCancellerResponse returns the committed parameter version.
+type MsgAcceptTimelockCancellerResponse struct {
+	NewVersion uint64                 `protobuf:"varint,1,opt,name=new_version,json=newVersion,proto3" json:"new_version,omitempty"`
+	Status     types.MutationStatusV1 `protobuf:"varint,2,opt,name=status,proto3,enum=shared.v1.MutationStatusV1" json:"status,omitempty"`
+}
+
+func (m *MsgAcceptTimelockCancellerResponse) Reset()         { *m = MsgAcceptTimelockCancellerResponse{} }
+func (m *MsgAcceptTimelockCancellerResponse) String() string { return proto.CompactTextString(m) }
+func (*MsgAcceptTimelockCancellerResponse) ProtoMessage()    {}
+func (*MsgAcceptTimelockCancellerResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_04dc41ec63d9f0a5, []int{5}
+}
+func (m *MsgAcceptTimelockCancellerResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *MsgAcceptTimelockCancellerResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_MsgAcceptTimelockCancellerResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *MsgAcceptTimelockCancellerResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_MsgAcceptTimelockCancellerResponse.Merge(m, src)
+}
+func (m *MsgAcceptTimelockCancellerResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *MsgAcceptTimelockCancellerResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_MsgAcceptTimelockCancellerResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_MsgAcceptTimelockCancellerResponse proto.InternalMessageInfo
+
+func (m *MsgAcceptTimelockCancellerResponse) GetNewVersion() uint64 {
+	if m != nil {
+		return m.NewVersion
+	}
+	return 0
+}
+
+func (m *MsgAcceptTimelockCancellerResponse) GetStatus() types.MutationStatusV1 {
+	if m != nil {
+		return m.Status
+	}
+	return types.MutationStatusV1_MUTATION_STATUS_V1_UNSPECIFIED
+}
+
+// MsgSignEmergencyUpgrade gives the consent of one validator to the emergency upgrade
+// that is open, or takes it back. Both work only until the plan is written.
+type MsgSignEmergencyUpgrade struct {
+	// Account address of the operator, which signs.
+	ValidatorAddress string `protobuf:"bytes,1,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	EmergencyId      uint64 `protobuf:"varint,2,opt,name=emergency_id,json=emergencyId,proto3" json:"emergency_id,omitempty"`
+	// EmergencyUpgrade.content_hash.
+	ContentHash string `protobuf:"bytes,3,opt,name=content_hash,json=contentHash,proto3" json:"content_hash,omitempty"`
+	// Takes an earlier consent back.
+	Withdraw bool `protobuf:"varint,4,opt,name=withdraw,proto3" json:"withdraw,omitempty"`
+}
+
+func (m *MsgSignEmergencyUpgrade) Reset()         { *m = MsgSignEmergencyUpgrade{} }
+func (m *MsgSignEmergencyUpgrade) String() string { return proto.CompactTextString(m) }
+func (*MsgSignEmergencyUpgrade) ProtoMessage()    {}
+func (*MsgSignEmergencyUpgrade) Descriptor() ([]byte, []int) {
+	return fileDescriptor_04dc41ec63d9f0a5, []int{6}
+}
+func (m *MsgSignEmergencyUpgrade) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *MsgSignEmergencyUpgrade) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_MsgSignEmergencyUpgrade.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *MsgSignEmergencyUpgrade) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_MsgSignEmergencyUpgrade.Merge(m, src)
+}
+func (m *MsgSignEmergencyUpgrade) XXX_Size() int {
+	return m.Size()
+}
+func (m *MsgSignEmergencyUpgrade) XXX_DiscardUnknown() {
+	xxx_messageInfo_MsgSignEmergencyUpgrade.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_MsgSignEmergencyUpgrade proto.InternalMessageInfo
+
+func (m *MsgSignEmergencyUpgrade) GetValidatorAddress() string {
+	if m != nil {
+		return m.ValidatorAddress
+	}
+	return ""
+}
+
+func (m *MsgSignEmergencyUpgrade) GetEmergencyId() uint64 {
+	if m != nil {
+		return m.EmergencyId
+	}
+	return 0
+}
+
+func (m *MsgSignEmergencyUpgrade) GetContentHash() string {
+	if m != nil {
+		return m.ContentHash
+	}
+	return ""
+}
+
+func (m *MsgSignEmergencyUpgrade) GetWithdraw() bool {
+	if m != nil {
+		return m.Withdraw
+	}
+	return false
+}
+
+// MsgSignEmergencyUpgradeResponse reports whether the consent changed.
+type MsgSignEmergencyUpgradeResponse struct {
+	Status types.MutationStatusV1 `protobuf:"varint,1,opt,name=status,proto3,enum=shared.v1.MutationStatusV1" json:"status,omitempty"`
+}
+
+func (m *MsgSignEmergencyUpgradeResponse) Reset()         { *m = MsgSignEmergencyUpgradeResponse{} }
+func (m *MsgSignEmergencyUpgradeResponse) String() string { return proto.CompactTextString(m) }
+func (*MsgSignEmergencyUpgradeResponse) ProtoMessage()    {}
+func (*MsgSignEmergencyUpgradeResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_04dc41ec63d9f0a5, []int{7}
+}
+func (m *MsgSignEmergencyUpgradeResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *MsgSignEmergencyUpgradeResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_MsgSignEmergencyUpgradeResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *MsgSignEmergencyUpgradeResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_MsgSignEmergencyUpgradeResponse.Merge(m, src)
+}
+func (m *MsgSignEmergencyUpgradeResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *MsgSignEmergencyUpgradeResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_MsgSignEmergencyUpgradeResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_MsgSignEmergencyUpgradeResponse proto.InternalMessageInfo
+
+func (m *MsgSignEmergencyUpgradeResponse) GetStatus() types.MutationStatusV1 {
+	if m != nil {
+		return m.Status
+	}
+	return types.MutationStatusV1_MUTATION_STATUS_V1_UNSPECIFIED
+}
+
 // MsgUpdateTimelockParams applies one governed TimelockParamsV1 update.
 type MsgUpdateTimelockParams struct {
 	ExpectedVersion uint64           `protobuf:"varint,1,opt,name=expected_version,json=expectedVersion,proto3" json:"expected_version,omitempty"`
@@ -261,7 +479,7 @@ func (m *MsgUpdateTimelockParams) Reset()         { *m = MsgUpdateTimelockParams
 func (m *MsgUpdateTimelockParams) String() string { return proto.CompactTextString(m) }
 func (*MsgUpdateTimelockParams) ProtoMessage()    {}
 func (*MsgUpdateTimelockParams) Descriptor() ([]byte, []int) {
-	return fileDescriptor_04dc41ec63d9f0a5, []int{4}
+	return fileDescriptor_04dc41ec63d9f0a5, []int{8}
 }
 func (m *MsgUpdateTimelockParams) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -321,7 +539,7 @@ func (m *MsgUpdateTimelockParamsResponse) Reset()         { *m = MsgUpdateTimelo
 func (m *MsgUpdateTimelockParamsResponse) String() string { return proto.CompactTextString(m) }
 func (*MsgUpdateTimelockParamsResponse) ProtoMessage()    {}
 func (*MsgUpdateTimelockParamsResponse) Descriptor() ([]byte, []int) {
-	return fileDescriptor_04dc41ec63d9f0a5, []int{5}
+	return fileDescriptor_04dc41ec63d9f0a5, []int{9}
 }
 func (m *MsgUpdateTimelockParamsResponse) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -369,6 +587,10 @@ func init() {
 	proto.RegisterType((*MsgQueueTimelockedResponse)(nil), "timelock.v1.MsgQueueTimelockedResponse")
 	proto.RegisterType((*MsgCancelTimelocked)(nil), "timelock.v1.MsgCancelTimelocked")
 	proto.RegisterType((*MsgCancelTimelockedResponse)(nil), "timelock.v1.MsgCancelTimelockedResponse")
+	proto.RegisterType((*MsgAcceptTimelockCanceller)(nil), "timelock.v1.MsgAcceptTimelockCanceller")
+	proto.RegisterType((*MsgAcceptTimelockCancellerResponse)(nil), "timelock.v1.MsgAcceptTimelockCancellerResponse")
+	proto.RegisterType((*MsgSignEmergencyUpgrade)(nil), "timelock.v1.MsgSignEmergencyUpgrade")
+	proto.RegisterType((*MsgSignEmergencyUpgradeResponse)(nil), "timelock.v1.MsgSignEmergencyUpgradeResponse")
 	proto.RegisterType((*MsgUpdateTimelockParams)(nil), "timelock.v1.MsgUpdateTimelockParams")
 	proto.RegisterType((*MsgUpdateTimelockParamsResponse)(nil), "timelock.v1.MsgUpdateTimelockParamsResponse")
 }
@@ -376,46 +598,55 @@ func init() {
 func init() { proto.RegisterFile("timelock/v1/msg.proto", fileDescriptor_04dc41ec63d9f0a5) }
 
 var fileDescriptor_04dc41ec63d9f0a5 = []byte{
-	// 613 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x8c, 0x53, 0x4b, 0x6f, 0xd3, 0x4c,
-	0x14, 0x8d, 0xd3, 0x4f, 0xd1, 0xd7, 0x09, 0xea, 0xc3, 0x94, 0x36, 0xa4, 0xc2, 0x2d, 0x5e, 0xd0,
-	0x07, 0xc2, 0x26, 0xad, 0x84, 0x44, 0x17, 0x88, 0xa6, 0x62, 0xc1, 0x22, 0x02, 0xdc, 0xd2, 0x05,
-	0x9b, 0x68, 0x62, 0x5f, 0x1c, 0x8b, 0x78, 0xc6, 0x9a, 0x19, 0xe7, 0xb1, 0x65, 0xc9, 0x8a, 0x9f,
-	0xc1, 0x32, 0x0b, 0x36, 0xfc, 0x83, 0x2e, 0x2b, 0x56, 0x48, 0x48, 0x08, 0x25, 0x8b, 0xfc, 0x0b,
-	0x84, 0x3c, 0x76, 0x9c, 0xa4, 0x6e, 0x44, 0x37, 0x96, 0xef, 0xb9, 0x8f, 0x39, 0xe7, 0xcc, 0x1d,
-	0x74, 0x47, 0x78, 0x3e, 0xb4, 0xa8, 0xfd, 0xc1, 0x6c, 0x57, 0x4c, 0x9f, 0xbb, 0x46, 0xc0, 0xa8,
-	0xa0, 0x6a, 0x71, 0x0c, 0x1b, 0xed, 0x4a, 0x79, 0x15, 0xfb, 0x1e, 0xa1, 0xa6, 0xfc, 0xc6, 0xf9,
-	0xf2, 0x86, 0x4d, 0xb9, 0x4f, 0x79, 0xd4, 0x31, 0xd3, 0x58, 0xbe, 0x1b, 0x27, 0xea, 0x32, 0x32,
-	0xe3, 0x20, 0x49, 0xad, 0xb9, 0xd4, 0xa5, 0x31, 0x1e, 0xfd, 0x8d, 0x1b, 0x5c, 0x4a, 0xdd, 0x16,
-	0x98, 0x32, 0x6a, 0x84, 0xef, 0x4d, 0x4c, 0x7a, 0x49, 0x6a, 0x9d, 0x37, 0x31, 0x03, 0x27, 0x3a,
-	0xc0, 0xa6, 0xbe, 0x4f, 0x49, 0x82, 0x97, 0xa7, 0x39, 0xa7, 0x44, 0x65, 0x4e, 0xff, 0xa6, 0x20,
-	0xb5, 0xc6, 0xdd, 0x37, 0x21, 0x84, 0x70, 0x96, 0xa4, 0xc0, 0x51, 0x9f, 0xa0, 0x45, 0x1c, 0x8a,
-	0x26, 0x65, 0x9e, 0xe8, 0x95, 0x94, 0x6d, 0x65, 0x77, 0xb1, 0x5a, 0xfa, 0xfe, 0xf5, 0xd1, 0x5a,
-	0x42, 0xf0, 0xd8, 0x71, 0x18, 0x70, 0x7e, 0x2a, 0x98, 0x47, 0x5c, 0x6b, 0x52, 0xaa, 0x3e, 0x46,
-	0xff, 0xfb, 0xc0, 0x39, 0x76, 0x81, 0x97, 0xf2, 0xdb, 0x0b, 0xbb, 0xc5, 0x83, 0x35, 0x23, 0x26,
-	0x6c, 0x8c, 0x09, 0x1b, 0xc7, 0xa4, 0x67, 0xa5, 0x55, 0x47, 0x4f, 0x3f, 0x8e, 0xfa, 0xfb, 0x93,
-	0x09, 0x9f, 0x46, 0xfd, 0xfd, 0x07, 0x82, 0x85, 0x40, 0x03, 0x20, 0x66, 0x37, 0xa5, 0x6b, 0x66,
-	0x49, 0xea, 0x4d, 0x54, 0xce, 0xa2, 0x16, 0xf0, 0x80, 0x12, 0x0e, 0xea, 0x7d, 0x74, 0x8b, 0x06,
-	0xc0, 0xb0, 0xf0, 0x28, 0xa9, 0x7b, 0x8e, 0x54, 0xf1, 0x9f, 0x55, 0x4c, 0xb1, 0x97, 0x8e, 0xba,
-	0x83, 0x96, 0xa1, 0x0b, 0x76, 0x28, 0x70, 0xa3, 0x05, 0xf5, 0xe8, 0xa8, 0x52, 0x5e, 0x56, 0x2d,
-	0x4d, 0xe0, 0x68, 0xb2, 0xfe, 0x53, 0x41, 0xb7, 0x6b, 0xdc, 0x3d, 0xc1, 0xc4, 0x86, 0xd6, 0x94,
-	0x4d, 0x2f, 0xd0, 0xaa, 0x2d, 0xb1, 0x16, 0xb0, 0x3a, 0x8e, 0x4d, 0xf9, 0xa7, 0x5d, 0x2b, 0x69,
-	0x4b, 0x82, 0x67, 0xa8, 0xe6, 0xb3, 0x54, 0xd7, 0x51, 0x81, 0x01, 0xe6, 0x94, 0x94, 0x16, 0xa2,
-	0xf1, 0x56, 0x12, 0x1d, 0x55, 0x23, 0xfb, 0xb2, 0x24, 0x22, 0x1b, 0x77, 0xe6, 0xd8, 0x78, 0x55,
-	0x85, 0x6e, 0xa1, 0xcd, 0x6b, 0xe0, 0xd4, 0xc8, 0x43, 0x54, 0xe0, 0x02, 0x8b, 0x30, 0x56, 0xb6,
-	0x74, 0xb0, 0x69, 0xc4, 0x7b, 0x66, 0xb4, 0x2b, 0x46, 0x2d, 0x14, 0x92, 0xe1, 0xa9, 0x2c, 0x38,
-	0xaf, 0x58, 0x49, 0xa9, 0xfe, 0x47, 0x41, 0x1b, 0x35, 0xee, 0xbe, 0x0d, 0x1c, 0x2c, 0xd2, 0xdb,
-	0x79, 0x8d, 0x19, 0xf6, 0xb9, 0xba, 0x87, 0x56, 0xa0, 0x1b, 0x80, 0x2d, 0xc0, 0xa9, 0xb7, 0x81,
-	0x71, 0x8f, 0x92, 0xe4, 0x76, 0x96, 0xc7, 0xf8, 0x79, 0x0c, 0xab, 0xcf, 0x51, 0x21, 0x90, 0x4d,
-	0xd2, 0x93, 0xe2, 0xc1, 0x3d, 0x63, 0xea, 0xa1, 0x19, 0xb3, 0x73, 0xcf, 0x2b, 0xd5, 0xc5, 0x8b,
-	0x5f, 0x5b, 0xb9, 0x2f, 0xa3, 0xfe, 0xbe, 0x62, 0x25, 0x7d, 0xb3, 0x9b, 0xbc, 0x70, 0xe3, 0x4d,
-	0x3e, 0x7a, 0x96, 0xdd, 0xcb, 0x87, 0x73, 0x0c, 0xbd, 0x4e, 0xa4, 0xde, 0x41, 0x5b, 0x73, 0x52,
-	0xa9, 0xb1, 0x5b, 0xa8, 0x48, 0xa0, 0x73, 0xc5, 0x02, 0x44, 0xa0, 0x33, 0x56, 0x3f, 0x71, 0x3e,
-	0x7f, 0x63, 0xe7, 0xab, 0x27, 0x17, 0x03, 0x4d, 0xb9, 0x1c, 0x68, 0xca, 0xef, 0x81, 0xa6, 0x7c,
-	0x1e, 0x6a, 0xb9, 0xcb, 0xa1, 0x96, 0xfb, 0x31, 0xd4, 0x72, 0xef, 0xf6, 0x5c, 0x4f, 0x34, 0xc3,
-	0x86, 0x61, 0x53, 0xdf, 0x3c, 0x63, 0x21, 0xbc, 0x8a, 0xa4, 0x10, 0xea, 0xc0, 0xb4, 0x1e, 0xd1,
-	0x0b, 0x80, 0x37, 0x0a, 0xf2, 0xb5, 0x1e, 0xfe, 0x0d, 0x00, 0x00, 0xff, 0xff, 0xcf, 0xc1, 0x96,
-	0x92, 0xef, 0x04, 0x00, 0x00,
+	// 754 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xb4, 0x55, 0x4b, 0x6f, 0xd3, 0x4a,
+	0x14, 0x8e, 0xd3, 0x2a, 0x6a, 0x27, 0x57, 0x7d, 0xf8, 0xf6, 0xb6, 0xb9, 0xa9, 0x6e, 0xda, 0xeb,
+	0x05, 0x7d, 0x20, 0x6c, 0xd2, 0x4a, 0x48, 0x64, 0x81, 0x68, 0xaa, 0x22, 0xba, 0x88, 0x00, 0xb7,
+	0xcd, 0x82, 0x4d, 0x34, 0xb1, 0x0f, 0xb6, 0x45, 0x3c, 0x63, 0x79, 0xc6, 0x49, 0xc3, 0x92, 0x65,
+	0x57, 0xfc, 0x0c, 0x56, 0xa8, 0x0b, 0x36, 0xfc, 0x83, 0x2e, 0x2b, 0x56, 0x48, 0x48, 0x08, 0xb5,
+	0x8b, 0xfe, 0x0b, 0x84, 0x3c, 0x7e, 0x34, 0x6d, 0x62, 0x51, 0x04, 0x6c, 0xa2, 0x9c, 0xef, 0x3c,
+	0xe6, 0x3b, 0xdf, 0x39, 0x3a, 0x46, 0xff, 0x70, 0xc7, 0x85, 0x0e, 0x35, 0x5e, 0x6a, 0xdd, 0xaa,
+	0xe6, 0x32, 0x4b, 0xf5, 0x7c, 0xca, 0xa9, 0x5c, 0x4c, 0x60, 0xb5, 0x5b, 0x2d, 0xcf, 0x62, 0xd7,
+	0x21, 0x54, 0x13, 0xbf, 0x91, 0xbf, 0xbc, 0x60, 0x50, 0xe6, 0x52, 0x16, 0x66, 0x5c, 0x49, 0x2c,
+	0xff, 0x1b, 0x39, 0x5a, 0xc2, 0xd2, 0x22, 0x23, 0x76, 0xcd, 0x59, 0xd4, 0xa2, 0x11, 0x1e, 0xfe,
+	0x4b, 0x12, 0x2c, 0x4a, 0xad, 0x0e, 0x68, 0xc2, 0x6a, 0x07, 0x2f, 0x34, 0x4c, 0xfa, 0xb1, 0x6b,
+	0x9e, 0xd9, 0xd8, 0x07, 0x33, 0x7c, 0xc0, 0xa0, 0xae, 0x4b, 0x49, 0x8c, 0x97, 0x07, 0x39, 0xa7,
+	0x44, 0x85, 0x4f, 0xf9, 0x20, 0x21, 0xb9, 0xc1, 0xac, 0x67, 0x01, 0x04, 0xb0, 0x1f, 0xbb, 0xc0,
+	0x94, 0xef, 0xa1, 0x49, 0x1c, 0x70, 0x9b, 0xfa, 0x0e, 0xef, 0x97, 0xa4, 0x65, 0x69, 0x75, 0xb2,
+	0x5e, 0xfa, 0xf8, 0xfe, 0xce, 0x5c, 0x4c, 0x70, 0xcb, 0x34, 0x7d, 0x60, 0x6c, 0x8f, 0xfb, 0x0e,
+	0xb1, 0xf4, 0xcb, 0x50, 0xf9, 0x2e, 0x9a, 0x70, 0x81, 0x31, 0x6c, 0x01, 0x2b, 0xe5, 0x97, 0xc7,
+	0x56, 0x8b, 0x1b, 0x73, 0x6a, 0x44, 0x58, 0x4d, 0x08, 0xab, 0x5b, 0xa4, 0xaf, 0xa7, 0x51, 0xb5,
+	0xfb, 0xaf, 0x2f, 0x8e, 0xd7, 0x2f, 0x2b, 0x1c, 0x5d, 0x1c, 0xaf, 0xdf, 0xe2, 0x7e, 0x00, 0xd4,
+	0x03, 0xa2, 0x1d, 0xa6, 0x74, 0xb5, 0x61, 0x92, 0x8a, 0x8d, 0xca, 0xc3, 0xa8, 0x0e, 0xcc, 0xa3,
+	0x84, 0x81, 0xfc, 0x3f, 0xfa, 0x8b, 0x7a, 0xe0, 0x63, 0xee, 0x50, 0xd2, 0x72, 0x4c, 0xd1, 0xc5,
+	0xb8, 0x5e, 0x4c, 0xb1, 0x5d, 0x53, 0x5e, 0x41, 0xd3, 0x70, 0x08, 0x46, 0xc0, 0x71, 0xbb, 0x03,
+	0xad, 0xf0, 0xa9, 0x52, 0x5e, 0x44, 0x4d, 0x5d, 0xc2, 0x61, 0x65, 0xe5, 0xb3, 0x84, 0xfe, 0x6e,
+	0x30, 0x6b, 0x1b, 0x13, 0x03, 0x3a, 0x03, 0x32, 0xed, 0xa0, 0x59, 0x43, 0x60, 0x1d, 0xf0, 0x5b,
+	0x38, 0x12, 0xe5, 0x87, 0x72, 0xcd, 0xa4, 0x29, 0x31, 0x3e, 0x44, 0x35, 0x3f, 0x4c, 0x75, 0x1e,
+	0x15, 0x7c, 0xc0, 0x8c, 0x92, 0xd2, 0x58, 0x58, 0x5e, 0x8f, 0xad, 0x5a, 0x3d, 0x94, 0x6f, 0x98,
+	0x44, 0x28, 0xe3, 0x4a, 0x86, 0x8c, 0xd7, 0xbb, 0x50, 0x74, 0xb4, 0x38, 0x02, 0x4e, 0x85, 0xdc,
+	0x44, 0x05, 0xc6, 0x31, 0x0f, 0xa2, 0xce, 0xa6, 0x36, 0x16, 0xd5, 0x68, 0xcf, 0xd4, 0x6e, 0x55,
+	0x6d, 0x04, 0x5c, 0x30, 0xdc, 0x13, 0x01, 0xcd, 0xaa, 0x1e, 0x87, 0x2a, 0xef, 0x24, 0x31, 0x9c,
+	0x2d, 0xc3, 0x00, 0x8f, 0x27, 0x45, 0xb7, 0x13, 0x9a, 0xbf, 0x49, 0xb8, 0xda, 0x6e, 0x76, 0xf7,
+	0x6a, 0x46, 0xf7, 0x19, 0x8c, 0x94, 0x57, 0x48, 0xc9, 0xf6, 0xa6, 0x5a, 0x2c, 0xa1, 0x22, 0x81,
+	0x5e, 0xab, 0x0b, 0x3e, 0x73, 0x28, 0x89, 0x77, 0x0a, 0x11, 0xe8, 0x35, 0x23, 0x64, 0x40, 0xac,
+	0xfc, 0xcd, 0xc5, 0x3a, 0xca, 0xa3, 0x85, 0x06, 0xb3, 0xf6, 0x1c, 0x8b, 0xec, 0xb8, 0xe0, 0x5b,
+	0x40, 0x8c, 0xfe, 0x81, 0x67, 0xf9, 0xd8, 0x84, 0x50, 0xa9, 0x2e, 0xee, 0x38, 0x26, 0xe6, 0xf4,
+	0x27, 0x94, 0x4a, 0x53, 0x06, 0x56, 0x0c, 0x92, 0xd2, 0x03, 0x2b, 0x96, 0x62, 0xbb, 0x66, 0x18,
+	0x62, 0x50, 0xc2, 0x81, 0xf0, 0x96, 0x8d, 0x99, 0x1d, 0x2f, 0x5a, 0x31, 0xc6, 0x1e, 0x63, 0x66,
+	0xcb, 0x65, 0x34, 0xd1, 0x73, 0xb8, 0x6d, 0xfa, 0xb8, 0x57, 0x1a, 0x5f, 0x96, 0x56, 0x27, 0xf4,
+	0xd4, 0xae, 0x3d, 0x12, 0xb3, 0x18, 0xe2, 0x1a, 0xce, 0xe2, 0x76, 0xc6, 0x2c, 0x46, 0x35, 0xac,
+	0x34, 0xd1, 0x52, 0x86, 0xeb, 0xd7, 0x36, 0xf2, 0x9b, 0x24, 0x44, 0x3e, 0xf0, 0x4c, 0xcc, 0xd3,
+	0x7b, 0xf1, 0x14, 0xfb, 0xd8, 0x65, 0xf2, 0x1a, 0x9a, 0x81, 0x43, 0x0f, 0x0c, 0x0e, 0xe6, 0xb5,
+	0xd9, 0x4e, 0x27, 0x78, 0x32, 0xe0, 0x87, 0xa8, 0xe0, 0x89, 0x24, 0x21, 0x61, 0x71, 0xe3, 0x3f,
+	0x75, 0xe0, 0xf4, 0xab, 0x57, 0xeb, 0x36, 0xab, 0xf5, 0xc9, 0x93, 0x2f, 0x4b, 0xb9, 0xb7, 0x17,
+	0xc7, 0xeb, 0x92, 0x1e, 0xe7, 0x5d, 0xbd, 0xad, 0x63, 0x37, 0xbe, 0xad, 0xb5, 0x07, 0xc3, 0x97,
+	0x32, 0x4b, 0xd8, 0x51, 0x4d, 0x2a, 0x3d, 0x21, 0xec, 0x28, 0xd7, 0x9f, 0x5d, 0xef, 0xfa, 0xf6,
+	0xc9, 0x59, 0x45, 0x3a, 0x3d, 0xab, 0x48, 0x5f, 0xcf, 0x2a, 0xd2, 0x9b, 0xf3, 0x4a, 0xee, 0xf4,
+	0xbc, 0x92, 0xfb, 0x74, 0x5e, 0xc9, 0x3d, 0x5f, 0xb3, 0x1c, 0x6e, 0x07, 0x6d, 0xd5, 0xa0, 0xae,
+	0xb6, 0xef, 0x07, 0xf0, 0x24, 0x6c, 0x85, 0x50, 0x13, 0x06, 0xfb, 0xe1, 0x7d, 0x0f, 0x58, 0xbb,
+	0x20, 0xbe, 0x1f, 0x9b, 0xdf, 0x03, 0x00, 0x00, 0xff, 0xff, 0x37, 0x29, 0xc6, 0xf9, 0x81, 0x07,
+	0x00, 0x00,
 }
 
 func (m *MsgQueueTimelocked) Marshal() (dAtA []byte, err error) {
@@ -553,6 +784,149 @@ func (m *MsgCancelTimelockedResponse) MarshalTo(dAtA []byte) (int, error) {
 }
 
 func (m *MsgCancelTimelockedResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Status != 0 {
+		i = encodeVarintMsg(dAtA, i, uint64(m.Status))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *MsgAcceptTimelockCanceller) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *MsgAcceptTimelockCanceller) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *MsgAcceptTimelockCanceller) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.CancellerAddress) > 0 {
+		i -= len(m.CancellerAddress)
+		copy(dAtA[i:], m.CancellerAddress)
+		i = encodeVarintMsg(dAtA, i, uint64(len(m.CancellerAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *MsgAcceptTimelockCancellerResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *MsgAcceptTimelockCancellerResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *MsgAcceptTimelockCancellerResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Status != 0 {
+		i = encodeVarintMsg(dAtA, i, uint64(m.Status))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.NewVersion != 0 {
+		i = encodeVarintMsg(dAtA, i, uint64(m.NewVersion))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *MsgSignEmergencyUpgrade) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *MsgSignEmergencyUpgrade) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *MsgSignEmergencyUpgrade) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Withdraw {
+		i--
+		if m.Withdraw {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x20
+	}
+	if len(m.ContentHash) > 0 {
+		i -= len(m.ContentHash)
+		copy(dAtA[i:], m.ContentHash)
+		i = encodeVarintMsg(dAtA, i, uint64(len(m.ContentHash)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if m.EmergencyId != 0 {
+		i = encodeVarintMsg(dAtA, i, uint64(m.EmergencyId))
+		i--
+		dAtA[i] = 0x10
+	}
+	if len(m.ValidatorAddress) > 0 {
+		i -= len(m.ValidatorAddress)
+		copy(dAtA[i:], m.ValidatorAddress)
+		i = encodeVarintMsg(dAtA, i, uint64(len(m.ValidatorAddress)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *MsgSignEmergencyUpgradeResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *MsgSignEmergencyUpgradeResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *MsgSignEmergencyUpgradeResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	i := len(dAtA)
 	_ = i
 	var l int
@@ -709,6 +1083,69 @@ func (m *MsgCancelTimelocked) Size() (n int) {
 }
 
 func (m *MsgCancelTimelockedResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Status != 0 {
+		n += 1 + sovMsg(uint64(m.Status))
+	}
+	return n
+}
+
+func (m *MsgAcceptTimelockCanceller) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.CancellerAddress)
+	if l > 0 {
+		n += 1 + l + sovMsg(uint64(l))
+	}
+	return n
+}
+
+func (m *MsgAcceptTimelockCancellerResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.NewVersion != 0 {
+		n += 1 + sovMsg(uint64(m.NewVersion))
+	}
+	if m.Status != 0 {
+		n += 1 + sovMsg(uint64(m.Status))
+	}
+	return n
+}
+
+func (m *MsgSignEmergencyUpgrade) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ValidatorAddress)
+	if l > 0 {
+		n += 1 + l + sovMsg(uint64(l))
+	}
+	if m.EmergencyId != 0 {
+		n += 1 + sovMsg(uint64(m.EmergencyId))
+	}
+	l = len(m.ContentHash)
+	if l > 0 {
+		n += 1 + l + sovMsg(uint64(l))
+	}
+	if m.Withdraw {
+		n += 2
+	}
+	return n
+}
+
+func (m *MsgSignEmergencyUpgradeResponse) Size() (n int) {
 	if m == nil {
 		return 0
 	}
@@ -1123,6 +1560,398 @@ func (m *MsgCancelTimelockedResponse) Unmarshal(dAtA []byte) error {
 		}
 		if fieldNum <= 0 {
 			return fmt.Errorf("proto: MsgCancelTimelockedResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Status", wireType)
+			}
+			m.Status = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Status |= types.MutationStatusV1(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipMsg(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthMsg
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *MsgAcceptTimelockCanceller) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowMsg
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: MsgAcceptTimelockCanceller: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: MsgAcceptTimelockCanceller: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CancellerAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthMsg
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthMsg
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.CancellerAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipMsg(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthMsg
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *MsgAcceptTimelockCancellerResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowMsg
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: MsgAcceptTimelockCancellerResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: MsgAcceptTimelockCancellerResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field NewVersion", wireType)
+			}
+			m.NewVersion = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.NewVersion |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Status", wireType)
+			}
+			m.Status = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Status |= types.MutationStatusV1(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipMsg(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthMsg
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *MsgSignEmergencyUpgrade) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowMsg
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: MsgSignEmergencyUpgrade: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: MsgSignEmergencyUpgrade: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthMsg
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthMsg
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EmergencyId", wireType)
+			}
+			m.EmergencyId = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EmergencyId |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ContentHash", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthMsg
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthMsg
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ContentHash = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Withdraw", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowMsg
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Withdraw = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipMsg(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthMsg
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *MsgSignEmergencyUpgradeResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowMsg
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: MsgSignEmergencyUpgradeResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: MsgSignEmergencyUpgradeResponse: illegal tag %d (wire type %d)", fieldNum, wire)
 		}
 		switch fieldNum {
 		case 1:

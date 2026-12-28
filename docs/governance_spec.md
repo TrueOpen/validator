@@ -277,6 +277,11 @@ it can execute. The typical governable operations on this chain today:
   in `MsgQueueTimelocked` and waits before it runs. The height of an upgrade plan has
   to lie beyond the vote and the wait. The canceller's custody account can release a
   queued upgrade, and nothing else, from the rest of the wait.
+- `MsgUpdateTimelockParams`: a new `canceller_address` waits until that address takes
+  the seat with `MsgAcceptTimelockCanceller`, a custody account with
+  `MsgCustodyAcceptCanceller` and its usual approvals. Until then the present canceller
+  keeps the seat. The other parameters apply at once. Naming the present canceller
+  again, or none, withdraws the offer.
 
 > The general rule: **any operation whose message has `authority` set to the
 > governance address can only be executed by governance, and can be submitted as

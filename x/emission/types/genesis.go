@@ -141,5 +141,14 @@ func (gs GenesisState) Validate() error {
 			return fmt.Errorf("day_clawbacks[%d]: %w", i, err)
 		}
 	}
+	for i, record := range gs.DayRecords {
+		aside := record.Status == DayStatus_DAY_STATUS_SET_ASIDE
+		if aside && (record.SetAside == nil || (record.ClosedHeight == 0 && record.SetAside.Bucket == nil)) {
+			return fmt.Errorf("day_records[%d]: day %d was set aside without what it needs to be settled", i, record.Day)
+		}
+		if record.SetAside != nil && record.Status == DayStatus_DAY_STATUS_OPEN {
+			return fmt.Errorf("day_records[%d]: day %d is open and was set aside", i, record.Day)
+		}
+	}
 	return modulekit.ValidateAmounts(gs)
 }

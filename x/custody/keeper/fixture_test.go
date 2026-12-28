@@ -26,6 +26,7 @@ import (
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 func init() {
@@ -73,6 +74,7 @@ type host struct {
 	vested    uint64
 	slot      uint64 // what the only bootstrap slot holds
 	inUse     uint64 // the part of it that a recall leaves for now
+	emergency uint64 // the emergency upgrade that is open
 }
 
 func (h *host) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
@@ -113,8 +115,8 @@ func (h *host) call(format string, args ...any) error {
 	return h.refuse
 }
 
-func (h *host) AllocateBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount, day uint64) error {
-	return h.call("allocate %s %s %d %d %d", operator, holder, role, amount, day)
+func (h *host) AllocateBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount, day uint64, cards uint32) error {
+	return h.call("allocate %s %s %d %d %d %d", operator, holder, role, amount, day, cards)
 }
 
 func (h *host) RecallBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error {
@@ -153,8 +155,27 @@ func (h *host) CancelTimelockedFor(_ context.Context, canceller string, operatio
 	return h.call("cancel %s %d %s", canceller, operation, reason)
 }
 
-func (h *host) ExpediteUpgradeFor(_ context.Context, canceller string, operation uint64, reason string) error {
-	return h.call("expedite %s %d %s", canceller, operation, reason)
+func (h *host) ProposeEmergencyFor(_ context.Context, foundation string, content timelocktypes.EmergencyUpgradeContentV1) error {
+	return h.call("propose emergency %s %v", foundation, content)
+}
+
+func (h *host) WithdrawEmergencyFor(_ context.Context, foundation string, id uint64, reason string) error {
+	return h.call("withdraw emergency %s %d %s", foundation, id, reason)
+}
+
+func (h *host) VetoEmergencyFor(_ context.Context, canceller string, id uint64, reason string) error {
+	return h.call("veto emergency %s %d %s", canceller, id, reason)
+}
+
+func (h *host) CheckEmergencyOpen(_ context.Context, id uint64) error {
+	if id != h.emergency {
+		return errRefused
+	}
+	return nil
+}
+
+func (h *host) AcceptCancellerFor(_ context.Context, address string) error {
+	return h.call("accept canceller %s", address)
 }
 
 func (h *host) ReviewPenaltiesFor(_ context.Context, authority string, review types.CustodyReviewPenalties) error {
@@ -187,7 +208,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10, 11}
+var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {
@@ -218,7 +239,7 @@ func emptyFixture(t *testing.T) *fixture {
 	ctx := testutil.DefaultContextWithKeys(
 		map[string]*storetypes.KVStoreKey{types.StoreKey: key, "fakebank": bankKey}, nil, nil,
 	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("trueopen-test-1").WithEventManager(sdk.NewEventManager())
-	h := &host{key: bankKey, enabled: true, accounts: map[string]bool{}, slot: 1_000}
+	h := &host{key: bankKey, enabled: true, accounts: map[string]bool{}, slot: 1_000, emergency: 7}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
 		Dependencies{Account: h, Bank: h, Hub: h, Emission: h, Stakebook: h, BuilderPayee: h, Timelock: h})
 	h.restrict = k.BookTransfer

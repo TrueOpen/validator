@@ -95,6 +95,9 @@ func validateDispatchParams(p DispatchParamsV1, session SessionParamsV1) error {
 	if p.FullWalkHeight != 0 && !shared.IsBlockHeightV1(p.FullWalkHeight) {
 		return fmt.Errorf("dispatch.full_walk_height is not a block height")
 	}
+	if err := p.validateInputAttestationSchedule(); err != nil {
+		return err
+	}
 	if p.MaxSkips > MaxCandidateUnionMembersLimit {
 		return fmt.Errorf("dispatch.max_skips exceeds %d", MaxCandidateUnionMembersLimit)
 	}
@@ -194,7 +197,7 @@ func canonicalDispatchParamsFields(p DispatchParamsV1) []shared.CanonicalFieldV1
 	if p.FullWalkHeight != 0 {
 		fields = append(fields, shared.RawCanonicalFieldV1(shared.Uint64BE(p.FullWalkHeight)))
 	}
-	return fields
+	return append(fields, inputAttestationCanonicalFields(p)...)
 }
 
 func canonicalDispatchAmountEntry(key uint32, amount shared.Amount) shared.CanonicalFieldV1 {

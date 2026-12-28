@@ -56,6 +56,10 @@ var GatewayDutyMsgTypeURLs = []string{
 	"/task.v1.MsgRespondDispatchChallenge",
 }
 
+// ValidatorDutyMsgTypeURLs are what the chain waits for from a validator: its consent
+// to an emergency upgrade.
+var ValidatorDutyMsgTypeURLs = []string{"/timelock.v1.MsgSignEmergencyUpgrade"}
+
 // GatewayQuotaMsgTypeURLs are the messages a gateway sends from its allowance.
 var GatewayQuotaMsgTypeURLs = []string{
 	"/hub.v1.MsgBatchConfirmModelSupport",
@@ -220,7 +224,7 @@ func (p TxPolicyParamsV1) Validate() error {
 		}
 	}
 	for i, url := range p.DisabledExemptTypeUrls {
-		if slices.Contains(NodeDutyMsgTypeURLs, url) || slices.Contains(GatewayDutyMsgTypeURLs, url) {
+		if slices.Contains(NodeDutyMsgTypeURLs, url) || slices.Contains(GatewayDutyMsgTypeURLs, url) || slices.Contains(ValidatorDutyMsgTypeURLs, url) {
 			return invalid("disabled_exempt_type_urls: %s is a duty message and never needs a fee", url)
 		}
 		if !slices.Contains(GatewayQuotaMsgTypeURLs, url) && !slices.Contains(ChallengeQuotaMsgTypeURLs, url) &&

@@ -27,6 +27,14 @@ func TestValidateMainnetGenesis(t *testing.T) {
 	require.ErrorContains(t, genesis.ValidateMainnetGenesis(), "canceller_address")
 	genesis.Params.CancellerAddress = sdk.AccAddress(make([]byte, 20)).String()
 	require.NoError(t, genesis.ValidateMainnetGenesis())
+	genesis.PendingCancellerAddress = sdk.AccAddress(append(make([]byte, 19), 1)).String()
+	require.NoError(t, genesis.Validate())
+	require.ErrorContains(t, genesis.ValidateMainnetGenesis(), "under way")
+	genesis.PendingCancellerAddress = genesis.Params.CancellerAddress
+	require.ErrorContains(t, genesis.Validate(), "already")
+	genesis.PendingCancellerAddress = "nobody"
+	require.ErrorContains(t, genesis.Validate(), "pending_canceller_address")
+	genesis.PendingCancellerAddress = ""
 	genesis.Params.DelaySeconds--
 	require.ErrorContains(t, genesis.ValidateMainnetGenesis(), "delay_seconds")
 }

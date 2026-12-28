@@ -35,6 +35,7 @@ func (k Keeper) processRewards(ctx context.Context) error {
 	budget := params.MaxRewardRowsPerBlock
 	modulekit.RunSteps(ctx, []modulekit.Step{
 		{Name: stepMature, Run: func(ctx context.Context) error { return k.matureRewards(ctx, &budget) }},
+		{Name: "mature late days", Run: func(ctx context.Context) error { return k.matureLateDays(ctx, &budget) }},
 		{Name: stepExpire, Run: func(ctx context.Context) error { return k.expireRewards(ctx, &budget) }},
 	}, k.onFailedStep)
 	return nil
@@ -79,7 +80,7 @@ func nextSweepDay(state types.RewardSweepState) types.RewardSweepState {
 
 // matureRewards mints each day once its delay has passed and then touches every
 // reward row of it, so that bootstrap funds are replaced without anybody
-// claiming.
+// claiming. A day that was set aside is left to matureLateDays.
 func (k Keeper) matureRewards(ctx context.Context, budget *uint32) error {
 	state, err := k.sweepState(ctx, maturitySweep)
 	if err != nil {
@@ -93,54 +94,18 @@ func (k Keeper) matureRewards(ctx context.Context, budget *uint32) error {
 		if err != nil {
 			return err
 		}
-		switch record.Status {
-		case types.DayStatus_DAY_STATUS_PUBLISHED:
-			summing, err := optional(ctx, k.RemainderCursor)
-			if err != nil {
-				return err
-			}
-			wait, err := k.daysToMature(ctx, record)
-			if err != nil {
-				return err
-			}
-			if wait != 0 || (summing != nil && summing.Day == record.Day) {
-				return nil
-			}
-			if record, err = k.mintDay(ctx, record); err != nil {
-				return err
-			}
-		case types.DayStatus_DAY_STATUS_MATURED:
-		default:
-			return nil
-		}
-		keys, err := k.sweptPayees(ctx, state, *budget)
-		if err != nil {
-			return err
-		}
-		for _, key := range keys {
-			role := types.RewardRole(key.K3())
-			if err := blockstep.Run(ctx, func(ctx context.Context) error {
-				_, waiting, err := k.touchReward(ctx, record, key.K2(), role)
-				if err == nil && waiting != 0 {
-					err = fmt.Errorf("%d waits for the bootstrap funds of the payee", waiting)
-				}
-				return err
-			}); err != nil {
-				// A claim tries again. The others must not wait for it.
-				k.countFailure(ctx, ledgerFailure{record.Day, "settle reward", key.K2(), role}, err)
-			}
-			state.LastPayeeAddress, state.LastRole = key.K2(), role
-			*budget--
-		}
-		if *budget == 0 {
-			return k.RewardSweeps.Set(ctx, uint32(maturitySweep), state)
-		}
-		done, err := k.pruneDispatchFlows(ctx, record.Day, budget)
-		if err != nil {
-			return err
-		}
+		done := record.SetAside != nil
 		if !done {
-			return k.RewardSweeps.Set(ctx, uint32(maturitySweep), state)
+			before := state
+			if done, err = k.matureDay(ctx, record, &state, budget); err != nil {
+				return err
+			}
+			if !done {
+				if state == before {
+					return nil
+				}
+				return k.RewardSweeps.Set(ctx, uint32(maturitySweep), state)
+			}
 		}
 		state = nextSweepDay(state)
 		if err := k.RewardSweeps.Set(ctx, uint32(maturitySweep), state); err != nil {
@@ -149,6 +114,54 @@ func (k Keeper) matureRewards(ctx context.Context, budget *uint32) error {
 		spendRow(budget)
 	}
 	return nil
+}
+
+// matureDay mints a day once it is due and touches its reward rows from state on. It
+// reports whether the day is finished.
+func (k Keeper) matureDay(ctx context.Context, record types.DayRecord, state *types.RewardSweepState, budget *uint32) (done bool, err error) {
+	switch record.Status {
+	case types.DayStatus_DAY_STATUS_PUBLISHED:
+		summing, err := optional(ctx, k.RemainderCursor)
+		if err != nil {
+			return false, err
+		}
+		wait, err := k.daysToMature(ctx, record)
+		if err != nil {
+			return false, err
+		}
+		if wait != 0 || (summing != nil && summing.Day == record.Day) {
+			return false, nil
+		}
+		if record, err = k.mintDay(ctx, record); err != nil {
+			return false, err
+		}
+	case types.DayStatus_DAY_STATUS_MATURED:
+	default:
+		return false, nil
+	}
+	keys, err := k.sweptPayees(ctx, *state, *budget)
+	if err != nil {
+		return false, err
+	}
+	for _, key := range keys {
+		role := types.RewardRole(key.K3())
+		if err := blockstep.Run(ctx, func(ctx context.Context) error {
+			_, waiting, err := k.touchReward(ctx, record, key.K2(), role)
+			if err == nil && waiting != 0 {
+				err = fmt.Errorf("%d waits for the bootstrap funds of the payee", waiting)
+			}
+			return err
+		}); err != nil {
+			// A claim tries again. The others must not wait for it.
+			k.countFailure(ctx, ledgerFailure{record.Day, "settle reward", key.K2(), role}, err)
+		}
+		state.LastPayeeAddress, state.LastRole = key.K2(), role
+		*budget--
+	}
+	if *budget == 0 {
+		return false, nil
+	}
+	return k.pruneDispatchFlows(ctx, record.Day, budget)
 }
 
 // pruneDispatchFlows removes rows only the closing of the day reads.
@@ -212,6 +225,14 @@ func (k Keeper) mintDay(ctx context.Context, record types.DayRecord) (types.DayR
 	if err != nil {
 		return record, err
 	}
+	if record.SetAside != nil {
+		// No later day took the remainder.
+		remainder, err := shared.ParseAmount(record.RemainderCarried)
+		if err != nil {
+			return record, err
+		}
+		unowned += remainder
+	}
 	if err := k.moveToVault(ctx, types.ModuleName, unowned); err != nil {
 		return record, err
 	}
@@ -255,6 +276,11 @@ func (k Keeper) expireRewards(ctx context.Context, budget *uint32) error {
 		}
 		if err != nil {
 			return err
+		}
+		// A day that was set aside keeps its time to be claimed, counted from when it is
+		// minted, and the days after it wait: a claim walks the days from here on.
+		if record.Status != types.DayStatus_DAY_STATUS_MATURED {
+			return nil
 		}
 		if wait, err := k.daysToExpire(ctx, record); err != nil || wait != 0 {
 			return err
