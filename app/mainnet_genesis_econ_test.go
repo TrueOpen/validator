@@ -74,7 +74,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 216_000
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
-	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
+	g.task.Params.Verification.BatchSettlementPeriodBlocks = 216_000
 	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
 	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
 	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
@@ -223,7 +223,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"fee rule 5 is not ready":                               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"got 7199 and 1800":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
 		"got 7200 and 1799":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
-		"batch_settlement_period_blocks":                        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks = 0 },
+		"batch_settlement_period_blocks":                        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
 		"native_token_enabled must be true":                     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
 		"with the economics group":                              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"model_profile_registration_fee must be 1000000000uto1": func(g *mainnetGenesis) { g.hub.Params.Treasury.ModelProfileRegistrationFee = one },
@@ -538,4 +538,28 @@ func TestCheckMainnetGenesisHoldsAnExportToItsFeeRule(t *testing.T) {
 func disallow(g *mainnetGenesis, id uint64, action custodytypes.CustodyActionKind) {
 	account := custodyOf(g, id)
 	account.AllowedActions = slices.DeleteFunc(slices.Clone(account.AllowedActions), func(kind custodytypes.CustodyActionKind) bool { return kind == action })
+}
+
+// The checks compare with the defaults of the modules. These are the numbers of the final
+// document, written out, so that a changed default does not change what a mainnet needs.
+func TestTheDecidedValuesOfAMainnet(t *testing.T) {
+	to1 := func(amount uint64) shared.Amount { return shared.NewAmount(amount * emissiontypes.UTO1PerTO1) }
+	stake := stakebooktypes.DefaultParams()
+	require.Equal(t, to1(210_000_000), stake.StakeVotingActivationTotal)
+	require.Equal(t, stakebooktypes.VoteTierParams{QuorumBps: 1_500, ThresholdNumerator: 1, ThresholdDenominator: 2}, stake.RoutineTier)
+	require.Equal(t, stakebooktypes.VoteTierParams{QuorumBps: 2_500, ThresholdNumerator: 2, ThresholdDenominator: 3}, stake.HighTier)
+	require.Equal(t, []uint32{15, 600, 2_100, 100, 10, 500, 1_000}, []uint32{
+		stake.ChannelStakeMultiple, stake.FeeInQuotaBps, stake.FeeOverQuotaBps, stake.OperatorThresholdMultiple,
+		stake.DelegationCapMultiple, stake.MinCommissionBps, stake.MaxCommissionBps,
+	})
+	require.Equal(t, to1(300_000), stake.SingleCardAverageBond)
+	require.False(t, stake.FrozenReleasesRoleCap)
+	for i, limit := range []uint64{315_000_000, 120_000_000, 90_000_000, 525_000_000} { // GPU, validator, gateway, channel
+		require.Equal(t, to1(limit), stake.BootstrapRoleCaps[i].Cap)
+	}
+	emission := emissiontypes.DefaultParams()
+	require.Equal(t, []uint32{330_000, 29, 2, 2, 60, 10, 7, 90, 30_000, 5_000}, []uint32{
+		emission.EmissionRatePpm, emission.GpuSplitParts, emission.ValidatorSplitParts, emission.GatewaySplitParts, emission.BucketCapDays,
+		emission.ReliefMultiple, emission.RewardDelayDays, emission.ClaimExpiryDays, emission.ConcentrationMultipleBps, emission.ValidatorEqualShareBps,
+	})
 }

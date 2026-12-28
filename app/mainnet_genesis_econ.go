@@ -85,6 +85,8 @@ const (
 	mainnetFaultRetentionBlocks = uint64(3_628_800)
 	// mainnetCheatWindowBlocks is thirty days at two and a half blocks a second.
 	mainnetCheatWindowBlocks = uint64(6_480_000)
+	// mainnetMinSettlementBlocks is one day at two and a half blocks a second.
+	mainnetMinSettlementBlocks = uint64(216_000)
 	// mainnetEvidenceRetentionBlocks is one day at two and a half blocks a second.
 	mainnetEvidenceRetentionBlocks = uint64(216_000)
 	// A GPU node has mainnetCompensationClaimBlocks to ask for the compensation of a
@@ -226,8 +228,8 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if err := checkMainnetCompensation(dispatch); err != nil {
 		return err
 	}
-	if params.Verification.BatchSettlementPeriodBlocks == 0 {
-		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive")
+	if period := params.Verification.BatchSettlementPeriodBlocks; period < mainnetMinSettlementBlocks {
+		return fmt.Errorf("verification.batch_settlement_period_blocks must be at least %d, got %d", mainnetMinSettlementBlocks, period)
 	}
 	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
