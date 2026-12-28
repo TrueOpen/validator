@@ -62,6 +62,12 @@
   proof.** Same plan, in force from the upgrade. A root newer than the round's
   own counts for the last round only, and has to be ten blocks below
   `earliest_submit_height` instead of two.
+- **A chain can start with the native token.** `noded genesis apply-seed` takes an
+  `economics` section: it turns on the native token, the economic model and fee rule 5
+  with the values of a mainnet, prices every amount in `uto1`, and issues the genesis
+  supply. Everything the seed gives to other accounts comes out of the foundation's part.
+  A seed without the section gives the same genesis file as before.
+
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
   while the list below is empty, the value of every existing parameter body.
