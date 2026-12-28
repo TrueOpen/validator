@@ -186,7 +186,7 @@ func TestUsdcModulesUpgradeShortensTheTestnetTimelock(t *testing.T) {
 func TestUsdcModulesUpgradeOpensCustodyOnTheTestnetOnly(t *testing.T) {
 	app := bootAppMinimal(t)
 	for chainID, opened := range map[string]bool{"trueopen-testnet-1": true, "trueopen-testnet-2": false, "trueopen-1": false, SimAppChainID: false} {
-		ctx, _ := app.NewUncachedContext(false, cmtproto.Header{ChainID: chainID, Height: 2}).CacheContext()
+		ctx, _ := app.NewUncachedContext(false, cmtproto.Header{ChainID: chainID, Height: 2, Time: time.Unix(1_800_000_000, 0)}).CacheContext()
 		require.NoError(t, app.usdcModulesUpgrade().afterMigrations(ctx))
 		genesis, err := app.CustodyKeeper.ExportGenesis(ctx)
 		require.NoError(t, err)

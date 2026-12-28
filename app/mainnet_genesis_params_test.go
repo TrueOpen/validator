@@ -349,3 +349,21 @@ func disallow(g *mainnetGenesis, id uint64, action custodytypes.CustodyActionKin
 	account := custodyOf(g, id)
 	account.AllowedActions = slices.DeleteFunc(slices.Clone(account.AllowedActions), func(kind custodytypes.CustodyActionKind) bool { return kind == action })
 }
+
+// The test keys of the public testnet must not sign for anything on a mainnet.
+func TestNoMainnetGenesisWithATestnetCustodyKey(t *testing.T) {
+	cdc := newTestApp(t).appCodec
+	keys := testnetCustodyAddresses()
+	require.Len(t, keys, 15)
+	for _, key := range keys {
+		genesis := newMainnetGenesis()
+		members := slices.Clone(genesis.custody.Custodies[0].MemberAddresses)
+		members[0] = key
+		slices.Sort(members)
+		genesis.custody.Custodies[0].MemberAddresses = members
+		raw, err := json.Marshal(genesis.sections(cdc))
+		require.NoError(t, err)
+		require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "contains the development address "+key)
+		require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-testnet-2", 1, raw))
+	}
+}

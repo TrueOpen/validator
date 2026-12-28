@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -35,6 +37,16 @@ var testnetCustodyMembers = map[uint64]CustodyMembers{
 		"trueopen1e9rrgpplek8vr22fa3p7yjlqgver48xhazntpg",
 		"trueopen1n728s402ejm9r33jhhtu2fqmu73haql2guudgf",
 	}},
+}
+
+// testnetCustodyAddresses are the addresses of the test keys, which the genesis of a
+// mainnet must not contain.
+func testnetCustodyAddresses() []string {
+	var addresses []string
+	for _, id := range slices.Sorted(maps.Keys(testnetCustodyMembers)) {
+		addresses = append(addresses, testnetCustodyMembers[id].Members...)
+	}
+	return addresses
 }
 
 // openTestnetCustody creates the three accounts of a mainnet on the public testnet and
