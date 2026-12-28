@@ -135,6 +135,13 @@ day the order became final on. An order whose record day is not known, or more t
 days ago, counts for the day it became final on. The chain keeps the rows this needs for
 14 days after the day they belong to, and the bonds for 17 days.
 
+These rows start with the economic model. They are not made up for days recorded before
+it, so a chain must not run an earlier version of this ledger with orders in it and then
+upgrade to this one. No chain does.
+
+A day that was set aside and is settled later has the same limits as any other. What the
+days settled before it used of a record day is no longer left for it.
+
 The part of a node's flow that is above its daily limit takes the same part of the check
 fees of its orders out of the emission. The Verifiers are paid those fees in full.
 
