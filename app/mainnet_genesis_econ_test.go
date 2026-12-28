@@ -253,8 +253,8 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"per_cluster_cap of a GPU node must be 10000000000000uto1, got 9": func(g *mainnetGenesis) {
 			g.stakebook.Params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(9_999_999_999_999)
 		},
-		"max_order_amount":               func(g *mainnetGenesis) { g.emission.Params.MaxOrderAmount = shared.NewAmount(0) },
-		"reward_debts and day_clawbacks": func(g *mainnetGenesis) { g.emission.DayClawbacks = []emissiontypes.DayClawback{{}} },
+		"max_order_amount":                     func(g *mainnetGenesis) { g.emission.Params.MaxOrderAmount = shared.NewAmount(0) },
+		"the overflow vault and day_clawbacks": func(g *mainnetGenesis) { g.emission.DayClawbacks = []emissiontypes.DayClawback{{}} },
 		"penalty_rules must be empty": func(g *mainnetGenesis) {
 			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
 		},
