@@ -716,7 +716,6 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	"TRUEOPEN_INLINE_MEDIA_DELIVERY_V1":       "D5 off-chain inline media delivery digest; no Node producer, no released testdata vector",
 	"TRUEOPEN_SDK_BODY_FETCH_INLINE_MEDIA_V1": "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",
 	"TRUEOPEN_SDK_BODY_GET_BILLING_USAGE_V1":  "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",
-	"TRUEOPEN_V1_RECHECK_SEED_V1":             "chain-internal V1 recheck seed of the pinned wire; this version has no producer, no released testdata vector",
 	"TRUEOPEN_WORKER_BILLING_META_V1":         "D5 Worker billing metadata signature digest (Cortex to Nexus); no Node producer, no released testdata vector",
 }
 
