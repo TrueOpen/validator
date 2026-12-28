@@ -39,6 +39,9 @@ func (gs GenesisState) Validate() error {
 	if err := gs.Params.Validate(); err != nil {
 		return fmt.Errorf("params: %w", err)
 	}
+	if len(gs.GatewayPenalties)+len(gs.GatewayPendingFaults) != 0 {
+		return fmt.Errorf("gateway_penalties and gateway_pending_faults are not supported by this version")
+	}
 	if gs.ParamsMeta.ParamsVersion == 0 {
 		return fmt.Errorf("params_meta.params_version must be positive")
 	}
