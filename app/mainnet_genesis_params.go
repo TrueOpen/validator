@@ -280,6 +280,11 @@ func checkMainnetTxPolicy(hub hubtypes.GenesisState) error {
 	if hub.TxPolicy == nil || !hub.TxPolicy.Params.Enabled() {
 		return fmt.Errorf("tx_policy.params.rule_version must be %d, or blocks take transactions without a fee", hubtypes.TxPolicyRuleVersionV1)
 	}
+	price, want := hub.TxPolicy.Params, hubtypes.RecommendedTxPolicyParams()
+	if price.MinGasPriceNumerator != want.MinGasPriceNumerator || price.MinGasPriceDenominator != want.MinGasPriceDenominator {
+		return fmt.Errorf("tx_policy.params: the gas price must be %d/%d, got %d/%d",
+			want.MinGasPriceNumerator, want.MinGasPriceDenominator, price.MinGasPriceNumerator, price.MinGasPriceDenominator)
+	}
 	if denom := hub.Params.Phase0.BusinessDenom; denom != hubtypes.DefaultBusinessDenom {
 		return fmt.Errorf("phase0.business_denom must be %s, the denom of the fees, got %q", hubtypes.DefaultBusinessDenom, denom)
 	}

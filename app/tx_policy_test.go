@@ -44,7 +44,7 @@ func TestAConsentToAnEmergencyUpgradeNeedsNoFee(t *testing.T) {
 	validator, other := newFeeExemptKey(0x51), newFeeExemptKey(0x53)
 	application := feeExemptApp(t, validator, newFeeExemptKey(0x52), other, newFeeExemptKey(0x54))
 	ctx := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
-	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTestnetTxPolicyParams()}))
+	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}))
 	hash := strings.Repeat("ab", 32)
 	set := func(signed bool) {
 		signer := timelocktypes.EmergencySignerV1{ValidatorAddress: validator.addr.String(), Signed: signed}
@@ -73,7 +73,7 @@ func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 	application := feeExemptApp(t, verifier, worker, stranger, gateway)
 	check := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
 	seedFeeExemptBuilder(t, application, check, gateway)
-	params := hubtypes.RecommendedTestnetTxPolicyParams()
+	params := hubtypes.RecommendedTxPolicyParams()
 	set := func() {
 		require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(check, hubtypes.TxPolicyState{Version: 1, Params: params}))
 	}
@@ -284,7 +284,7 @@ func TestUrgentCustodyOperationsHaveTheirOwnAllowance(t *testing.T) {
 	member, other := newFeeExemptKey(0x51), newFeeExemptKey(0x52)
 	application := feeExemptApp(t, member, other, newFeeExemptKey(0x53), newFeeExemptKey(0x54))
 	ctx := application.NewUncachedContext(false, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID}).WithExecMode(sdk.ExecModeFinalize)
-	params := hubtypes.RecommendedTestnetTxPolicyParams()
+	params := hubtypes.RecommendedTxPolicyParams()
 	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: params}))
 	application.txPolicy.custody = urgentAbove(100)
 	send := func(key feeExemptKey, proposals ...uint64) error {
