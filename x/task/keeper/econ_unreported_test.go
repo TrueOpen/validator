@@ -1,7 +1,9 @@
 package keeper
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -105,23 +107,25 @@ func TestTheEndBlockReportsWaitingOrders(t *testing.T) {
 func TestAWaitingOrderCanLoseItsEmission(t *testing.T) {
 	checkers := []string{v1TestAddress(0xe7), v1TestAddress(0xe8)}
 	for name, tc := range map[string]struct {
-		change  func(*testing.T, *v1Fixture)
-		compute uint64
-		checker int
+		change    func(*testing.T, *v1Fixture)
+		compute   uint64
+		checker   int
+		forfeited int
 	}{
-		"nothing happens": {func(*testing.T, *v1Fixture) {}, v1Gross, 2},
-		"overturned":      {func(t *testing.T, f *v1Fixture) { require.NoError(t, f.keeper.setBasisOverturned(f.ctx, f.taskKey)) }, 0, 0},
+		"nothing happens": {func(*testing.T, *v1Fixture) {}, v1Gross, 2, 0},
+		"overturned":      {func(t *testing.T, f *v1Fixture) { require.NoError(t, f.keeper.setBasisOverturned(f.ctx, f.taskKey)) }, 0, 0, 0},
 		"the Worker cheated": {func(_ *testing.T, f *v1Fixture) {
 			f.keeper.forfeitDayReward(f.ctx, f.taskID, f.worker, false)
-		}, 0, 2},
+		}, 0, 2, 1},
 		"a Checker cheated": {func(_ *testing.T, f *v1Fixture) {
 			f.keeper.forfeitDayReward(f.ctx, f.taskID, checkers[0], true)
-		}, v1Gross, 1},
+		}, v1Gross, 1, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, stub := newFeeRule5Fixture(t, v1Price, 0)
 			stub.fail["OnOrderFinal"] = "error"
 			f.settleUnselected(t)
+			f.ctx = onEconDay(f.ctx, econTestDay+2)
 			rows := unreportedRows(t, f)
 			require.Len(t, rows, 1)
 			for _, checker := range checkers {
@@ -133,7 +137,10 @@ func TestAWaitingOrderCanLoseItsEmission(t *testing.T) {
 			tc.change(t, f)
 			require.NoError(t, f.keeper.processUnreported(f.ctx, rows[0].NextAttemptHeight))
 			require.Empty(t, hookFailures(sdk.UnwrapSDKContext(f.ctx).EventManager().Events()))
-			require.Empty(t, stub.forfeited, "nothing was recorded that could be taken")
+			require.Len(t, stub.forfeited, tc.forfeited)
+			for _, taken := range stub.forfeited {
+				require.Equal(t, econTestDay, taken.day, "the day the Worker took the order on")
+			}
 			compute, paid := uint64(0), 0
 			for _, flow := range stub.flows {
 				compute, paid = compute+flow.ComputeAmount, paid+len(flow.CheckerFees)
@@ -187,9 +194,16 @@ func TestTheAttemptsEnd(t *testing.T) {
 	stub.fail["OnOrderFinal"] = "error"
 	f.settleUnselected(t)
 	row := unreportedRows(t, f)[0]
-	row.FailedAttempts = maxUnreportedAttempts - 1
-	require.NoError(t, f.keeper.setUnreported(f.ctx, row))
-	require.NoError(t, f.keeper.processUnreported(f.ctx, row.NextAttemptHeight))
+	require.Equal(t, blockSeconds(f.ctx), row.FirstFailedTime)
+	at := func(after time.Duration) context.Context {
+		return sdk.UnwrapSDKContext(f.ctx).WithBlockTime(time.Unix(int64(row.FirstFailedTime), 0).Add(after))
+	}
+	const keep = 28 * 24 * time.Hour
+	for range 5_000 { // however many blocks there were
+		require.NoError(t, f.keeper.processUnreported(at(keep-time.Second), row.NextAttemptHeight))
+		row = unreportedRows(t, f)[0]
+	}
+	require.NoError(t, f.keeper.processUnreported(at(keep), row.NextAttemptHeight))
 	require.Empty(t, unreportedRows(t, f))
 
 	core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)

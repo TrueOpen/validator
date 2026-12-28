@@ -298,21 +298,35 @@ func (k Keeper) forfeitDayReward(ctx context.Context, taskID []byte, operator st
 			return
 		}
 	}
+	waiting := false
+	if k.runEconHook(ctx, "forfeit_unreported_order", taskID, func(ctx context.Context) (err error) {
+		waiting, err = k.forfeitUnreported(ctx, types.NewTaskKey(taskID), operator, checker)
+		return err
+	}) != nil {
+		return
+	}
 	_ = k.runEconHook(ctx, "forfeit_day_reward", taskID, func(ctx context.Context) error {
-		waiting, rowErr := k.forfeitUnreported(ctx, types.NewTaskKey(taskID), operator, checker)
-		if rowErr != nil {
-			return rowErr
-		}
-		if waiting && settlement.EmissionDay == 0 {
-			return nil
-		}
 		if err != nil {
 			return err
 		}
-		if settlement.EmissionDay == 0 {
+		day := settlement.EmissionDay
+		if day == 0 && waiting {
+			// The order has no day of its own yet. For its Worker it is the day it took
+			// the order on. A Checker is paid for the day of the audit, which its
+			// penalty has.
+			if checker {
+				return nil
+			}
+			budget, err := k.TaskBudget.Get(ctx, types.NewTaskKey(taskID))
+			if err != nil {
+				return err
+			}
+			day = budget.QuotaDay
+		}
+		if day == 0 {
 			return fmt.Errorf("the task was not reported to the day ledger")
 		}
-		return k.forfeitReward(ctx, settlement.EmissionDay, operator, checker)
+		return k.forfeitReward(ctx, day, operator, checker)
 	})
 }
 

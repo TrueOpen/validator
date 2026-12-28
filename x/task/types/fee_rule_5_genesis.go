@@ -64,6 +64,9 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 		if _, err := shared.ParseAmount(row.ComputeAmount); err != nil {
 			return fmt.Errorf("unreported order %s compute_amount: %w", tid, err)
 		}
+		if row.FirstFailedTime == 0 {
+			return fmt.Errorf("unreported order %s has no first_failed_time", tid)
+		}
 		for _, fee := range row.CheckerFees {
 			if _, err := CanonicalOperatorAddressBytes("unreported order checker_address", fee.CheckerAddress); err != nil {
 				return err

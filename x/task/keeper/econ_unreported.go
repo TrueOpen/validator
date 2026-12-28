@@ -19,9 +19,9 @@ const (
 	unreportedPerBlock = 16
 	// unreportedRetryBlocks is how long an order waits between two attempts.
 	unreportedRetryBlocks = uint64(600)
-	// maxUnreportedAttempts ends the attempts, so that a fault nobody repairs does not
-	// keep the rows of a task for ever. It is four weeks of blocks of one second.
-	maxUnreportedAttempts = uint32(4_032)
+	// unreportedKeepSeconds ends the attempts, so that a fault nobody repairs does not
+	// keep the rows of a task for ever: 28 days after the first one.
+	unreportedKeepSeconds = uint64(28 * 24 * 60 * 60)
 )
 
 // queueUnreported keeps an order that could not be written to the day ledger, so that
@@ -34,7 +34,7 @@ func (k Keeper) queueUnreported(ctx context.Context, taskID []byte, units, compu
 		}
 		row := types.UnreportedOrderState{
 			TaskId: bytes.Clone(taskID), ComputeAmount: shared.NewAmount(compute), OutputTokens: units,
-			NextAttemptHeight: height + unreportedRetryBlocks, FailedAttempts: 1,
+			NextAttemptHeight: height + unreportedRetryBlocks, FailedAttempts: 1, FirstFailedTime: blockSeconds(ctx),
 		}
 		for _, fee := range fees {
 			if fee.Gross != 0 {
@@ -97,7 +97,8 @@ func (k Keeper) processUnreported(ctx context.Context, height uint64) error {
 		if k.runEconHook(ctx, "late_order_final", row.TaskId, func(ctx context.Context) error { return k.reportLate(ctx, row) }) == nil {
 			continue
 		}
-		if row.FailedAttempts++; row.FailedAttempts >= maxUnreportedAttempts {
+		row.FailedAttempts++
+		if blockSeconds(ctx) >= row.FirstFailedTime+unreportedKeepSeconds {
 			sdkContextFrom(ctx).Logger().Error("an order was never written to the day ledger", "task_id", hex.EncodeToString(row.TaskId))
 			sdkContextFrom(ctx).EventManager().EmitEvent(sdk.NewEvent(types.EventTypeOrderReportGivenUp,
 				sdk.NewAttribute(types.AttributeKeyEconHookTask, hex.EncodeToString(row.TaskId))))

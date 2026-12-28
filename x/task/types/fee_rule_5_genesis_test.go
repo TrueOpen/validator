@@ -81,11 +81,14 @@ func TestFeeRule5GenesisCrossChecks(t *testing.T) {
 			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(7), ComputeAmount: shared.NewAmount(1)}}
 		},
 		"unreported order twice": func(gs *GenesisState) {
-			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1)}, {TaskId: hash(1), ComputeAmount: shared.NewAmount(1)}}
+			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1), FirstFailedTime: 1}, {TaskId: hash(1), ComputeAmount: shared.NewAmount(1), FirstFailedTime: 1}}
 		},
 		"unreported order without an amount": func(gs *GenesisState) { gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1)}} },
+		"unreported order without a time": func(gs *GenesisState) {
+			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1)}}
+		},
 		"unreported fee of nobody": func(gs *GenesisState) {
-			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1), CheckerFees: []UnreportedCheckerFeeV1{{Amount: shared.NewAmount(1)}}}}
+			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1), FirstFailedTime: 1, CheckerFees: []UnreportedCheckerFeeV1{{Amount: shared.NewAmount(1)}}}}
 		},
 		"claw-back above paid": func(gs *GenesisState) {
 			gs.FeeRule_5.ImmediatePaid = []ImmediatePaidState{{WorkerAddress: address(4), Amount: shared.NewAmount(1), ClawedBack: shared.NewAmount(2)}}
