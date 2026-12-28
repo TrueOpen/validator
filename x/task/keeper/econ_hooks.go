@@ -126,7 +126,12 @@ const secondsPerDay = uint64(86_400)
 
 // econDay is the UTC day number of the block.
 func econDay(ctx context.Context) uint64 {
-	return uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0)) / secondsPerDay
+	return blockSeconds(ctx) / secondsPerDay
+}
+
+// blockSeconds is the time of the block in Unix seconds.
+func blockSeconds(ctx context.Context) uint64 {
+	return uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0))
 }
 
 // econPayer is the account an order's money comes from: the account that funded

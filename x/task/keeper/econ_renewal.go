@@ -39,7 +39,7 @@ func (k Keeper) admitRenewal(ctx context.Context, admission dispatchOrderAdmissi
 	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
 		return false, nil
 	}
-	now := uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0))
+	now := blockSeconds(ctx)
 	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN {
 		return false, k.Econ.RenewalGroups.Set(ctx, types.NewTaskKey(admission.taskID[:]), types.RenewalGroupState{
 			AnchorTaskId: bytes.Clone(admission.taskID[:]), WorkerAddress: state.Winner.OperatorAddress,
