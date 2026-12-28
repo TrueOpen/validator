@@ -186,7 +186,10 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
 		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
-		"business_denom must be uusdc":  func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
+		"the gas price must be 1/200, got 21/4": func(g *mainnetGenesis) {
+			g.hub.TxPolicy.Params.MinGasPriceNumerator, g.hub.TxPolicy.Params.MinGasPriceDenominator = 21, 4
+		},
+		"business_denom must be uusdc": func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"bridge must be left as in a default genesis": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},

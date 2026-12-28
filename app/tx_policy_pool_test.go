@@ -314,7 +314,7 @@ func unpaidInBlocks(t *testing.T, limits bool) []string {
 	}
 	// Written straight to the store; the next commit makes it the state of CheckTx.
 	state := application.NewUncachedContext(false, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
-	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(state, hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTestnetTxPolicyParams()}))
+	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(state, hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}))
 	commit(nil)
 
 	var unpaid []string

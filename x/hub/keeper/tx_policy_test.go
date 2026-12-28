@@ -32,7 +32,7 @@ func TestUpdateTxPolicy(t *testing.T) {
 	require.ErrorIs(t, update(0, types.TxPolicyParamsV1{RuleVersion: 1}), types.ErrInvalidTxPolicy)
 	require.NoError(t, update(0, types.RecommendedTxPolicyParams()))
 	next := types.RecommendedTxPolicyParams()
-	next.MinGasPriceNumerator = 211
+	next.MinGasPriceNumerator *= 11
 	require.ErrorIs(t, update(1, next), types.ErrTxPolicyStep)
 	require.NoError(t, update(1, types.TxPolicyParamsV1{}))
 

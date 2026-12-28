@@ -152,7 +152,10 @@ var (
 	TaskStageHandraiseUnionSegmentKey = MustVersionedStorePrefix("task_stage_handraise_union_segment", CurrentStoreSchemaVersion)
 	TaskCandidateFinalizeCursorKey    = MustVersionedStorePrefix("task_candidate_finalize_cursor", CurrentStoreSchemaVersion)
 	TaskBuilderSelectionKey           = MustVersionedStorePrefix("task_builder_selection", CurrentStoreSchemaVersion)
-	TaskBucketRefKey                  = MustVersionedStorePrefix("task_bucket_ref", CurrentStoreSchemaVersion)
+	// TaskBuilderSetVersionKey is Map[TaskKey]uint64: the version of a
+	// task's Builder set, kept for its terminal summary.
+	TaskBuilderSetVersionKey = MustVersionedStorePrefix("task_builder_set_version", CurrentStoreSchemaVersion)
+	TaskBucketRefKey         = MustVersionedStorePrefix("task_bucket_ref", CurrentStoreSchemaVersion)
 
 	// ---- Receipt, verifier window and verification ----
 	InferReceiptKey         = MustVersionedStorePrefix("infer_receipt", CurrentStoreSchemaVersion)

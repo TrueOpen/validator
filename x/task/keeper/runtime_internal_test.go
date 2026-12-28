@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
 	"github.com/cosmos/cosmos-sdk/runtime"
@@ -25,6 +26,10 @@ type internalFixture struct {
 }
 
 type internalStubHubKeeper struct{ types.HubKeeper }
+
+func (internalStubHubKeeper) GetBuilderSetByID(sdk.Context, string) (hubtypes.BuilderSetState, error) {
+	return hubtypes.BuilderSetState{}, collections.ErrNotFound
+}
 
 func (internalStubHubKeeper) RecordDispatchAttempts(context.Context, hubtypes.DispatchAttemptsFact) error {
 	return nil

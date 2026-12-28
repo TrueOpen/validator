@@ -10,7 +10,6 @@ import (
 func TestTxPolicyParamsValidate(t *testing.T) {
 	require.NoError(t, TxPolicyParamsV1{}.Validate())
 	require.NoError(t, RecommendedTxPolicyParams().Validate())
-	require.NoError(t, RecommendedTestnetTxPolicyParams().Validate())
 	require.ErrorIs(t, TxPolicyParamsV1{MinGasPriceNumerator: 1}.Validate(), ErrInvalidTxPolicy, "off has one form")
 
 	const commit = "/task.v1.MsgSubmitVerifyCommit"
@@ -51,7 +50,7 @@ func TestTxPolicyParamsValidate(t *testing.T) {
 
 func TestTxPolicyRequiredFeeRoundsUp(t *testing.T) {
 	params := RecommendedTxPolicyParams()
-	for gas, want := range map[uint64]string{0: "0", 1: "6", 4: "21", 100_000: "525000", math.MaxUint64: "96845406386975145979"} {
+	for gas, want := range map[uint64]string{0: "0", 1: "1", 200: "1", 201: "2", 100_000: "500", math.MaxUint64: "92233720368547759"} {
 		require.Equal(t, want, params.RequiredFee(gas).String())
 	}
 }
