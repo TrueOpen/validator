@@ -156,7 +156,7 @@ func TestTaskParamsHashCoversEveryField(t *testing.T) {
 var feeRule5ParamsPaths = map[string]bool{
 	"params.Fee.GatewayFeeBps": true, "params.Fee.ValidatorFeeBps": true, "params.Fee.RenewalWindowSeconds": true,
 	"params.Fee.RenewalMaxAmount.AtomicUnits": true, "params.Fee.ImmediateSettlementEnabled": true,
-	"params.Fee.ImmediateExposureBps": true,
+	"params.Fee.ImmediateExposureBps": true, "params.Fee.QuotaRetryIntervalBlocks": true,
 }
 
 func taskParamsHashUncheckedForTest(t *testing.T, chainID string, version uint64, params TaskParamsV1) []byte {

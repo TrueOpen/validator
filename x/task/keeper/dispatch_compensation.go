@@ -163,6 +163,11 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 		return row, fmt.Errorf("claim rebuttal height overflows")
 	}
 	row = types.DispatchCompensationClaimState{DispatchTicketHash: bytes.Clone(ticketHash), TaskId: taskID[:], SessionId: bytes.Clone(order.SessionId), OrderSequence: order.OrderSequence, BuilderAddress: ticket.BuilderAddress, BuilderSetId: order.BuilderSetId, WorkerOperatorAddress: ticket.Target.OperatorAddress, Amount: amount, Status: types.DispatchCompensationClaimStatusV1_DISPATCH_COMPENSATION_CLAIM_STATUS_V1_PENDING_REBUTTAL, ClaimedHeight: height, RebuttalDeadlineHeight: rebuttal, PaidAmount: shared.NewAmount(0), UnfilledAmount: shared.NewAmount(0), ClaimWindowCloseHeight: closeHeight, EarliestSubmitHeight: order.EarliestSubmitHeight, BoundChangeHeight: ticket.BoundChangeHeight}
+	if current, err := k.Params.Get(withoutGas(ctx)); err != nil {
+		return row, err
+	} else if current.Verification.FaultOnLadder(types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION) {
+		row.AcceptHeight = accept.AcceptHeight
+	}
 	return row, types.ValidateDispatchClaim(row)
 }
 

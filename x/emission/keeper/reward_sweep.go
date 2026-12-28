@@ -353,6 +353,9 @@ func (k Keeper) expireRow(ctx context.Context, record types.DayRecord, payee str
 	if err := k.RewardBalances.Remove(ctx, collections.Join3(record.Day, payee, uint32(role))); err != nil {
 		return err
 	}
+	if err := k.DayClawbacks.Remove(ctx, collections.Join3(record.Day, payee, uint32(role))); err != nil {
+		return err
+	}
 	if err := k.PayeeDays.Remove(ctx, collections.Join3(payee, record.Day, uint32(role))); err != nil {
 		return err
 	}

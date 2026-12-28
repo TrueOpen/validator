@@ -100,3 +100,44 @@ func TestWorkerObjectiveEvidenceCanSlashBeforeTaskFinality(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, types.TaskLiabilityStatusSlashed, reservation.Status)
 }
+
+// A fault that Task penalizes on its ladder is recorded before and after the release of
+// the liability, once, with no slash, jail or tombstone from here.
+func TestCountOnlyWorkerEvidenceTakesNothing(t *testing.T) {
+	for _, released := range []bool{false, true} {
+		f, identity, request := seedJailAdmissionLiabilityFixture(t, 10)
+		request.Duty = shared.DutyWorker
+		_, err := f.keeper.ReserveTaskLiabilityFromFrozenFact(f.ctx, request)
+		require.NoError(t, err)
+		sessionID := hubHashBytes("count-only-session")
+		if released {
+			require.NoError(t, f.keeper.ReleaseTaskLiabilities(f.ctx, hex.EncodeToString(sessionID), hex.EncodeToString(request.TaskID), 3))
+		}
+		f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(4))
+		before, err := f.keeper.ReadServiceBondValue(f.ctx, identity.Address)
+		require.NoError(t, err)
+		jail, err := f.keeper.GetJail(f.ctx, identity.Address, types.ServiceBondRoleWorker)
+		require.NoError(t, err)
+		fact := types.TaskRoleFaultFact{
+			SessionID: sessionID, TaskID: request.TaskID, OperatorAddress: identity.Address, Duty: shared.DutyWorker,
+			FaultType: types.FaultTypeObjectiveForgery, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE,
+			EvidenceDigest: hubHashBytes("count-only-evidence"), CountOnly: true, Height: 4,
+		}
+		fault, err := f.keeper.ApplyTaskRoleFault(f.ctx, fact)
+		require.NoError(t, err)
+		require.True(t, types.IsMergedValueEvidenceFault(fault), "Task accepts it")
+		require.Empty(t, fault.GetSlashSummaryId())
+		again, err := f.keeper.ApplyTaskRoleFault(f.ctx, fact)
+		require.NoError(t, err)
+		require.Equal(t, fault, again)
+		after, err := f.keeper.ReadServiceBondValue(f.ctx, identity.Address)
+		require.NoError(t, err)
+		require.Equal(t, before.ActiveBond, after.ActiveBond)
+		jailAfter, err := f.keeper.GetJail(f.ctx, identity.Address, types.ServiceBondRoleWorker)
+		require.NoError(t, err)
+		require.Equal(t, jail, jailAfter)
+		fact.SlashBps = 1
+		_, err = f.keeper.ApplyTaskRoleFault(f.ctx, fact)
+		require.Error(t, err)
+	}
+}

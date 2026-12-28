@@ -28,6 +28,8 @@ var msgRegistrations = []struct {
 	{&MsgAllocateBootstrap{}, "trueopen/x/stakebook/MsgAllocateBootstrap"},
 	{&MsgRecallBootstrap{}, "trueopen/x/stakebook/MsgRecallBootstrap"},
 	{&MsgRemoveBlacklistEntry{}, "trueopen/x/stakebook/MsgRemoveBlacklistEntry"},
+	{&MsgResumeGatewayDispatch{}, "trueopen/x/stakebook/MsgResumeGatewayDispatch"},
+	{&MsgResolveGatewayPenalty{}, "trueopen/x/stakebook/MsgResolveGatewayPenalty"},
 	{&MsgUpdateStakebookParams{}, "trueopen/x/stakebook/MsgUpdateStakebookParams"},
 }
 

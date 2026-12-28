@@ -299,6 +299,18 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "builder_address"}},
 				},
 				{
+					RpcMethod:      "PenaltyHoldCount",
+					Use:            "penalty-hold-count [authority-address]",
+					Short:          "Shows how many penalty holds of an account ran out undecided",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "authority_address"}},
+				},
+				{
+					RpcMethod:      "QuotaOvercharge",
+					Use:            "quota-overcharge [task-id]",
+					Short:          "Shows the quota row of a task whose channel quota could not be read",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
 					RpcMethod:      "EvidenceCleanup",
 					Use:            "evidence-cleanup [task-id]",
 					Short:          "Shows the bounded cleanup progress of one task",

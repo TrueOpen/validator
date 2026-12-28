@@ -60,6 +60,7 @@ var directGovernanceMsgTypeURLs = []string{
 	"/hub.v1.MsgSetProfileStatus",
 	"/hub.v1.MsgUpdateTimeoutBucket",
 	"/shield.v1.MsgUpdateShieldParams",
+	"/stakebook.v1.MsgResolveGatewayPenalty",
 	"/task.v1.MsgReleaseAnchorBrake",
 	"/task.v1.MsgResolvePendingCheatEffect",
 	"/task.v1.MsgResolveVerifierPenalty",

@@ -139,7 +139,12 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		check func() error
 	}{
 		{timelocktypes.ModuleName, &timelock, func() error { return timelock.ValidateMainnetGenesis() }},
-		{tasktypes.ModuleName, &task, func() error { return checkMainnetTaskParams(task.Params) }},
+		{tasktypes.ModuleName, &task, func() error {
+			if task.PenaltyRules != nil && !task.PenaltyRules.IsEmpty() {
+				return fmt.Errorf("a new chain has penalized nobody: penalty_rules must be empty")
+			}
+			return checkMainnetTaskParams(task.Params)
+		}},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetTxPolicy(hub) }},
 		{emissiontypes.ModuleName, &emission, func() error { return checkMainnetEmission(emission) }},
@@ -228,6 +233,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	}
 	if params.Verification.BatchSettlementPeriodBlocks == 0 {
 		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive")
+	}
+	if v := params.Verification; v.InferTimeoutPauseFree != 0 || v.InferTimeoutPauseWindowBlocks != 0 || v.InferTimeoutPauseBlocks != 0 {
+		return fmt.Errorf("the verification.infer_timeout_pause fields must be zero: governance sets them once acceptances attest the input")
 	}
 	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
@@ -395,8 +403,8 @@ func checkMainnetEmission(emission emissiontypes.GenesisState) error {
 	}
 	none := shared.NewAmount(0)
 	if emission.ValidatorCashPool.Balance != none || emission.OverflowVault.Balance != none ||
-		len(emission.ValidatorCashBalances)+len(emission.RewardBalances) != 0 {
-		return fmt.Errorf("a new chain owes no rewards: the validator cash, the reward balances and the overflow vault must be empty")
+		len(emission.ValidatorCashBalances)+len(emission.RewardBalances)+len(emission.RewardDebts)+len(emission.DayClawbacks) != 0 {
+		return fmt.Errorf("a new chain owes no rewards and nobody owes it any: the validator cash, the reward balances, the overflow vault, reward_debts and day_clawbacks must be empty")
 	}
 	return checkMainnetFirstDays(emission)
 }

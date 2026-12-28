@@ -63,7 +63,19 @@ func (m msgServer) RebutDispatchCompensation(ctx context.Context, req *types.Msg
 	cacheCtx, commit := sdk.UnwrapSDKContext(ctx).CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
 	if req.GetReject() != nil {
-		if _, err := m.k.hubKeeper.ApplyTaskRoleFault(cache, hubtypes.TaskRoleFaultFact{SessionID: row.SessionId, TaskID: row.TaskId, OperatorAddress: row.WorkerOperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchContradiction, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: rejectDigest[:], SlashBps: params.Dispatch.WorkerDispatchContradictionSlashBps, Height: height}); err != nil {
+		current, err := m.k.Params.Get(withoutGas(cache))
+		if err != nil {
+			return nil, err
+		}
+		onLadder, slashBps := current.Verification.FaultOnLadder(types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION), params.Dispatch.WorkerDispatchContradictionSlashBps
+		if onLadder {
+			slashBps = 0
+			// The gateway is cleared either way.
+			_ = m.k.runEconHook(cache, "dispatch_contradiction", row.TaskId, func(ctx context.Context) error {
+				return m.k.recordDispatchContradiction(ctx, current, row, height)
+			})
+		}
+		if _, err := m.k.hubKeeper.ApplyTaskRoleFault(cache, hubtypes.TaskRoleFaultFact{SessionID: row.SessionId, TaskID: row.TaskId, OperatorAddress: row.WorkerOperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchContradiction, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: rejectDigest[:], SlashBps: slashBps, CountOnly: onLadder, Height: height}); err != nil {
 			return nil, err
 		}
 	}

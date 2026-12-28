@@ -219,7 +219,11 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) {
 			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
 		},
-		"delay_seconds":                                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"delay_seconds": func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"infer_timeout_pause fields must be zero": func(g *mainnetGenesis) {
+			v := &g.task.Params.Verification
+			v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 9_000, 1_500
+		},
 		"fee rule 5 is not ready":                               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"got 7199 and 1800":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
 		"got 7200 and 1799":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
@@ -249,7 +253,11 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"per_cluster_cap of a GPU node must be 10000000000000uto1, got 9": func(g *mainnetGenesis) {
 			g.stakebook.Params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(9_999_999_999_999)
 		},
-		"max_order_amount": func(g *mainnetGenesis) { g.emission.Params.MaxOrderAmount = shared.NewAmount(0) },
+		"max_order_amount":               func(g *mainnetGenesis) { g.emission.Params.MaxOrderAmount = shared.NewAmount(0) },
+		"reward_debts and day_clawbacks": func(g *mainnetGenesis) { g.emission.DayClawbacks = []emissiontypes.DayClawback{{}} },
+		"penalty_rules must be empty": func(g *mainnetGenesis) {
+			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
+		},
 		"bridge.bootstrap must not be armed": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},

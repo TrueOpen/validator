@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -181,21 +182,21 @@ func (f paramsFixture) produced() []paramsVector {
 // whole of DomainRegistryV1[...].Fields: params is one of them, not 116.
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	// One vector per params domain, plus the economics body of the Hub domain and
-	// the fee rule 2, isolated-session, fee rule 5, accept window, full walk and
-	// input attestation bodies of the Task domain.
+	// One vector per params domain, plus the economics and refund bodies of the Hub
+	// domain and the fee rule 2, isolated-session, fee rule 5, quota retry, accept
+	// window, full walk and input attestation bodies of the Task domain.
 	names := make([]string, 0, len(fixture.Vectors))
 	for _, vector := range fixture.Vectors {
 		names = append(names, vector.Name)
 	}
 	require.Equal(t, []string{
-		"hub_params_v2", "hub_params_v2_economics", "task_params_v1", "task_params_v1_fee_rule_2",
-		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_accept_window", "task_params_v1_full_walk", "shield_params_v1",
+		"hub_params_v2", "hub_params_v2_economics", "hub_params_v2_overcharge_refund", "task_params_v1", "task_params_v1_fee_rule_2",
+		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_quota_retry", "task_params_v1_accept_window", "task_params_v1_full_walk", "shield_params_v1",
 		"task_params_v1_input_attestation",
 	}, names)
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[2]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[3]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[4]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[3]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[4]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[5]))
 
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {
@@ -502,7 +503,7 @@ func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescri
 		if paramsFieldOmittedByVersion(descriptor, message, field) {
 			continue
 		}
-		if paramsDispatchFieldUnset(descriptor, message, field) {
+		if paramsOptionalFieldUnset(descriptor, message, field) {
 			continue
 		}
 		name := string(field.Name())
@@ -631,7 +632,7 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 	framed := paramsFramedFieldCount(descriptor, message)
 	unset := 0
 	for i := 0; i < framed; i++ {
-		if paramsDispatchFieldUnset(descriptor, message, descriptor.Fields().Get(i)) {
+		if paramsOptionalFieldUnset(descriptor, message, descriptor.Fields().Get(i)) {
 			unset++
 		}
 	}
@@ -639,7 +640,7 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 		"%s must publish every field %s frames; the canonical encoding frames all of them, including the ones holding proto3 defaults",
 		where, descriptor.FullName())
 	for i := 0; i < framed; i++ {
-		if paramsDispatchFieldUnset(descriptor, message, descriptor.Fields().Get(i)) {
+		if paramsOptionalFieldUnset(descriptor, message, descriptor.Fields().Get(i)) {
 			continue
 		}
 		_, published := seen[string(descriptor.Fields().Get(i).Name())]
@@ -648,20 +649,22 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 	return message
 }
 
-// paramsDispatchFieldUnset reports a DispatchParamsV1 field that is framed only
-// when it is set: fields 24 and 25 when one of them is, fields 31 and 32 each on its own.
-func paramsDispatchFieldUnset(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {
-	if descriptor.FullName() != "task.v1.DispatchParamsV1" {
-		return false
-	}
-	value := func(name protoreflect.Name) uint64 { return message.Get(descriptor.Fields().ByName(name)).Uint() }
-	switch field.Name() {
-	case "accept_expiry_blocks", "worker_record_window_blocks":
-		return value("accept_expiry_blocks") == 0 && value("worker_record_window_blocks") == 0
-	case "full_walk_height":
-		return value("full_walk_height") == 0
-	case "input_attestation_schedule":
-		return message.Get(field).List().Len() == 0
+// paramsOptionalGroups are the fields that are framed only when one of their group
+// is set.
+var paramsOptionalGroups = map[protoreflect.FullName][][]protoreflect.Name{
+	"task.v1.DispatchParamsV1": {{"accept_expiry_blocks", "worker_record_window_blocks"}, {"full_walk_height"}, {"input_attestation_schedule"}},
+	"task.v1.TaskFeeParamsV1":  {{"quota_retry_interval_blocks"}},
+	"hub.v1.EconomicsParamsV1": {{"overcharge_refund_daily_cap"}},
+}
+
+func paramsOptionalFieldUnset(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {
+	for _, group := range paramsOptionalGroups[descriptor.FullName()] {
+		if !slices.Contains(group, field.Name()) {
+			continue
+		}
+		return !slices.ContainsFunc(group, func(name protoreflect.Name) bool {
+			return message.Has(descriptor.Fields().ByName(name))
+		})
 	}
 	return false
 }

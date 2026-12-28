@@ -726,6 +726,7 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
 	params.OperatorDailyRewardBpsOfBond = 1
 	params.ForfeitDelegatorRewards = true
+	params.MintedDayClawbackFromDay = 1
 	params.ConcentrationExemptBondBps, params.RewardFlowBpsOfBond = 100, 1_000
 	params.OutlierMinSamples, params.OutlierPriceCapMultipleBps, params.OutlierQuantityMultipleBps = 5, 20_000, 20_000
 	require.NoError(t, params.Validate())
@@ -773,6 +774,7 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 // leave empty. Other tests cover what writes them.
 const fieldsWithoutADay = `
 BuilderPayees[].PendingPayeeAddress
+DayClawbacks[].Owed
 DayModelFlows[].CapMultiplierBps
 DayModelFlows[].LowestEntityCount
 DayModelFlows[].LowestPoolStake

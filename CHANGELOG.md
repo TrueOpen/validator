@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **Consensus-breaking: one ladder for proven faults of a Worker, and penalties
+  that wait a limited time.** Same plan `v0.6.20-task-lifecycle`. Every parameter
+  is 0 by default, which keeps the current rules, states and parameter hashes.
+  - `verification.objective_fault_ladder_kinds`: two signatures over different
+    outputs (1), and a ticket both accepted and refused (2), are charged on the
+    steps of a confirmed cheat. An act counts for a further step only when it is
+    later than the last confirmation. Bit 4, inference timeouts, is refused by
+    the parameter validation.
+  - `infer_timeout_pause_free`, `infer_timeout_pause_window_blocks` and
+    `infer_timeout_pause_blocks`: more accepted orders without a result than the
+    first in a window, from two gateways at least, stop new orders for a Worker for
+    the last. No money is taken. An outage during an order leaves it out.
+    `EventInferTimeoutPaused` names the orders and their gateways. A mainnet
+    genesis has to start with the three at 0.
+  - `verification.withdraw_hold_max_blocks` and `penalty_lock_max_blocks`: a hold
+    nobody decides on is withdrawn after the first, once extended by governance.
+    A penalty that is frozen or could not be executed then locks its own amount
+    only, and nothing after the second. Both apply to Workers and Verifiers.
+  - `stakebook.validator_slash_own_stake_only`: a double-sign slash is a part of
+    the validator's own stake, its unbonding stake and bootstrap funds included.
+    Delegators are not charged.
+  - `economics.overcharge_refund_daily_cap` and
+    `fee.quota_retry_interval_blocks` have to stay 0: no rule reads them yet.
+  - An offence takes from the bond once, whichever of its faults is confirmed or
+    executed first.
+  - `emission.minted_day_clawback_from_day`: from this day on a forfeited day whose
+    reward was minted already becomes a debt of the address. `DayClawback` keeps the
+    sum of all that is taken back for a day at or below what was earned on it. The
+    reward of delegators is not part of it. A value set later has to be a day that
+    has not begun; older days are left as they are.
+- **Consensus-breaking: a slash that takes bootstrap funds back tells the hub.** Same
+  plan, no parameter: the hub's view of a GPU slot follows the funds. Nodes with and
+  without it must not run at the same height.
 - **Consensus-breaking: every round of an order can start at the first rank of
   the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
   module version change. All validators have to change versions at the upgrade
