@@ -181,9 +181,9 @@ func requireCustodyHandsOver(t *testing.T, application *nodeapp.App, ctx sdk.Con
 	next := custodytypes.CustodyAddress(5).String()
 	beneficiary(4, propose, next)
 	payee(3, propose, next)
-	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(custodytypes.MinDelaySeconds * time.Second))
+	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(time.Duration(custodytypes.MinDelaySeconds) * time.Second))
 	require.NoError(t, application.CustodyKeeper.EndBlocker(ctx))
-	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(emissiontypes.PresetBeneficiaryChangeDelay * time.Second))
+	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(time.Duration(emissiontypes.PresetBeneficiaryChangeDelay) * time.Second))
 	beneficiary(5, accept, "")
 	payee(5, accept, "")
 
