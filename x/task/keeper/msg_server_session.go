@@ -12,6 +12,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -45,6 +46,10 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	}
 	if req.Params.SchemaVersion < current.SchemaVersion {
 		return nil, errorsmod.Wrapf(types.ErrTaskParamsRuntimeImmutable, "schema_version cannot downgrade from %d to %d", current.SchemaVersion, req.Params.SchemaVersion)
+	}
+	if current.Verification.V1ProtocolEnabled && !req.Params.Verification.V1ProtocolEnabled &&
+		shieldtypes.RequiresMainnetSafeguards(sdk.UnwrapSDKContext(ctx).ChainID()) {
+		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, "verification.v1_protocol_enabled stays true on this chain; only a software upgrade can change that")
 	}
 	if field, changed := types.GenesisOnlyTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsGenesisOnly, field)

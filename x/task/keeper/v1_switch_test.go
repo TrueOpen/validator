@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/gogoproto/proto"
 	"github.com/stretchr/testify/require"
 
@@ -74,6 +75,42 @@ func TestV1SwitchIsCheckedAgainstTheHub(t *testing.T) {
 	off := single
 	off.Verification.V1ProtocolEnabled = false
 	require.NoError(t, f.updateParams(off))
+}
+
+// On a chain with real value a parameter update leaves the V1 protocol on. Every other
+// change still goes through, and a test chain may switch it off.
+func TestV1StaysOnWhereThereIsRealValue(t *testing.T) {
+	for chainID, stays := range map[string]bool{
+		"trueopen-1": true, "trueopen-rehearsal-1": true, "trueopen-testnet-1": false, "trueopen-localnet-1": false, "trueopen-test-1": false,
+	} {
+		t.Run(chainID, func(t *testing.T) {
+			f := newV1Fixture(t, false)
+			f.ctx = sdk.UnwrapSDKContext(f.ctx).WithChainID(chainID)
+			stored := func() types.TaskParamsV1 {
+				params, err := f.keeper.Params.Get(f.ctx)
+				require.NoError(t, err)
+				return params
+			}
+			next := f.v1Params
+			next.Verification.MaxDrawsPerBlock = 1_024
+			require.NoError(t, f.updateParams(next))
+			require.ErrorContains(t, f.updateParams(types.DefaultTaskParamsV2()), "schema_version cannot downgrade from 3 to 2")
+			require.Equal(t, next, stored())
+
+			off := next
+			off.Verification.V1ProtocolEnabled = false
+			err := f.updateParams(off)
+			if stays {
+				require.ErrorIs(t, err, types.ErrTaskParamsRuntimeImmutable)
+				require.ErrorContains(t, err, "v1_protocol_enabled stays true")
+				require.Equal(t, next, stored())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, off, stored())
+			require.NoError(t, f.updateParams(next), "and on again")
+		})
+	}
 }
 
 // A Hub keeper without the V1 capabilities cannot switch the protocol on.
