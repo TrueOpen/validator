@@ -573,6 +573,73 @@ func TestBondFloorIsTheOneTheNodeJoinedUnder(t *testing.T) {
 	require.Empty(t, bond.BondFloorSnapshots)
 }
 
+// A Worker below a raised floor of a tier it serves takes out all of its bond or none.
+func TestNoPartialUnbondBelowARaisedFloor(t *testing.T) {
+	f, hooks := econFixture(t)
+	setFloor := func(amount uint64) {
+		params, err := f.keeper.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.Service.WorkerBondFloorByTier = []types.WorkerBondFloorV1{{ResourceTier: servedTier(t, f), MinBond: shared.NewAmount(amount)}}
+		require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	}
+	operator := econNode(t, f, 0x3b, 3_000_000)
+	declareTaskLiabilitySupportForTest(t, f, operator, "WORKER", "floor-model", 1, testServiceBondMinInitial, 5)
+	idle := econNode(t, f, 0x3c, 3_000_000)
+	setFloor(2_000_000)
+	for _, node := range []string{operator, idle} {
+		bond, err := f.keeper.GetServiceBondState(f.ctx, node)
+		require.NoError(t, err)
+		require.NoError(t, f.keeper.WriteServiceBondValue(f.ctx, node, bond), "writes the floor it meets")
+	}
+	// Each case starts from the same state.
+	unstake := func(node string, amount uint64, change func(*types.ServiceBondState)) (types.ServiceBondState, error) {
+		cacheCtx, _ := sdk.UnwrapSDKContext(f.ctx).CacheContext()
+		if change != nil {
+			bond, err := f.keeper.GetServiceBondState(cacheCtx, node)
+			require.NoError(t, err)
+			change(&bond)
+			require.NoError(t, f.keeper.WriteServiceBondValue(cacheCtx, node, bond))
+		}
+		bond, _, err := f.keeper.BeginServiceUnstake(cacheCtx, node, amount, 5)
+		return bond, err
+	}
+	bond, err := unstake(operator, 1_000_000, nil)
+	require.NoError(t, err)
+	require.Len(t, bond.BondFloorSnapshots, 1, "the floor was not raised")
+
+	setFloor(4_000_000)
+	_, err = unstake(operator, 1, nil)
+	require.ErrorIs(t, err, types.ErrBelowRaisedBondFloor)
+	_, err = unstake(operator, 3_000_000, nil)
+	require.NoError(t, err, "all of it")
+	bond, err = unstake(idle, 1, nil)
+	require.NoError(t, err, "it does not serve the tier")
+	require.Empty(t, bond.BondFloorSnapshots)
+	_, err = unstake(operator, 1, func(b *types.ServiceBondState) {
+		b.RoleLock = types.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+	})
+	require.NoError(t, err, "a Verifier has no tier floor")
+	_, err = unstake(operator, 500_000, func(b *types.ServiceBondState) { b.ActiveBond, b.EffectiveActiveBond = 1_500_000, 1_500_000 })
+	require.NoError(t, err, "below the earlier floor there is nothing to keep")
+
+	// Bootstrap funds count towards the floor in force.
+	hooks.set(operator, 2_000_000)
+	bond, err = unstake(operator, 1_000_000, nil)
+	require.NoError(t, err)
+	require.Len(t, bond.BondFloorSnapshots, 1)
+	bond, err = unstake(operator, 1_000_001, nil)
+	require.NoError(t, err)
+	require.Empty(t, bond.BondFloorSnapshots, "going below the floor in force gives up the earlier one")
+}
+
+func servedTier(t *testing.T, f *fixture) uint32 {
+	t.Helper()
+	modelID := testModelID(sdk.UnwrapSDKContext(f.ctx).ChainID(), hubAddress(t, 250), "floor-model")
+	profile, err := f.keeper.GetProfile(f.ctx, modelID, 1)
+	require.NoError(t, err)
+	return profile.ResourceTier
+}
+
 func TestUnbondingMaturesByTime(t *testing.T) {
 	f, _ := econFixture(t)
 	operator := econNode(t, f, 0x3a, 2_000_000)

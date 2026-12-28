@@ -2,17 +2,19 @@ package types
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	upgradetypes "cosmossdk.io/x/upgrade/types"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 const (
-	// maxCancelReasonBytes is the longest reason a canceller may give, also to expedite.
+	// maxCancelReasonBytes is the longest reason a canceller may give.
 	maxCancelReasonBytes = 256
 	// maxFailureReasonBytes bounds the stored text of a failed message.
 	maxFailureReasonBytes = 512
@@ -36,6 +38,13 @@ func FailureReason(text string) string {
 		return "unknown error"
 	}
 	return text
+}
+
+// SchedulesUpgrade reports whether one of the messages writes an upgrade plan.
+func (o QueuedOperation) SchedulesUpgrade() bool {
+	return slices.ContainsFunc(o.Messages, func(message *codectypes.Any) bool {
+		return message.GetTypeUrl() == sdk.MsgTypeURL(&upgradetypes.MsgSoftwareUpgrade{})
+	})
 }
 
 // IsSoftwareUpgrade reports whether the operation is one MsgSoftwareUpgrade and

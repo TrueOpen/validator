@@ -119,6 +119,30 @@ func TestTextReceiptMovesTheShareOnlyAfterTheWindow(t *testing.T) {
 	}
 }
 
+// The day ledger refused such an order at first. The later report still says that the
+// gateway got nothing, from the settlement: the audit rows of the task may be gone by then.
+func TestALateReportStillSaysWhatTheGatewayLost(t *testing.T) {
+	const unit = uint64(1_000_000)
+	f, stub := newFeeRule5Fixture(t, 10*unit*unit, 0)
+	f.receiptWindow(t)
+	f.gatewayShareRule(t)
+	f.seedPriorReceipt(t, 0, types.RecommendedDefaultFloorTierAmount)
+	f.dispatch(t, 5)
+	f.slowReceipt(t, windowEnd+1)
+	f.verifiedReceipt(t, windowEnd+2)
+	stub.fail["OnOrderFinal"] = "error"
+	events := f.drawWith(t, windowEnd+2, types.RecommendedTier3AuditRateBps, false)
+	require.Equal(t, []string{"order_final"}, hookFailures(events))
+	rows := unreportedRows(t, f)
+	require.Len(t, rows, 1)
+
+	delete(stub.fail, "OnOrderFinal")
+	require.NoError(t, f.keeper.V1.AuditMeta.Remove(f.ctx, f.taskKey))
+	require.NoError(t, f.keeper.processUnreported(f.ctx, rows[0].NextAttemptHeight))
+	require.Len(t, stub.flows, 1)
+	require.True(t, stub.flows[0].GatewayUnpaid)
+}
+
 // The gateway share of such an order goes to the security fund, and the order
 // earns the gateway nothing in the day ledger.
 func TestGatewayShareGoesToTheSecurityFund(t *testing.T) {

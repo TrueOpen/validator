@@ -60,7 +60,8 @@ func (k Keeper) checkBootstrapBook(ctx context.Context, gs types.GenesisState) e
 			return bad("bootstrap_slots[%d]: %v", i, err)
 		}
 		if !knownRole(slot.Role) || amount == 0 || slot.ExpiryDay == 0 ||
-			slot.AllocationId == 0 || slot.AllocationId >= gs.NextAllocationId {
+			slot.AllocationId == 0 || slot.AllocationId >= gs.NextAllocationId ||
+			(slot.VerifiedCards != 0 && slot.Role != types.StakeRole_STAKE_ROLE_GPU) {
 			return bad("bootstrap_slots[%d] is invalid", i)
 		}
 		if barred[slot.Address] {

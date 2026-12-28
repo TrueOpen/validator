@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -21,6 +22,11 @@ type actionCase struct {
 	amount  uint64
 }
 
+var emergencyContent = types.CustodyProposeEmergency{
+	Name: "fix", Binaries: []string{"linux/amd64:" + strings.Repeat("ab", 32)}, Reference: "TO-1",
+	ReplacesName: "next", ReplacesHeight: 500, ReplacesInfo: "notes",
+}
+
 func actionCases(f *fixture) map[string]actionCase {
 	const (
 		gpu     = types.CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU
@@ -30,7 +36,7 @@ func actionCases(f *fixture) map[string]actionCase {
 	)
 	return map[string]actionCase{
 		"allocate": {types.CustodyAction{Content: &types.CustodyAction_AllocateBootstrap{AllocateBootstrap: &types.CustodyAllocateBootstrap{
-			Address: f.to, Role: gpu, Amount: shared.NewAmount(30), ExpiryDay: 21_000}}}, fmt.Sprintf("allocate %s %s 1 30 21000", f.self, f.to), false, 30},
+			Address: f.to, Role: gpu, Amount: shared.NewAmount(30), ExpiryDay: 21_000, VerifiedCards: 4}}}, fmt.Sprintf("allocate %s %s 1 30 21000 4", f.self, f.to), false, 30},
 		"recall": {types.CustodyAction{Content: &types.CustodyAction_RecallBootstrap{RecallBootstrap: &types.CustodyRecallBootstrap{
 			Address: f.to, Role: gpu, Amount: shared.NewAmount(30)}}}, fmt.Sprintf("recall %s %s 1 30", f.self, f.to), false, 30},
 		"claim": {types.CustodyAction{Content: &types.CustodyAction_ClaimVested{ClaimVested: &types.CustodyClaimVested{GrantId: 4}}},
@@ -45,8 +51,14 @@ func actionCases(f *fixture) map[string]actionCase {
 			Category: invest, Step: accept}}}, fmt.Sprintf("accept payee %s 2", f.self), false, 0},
 		"cancel timelocked": {types.CustodyAction{Content: &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{
 			OperationId: 7, Reason: "wrong"}}}, fmt.Sprintf("cancel %s 7 wrong", f.self), false, 0},
-		"expedite upgrade": {types.CustodyAction{Content: &types.CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &types.CustodyExpediteUpgrade{
-			OperationId: 7, Reason: "fault"}}}, fmt.Sprintf("expedite %s 7 fault", f.self), false, 0},
+		"propose emergency": {types.CustodyAction{Content: &types.CustodyAction_ProposeEmergency{ProposeEmergency: &emergencyContent}},
+			fmt.Sprintf("propose emergency %s %v", f.self, emergencyContent.Upgrade()), false, 0},
+		"withdraw emergency": {types.CustodyAction{Content: &types.CustodyAction_WithdrawEmergency{WithdrawEmergency: &types.CustodyWithdrawEmergency{
+			EmergencyId: 7, Reason: "wrong digest"}}}, fmt.Sprintf("withdraw emergency %s 7 wrong digest", f.self), false, 0},
+		"veto emergency": {types.CustodyAction{Content: &types.CustodyAction_VetoEmergency{VetoEmergency: &types.CustodyVetoEmergency{
+			EmergencyId: 7, Reason: "not this"}}}, fmt.Sprintf("veto emergency %s 7 not this", f.self), false, 0},
+		"accept canceller": {types.CustodyAction{Content: &types.CustodyAction_AcceptCanceller{AcceptCanceller: &types.CustodyAcceptCanceller{
+			Reason: "takes over"}}}, fmt.Sprintf("accept canceller %s", f.self), false, 0},
 		"review penalties": {types.CustodyAction{Content: &types.CustodyAction_ReviewPenalties{ReviewPenalties: &types.CustodyReviewPenalties{
 			PenaltyKind: types.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER, Decision: types.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
 			PenaltyIds: []uint64{5, 8}, Reason: "faulty"}}}, fmt.Sprintf("review %s 2 1 [5 8] faulty", f.self), false, 0},
@@ -63,7 +75,7 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 	switch content := action.Content.(type) {
 	case *types.CustodyAction_AllocateBootstrap:
 		c := content.AllocateBootstrap
-		_, err = f.msg.CustodyAllocateBootstrap(f.ctx, &types.MsgCustodyAllocateBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount, ExpiryDay: c.ExpiryDay})
+		_, err = f.msg.CustodyAllocateBootstrap(f.ctx, &types.MsgCustodyAllocateBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount, ExpiryDay: c.ExpiryDay, VerifiedCards: c.VerifiedCards})
 	case *types.CustodyAction_RecallBootstrap:
 		c := content.RecallBootstrap
 		_, err = f.msg.CustodyRecallBootstrap(f.ctx, &types.MsgCustodyRecallBootstrap{MemberAddress: member, CustodyId: 1, Address: c.Address, Role: c.Role, Amount: c.Amount})
@@ -78,9 +90,20 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 	case *types.CustodyAction_CancelTimelocked:
 		c := content.CancelTimelocked
 		_, err = f.msg.CustodyCancelTimelocked(f.ctx, &types.MsgCustodyCancelTimelocked{MemberAddress: member, CustodyId: 1, OperationId: c.OperationId, Reason: c.Reason})
-	case *types.CustodyAction_ExpediteUpgrade:
-		c := content.ExpediteUpgrade
-		_, err = f.msg.CustodyExpediteUpgrade(f.ctx, &types.MsgCustodyExpediteUpgrade{MemberAddress: member, CustodyId: 1, OperationId: c.OperationId, Reason: c.Reason})
+	case *types.CustodyAction_ProposeEmergency:
+		c := content.ProposeEmergency
+		_, err = f.msg.CustodyProposeEmergency(f.ctx, &types.MsgCustodyProposeEmergency{
+			MemberAddress: member, CustodyId: 1, Name: c.Name, Binaries: c.Binaries, Reference: c.Reference,
+			ReplacesName: c.ReplacesName, ReplacesHeight: c.ReplacesHeight, ReplacesInfo: c.ReplacesInfo,
+		})
+	case *types.CustodyAction_WithdrawEmergency:
+		c := content.WithdrawEmergency
+		_, err = f.msg.CustodyWithdrawEmergency(f.ctx, &types.MsgCustodyWithdrawEmergency{MemberAddress: member, CustodyId: 1, EmergencyId: c.EmergencyId, Reason: c.Reason})
+	case *types.CustodyAction_VetoEmergency:
+		c := content.VetoEmergency
+		_, err = f.msg.CustodyVetoEmergency(f.ctx, &types.MsgCustodyVetoEmergency{MemberAddress: member, CustodyId: 1, EmergencyId: c.EmergencyId, Reason: c.Reason})
+	case *types.CustodyAction_AcceptCanceller:
+		_, err = f.msg.CustodyAcceptCanceller(f.ctx, &types.MsgCustodyAcceptCanceller{MemberAddress: member, CustodyId: 1, Reason: content.AcceptCanceller.Reason})
 	case *types.CustodyAction_ReviewPenalties:
 		c := content.ReviewPenalties
 		_, err = f.msg.CustodyReviewPenalties(f.ctx, &types.MsgCustodyReviewPenalties{MemberAddress: member, CustodyId: 1, PenaltyKind: c.PenaltyKind, Decision: c.Decision, PenaltyIds: c.PenaltyIds, Reason: c.Reason})
@@ -175,7 +198,7 @@ func TestActionsNeedToBeAllowedAndWired(t *testing.T) {
 	require.Error(t, f.k.CheckPenaltyWiring())
 	f.msg = NewMsgServerImpl(f.k)
 	before := dump(f.ctx, f.key)
-	for _, name := range []string{"propose payee", "accept payee", "cancel timelocked", "review penalties"} {
+	for _, name := range []string{"propose payee", "accept payee", "cancel timelocked", "accept canceller", "propose emergency", "withdraw emergency", "veto emergency", "review penalties"} {
 		_, err := f.send(actionCases(f)[name].content)
 		require.ErrorIs(t, err, types.ErrNotImplemented, name)
 	}

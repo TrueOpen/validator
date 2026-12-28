@@ -600,6 +600,9 @@ func (k Keeper) taskBuilderOfSubmitter(ctx context.Context, taskKey types.TaskKe
 	}
 	for _, builder := range selection.SelectedTaskBuilders {
 		if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeBuilder, builder, submitter); err == nil {
+			if err := k.requireTaskBuilderDuty(ctx, taskID, builder); err != nil {
+				return "", err
+			}
 			return builder, nil
 		}
 	}

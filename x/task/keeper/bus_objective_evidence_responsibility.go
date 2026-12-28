@@ -7,6 +7,8 @@ import (
 	"sort"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -24,7 +26,7 @@ func (k Keeper) taskBuilderEvidenceResponsibilityLocators(
 	ctx context.Context,
 	core types.TaskCoreState,
 	selection types.TaskBuilderSelectionState,
-	allowRevoked bool,
+	release bool,
 ) ([]shared.BusObjectiveEvidenceResponsibilityV1, error) {
 	if len(core.SessionId) != types.Hash32Len || len(core.TaskId) != types.Hash32Len ||
 		!bytes.Equal(core.TaskId, selection.TaskId) {
@@ -47,12 +49,7 @@ func (k Keeper) taskBuilderEvidenceResponsibilityLocators(
 		}
 		seen[identity] = struct{}{}
 
-		var binding hubtypes.CurrentServiceKeySnapshot
-		if allowRevoked {
-			binding, err = k.hubKeeper.GetDispatchServiceProofKey(ctx, shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, builder)
-		} else {
-			binding, err = k.hubKeeper.GetCurrentServiceKey(ctx, shared.ParticipantTypeBuilder, builder)
-		}
+		binding, err := k.hubKeeper.GetDispatchServiceProofKey(ctx, shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, builder)
 		if err != nil {
 			return nil, fmt.Errorf("current Builder service key is unavailable for objective-evidence responsibility %s: %w", builder, err)
 		}
@@ -60,13 +57,24 @@ func (k Keeper) taskBuilderEvidenceResponsibilityLocators(
 			binding.AuthorizationNonce == 0 {
 			return nil, fmt.Errorf("current Builder service key identity is invalid for objective-evidence responsibility %s", builder)
 		}
-		if binding.Status != hubtypes.ServiceKeyStatusActive && !(allowRevoked && binding.Status == hubtypes.ServiceKeyStatusRevoked) {
-			return nil, fmt.Errorf("current Builder service key status is invalid for objective-evidence responsibility %s", builder)
+		if binding.Status != hubtypes.ServiceKeyStatusActive {
+			if binding.Status != hubtypes.ServiceKeyStatusRevoked {
+				return nil, fmt.Errorf("current Builder service key status is invalid for objective-evidence responsibility %s", builder)
+			}
+			if !release {
+				// A Builder without a key can take no responsibility. That must
+				// not keep the other Builders from recording their orders.
+				continue
+			}
 		}
 
 		nonce := binding.AuthorizationNonce
-		if allowRevoked {
+		if release {
 			frozen, err := k.hubKeeper.ReadBusObjectiveEvidenceResponsibility(ctx, builder, core.SessionId, core.TaskId)
+			if errIsNotFound(err) {
+				// Its key was revoked when the task was admitted.
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -91,6 +99,23 @@ func (k Keeper) taskBuilderEvidenceResponsibilityLocators(
 		locators[index] = ordered[index].locator
 	}
 	return locators, nil
+}
+
+// requireTaskBuilderDuty refuses a selected Task Builder that took no evidence
+// responsibility for the task, because it had no active service key when the task
+// was admitted. Registering a key later gives it a part in the next order, not in
+// this one. The responsibility lives as long as the task.
+func (k Keeper) requireTaskBuilderDuty(ctx context.Context, taskID []byte, builder string) error {
+	core, err := k.TaskCore.Get(ctx, types.NewTaskKey(taskID))
+	if err != nil {
+		return err
+	}
+	if _, err := k.hubKeeper.ReadBusObjectiveEvidenceResponsibility(ctx, builder, core.SessionId, core.TaskId); errIsNotFound(err) {
+		return status.Error(codes.PermissionDenied, "the Task Builder had no active service key when the task was admitted")
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 func validateBusObjectiveEvidenceResponsibilityReceipt(

@@ -15,8 +15,10 @@ const (
 	maxParamDays   = uint32(365)
 	// minUnbondDays is the shortest unbonding time governance may set for channels,
 	// gateways and validators. Hub has the same limit for GPU nodes.
-	minUnbondDays          = uint32(14)
-	maxExpiriesPerBlock    = uint32(1_000)
+	minUnbondDays       = uint32(14)
+	maxExpiriesPerBlock = uint32(1_000)
+	// MaxBootstrapTermDays is the longest time bootstrap funds are lent for at once.
+	MaxBootstrapTermDays   = uint64(180)
 	maxStakeParamsMultiple = uint32(1_000_000)
 )
 
@@ -44,12 +46,12 @@ func DefaultParams() StakebookParamsV1 {
 		CommissionNoticeDays:      7,
 		BootstrapRoleCaps: []RoleCap{
 			// One GPU address gets at most the bond of the largest card.
-			{Role: StakeRole_STAKE_ROLE_GPU, Cap: to1(315_000_000), PerAddressCap: to1(300_000)},
+			{Role: StakeRole_STAKE_ROLE_GPU, Cap: to1(315_000_000), PerAddressCap: to1(300_000), PerClusterCap: zero},
 			// Validators and gateways share 210 million; the split follows the
 			// preset of seven seats at 30 million each.
-			{Role: StakeRole_STAKE_ROLE_VALIDATOR, Cap: to1(120_000_000), PerAddressCap: zero},
-			{Role: StakeRole_STAKE_ROLE_GATEWAY, Cap: to1(90_000_000), PerAddressCap: zero},
-			{Role: StakeRole_STAKE_ROLE_CHANNEL, Cap: to1(525_000_000), PerAddressCap: zero},
+			{Role: StakeRole_STAKE_ROLE_VALIDATOR, Cap: to1(120_000_000), PerAddressCap: zero, PerClusterCap: zero},
+			{Role: StakeRole_STAKE_ROLE_GATEWAY, Cap: to1(90_000_000), PerAddressCap: zero, PerClusterCap: zero},
+			{Role: StakeRole_STAKE_ROLE_CHANNEL, Cap: to1(525_000_000), PerAddressCap: zero, PerClusterCap: zero},
 		},
 		BootstrapDailyAllocationCap:  to1(105_000_000),
 		MaxBootstrapExpiriesPerBlock: 50,
@@ -60,6 +62,14 @@ func DefaultParams() StakebookParamsV1 {
 		StakeVotingActivationDays:    14,
 		MinVotePower:                 to1(1),
 	}
+}
+
+// ClusterCap returns per_cluster_cap, and zero for parameters stored before it existed.
+func (c RoleCap) ClusterCap() (uint64, error) {
+	if c.PerClusterCap.AtomicUnits == "" {
+		return 0, nil
+	}
+	return shared.ParseAmount(c.PerClusterCap)
 }
 
 // Validate refuses a parameter body whose rules contradict each other.
@@ -104,6 +114,17 @@ func (p StakebookParamsV1) Validate() error {
 			return fmt.Errorf("bootstrap_role_caps must name each role once, ascending")
 		}
 		previous = roleCap.Role
+		cluster, err := roleCap.ClusterCap()
+		if err != nil {
+			return fmt.Errorf("bootstrap_role_caps: per_cluster_cap: %w", err)
+		}
+		if cluster == 0 {
+			continue
+		}
+		one, err := shared.ParseAmount(roleCap.PerAddressCap)
+		if err != nil || roleCap.Role != StakeRole_STAKE_ROLE_GPU || one == 0 || cluster < one {
+			return fmt.Errorf("per_cluster_cap is only for GPU nodes and at least per_address_cap, which it needs")
+		}
 	}
 	if p.MaxBootstrapExpiriesPerBlock == 0 || p.MaxBootstrapExpiriesPerBlock > maxExpiriesPerBlock {
 		return fmt.Errorf("max_bootstrap_expiries_per_block must be in [1, %d]", maxExpiriesPerBlock)

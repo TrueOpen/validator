@@ -548,6 +548,9 @@ func (k Keeper) authorizeVerifierProposalSubmitter(
 	if currentHeight <= window.BuilderProposalCloseHeight {
 		for index, builder := range selection.SelectedTaskBuilders {
 			if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeBuilder, builder, submitter); err == nil {
+				if err := k.requireTaskBuilderDuty(ctx, window.TaskId, builder); err != nil {
+					return false, 0, "", err
+				}
 				// Challenge rounds have no new data-ready declaration. The same
 				// selected Builder carrier is reused, but only round 1 contributes
 				// availability attesters.

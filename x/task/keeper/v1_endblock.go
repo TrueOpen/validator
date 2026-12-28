@@ -75,6 +75,7 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 	k.v1Step(ctx, "pool_top_up", func(c context.Context) error { return k.v1PoolTopUp(c, height, params) })
 	k.v1Step(ctx, "arrears", func(c context.Context) error { return k.v1PoolPayArrears(c, height, arrears) })
 	k.v1Step(ctx, "revocations", func(c context.Context) error { return k.processRevocations(c, height) })
+	k.v1Step(ctx, "unreported_orders", func(c context.Context) error { return k.processUnreported(c, height) })
 	k.v1Step(ctx, "prune", func(c context.Context) error {
 		return k.v1PruneWorkerPeriods(c, height, prune, params.Verification.BatchSettlementPeriodBlocks)
 	})

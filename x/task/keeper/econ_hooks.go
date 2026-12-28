@@ -21,6 +21,8 @@ type EconHooks struct {
 	Policy  types.EmissionPolicyKeeper
 	Gateway types.GatewayStakeKeeper
 	Review  types.ReviewAuthorityKeeper
+	// KeepsV1On reports whether governance may not switch the V1 protocol off on a chain.
+	KeepsV1On func(chainID string) bool
 }
 
 type econHookSlot struct{ hooks EconHooks }
@@ -46,7 +48,7 @@ func (h EconHooks) requireWired() error {
 	for _, hook := range []struct {
 		name    string
 		missing bool
-	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}, {"Review", h.Review == nil}} {
+	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}, {"Review", h.Review == nil}, {"KeepsV1On", h.KeepsV1On == nil}} {
 		if hook.missing {
 			return errorsmod.Wrapf(types.ErrFeeRule5Unavailable, "the economic hook %s is not bound", hook.name)
 		}
@@ -126,7 +128,12 @@ const secondsPerDay = uint64(86_400)
 
 // econDay is the UTC day number of the block.
 func econDay(ctx context.Context) uint64 {
-	return uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0)) / secondsPerDay
+	return blockSeconds(ctx) / secondsPerDay
+}
+
+// blockSeconds is the time of the block in Unix seconds.
+func blockSeconds(ctx context.Context) uint64 {
+	return uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0))
 }
 
 // econPayer is the account an order's money comes from: the account that funded

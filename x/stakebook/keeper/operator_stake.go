@@ -6,6 +6,7 @@ import (
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/stakebook/types"
@@ -19,6 +20,9 @@ import (
 func (k Keeper) depositOperatorStake(ctx context.Context, depositor sdk.AccAddress, role types.StakeRole, amount uint64) (*types.MsgDepositRealStakeResponse, error) {
 	address, err := k.addressCodec.BytesToString(depositor)
 	if err != nil {
+		return nil, err
+	}
+	if err := k.requireRegistered(ctx, depositor, role); err != nil {
 		return nil, err
 	}
 	bootstrap, err := k.operatorBootstrapHeld(ctx, address, role)
@@ -56,6 +60,41 @@ func (k Keeper) depositOperatorStake(ctx context.Context, depositor sdk.AccAddre
 		Real: shared.NewAmount(real), Bootstrap: shared.NewAmount(bootstrap), BootstrapReplaced: shared.NewAmount(replaced),
 		Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
 	}, nil
+}
+
+// requireRegistered refuses an address that is not registered in the role: a gateway
+// or a GPU node with the hub, a validator in the consensus set. An operator registers
+// before it gets stake, its own or lent. A channel does not register.
+func (k Keeper) requireRegistered(ctx context.Context, operator sdk.AccAddress, role types.StakeRole) error {
+	var known bool
+	var err error
+	switch role {
+	case types.StakeRole_STAKE_ROLE_CHANNEL:
+		return nil
+	case types.StakeRole_STAKE_ROLE_VALIDATOR:
+		validators, linkErr := k.consensusValidators()
+		if linkErr != nil {
+			return linkErr
+		}
+		_, err = validators.GetValidator(ctx, sdk.ValAddress(operator))
+		if known = err == nil; errors.Is(err, stakingtypes.ErrNoValidatorFound) {
+			err = nil
+		}
+	default:
+		registry, ok := k.hubKeeper.(types.OperatorRegistry)
+		if !ok {
+			return types.ErrNotImplemented.Wrap("the registry of the operators")
+		}
+		if role == types.StakeRole_STAKE_ROLE_GATEWAY {
+			known, err = registry.IsGateway(ctx, operator)
+		} else {
+			known, err = registry.IsGPUNode(ctx, operator)
+		}
+	}
+	if err == nil && !known {
+		return types.ErrNotRegistered.Wrapf("%s is not registered as %s", operator, role)
+	}
+	return err
 }
 
 func (k Keeper) operatorBootstrapHeld(ctx context.Context, address string, role types.StakeRole) (uint64, error) {

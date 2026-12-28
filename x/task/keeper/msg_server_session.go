@@ -46,11 +46,22 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if req.Params.SchemaVersion < current.SchemaVersion {
 		return nil, errorsmod.Wrapf(types.ErrTaskParamsRuntimeImmutable, "schema_version cannot downgrade from %d to %d", current.SchemaVersion, req.Params.SchemaVersion)
 	}
+	if keepsV1On := m.k.econHooks().KeepsV1On; keepsV1On != nil && current.Verification.V1ProtocolEnabled &&
+		!req.Params.Verification.V1ProtocolEnabled && keepsV1On(sdk.UnwrapSDKContext(ctx).ChainID()) {
+		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, "verification.v1_protocol_enabled stays true on this chain; only a software upgrade can change that")
+	}
 	if field, changed := types.GenesisOnlyTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsGenesisOnly, field)
 	}
 	if group, changed := types.RuntimeImmutableTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, group)
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.k.checkInputAttestationUpdate(ctx, current.Dispatch, req.Params.Dispatch, height); err != nil {
+		return nil, err
 	}
 	if err := m.k.checkFeeRule5Params(ctx, req.Params); err != nil {
 		return nil, err

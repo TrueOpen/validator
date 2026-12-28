@@ -23,6 +23,7 @@ var msgRegistrations = []struct {
 	{&MsgUndelegate{}, "trueopen/x/stakebook/MsgUndelegate"},
 	{&MsgRedelegate{}, "trueopen/x/stakebook/MsgRedelegate"},
 	{&MsgEditCommission{}, "trueopen/x/stakebook/MsgEditCommission"},
+	{&MsgSetDelegationClosed{}, "trueopen/x/stakebook/MsgSetDelegationClosed"},
 	{&MsgSetAutoCompound{}, "trueopen/x/stakebook/MsgSetAutoCompound"},
 	{&MsgAllocateBootstrap{}, "trueopen/x/stakebook/MsgAllocateBootstrap"},
 	{&MsgRecallBootstrap{}, "trueopen/x/stakebook/MsgRecallBootstrap"},

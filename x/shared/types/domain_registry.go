@@ -87,6 +87,8 @@ const (
 	DomainDataUnavailableAggregateV1      = "TRUEOPEN_DATA_UNAVAILABLE_AGGREGATE_V1"
 	DomainDataUnavailableBitmapV1         = "TRUEOPEN_DATA_UNAVAILABLE_BITMAP_V1"
 	DomainDataUnavailableReportV1         = "TRUEOPEN_DATA_UNAVAILABLE_REPORT_V1"
+	DomainEmergencyProgramV1              = "TRUEOPEN_EMERGENCY_PROGRAM_V1"
+	DomainEmergencyUpgradeV1              = "TRUEOPEN_EMERGENCY_UPGRADE_V1"
 	DomainEpochTaskSummaryFoldV1          = "TRUEOPEN_EPOCH_TASK_SUMMARY_FOLD_V1"
 	DomainEpochTaskSummaryReceiptV1       = "TRUEOPEN_EPOCH_TASK_SUMMARY_RECEIPT_V1"
 	DomainEpochTaskSummarySourceV1        = "TRUEOPEN_EPOCH_TASK_SUMMARY_SOURCE_V1"

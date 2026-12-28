@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // Kind is the action kind the content belongs to.
@@ -31,8 +32,16 @@ func (a CustodyAction) Kind() CustodyActionKind {
 		return CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED
 	case *CustodyAction_ExpediteUpgrade:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE
+	case *CustodyAction_AcceptCanceller:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER
 	case *CustodyAction_ReviewPenalties:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
+	case *CustodyAction_ProposeEmergency:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY
+	case *CustodyAction_WithdrawEmergency:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY
+	case *CustodyAction_VetoEmergency:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY
 	default:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED
 	}
@@ -53,12 +62,20 @@ func ListableActionKind(kind CustodyActionKind) bool {
 
 // CancelNeedsThreshold reports whether one member is never enough to cancel
 // this kind. One member must neither protect its seat nor disable the timelock's
-// brake, its way for an emergency or the review of a penalty. The keeper adds the changes that tighten the limits.
+// brake, an emergency upgrade or its refusal, the change of who holds the canceller's
+// seat, or the review of a penalty. The keeper adds the changes that tighten the limits.
 func CancelNeedsThreshold(kind CustodyActionKind) bool {
-	return kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS ||
-		kind == CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED ||
-		kind == CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE ||
-		kind == CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES
+	switch kind {
+	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS,
+		CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
+		CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
+		CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		return true
+	}
+	return false
 }
 
 // Validate checks the action against the account that would take it.
@@ -109,6 +126,9 @@ func (a CustodyAction) Validate(custody Custody) error {
 		if content.ExpiryDay == 0 {
 			return fmt.Errorf("expiry_day must be positive")
 		}
+		if content.VerifiedCards != 0 && content.Role != CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU {
+			return fmt.Errorf("only a GPU node has verified_cards")
+		}
 		// A zero amount only extends the slot.
 		_, err := bootstrap(content.Address, content.Role, content.Amount)
 		return err
@@ -146,6 +166,8 @@ func (a CustodyAction) Validate(custody Custody) error {
 			return err
 		}
 		return validateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
+		return validateReason(a.GetAcceptCanceller().Reason)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		content := a.GetReviewPenalties()
 		if err := validateEnum("penalty_kind", int32(content.PenaltyKind), CustodyPenaltyKind_name); err != nil {
@@ -165,9 +187,33 @@ func (a CustodyAction) Validate(custody Custody) error {
 			previous = id
 		}
 		return validateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY:
+		return a.GetProposeEmergency().Upgrade().Validate()
+	case CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY:
+		content := a.GetWithdrawEmergency()
+		return validateEmergency(content.EmergencyId, content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		content := a.GetVetoEmergency()
+		return validateEmergency(content.EmergencyId, content.Reason)
 	default:
 		return fmt.Errorf("the action has no content")
 	}
+}
+
+// Upgrade is the content x/timelock takes. The messages of a wallet hold no message in
+// another, so custody.v1 repeats the fields.
+func (c CustodyProposeEmergency) Upgrade() timelocktypes.EmergencyUpgradeContentV1 {
+	return timelocktypes.EmergencyUpgradeContentV1{
+		Name: c.Name, Binaries: c.Binaries, Reference: c.Reference,
+		ReplacesName: c.ReplacesName, ReplacesHeight: c.ReplacesHeight, ReplacesInfo: c.ReplacesInfo,
+	}
+}
+
+func validateEmergency(id uint64, reason string) error {
+	if err := requireID("emergency_id", id); err != nil {
+		return err
+	}
+	return validateReason(reason)
 }
 
 func validateReason(reason string) error {
@@ -220,6 +266,7 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		h.enum(int32(content.Role))
 		h.amount(content.Amount)
 		h.uint64(content.ExpiryDay)
+		h.builder.Raw(shared.Uint32BE(content.VerifiedCards))
 	case CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP:
 		content := action.GetRecallBootstrap()
 		h.address(content.Address)
@@ -258,6 +305,8 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		content := action.GetExpediteUpgrade()
 		h.uint64(content.OperationId)
 		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
+		h.builder.Raw([]byte(action.GetAcceptCanceller().Reason))
 	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		content := action.GetReviewPenalties()
 		h.enum(int32(content.PenaltyKind))
@@ -267,6 +316,25 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 			ids[i] = shared.Uint64BE(id)
 		}
 		h.builder.Nested(shared.CanonicalRepeatedFieldsV1(shared.RawCanonicalFieldsV1(ids...)))
+		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY:
+		content := action.GetProposeEmergency()
+		h.builder.Raw([]byte(content.Name))
+		binaries := make([][]byte, len(content.Binaries))
+		for i, binary := range content.Binaries {
+			binaries[i] = []byte(binary)
+		}
+		h.builder.Nested(shared.CanonicalRepeatedFieldsV1(shared.RawCanonicalFieldsV1(binaries...)))
+		h.builder.Raw([]byte(content.Reference), []byte(content.ReplacesName))
+		h.uint64(content.ReplacesHeight)
+		h.builder.Raw([]byte(content.ReplacesInfo))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY:
+		content := action.GetWithdrawEmergency()
+		h.uint64(content.EmergencyId)
+		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		content := action.GetVetoEmergency()
+		h.uint64(content.EmergencyId)
 		h.builder.Raw([]byte(content.Reason))
 	default:
 		return "", fmt.Errorf("the action has no content")

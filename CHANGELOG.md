@@ -10,6 +10,20 @@
   check the order is refunded in full, the Worker is neither paid nor penalised
   and its dispatch is not counted (`RECEIPT_UNCONFIRMED`). Query
   `GatewayReceiptCounts` returns how receipts reached the chain.
+- **Consensus-breaking: input attestation on an accept.** Upgrade plan
+  `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
+  while the list below is empty, the value of every existing parameter body.
+  - New Task parameter `dispatch.input_attestation_schedule`: from which height a
+    Worker may state on its accept that it holds the order input. Governance only
+    appends rows, at least one epoch and `record_deadline_blocks` ahead; a
+    published row is never changed or removed. Rows of mode 2 and rows with
+    `max_unwitnessed_skips` are refused by this version.
+  - The row of an order is the last one at or below the larger of its
+    `earliest_submit_height` and the ticket's `bound_change_height`, read from
+    the current parameters, not from those the session froze.
+  - Under mode 1 the chain accepts `DispatchTicketV1.issue_height` and
+    `answer_by_ms` and `DispatchAcceptV1.input_held`, and stores them with the
+    task. An order under mode 0 with one of these fields is refused.
 - **Parameters for the submission of audit material.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,
