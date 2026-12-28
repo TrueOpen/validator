@@ -553,10 +553,14 @@ func TestConcentrationLimitInParts(t *testing.T) {
 			f.send(f.order(1, 210+gateway, worker, amount))
 		}
 	}
-	f.block(day + 1)
-	require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day).Status)
-	require.NotZero(t, f.excluded(day, 210, 1))
-	f.checkExclusions(day)
+	// A block takes whole gateways until it has read its rows.
+	const perBlock = (maxConcentrationRowsPerBlock + workers - 1) / workers
+	for left := gateways; left > perBlock; left -= perBlock {
+		f.block(day + 1)
+		require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day).Status)
+		require.NotZero(t, f.excluded(day, 210, 1))
+		f.checkExclusions(day)
+	}
 	f.block(day + 1)
 	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(day).Status)
 	for gateway := byte(0); gateway < gateways; gateway++ {
