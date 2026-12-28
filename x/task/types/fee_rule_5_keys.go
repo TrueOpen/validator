@@ -18,7 +18,6 @@ var (
 	EconForfeitDayKey        = MustVersionedStorePrefix("econ_forfeit_day", CurrentStoreSchemaVersion)
 	EconUnreportedOrderKey   = MustVersionedStorePrefix("econ_unreported_order", CurrentStoreSchemaVersion)
 	EconUnreportedDueKey     = MustVersionedStorePrefix("econ_unreported_due", CurrentStoreSchemaVersion)
-	EconUnreportedGroupKey   = MustVersionedStorePrefix("econ_unreported_group", CurrentStoreSchemaVersion)
 )
 
 // EventTypeEconHookFailed is emitted when a call into another economic module
