@@ -204,6 +204,8 @@ func v1ConclusionPaysWorker(conclusion types.AuditConclusionV1) bool {
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
 		return true
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED:
+		return false
 	default:
 		return false
 	}

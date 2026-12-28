@@ -216,6 +216,31 @@ func (k Keeper) RecordInferTimeoutReject(ctx context.Context, operator string, b
 	return k.recordWorkerReject(ctx, operator, bucketID, height, false)
 }
 
+// RevokeWorkerDispatch takes an accepted dispatch recorded at recordHeight out of
+// the Worker's reject rate: the order ended without showing anything about it.
+func (k Keeper) RevokeWorkerDispatch(ctx context.Context, operator string, bucketID []byte, recordHeight uint64) error {
+	if len(bucketID) != shared.Hash32KeySize || recordHeight == 0 {
+		return fmt.Errorf("worker dispatch fact is invalid")
+	}
+	base, err := k.performanceDayBase(ctx)
+	if err != nil || recordHeight < base.BaseHeight {
+		// Days before the present base are no longer told apart.
+		return err
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	day, err := k.PerformanceToday(ctx, params, recordHeight)
+	if err != nil {
+		return err
+	}
+	return k.updateCounter(ctx, operator, bucketID, shared.DutyWorker, func(row *types.PerformanceCounterState) error {
+		row.RevokeDispatch(day)
+		return nil
+	})
+}
+
 func (k Keeper) recordWorkerReject(ctx context.Context, operator string, bucketID []byte, height uint64, dispatched bool) error {
 	if len(bucketID) != shared.Hash32KeySize || height == 0 {
 		return fmt.Errorf("worker reject fact is invalid")

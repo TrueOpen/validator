@@ -25,6 +25,7 @@ var (
 	V1WorkerPeriodFloorKey     = MustVersionedStorePrefix("worker_period_floor", CurrentStoreSchemaVersion)
 	V1WorkerPeriodSlowCntKey   = MustVersionedStorePrefix("worker_period_slow_cnt", CurrentStoreSchemaVersion)
 	V1BuilderPeriodOpsCntKey   = MustVersionedStorePrefix("builder_period_ops_cnt", CurrentStoreSchemaVersion)
+	V1GatewayPeriodReceiptsKey = MustVersionedStorePrefix("gateway_period_receipts", CurrentStoreSchemaVersion)
 	V1WorkerPeriodFenwickKey   = MustVersionedStorePrefix("worker_period_fenwick", CurrentStoreSchemaVersion)
 	V1SettlementPeriodBaseKey  = MustVersionedStorePrefix("settlement_period_base", CurrentStoreSchemaVersion)
 	V1QuarantineKey            = MustVersionedStorePrefix("v1_quarantine", CurrentStoreSchemaVersion)
