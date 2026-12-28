@@ -59,13 +59,13 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err := recordInputAttestation(params.Dispatch, order, ticket, accept, height, &admission.assignment); err != nil {
 		return admission, state, liability, err
 	}
-	liability, err = k.dispatchWinnerLiability(ctx, admission, ticket, pool, height)
-	if err != nil {
-		return admission, state, liability, err
-	}
 	sessionParams, err := k.ParamsForSession(ctx, order.SessionId)
 	if err != nil {
 		return admission, state, liability, err
+	}
+	liability, err = k.dispatchWinnerLiability(ctx, admission, ticket, pool, params.Dispatch.UnbondingClaimExclusionOn(height), height)
+	if err != nil {
+		return admission, state, liability, onTimeUnbondingRefusal(err, order, ticket, sessionParams.Dispatch, height)
 	}
 	deadline, closeHeight, err := dispatchWindowBounds(order.EarliestSubmitHeight, ticket.BoundChangeHeight, sessionParams.Dispatch.RecordDeadlineBlocks, sessionParams.Dispatch.DispatchCompensationClaimWindowBlocks)
 	if err != nil {
@@ -126,7 +126,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	return admission, state, liability, nil
 }
 
-func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
+func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, excludeUnbonding bool, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
 	var empty hubtypes.FrozenFactLiabilityRequest
 	target := ticket.Target
 	if target == nil {
@@ -175,7 +175,13 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 		return empty, fmt.Errorf("winner service bond authority is unavailable")
 	}
 	hubParams := k.hubKeeper.GetHubParams(sdkContextFrom(ctx))
-	if err := dispatchWinnerOrderMultipleRefusal(bond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple); err != nil {
+	belowMultiple := func(bond hubtypes.ServiceBondSnapshot) error {
+		return dispatchWinnerOrderMultipleRefusal(bond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple)
+	}
+	if err := belowMultiple(bond); err != nil {
+		if excludeUnbonding && refusedForOwnUnbonding(bond, belowMultiple) {
+			return empty, unbondingWinnerRefusal()
+		}
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
 	}
 	reason := dispatchWinnerBondRefusal(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap)
@@ -184,6 +190,11 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 	}
 	if !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("winner bond cannot cover this task"))
+	}
+	// Under stakeless admission a pause does not refuse the winner. The pause is
+	// read before the support row, which the same unbonding may have suspended.
+	if excludeUnbonding && !stakeless && bond.PauseReasons&hubtypes.WorkerPauseReasonUnbonding != 0 {
+		return empty, unbondingWinnerRefusal()
 	}
 	capability, capable := k.hubKeeper.GetModelCapability(sdkContextFrom(ctx), sdk.AccAddress(raw), admission.order.ModelId)
 	support, supported := k.hubKeeper.GetModelSupport(sdkContextFrom(ctx), sdk.AccAddress(raw), admission.order.ModelId)
@@ -197,7 +208,13 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 	// With stakeless admission the quota only orders bonded Workers into
 	// batches and the tier floor no longer gates; neither refuses a winner.
 	if !stakeless {
-		if err := workerBondRuleRefusal(bond, hubParams.WorkerQuota, admission.profile.ResourceTier); err != nil {
+		bondRules := func(bond hubtypes.ServiceBondSnapshot) error {
+			return workerBondRuleRefusal(bond, hubParams.WorkerQuota, admission.profile.ResourceTier)
+		}
+		if err := bondRules(bond); err != nil {
+			if excludeUnbonding && refusedForOwnUnbonding(bond, bondRules) {
+				return empty, unbondingWinnerRefusal()
+			}
 			return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
 		}
 	}

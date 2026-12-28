@@ -148,6 +148,7 @@ func (k Keeper) EnsureDispatchInvariant(ctx context.Context) error {
 		roundPrunes:        map[string]uint64{},
 		challengeDeadlines: map[string]bool{},
 		claimBuilders:      map[string]bool{},
+		claimWorkers:       map[string]bool{},
 		challengeBuilders:  map[string]bool{},
 		recordPrunes:       map[string]uint64{},
 		claimPrunes:        map[string]uint64{},
@@ -173,6 +174,7 @@ type dispatchInvariantState struct {
 	claimDeadlines     map[string]bool
 	challengeDeadlines map[string]bool
 	claimBuilders      map[string]bool
+	claimWorkers       map[string]bool
 	challengeBuilders  map[string]bool
 	recordPrunes       map[string]uint64
 	claimPrunes        map[string]uint64
@@ -259,6 +261,11 @@ func (d *dispatchInvariantState) collectClaims(ctx context.Context) error {
 			return fmt.Errorf("duplicate claim ticket")
 		}
 		d.claimTickets[string(row.DispatchTicketHash)] = []byte(encoded)
+		byWorker, err := indexKeyBytes(d.keeper.DispatchClaimByWorker.KeyCodec(), dispatchClaimWorkerKey(state))
+		if err != nil {
+			return err
+		}
+		d.claimWorkers[byWorker] = true
 		if err := d.keeper.validateDispatchClaimSequence(ctx, row); err != nil {
 			return err
 		}
@@ -413,6 +420,19 @@ func (d *dispatchInvariantState) checkIndexes(ctx context.Context) error {
 	}
 	if len(d.claimTickets) != 0 {
 		return fmt.Errorf("claim primary is missing its ticket index")
+	}
+	// One way only: a claim registered before this index existed has no row.
+	if err := d.keeper.DispatchClaimByWorker.Walk(ctx, nil, func(key types.DispatchClaimByWorkerKeyTriple) (bool, error) {
+		encoded, err := indexKeyBytes(d.keeper.DispatchClaimByWorker.KeyCodec(), key)
+		if err != nil {
+			return false, err
+		}
+		if !d.claimWorkers[encoded] {
+			return false, fmt.Errorf("claim Worker index/primary mismatch")
+		}
+		return false, nil
+	}); err != nil {
+		return err
 	}
 	if err := d.keeper.DispatchRecordByHash.Walk(ctx, nil, func(hash []byte, id []byte) (bool, error) {
 		want, found := d.recordHashes[string(hash)]

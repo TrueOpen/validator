@@ -50,6 +50,9 @@ func (m msgServer) ClaimDispatchCompensation(ctx context.Context, req *types.Msg
 	if err != nil {
 		return nil, err
 	}
+	if err := m.k.checkDispatchClaimLimit(ctx, worker, height, params.Dispatch); err != nil {
+		return nil, err
+	}
 	cacheCtx, commit := sdk.UnwrapSDKContext(ctx).CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
 	if err := m.k.writeDispatchClaim(cache, row); err != nil {
@@ -170,7 +173,7 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 // pause after a confirmed cheat (the fourth pause reason, held from the
 // confirmation through the pending effect and the V1 stop) covered part of the
 // claim's record window [windowStart, deadline] (I4 item 2). The winner check
-// refuses every record of a paused Worker (workerBondRuleRefusal), so in that
+// refuses every record of a paused Worker (dispatchWinnerLiability), so in that
 // case the order went unrecorded because of the Worker, not the Task Builder,
 // and dispatch compensation (which the Builder pays for a ticket it failed to
 // record) is not owed.

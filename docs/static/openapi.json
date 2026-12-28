@@ -9333,6 +9333,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_worker_claims_per_window": {
+          "format": "int64",
+          "type": "integer"
+        },
         "order_freshness_margin_blocks": {
           "format": "uint64",
           "type": "string"
@@ -9353,6 +9357,16 @@
           "type": "integer"
         },
         "sticky_window_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "unbonding_claim_exclusion_height": {
+          "description": "From this height on, a record that the chain refuses because its winner is\nunbonding, or would meet the bond rules but for the bond it is unbonding,\nleaves a DispatchWinnerIneligibleState with reason UNBONDING, and the ticket\ncarries no dispatch compensation. It is no fault of the Worker. The chain\ncompares it with the height of the record transaction and reads the current\nvalue, never the one a Session froze. Zero: never. Fields 33-35 are framed\ntogether in the params hash, only when at least one of them is set.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker_claim_window_blocks": {
+          "description": "One Worker may register at most max_worker_claims_per_window compensation\nclaims in any worker_claim_window_blocks consecutive blocks. A claim above it\nis refused with COMPENSATION_CLAIM_LIMIT, changes nothing and may be sent\nagain within its claim window. Both are zero (no limit) or both positive; the\nchain reads the current values.",
           "format": "uint64",
           "type": "string"
         },

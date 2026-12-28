@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Consensus-breaking: limits of the dispatch compensation.** Off while the
+  parameters below are zero, the value of every existing parameter body; no
+  parameter hash changes. The chain reads the current values, not those a Session
+  froze.
+  - New Task parameter `dispatch.unbonding_claim_exclusion_height`: from this
+    height on, a record refused because of its winner's own unbonding leaves a
+    winner-ineligible receipt with reason `UNBONDING`, and its ticket carries no
+    dispatch compensation. The receipt is no fault and no performance count. A
+    refusal for another pause, a raised floor or a slash is compensated as before,
+    and a record past its deadline leaves no receipt.
+  - New Task parameters `dispatch.worker_claim_window_blocks` and
+    `dispatch.max_worker_claims_per_window`: how many compensation claims one Worker
+    registers in that many blocks, with or without a bond. A claim above the limit
+    is refused with `COMPENSATION_CLAIM_LIMIT` and can be sent again in its claim
+    window. The new index `dispatch_claim_by_worker` is filled from the first claim
+    after the upgrade, and from all claims at a genesis import.
+
 - **A chain can start with the native token.** `noded genesis apply-seed` takes an
   `economics` section: it turns on the native token, the economic model and fee rule 5
   with the values of a mainnet, prices every amount in `uto1`, and issues the genesis

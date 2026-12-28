@@ -1,0 +1,255 @@
+package keeper
+
+import (
+	"testing"
+
+	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/stretchr/testify/require"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+const claimLimitsFixtureHeight = uint64(121)
+
+// newClaimLimitsFixture returns a fixture whose parameters were set by mutate after
+// its Session was opened: the Session froze the earlier ones.
+func newClaimLimitsFixture(t *testing.T, mutate func(*types.DispatchParamsV1)) *dispatchFixture {
+	t.Helper()
+	f := newDispatchFixtureAtHeight(t, claimLimitsFixtureHeight)
+	f.bumpTaskParams(t, func(p *types.TaskParamsV1) { mutate(&p.Dispatch) })
+	return f
+}
+
+func excludeUnbondingFrom(height uint64) func(*types.DispatchParamsV1) {
+	return func(p *types.DispatchParamsV1) { p.UnbondingClaimExclusionHeight = height }
+}
+
+func (f *dispatchFixture) claim(entry *types.DispatchEntryV1) error {
+	_, err := NewMsgServerImpl(f.keeper).ClaimDispatchCompensation(f.ctx, &types.MsgClaimDispatchCompensation{Order: entry.SignedOrder, Ticket: entry.WinnerTicket, Accept: entry.Accept, SubmitterAddress: f.worker})
+	return err
+}
+
+func (f *dispatchFixture) claimAfterDeadline(t *testing.T, entry *types.DispatchEntryV1) error {
+	t.Helper()
+	_, deadline := f.i4RecordWindow(t, entry)
+	dispatchFixtureHeight(f, deadline+1)
+	return f.claim(entry)
+}
+
+func tierFloor(amount uint64) []hubtypes.WorkerBondFloorV1 {
+	return []hubtypes.WorkerBondFloorV1{{ResourceTier: 1, MinBond: shared.NewAmount(amount)}}
+}
+
+// A record refused because of the winner's own unbonding excludes its ticket from
+// compensation from the configured height on, and is no fault. Before the height,
+// and with the height at zero, the claim is registered as it always was.
+func TestUnbondingRefusalExcludesCompensationFromItsHeight(t *testing.T) {
+	refusals := map[string]func(*dispatchFixture){
+		"paused for the unbonding": func(f *dispatchFixture) {
+			f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
+		},
+		"paused for the unbonding and a late submission": func(f *dispatchFixture) {
+			f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding|1, 1
+		},
+		"below the tier floor by what it is unbonding": func(f *dispatchFixture) {
+			f.hub.quotaTerms.BondFloorByTier = tierFloor(3_000_000)
+			f.hub.effectiveBonds = map[string]uint64{f.worker: 2_500_000}
+			f.hub.pendingUnbonding = 500_000
+		},
+		"below the order multiple by what it is unbonding": func(f *dispatchFixture) {
+			f.hub.quotaTerms.BondOrderValueMultiple = 1
+			f.hub.effectiveBonds = map[string]uint64{f.worker: 0}
+			f.hub.pendingUnbonding = 4_000_000
+		},
+	}
+	for name, refuse := range refusals {
+		for _, height := range []uint64{0, claimLimitsFixtureHeight + 100, claimLimitsFixtureHeight, 1} {
+			f := newClaimLimitsFixture(t, excludeUnbondingFrom(height))
+			now, err := currentBlockHeight(f.ctx)
+			require.NoError(t, err)
+			on := height != 0 && height <= now
+			refuse(f)
+			entry, result := f.recordResult(t, 0)
+			if !on {
+				f.requireRefusedWithoutFault(t, entry, result)
+				requireClaimed(t, f, entry, f.claimAfterDeadline(t, entry))
+				continue
+			}
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, result.Status, name)
+			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, result.RejectCode, name)
+			receipt, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entry.Accept.DispatchTicketHash)
+			require.NoError(t, err, name)
+			require.Equal(t, int32(types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING), receipt.Reason, name)
+			require.Empty(t, f.hub.roleFaults, name)
+			created, err := f.keeper.TaskCore.Has(f.ctx, entry.Record.TaskId)
+			require.NoError(t, err)
+			require.False(t, created, name)
+			requireNotClaimable(t, f, entry, f.claimAfterDeadline(t, entry))
+			require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx), name)
+		}
+	}
+}
+
+// Refusals the winner did not bring about by unbonding are compensated as before.
+func TestOtherBondRefusalsStillCarryCompensation(t *testing.T) {
+	for name, refuse := range map[string]func(*dispatchFixture){
+		"late submission pause": func(f *dispatchFixture) { f.hub.pauseReasons = 1 },
+		"jail pause":            func(f *dispatchFixture) { f.hub.pauseReasons = 4 },
+		"withdrawn finding":     func(f *dispatchFixture) { f.hub.pauseReasons = hubtypes.WorkerPauseReasonPendingCheat },
+		"raised floor":          func(f *dispatchFixture) { f.hub.quotaTerms.BondFloorByTier = tierFloor(9_000_000) },
+		"raised floor that the unbonding amount would not reach": func(f *dispatchFixture) {
+			f.hub.quotaTerms.BondFloorByTier = tierFloor(9_000_000)
+			f.hub.pendingUnbonding = 4_999_999
+		},
+		"order multiple without an unbonding": func(f *dispatchFixture) {
+			f.hub.quotaTerms.BondOrderValueMultiple = 1
+			f.hub.effectiveBonds = map[string]uint64{f.worker: 0}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newClaimLimitsFixture(t, excludeUnbondingFrom(1))
+			refuse(f)
+			entry, result := f.recordResult(t, 0)
+			f.requireRefusedWithoutFault(t, entry, result)
+			requireClaimed(t, f, entry, f.claimAfterDeadline(t, entry))
+		})
+	}
+}
+
+// A record sent after its deadline was missed by the Task Builder. What the Worker
+// did in the meantime does not matter.
+func TestLateRecordLeavesNoUnbondingReceipt(t *testing.T) {
+	for _, late := range []uint64{0, 1} {
+		f := newClaimLimitsFixture(t, excludeUnbondingFrom(1))
+		entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
+		_, deadline := f.i4RecordWindow(t, entry)
+		f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
+		dispatchFixtureHeight(f, deadline+late)
+		response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0], Entries: []*types.DispatchRecordEntryV1{dispatchEntryItem(entry)}})
+		require.NoError(t, err)
+		excluded, err := f.keeper.DispatchWinnerIneligible.Has(f.ctx, entry.Accept.DispatchTicketHash)
+		require.NoError(t, err)
+		require.Equal(t, late == 0, excluded)
+		if late == 0 {
+			requireNotClaimable(t, f, entry, f.claimAfterDeadline(t, entry))
+			continue
+		}
+		require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, response.Results[0].RejectCode)
+		requireClaimed(t, f, entry, f.claimAfterDeadline(t, entry))
+	}
+}
+
+// A Worker without a bond has nothing to unbond: the rule never applies to it.
+func TestNoBondIsNeverRefusedForUnbonding(t *testing.T) {
+	refuse := func(bond hubtypes.ServiceBondSnapshot) error {
+		return dispatchWinnerOrderMultipleRefusal(bond, 100, 1)
+	}
+	require.False(t, refusedForOwnUnbonding(hubtypes.ServiceBondSnapshot{}, refuse))
+	require.True(t, refusedForOwnUnbonding(hubtypes.ServiceBondSnapshot{PendingUnbonding: 100}, refuse))
+	require.True(t, refusedForOwnUnbonding(hubtypes.ServiceBondSnapshot{EffectiveActiveBond: 1, PendingUnbonding: ^uint64(0)}, refuse))
+}
+
+// One Worker registers at most the configured number of claims in the window, over
+// all its tickets. A claim above it is not consumed and is registered once the
+// window has moved on. Another Worker has its own count.
+func TestWorkerClaimLimitOverAWindow(t *testing.T) {
+	const window, limit = uint64(10), uint32(2)
+	f := newClaimLimitsFixture(t, func(p *types.DispatchParamsV1) {
+		p.WorkerClaimWindowBlocks, p.MaxWorkerClaimsPerWindow = window, limit
+	})
+	var entries []*types.DispatchEntryV1
+	for sequence := uint64(0); sequence < 4; sequence++ {
+		entries = append(entries, f.entry(t, f.signedOrder(t, sequence, f.ownerKey), f.hub.builders[0]))
+	}
+	_, deadline := f.i4RecordWindow(t, entries[0])
+	first := deadline + 1
+	refused := func(entry *types.DispatchEntryV1) {
+		t.Helper()
+		err := f.claim(entry)
+		code, ok := dispatchRejectionCode(err)
+		require.True(t, ok, "%v", err)
+		require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_CLAIM_LIMIT, code)
+		_, err = f.keeper.readDispatchClaim(f.ctx, entry.Accept.DispatchTicketHash)
+		require.ErrorIs(t, err, collections.ErrNotFound)
+	}
+	dispatchFixtureHeight(f, first)
+	require.NoError(t, f.claim(entries[0]))
+	dispatchFixtureHeight(f, first+3)
+	require.NoError(t, f.claim(entries[1]))
+	refused(entries[2]) // in the block of the second
+	require.NoError(t, f.claim(entries[0]), "sending a registered claim again is no new claim")
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.checkDispatchClaimLimit(f.ctx, f.owner, first+3, params.Dispatch), "another account has its own count")
+
+	dispatchFixtureHeight(f, first+window-1)
+	refused(entries[2]) // the last block that still counts the first
+	dispatchFixtureHeight(f, first+window)
+	require.NoError(t, f.claim(entries[2]))
+	refused(entries[3])
+	dispatchFixtureHeight(f, first+window+3)
+	require.NoError(t, f.claim(entries[3]))
+	require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
+}
+
+// Without the limit nothing is counted.
+func TestWorkerClaimsAreUnlimitedAtDefaults(t *testing.T) {
+	f := newDispatchFixtureAtHeight(t, claimLimitsFixtureHeight)
+	var entries []*types.DispatchEntryV1
+	for sequence := uint64(0); sequence < 4; sequence++ {
+		entries = append(entries, f.entry(t, f.signedOrder(t, sequence, f.ownerKey), f.hub.builders[0]))
+	}
+	_, deadline := f.i4RecordWindow(t, entries[0])
+	dispatchFixtureHeight(f, deadline+1)
+	for _, entry := range entries {
+		require.NoError(t, f.claim(entry))
+	}
+}
+
+// The Worker index follows its claim: one row while the claim is kept, none after.
+func TestClaimWorkerIndexIsRemovedWithItsClaim(t *testing.T) {
+	f := newDispatchFixture(t)
+	entry := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
+	rows := func() (count int) {
+		require.NoError(t, f.keeper.DispatchClaimByWorker.Walk(f.ctx, nil, func(types.DispatchClaimByWorkerKeyTriple) (bool, error) {
+			count++
+			return false, nil
+		}))
+		return count
+	}
+	claim := dispatchFixtureClaim(t, f, entry, 144)
+	require.Equal(t, 1, rows())
+	runDispatchFixtureQueue(t, f, dispatchClaimMaturity, claim.RebuttalDeadlineHeight+1)
+	require.Equal(t, 1, rows())
+	prune, _, found, err := nextSweepRow(f.ctx, f.keeper, f.keeper.DispatchClaimPrune, nil, pairHeight[[]byte], ^uint64(0))
+	require.NoError(t, err)
+	require.True(t, found)
+	runDispatchFixtureQueue(t, f, dispatchClaimPruning, prune.K1())
+	require.Zero(t, rows())
+}
+
+// A genesis import fills the Worker index from the claims, so the count goes on
+// where it was. A row without its claim fails the invariant.
+func TestClaimWorkerIndexIsRebuiltAtGenesisImport(t *testing.T) {
+	f := newDispatchFixture(t)
+	entry := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
+	claim := dispatchFixtureClaim(t, f, entry, 144)
+	genesis, err := f.keeper.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	fresh := initInternalFixtureWithHub(t, f.hub)
+	require.NoError(t, fresh.keeper.Params.Remove(fresh.ctx))
+	fresh.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(fresh.ctx).WithChainID("dispatch-test").WithBlockHeight(sdk.UnwrapSDKContext(f.ctx).BlockHeight() + 1))
+	require.NoError(t, fresh.keeper.InitGenesis(fresh.ctx, *genesis))
+	params := types.DispatchParamsV1{WorkerClaimWindowBlocks: 10, MaxWorkerClaimsPerWindow: 1}
+	require.Error(t, fresh.keeper.checkDispatchClaimLimit(fresh.ctx, f.worker, claim.ClaimedHeight, params))
+	require.NoError(t, fresh.keeper.EnsureDispatchInvariant(fresh.ctx))
+
+	state, err := fresh.keeper.dispatchClaimToStore(claim)
+	require.NoError(t, err)
+	stray := dispatchClaimWorkerKey(state)
+	require.NoError(t, fresh.keeper.DispatchClaimByWorker.Set(fresh.ctx, collections.Join3(stray.K1(), stray.K2()+1, stray.K3())))
+	require.ErrorContains(t, fresh.keeper.EnsureDispatchInvariant(fresh.ctx), "claim Worker index")
+}

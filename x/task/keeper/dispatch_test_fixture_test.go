@@ -110,9 +110,11 @@ type dispatchTestHub struct {
 	// Worker bond rules: pause reasons of the winner's bond, the terms the
 	// Hub parameters carry, and the quota ledger a reservation is booked in.
 	pauseReasons uint32
-	quotaTerms   hubtypes.WorkerQuotaTerms
-	quota        *quotaLedgerStub
-	roleFaults   []hubtypes.TaskRoleFaultFact
+	// pendingUnbonding is the bond the winner is unbonding.
+	pendingUnbonding uint64
+	quotaTerms       hubtypes.WorkerQuotaTerms
+	quota            *quotaLedgerStub
+	roleFaults       []hubtypes.TaskRoleFaultFact
 	// profile, when set, replaces the text profile GetProfileState returns.
 	profile *hubtypes.ProfileStateSnapshot
 	// effectiveBonds, when set, replaces the bond in force GetServiceBond
@@ -218,7 +220,7 @@ func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, 
 		effective = bond
 	}
 	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: 30_000, BondVersion: 1,
-		DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
+		PendingUnbonding: h.pendingUnbonding, DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
 }
 func (h *dispatchTestHub) GetModelCapability(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelCapabilitySnapshot, bool) {
 	return hubtypes.ModelCapabilitySnapshot{InferenceCapability: true, CapabilityVersion: 1}, true

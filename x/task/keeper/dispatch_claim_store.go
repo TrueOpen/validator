@@ -163,6 +163,9 @@ func (k Keeper) writeDispatchClaim(ctx context.Context, row types.DispatchCompen
 		if err := k.DispatchClaimByTicket.Remove(ctx, old.DispatchTicketHash); err != nil {
 			return err
 		}
+		if err := k.DispatchClaimByWorker.Remove(ctx, dispatchClaimWorkerKey(old)); err != nil {
+			return err
+		}
 	}
 	if row.Status == types.DispatchCompensationClaimStatusV1_DISPATCH_COMPENSATION_CLAIM_STATUS_V1_PENDING_REBUTTAL {
 		if err := k.DispatchClaimRebuttal.Set(ctx, collections.Join(row.RebuttalDeadlineHeight, row.DispatchTicketHash)); err != nil {
@@ -184,6 +187,9 @@ func (k Keeper) writeDispatchClaim(ctx context.Context, row types.DispatchCompen
 		return err
 	}
 	if err := k.DispatchClaimByTicket.Set(ctx, row.DispatchTicketHash, []byte(encoded)); err != nil {
+		return err
+	}
+	if err := k.DispatchClaimByWorker.Set(ctx, dispatchClaimWorkerKey(state)); err != nil {
 		return err
 	}
 	return k.DispatchCompensationClaim.Set(ctx, key, state)
