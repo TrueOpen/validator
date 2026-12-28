@@ -74,7 +74,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 216_000
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
-	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
+	g.task.Params.Verification.BatchSettlementPeriodBlocks = 216_000
 	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
 	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
 	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
@@ -207,7 +207,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"fee rule 5 is not ready":                               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"got 7199 and 1800":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
 		"got 7200 and 1799":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
-		"batch_settlement_period_blocks":                        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks = 0 },
+		"batch_settlement_period_blocks":                        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
 		"native_token_enabled must be true":                     func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = false },
 		"with the economics group":                              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"model_profile_registration_fee must be 1000000000uto1": func(g *mainnetGenesis) { g.hub.Params.Treasury.ModelProfileRegistrationFee = one },
