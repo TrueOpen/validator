@@ -34,6 +34,9 @@ func (gs GenesisState) Validate() error {
 			return fmt.Errorf("pending_canceller_address is the canceller already")
 		}
 	}
+	if err := gs.Emergency.Validate(); err != nil {
+		return fmt.Errorf("emergency: %w", err)
+	}
 	seen := make(map[uint64]struct{}, len(gs.Operations))
 	for i, operation := range gs.Operations {
 		if operation.Id == 0 || operation.Id >= gs.NextOperationId {

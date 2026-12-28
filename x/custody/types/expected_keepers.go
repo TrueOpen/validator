@@ -7,6 +7,7 @@ import (
 
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // BankKeeper is what custody needs from x/bank.
@@ -56,13 +57,17 @@ type BuilderPayeeKeeper interface {
 	AcceptBuilderPayeeFor(ctx context.Context, next sdk.AccAddress, category emissiontypes.BuilderCategory) error
 }
 
-// TimelockKeeper lets a custody account act as the timelock's canceller, which may
-// also let a queued software upgrade run at once, or take that seat when governance
-// named it.
+// TimelockKeeper lets a custody account act as the timelock's canceller, which also
+// refuses emergency upgrades, take that seat when governance named it, or propose and
+// take back an emergency upgrade as the foundation.
 type TimelockKeeper interface {
 	CancelTimelockedFor(ctx context.Context, canceller string, operationID uint64, reason string) error
-	ExpediteUpgradeFor(ctx context.Context, canceller string, operationID uint64, reason string) error
 	AcceptCancellerFor(ctx context.Context, address string) error
+	ProposeEmergencyFor(ctx context.Context, foundation string, content timelocktypes.EmergencyUpgradeContentV1) error
+	WithdrawEmergencyFor(ctx context.Context, foundation string, id uint64, reason string) error
+	VetoEmergencyFor(ctx context.Context, canceller string, id uint64, reason string) error
+	// CheckEmergencyOpen fails unless id is the emergency upgrade that is open.
+	CheckEmergencyOpen(ctx context.Context, id uint64) error
 }
 
 // PenaltyReviewer lets a custody account act as the cheat review authority of

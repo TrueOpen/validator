@@ -731,6 +731,8 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 
 	shared.DomainBridgeDeploymentManifestV1:    "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
 	shared.DomainCustodyActionV1:               "Wire testdata/custody/v1/action_hash_v1.json; the tests of x/custody/types run the producer, ActionHash",
+	shared.DomainEmergencyProgramV1:            "Wire testdata/timelock/v1/emergency_upgrade_v1.json; the tests of x/timelock/types run the producer, ProgramHash",
+	shared.DomainEmergencyUpgradeV1:            "Wire testdata/timelock/v1/emergency_upgrade_v1.json; the tests of x/timelock/types run the producer, Hash",
 	shared.DomainOrderInputTokensV1:            "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
 	"TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2": "Wire testdata/v1/task/builder_confirmation_v1.json",
 	"TRUEOPEN_OUTPUT_STREAM_HEADER_V1":         "Wire testdata/v1/task/output_stream_header_v1.json",

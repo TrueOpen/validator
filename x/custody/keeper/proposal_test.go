@@ -307,7 +307,7 @@ func TestCancelling(t *testing.T) {
 	require.Equal(t, open, status, "one member cannot disable the brake")
 	require.Equal(t, executed, f.pass(f.get(brake.ProposalId)).Status)
 
-	for _, name := range []string{"review penalties", "expedite upgrade", "accept canceller"} {
+	for _, name := range []string{"review penalties", "accept canceller", "propose emergency", "withdraw emergency", "veto emergency"} {
 		p, err := f.send(actionCases(f)[name].content)
 		require.NoError(t, err)
 		status, err = f.cancel(f.members[4], p.Id)
@@ -328,6 +328,64 @@ func TestOneMemberCannotCrowdOutTheOthers(t *testing.T) {
 	_, err = f.cancel(f.members[4], 1)
 	require.NoError(t, err)
 	f.transfer(4, 1)
+}
+
+// Nothing else a member proposed can keep it from refusing an emergency upgrade.
+func TestARefusalHasAPlaceOfItsOwn(t *testing.T) {
+	f := newFixture(t)
+	veto := func(member int, id uint64) (types.CustodyProposal, error) {
+		response, err := f.msg.CustodyVetoEmergency(f.ctx, &types.MsgCustodyVetoEmergency{MemberAddress: f.members[member], CustodyId: 1, EmergencyId: id, Reason: "no"})
+		if err != nil {
+			return types.CustodyProposal{}, err
+		}
+		return f.get(response.ProposalId), nil
+	}
+	for range types.MaxOpenProposalsPerMember {
+		f.transfer(4, 1)
+	}
+	first, err := veto(4, 7)
+	require.NoError(t, err)
+	_, err = veto(4, 7)
+	require.ErrorIs(t, err, types.ErrTooManyProposals, "one per member and upgrade")
+	_, err = veto(4, 8)
+	require.ErrorIs(t, err, errRefused, "only the one that is open")
+	f.host.emergency = 8
+	_, err = veto(4, 8)
+	require.NoError(t, err, "an old refusal takes no place from the next one")
+	require.Equal(t, failed, f.pass(first).Status)
+
+	// Nor does it take a place from the others.
+	f = newFixture(t)
+	_, err = veto(4, 7)
+	require.NoError(t, err)
+	for range types.MaxOpenProposalsPerMember {
+		f.transfer(4, 1)
+	}
+	_, err = f.msg.CustodyTransfer(f.ctx, &types.MsgCustodyTransfer{MemberAddress: f.members[4], CustodyId: 1, RecipientAddress: f.to, Amount: shared.NewAmount(1)})
+	require.ErrorIs(t, err, types.ErrTooManyProposals)
+}
+
+// An account whose genesis still lists the retired action cannot take it, and a
+// proposal of it that is open from before has no effect.
+func TestExpeditingAnUpgradeIsRetired(t *testing.T) {
+	f := newFixture(t)
+	before := dump(f.ctx, f.key)
+	_, err := f.msg.CustodyExpediteUpgrade(f.ctx, &types.MsgCustodyExpediteUpgrade{MemberAddress: f.members[0], CustodyId: 1, OperationId: 7, Reason: "fault"})
+	require.ErrorIs(t, err, types.ErrActionRetired)
+	require.Equal(t, before, dump(f.ctx, f.key))
+
+	p := f.transfer(0, 1)
+	p.Kind = types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE
+	p.Action = types.CustodyAction{Content: &types.CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &types.CustodyExpediteUpgrade{OperationId: 7, Reason: "fault"}}}
+	p.ActionHash, err = types.ActionHash(f.ctx.ChainID(), 1, p.Id, p.MemberVersion, p.Action)
+	require.NoError(t, err)
+	require.NoError(t, f.k.Proposals.Set(f.ctx, p.Id, p))
+	for _, member := range f.members[1:3] {
+		_, err = f.approve(member, p)
+		require.NoError(t, err)
+	}
+	require.NotEqual(t, executed, f.get(p.Id).Status)
+	require.Empty(t, f.host.calls)
 }
 
 func TestSettingLimits(t *testing.T) {

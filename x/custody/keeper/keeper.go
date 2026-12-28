@@ -224,34 +224,41 @@ func (k Keeper) openAccounts(ctx context.Context, addresses ...string) error {
 // to one key. There it has to be a custody account with enough members and a high
 // enough threshold that may take the actions in needs. Other chains take any address.
 func (k Keeper) CheckSeat(ctx context.Context, address string, needs ...types.CustodyActionKind) error {
-	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
-	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
+	if !shieldtypes.RequiresMainnetSafeguards(sdk.UnwrapSDKContext(ctx).ChainID()) {
 		return nil
 	}
+	_, err := k.SeatAccount(ctx, address, needs...)
+	return err
+}
+
+// SeatAccount returns the custody account at address if it may take the actions in
+// needs and has the members and the threshold this chain asks for.
+func (k Keeper) SeatAccount(ctx context.Context, address string, needs ...types.CustodyActionKind) (types.Custody, error) {
+	var none types.Custody
 	holder, err := types.ParseAddress("address", address)
 	if err != nil {
-		return types.ErrNotFound.Wrapf("%q is not a custody account", address)
+		return none, types.ErrNotFound.Wrapf("%q is not a custody account", address)
 	}
 	id, err := k.CustodyByAddress.Get(ctx, holder)
 	if errors.Is(err, collections.ErrNotFound) {
-		return types.ErrNotFound.Wrapf("%q is not a custody account", address)
+		return none, types.ErrNotFound.Wrapf("%q is not a custody account", address)
 	}
 	if err != nil {
-		return err
+		return none, err
 	}
 	account, err := k.custody(ctx, id)
 	if err != nil {
-		return err
+		return none, err
 	}
-	if err := k.rules.ValidateThreshold(chainID, id, len(account.MemberAddresses), account.Threshold); err != nil {
-		return fmt.Errorf("custody %d: %w", id, err)
+	if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), id, len(account.MemberAddresses), account.Threshold); err != nil {
+		return none, fmt.Errorf("custody %d: %w", id, err)
 	}
 	for _, action := range needs {
 		if !slices.Contains(account.AllowedActions, action) {
-			return types.ErrActionNotAllowed.Wrapf("custody %d may not %s", id, action)
+			return none, types.ErrActionNotAllowed.Wrapf("custody %d may not %s", id, action)
 		}
 	}
-	return nil
+	return account, nil
 }
 
 func (k Keeper) custody(ctx context.Context, id uint64) (types.Custody, error) {

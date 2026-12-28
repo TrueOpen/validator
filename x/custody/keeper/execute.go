@@ -123,12 +123,19 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 		content := p.Action.GetCancelTimelocked()
 		return still, k.deps.Timelock.CancelTimelockedFor(ctx, custody.Address, content.OperationId, content.Reason)
 
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
-		content := p.Action.GetExpediteUpgrade()
-		return still, k.deps.Timelock.ExpediteUpgradeFor(ctx, custody.Address, content.OperationId, content.Reason)
-
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
 		return still, k.deps.Timelock.AcceptCancellerFor(ctx, custody.Address)
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY:
+		return still, k.deps.Timelock.ProposeEmergencyFor(ctx, custody.Address, p.Action.GetProposeEmergency().Upgrade())
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY:
+		content := p.Action.GetWithdrawEmergency()
+		return still, k.deps.Timelock.WithdrawEmergencyFor(ctx, custody.Address, content.EmergencyId, content.Reason)
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		content := p.Action.GetVetoEmergency()
+		return still, k.deps.Timelock.VetoEmergencyFor(ctx, custody.Address, content.EmergencyId, content.Reason)
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return still, k.late.penalties.ReviewPenaltiesFor(ctx, custody.Address, *p.Action.GetReviewPenalties())
@@ -194,8 +201,9 @@ func (k Keeper) recall(ctx context.Context, self, holder sdk.AccAddress, role ui
 }
 
 // voidOthers closes the other open proposals of an account whose members changed.
-// Their number is bounded by MaxMembers and MaxOpenProposalsPerMember, and it runs
-// at the end of a block, because a change of members always waits.
+// Their number is bounded by MaxMembers and MaxOpenProposalsPerMember, plus one
+// refusal per member and emergency upgrade, of which there are few. It runs at the end
+// of a block, because a change of members always waits.
 func (k Keeper) voidOthers(ctx context.Context, custodyID, except uint64) error {
 	var ids []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewPrefixedTripleRange[uint64, string, uint64](custodyID),
