@@ -338,6 +338,13 @@ func TestTimelockedProposalsRunOnTheRealChain(t *testing.T) {
 
 // The foundation proposes, the validators agree and nobody refuses: the emergency
 // upgrade gets its plan through the real x/custody, x/staking and x/upgrade.
+// anyCustody is an account that may take every seat.
+type anyCustody custodytypes.Custody
+
+func (c anyCustody) SeatAccount(context.Context, string, ...custodytypes.CustodyActionKind) (custodytypes.Custody, error) {
+	return custodytypes.Custody(c), nil
+}
+
 func TestAnEmergencyUpgradeOnTheRealModules(t *testing.T) {
 	app, ctx, _, _ := doubleSignChain(t)
 	ctx = ctx.WithBlockTime(time.Unix(1_800_000_000, 0).UTC())
@@ -486,7 +493,15 @@ func TestAnEmergencyUpgradeOnTheRealModules(t *testing.T) {
 	})
 	require.Equal(t, timelocktypes.EmergencyStatus_EMERGENCY_STATUS_WITHDRAWN, latest().Status)
 
-	// On a mainnet the foundation needs three of five, whatever its account says.
+	// On a mainnet the foundation needs three of five, also if x/custody should ask for
+	// less one day.
+	for size, enough := range map[[2]int]bool{{5, 3}: true, {4, 3}: false, {5, 2}: false} {
+		lenient := emergencySeats{anyCustody{MemberAddresses: accounts[3].MemberAddresses[:size[0]], Threshold: uint32(size[1])}}
+		_, err := lenient.EmergencyFoundation(ctx.WithChainID("trueopen-1"))
+		require.Equal(t, enough, err == nil, size)
+		_, err = lenient.EmergencyFoundation(ctx)
+		require.NoError(t, err)
+	}
 	seats := emergencySeats{app.CustodyKeeper}
 	mainnet := ctx.WithChainID("trueopen-1")
 	_, err = seats.EmergencyFoundation(mainnet)
