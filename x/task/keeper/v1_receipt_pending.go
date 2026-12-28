@@ -38,8 +38,9 @@ const (
 
 // receiptWaitEnd is when the wait of a receipt accepted at height ends: wait
 // blocks later, and not before the inference deadline, which a receipt that
-// nobody submitted would have had. It never lasts longer than
-// ReceiptPendingMaximum, for which a Worker keeps the evidence.
+// nobody submitted would have had, but at most ReceiptPendingMaximum. An outage
+// during the wait moves the end like that of any other window
+// (v1WorkerSideExtension), by outage_extension_max_blocks at most.
 func receiptWaitEnd(height, wait, inferDeadline uint64) (uint64, error) {
 	due, overflow := checkedHeightAdd(height, wait)
 	limit, limitOverflow := checkedHeightAdd(height, types.ReceiptPendingMaximum)

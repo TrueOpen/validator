@@ -234,6 +234,47 @@ func TestReceiptIsRefundedWithoutACheck(t *testing.T) {
 	}
 }
 
+// An outage moves the end of the wait by the blocks it lasted, up to
+// outage_extension_max_blocks; then the order is refunded all the same.
+func TestReceiptWaitIsExtendedByAnOutage(t *testing.T) {
+	for name, c := range map[string]struct{ outage, want uint64 }{
+		"within the allowance": {outage: 40, want: 39},
+		"past the allowance":   {outage: 100, want: 60},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newV1FixtureOn(t, newAnchorOnlyFixtureWithSchema(t, 1_000_000, true, shared.WorkerAnchorCommitmentSchemaVersionV3))
+			f.receiptWindow(t)
+			f.recordedBy(t, f.builders[0])
+			f.v1Params.Verification.OutageExtensionMaxBlocks = 60
+			require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+			f.dispatch(t, 5)
+			f.quietBlocks(t, 6, waitStart-1)
+			_, err := f.workerReceipt(t, waitStart)
+			require.NoError(t, err)
+			due := f.meta(t).SlowDueHeight
+			require.Equal(t, waitStart+150, due)
+
+			for height := waitStart + 1; height < due+c.want; height++ {
+				ctx := f.at(int64(height))
+				require.NoError(t, f.keeper.v1BeginBlock(ctx))
+				if start := waitStart + 10; height == start || (c.outage > 60 && height == start+50) {
+					_, err := f.setOutage(height, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: min(c.outage, 50), SubmitterAddress: f.builders[0]})
+					require.NoError(t, err)
+				}
+				if height%15 == 0 {
+					require.NoError(t, f.heartbeat(height, height, f.builders[1]))
+				}
+				require.NoError(t, f.keeper.v1EndBlock(ctx))
+				require.Equal(t, receiptPending, f.meta(t).ReceiptConfirmation, "at %d", height)
+			}
+			require.Equal(t, due+c.want, f.meta(t).SlowDueHeight)
+			require.Equal(t, c.want, f.meta(t).OutageExtUsed)
+			f.block(t, due+c.want)
+			f.requireRefunded(t, receiptLapsed)
+		})
+	}
+}
+
 // Only the recording gateway decides, and only by saying which case it is.
 func TestCheckOfAWaitingReceiptThatDecidesNothing(t *testing.T) {
 	f := waitingFile(t)
