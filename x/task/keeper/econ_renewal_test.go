@@ -331,6 +331,11 @@ func TestAnAnchorIsCleanedAfterItsRenewals(t *testing.T) {
 		}))
 	}
 
+	_, batch, batchKey, found, err := f.keeper.workerBatchOfTask(f.ctx, anchor)
+	require.NoError(t, err)
+	require.True(t, found)
+	batch.Status = batchSettled
+	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, batchKey, batch))
 	final(f.anchor)
 	require.False(t, cleaned(f.anchor), "both renewals are open")
 	// The first renewal settles after that, and the day ledger refuses it.
