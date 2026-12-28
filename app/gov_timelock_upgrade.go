@@ -17,6 +17,9 @@ import (
 // messages in the block it passes in. Every open proposal that the check refuses
 // now ends as failed: its deposits go back and its votes are removed. It has to be
 // submitted again inside MsgQueueTimelocked.
+//
+// A proposal that cannot be ended does not stop the upgrade, and with it every
+// node: an event names it. Deposits that cannot go back stay with the ended proposal.
 func (app *App) endUntimelockedProposals(ctx sdk.Context) error {
 	guard := app.proposalTimelockDecorator()
 	for _, queue := range []struct {
@@ -41,15 +44,25 @@ func (app *App) endUntimelockedProposals(ctx sdk.Context) error {
 				continue
 			}
 			if err != nil {
-				return fmt.Errorf("proposal %d: %w", id, err)
+				reportProposalFault(ctx, id, "read", err)
+				continue
 			}
 			refusal := guard.checkMessages(ctx, proposal.Messages, false)
 			if refusal == nil {
 				continue
 			}
-			if err := app.failProposal(ctx, proposal, refusal.Error()); err != nil {
-				return fmt.Errorf("proposal %d: %w", id, err)
+			cached, write := ctx.CacheContext()
+			if err := app.GovKeeper.RefundAndDeleteDeposits(cached, id); err != nil {
+				reportProposalFault(ctx, id, "refund", err)
+			} else {
+				write()
 			}
+			cached, write = ctx.CacheContext()
+			if err := app.failProposal(cached, proposal, refusal.Error()); err != nil {
+				reportProposalFault(ctx, id, "end", err)
+				continue
+			}
+			write()
 			ctx.Logger().Info("open proposal ended: it would skip the timelock", "proposal", id, "reason", refusal.Error())
 			ctx.EventManager().EmitEvent(sdk.NewEvent(queue.event,
 				sdk.NewAttribute(govtypes.AttributeKeyProposalID, fmt.Sprint(id)),
@@ -60,13 +73,19 @@ func (app *App) endUntimelockedProposals(ctx sdk.Context) error {
 	return nil
 }
 
+// eventUpgradeProposalFault names an open proposal that a step of the upgrade failed on.
+const eventUpgradeProposalFault = "upgrade_proposal_fault"
+
+func reportProposalFault(ctx sdk.Context, id uint64, step string, err error) {
+	ctx.Logger().Error("an open proposal is not in order", "proposal", id, "step", step, "error", err)
+	ctx.EventManager().EmitEvent(sdk.NewEvent(eventUpgradeProposalFault,
+		sdk.NewAttribute(govtypes.AttributeKeyProposalID, fmt.Sprint(id)), sdk.NewAttribute("step", step)))
+}
+
 // failProposal closes an open proposal the way x/gov closes one whose messages
-// failed, but returns every deposit.
+// failed. The caller returns the deposits.
 func (app *App) failProposal(ctx context.Context, proposal govv1.Proposal, reason string) error {
 	gov := app.GovKeeper
-	if err := gov.RefundAndDeleteDeposits(ctx, proposal.Id); err != nil {
-		return err
-	}
 	if err := gov.Votes.Clear(ctx, collections.NewPrefixedPairRange[uint64, sdk.AccAddress](proposal.Id)); err != nil {
 		return err
 	}

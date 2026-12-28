@@ -23,8 +23,17 @@ LDFLAGS := -X github.com/cosmos/cosmos-sdk/version.Name=$(APP_NAME) \
 	-X github.com/cosmos/cosmos-sdk/version.Commit=$(COMMIT) \
 	-X github.com/cosmos/cosmos-sdk/version.BuildTags=$(BUILD_TAGS)
 
-BUILD_FLAGS := -mod=readonly -tags '$(BUILD_TAGS)' -ldflags '$(LDFLAGS)'
+BUILD_FLAGS := -mod=readonly -trimpath -buildvcs=false -tags '$(BUILD_TAGS)' -ldflags '$(LDFLAGS)'
 TEST_FLAGS := -mod=readonly -timeout 30m
+
+# release-binary compiles in the pinned container of the Dockerfile, so the
+# same commit, version and tags give the same bytes on any machine. `make build`
+# does not promise that: its output also depends on the local Go toolchain and
+# module cache path.
+DOCKER ?= docker
+RELEASE_GOOS ?= linux
+RELEASE_GOARCH ?= amd64
+RELEASE_DIR ?= $(BUILD_DIR)/release/$(RELEASE_GOOS)-$(RELEASE_GOARCH)
 
 # WIRE_IMAGE is the descriptor image published by the pinned TrueOpen/wire
 # release; wire/pin.json records the tag, the commit and its SHA-256. It is the
@@ -37,13 +46,14 @@ TEST_FLAGS := -mod=readonly -timeout 30m
 WIRE_IMAGE := wire/wire.binpb
 WIRE_EXCLUDE := --exclude-path cortex
 
-.PHONY: all help build install test test-unit test-race test-cover bench vet lint lint-fix proto-go proto-gen proto-deps proto-event-check proto-wire-check clean version check-split
+.PHONY: all help build release-binary install test test-unit test-race test-cover bench vet lint lint-fix proto-go proto-gen proto-deps proto-event-check proto-wire-check clean version check-split
 
 all: build
 
 help:
 	@echo "Targets:"
 	@echo "  make build       Build ./$(BIN)"
+	@echo "  make release-binary  Build the reproducible release binary in the pinned container"
 	@echo "  make install     Install $(DAEMON_NAME)"
 	@echo "  make test        Run all tests"
 	@echo "  make vet         Run go vet"
@@ -67,6 +77,16 @@ version:
 build:
 	@mkdir -p $(BUILD_DIR)
 	@$(GOENV) $(GO) build $(BUILD_FLAGS) -o $(BIN) ./cmd/$(DAEMON_NAME)
+
+release-binary:
+	@mkdir -p $(RELEASE_DIR)
+	@$(DOCKER) build --no-cache --target artifact \
+		--build-arg VERSION='$(VERSION)' \
+		--build-arg COMMIT='$(COMMIT)' \
+		--build-arg BUILD_TAGS='$(BUILD_TAGS)' \
+		--build-arg BUILD_GOOS='$(RELEASE_GOOS)' \
+		--build-arg BUILD_GOARCH='$(RELEASE_GOARCH)' \
+		--output type=local,dest=$(RELEASE_DIR) .
 
 install:
 	@$(GOENV) $(GO) install $(BUILD_FLAGS) ./cmd/$(DAEMON_NAME)
@@ -142,7 +162,7 @@ proto-go:
 proto-gen: proto-go
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.sta.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.swagger.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
-	@$(GOENV) $(GO) run ./scripts/merge_openapi -hub hub/v1/query.swagger.json -task task/v1/query.swagger.json -shield shield/v1/query.swagger.json -module emission/v1/query.swagger.json -module stakebook/v1/query.swagger.json -module timelock/v1/query.swagger.json -module custody/v1/query.swagger.json -out docs/static/openapi.json
+	@$(GOENV) $(GO) run ./scripts/merge_openapi -hub hub/v1/query.swagger.json -task task/v1/query.swagger.json -shield shield/v1/query.swagger.json -module timelock/v1/query.swagger.json -module custody/v1/query.swagger.json -out docs/static/openapi.json
 	@$(GOENV) $(GO) run ./scripts/generate_node_api_doc.go -descriptor $(WIRE_IMAGE) -out docs/static/node-api.md
 	@rm -rf node bus hub nexus shared task shield emission stakebook timelock custody
 

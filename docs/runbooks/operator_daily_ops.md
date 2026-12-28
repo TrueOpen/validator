@@ -223,6 +223,7 @@ sudo journalctl -u noded --since "1 hour ago" | \
 | App hash mismatch | `journalctl -u noded \| grep 'app hash'` | Binary drift or state corruption | Stop, compare binary digests with a peer, restore a snapshot |
 | Signature verification failure | Check the client's chain-id | Wrong signing domain | Confirm the chain-id the client signs for |
 | Killed by the OOM killer | `dmesg -T \| grep -i 'killed process'` | Mempool or IAVL cache too large | Lower `mempool.size` and the IAVL cache, restart |
+| Start refused: `refusing to load inconsistent ...` | Ask the other validators for the same line | Damaged data on this node, or an inconsistency in the state of the chain | Follow [A start refused by a consistency check](upgrade_reset_live_migration.md#a-start-refused-by-a-consistency-check); do not set the switch first |
 
 ### No peers
 

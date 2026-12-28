@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- **A chain can start with the native token.** `noded genesis apply-seed` takes an
-  `economics` section: it turns on the native token, the economic model and fee rule 5
-  with the values of a mainnet, prices every amount in `uto1`, and issues the genesis
-  supply. Everything the seed gives to other accounts comes out of the foundation's part.
-  A seed without the section gives the same genesis file as before.
+- **The program for a chain without the native token.** Upgrade plan `usdc-modules`.
+  `x/emission` and `x/stakebook` are not part of the program, and a genesis or an
+  upgrade of a chain whose business denom is not `uusdc`, or with the native token or
+  fee rule 5, is refused. The upgrade adds the stores of `x/custody` and `x/timelock` and puts Hub parameter schema
+  version 4 in force. The `economics` section of a genesis seed writes the values of a
+  mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
 
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
@@ -52,6 +53,12 @@
   - an audit whose material was not verified concludes `MATERIAL_UNAVAILABLE`:
     the user is refunded, nobody is paid and nobody is at fault;
   - a bundle is found invalid by at least two reference Verifiers.
+- **Start-up passes over held records.** The consistency checks at start no
+  longer refuse a state for records the chain itself holds
+  (`noded query held-rows`); the node logs them. For any other inconsistency
+  the start is still refused, and `TRUEOPEN_ACCEPT_INCONSISTENT_STATE=1` lets
+  the operator accept it; the upgrade runbook says when. Blocks are computed as
+  before, so nodes can switch one at a time.
 - **Configurable write buffer for application.db.** The new `app.toml` setting
   `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
   the state database in MiB (at most 256). The default 0 keeps the database's

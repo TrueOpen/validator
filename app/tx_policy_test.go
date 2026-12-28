@@ -320,8 +320,8 @@ func TestEveryCustodyMessageIsSentWithoutAFee(t *testing.T) {
 	application := newTestApp(t)
 	var messages []string
 	for _, url := range application.InterfaceRegistry().ListImplementations(sdk.MsgInterfaceProtoName) {
-		// Expediting is retired: the message is refused, so it is not worth a free place.
-		if strings.HasPrefix(url, "/custody.v1.") && url != "/custody.v1.MsgCustodyExpediteUpgrade" {
+		// A message that is refused is not worth a free place.
+		if strings.HasPrefix(url, "/custody.v1.") && !closedCustodyTypeURLs[url] {
 			messages = append(messages, url)
 		}
 	}

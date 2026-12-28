@@ -15,6 +15,8 @@
 #      import x/hub/keeper.
 #   3. x/task must NOT touch the hub store key.
 #   4. x/hub must NOT touch the task store key.
+#   8. noded must not be built with x/emission or x/stakebook. The chain has no
+#      native token; their source stays in the repository for a later version.
 #
 # Exit 0 = clean. Exit 1 = a violation, with file:line evidence.
 #
@@ -108,6 +110,18 @@ if hits=$(grep -rn --include='*.go' -E '"(hub|task)"' "$SHIELD" 2>/dev/null); th
 else
     pass "rule 7: $SHIELD does not touch the hub or task store keys"
 fi
+
+# Rule 8: read the packages that go into the binary, also those another import brings in.
+for tags in '' mainnet; do
+    deps=$(${GO:-go} list -deps -tags "$tags" ./cmd/noded)
+    if hits=$(grep -E "^$MOD/x/(emission|stakebook)(/|$)" <<<"$deps"); then
+        fail "rule 8: ./cmd/noded (tags '$tags') is built with:"
+        echo "$hits"
+        violations=$((violations + 1))
+    else
+        pass "rule 8: ./cmd/noded (tags '$tags') has neither x/emission nor x/stakebook"
+    fi
+done
 
 echo
 if [ "$violations" -eq 0 ]; then
