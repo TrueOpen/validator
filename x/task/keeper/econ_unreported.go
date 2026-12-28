@@ -36,6 +36,13 @@ func (k Keeper) queueUnreported(ctx context.Context, taskID []byte, units, compu
 			TaskId: bytes.Clone(taskID), ComputeAmount: shared.NewAmount(compute), OutputTokens: units,
 			NextAttemptHeight: height + unreportedRetryBlocks, FailedAttempts: 1, FirstFailedTime: blockSeconds(ctx),
 		}
+		basis, err := k.Econ.DispatchBasis.Get(ctx, types.NewTaskKey(taskID))
+		if err != nil {
+			return err
+		}
+		if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL {
+			row.AnchorTaskId = bytes.Clone(basis.AnchorTaskIdOrZero32)
+		}
 		for _, fee := range fees {
 			if fee.Gross != 0 {
 				row.CheckerFees = append(row.CheckerFees, types.UnreportedCheckerFeeV1{CheckerAddress: fee.Verifier, Amount: shared.NewAmount(fee.Gross)})
@@ -50,6 +57,11 @@ func (k Keeper) setUnreported(ctx context.Context, row types.UnreportedOrderStat
 	if err := k.Econ.UnreportedOrders.Set(ctx, key, row); err != nil {
 		return err
 	}
+	if len(row.AnchorTaskId) != 0 {
+		if err := k.Econ.UnreportedGroups.Set(ctx, collections.Join(types.NewTaskKey(row.AnchorTaskId), key)); err != nil {
+			return err
+		}
+	}
 	return k.Econ.UnreportedDue.Set(ctx, collections.Join(row.NextAttemptHeight, key))
 }
 
@@ -58,13 +70,27 @@ func (k Keeper) removeUnreported(ctx context.Context, row types.UnreportedOrderS
 	if err := k.Econ.UnreportedOrders.Remove(ctx, key); err != nil {
 		return err
 	}
+	if len(row.AnchorTaskId) != 0 {
+		if err := k.Econ.UnreportedGroups.Remove(ctx, collections.Join(types.NewTaskKey(row.AnchorTaskId), key)); err != nil {
+			return err
+		}
+	}
 	return k.Econ.UnreportedDue.Remove(ctx, collections.Join(row.NextAttemptHeight, key))
 }
 
-// hasUnreported reports whether the order of the task still waits for the day ledger. It
-// needs the rows of the task.
+// hasUnreported reports whether the order of the task, or one that kept its Worker, still
+// waits for the day ledger. It needs the rows of the task: without the renewal group each
+// of the others would have the whole limit of the group to itself.
 func (k Keeper) hasUnreported(ctx context.Context, task types.TaskKey) (bool, error) {
-	return k.Econ.UnreportedOrders.Has(ctx, task)
+	if waiting, err := k.Econ.UnreportedOrders.Has(ctx, task); err != nil || waiting {
+		return waiting, err
+	}
+	iter, err := k.Econ.UnreportedGroups.Iterate(ctx, collections.NewPrefixedPairRange[types.TaskKey, types.TaskKey](task))
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	return iter.Valid(), nil
 }
 
 // processUnreported is the EndBlock step that writes waiting orders to the day ledger.

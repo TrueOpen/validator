@@ -216,3 +216,50 @@ func TestTheAttemptsEnd(t *testing.T) {
 	require.Zero(t, day)
 	require.Empty(t, unreportedRows(t, f))
 }
+
+// The group of an anchor stays while an order that kept its Worker waits, so that the
+// waiting orders share one limit. It goes once they are written, also when their dispatch
+// was overturned meanwhile.
+func TestAnAnchorStaysWhileARenewalWaits(t *testing.T) {
+	const limit = types.RecommendedRenewalMaxAmount
+	f := newRenewalFixture(t)
+	anchor := types.NewTaskKey(f.anchor)
+	f.setAnchor(1)
+	waits := func(k Keeper, ctx context.Context) bool {
+		waiting, err := k.hasUnreported(ctx, anchor)
+		require.NoError(t, err)
+		return waiting
+	}
+	require.False(t, waits(f.keeper, f.ctx))
+	var bases []types.TaskDispatchBasisState
+	for range 2 {
+		basis, over := f.renew(limit)
+		require.False(t, over)
+		require.NoError(t, f.keeper.Econ.DispatchBasis.Set(f.ctx, types.NewTaskKey(basis.TaskId), basis))
+		f.keeper.queueUnreported(f.ctx, basis.TaskId, 10, limit, nil)
+		bases = append(bases, basis)
+	}
+	var rows []types.UnreportedOrderState
+	for _, basis := range bases {
+		row, err := f.keeper.Econ.UnreportedOrders.Get(f.ctx, types.NewTaskKey(basis.TaskId))
+		require.NoError(t, err)
+		require.Equal(t, f.anchor, row.AnchorTaskId)
+		rows = append(rows, row)
+	}
+	require.True(t, waits(f.keeper, f.ctx))
+	blocked, err := f.keeper.taskCleanupBlocked(f.ctx, anchor)
+	require.NoError(t, err)
+	require.True(t, blocked)
+
+	fresh := newV1FixtureUndispatched(t, false)
+	require.NoError(t, fresh.keeper.importUnreported(fresh.ctx, rows))
+	require.True(t, waits(fresh.keeper, fresh.ctx), "after an import")
+
+	require.Equal(t, uint64(limit), f.settle(bases[0], limit))
+	require.NoError(t, f.keeper.removeUnreported(f.ctx, rows[0]))
+	require.True(t, waits(f.keeper, f.ctx), "the second one waits")
+	require.Zero(t, f.settle(bases[1], limit), "one limit for both")
+	require.NoError(t, f.keeper.setBasisOverturned(f.ctx, types.NewTaskKey(bases[1].TaskId)))
+	require.NoError(t, f.keeper.removeUnreported(f.ctx, rows[1]))
+	require.False(t, waits(f.keeper, f.ctx))
+}

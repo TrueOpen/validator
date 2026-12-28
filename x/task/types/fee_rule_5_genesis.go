@@ -64,6 +64,16 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 		if _, err := shared.ParseAmount(row.ComputeAmount); err != nil {
 			return fmt.Errorf("unreported order %s compute_amount: %w", tid, err)
 		}
+		// The anchor, whose group the limit needs, stays while the order waits.
+		if len(row.AnchorTaskId) != 0 {
+			anchor, err := requireHash32("unreported order anchor_task_id", row.AnchorTaskId)
+			if err != nil {
+				return err
+			}
+			if _, ok := bases[anchor]; !ok {
+				return fmt.Errorf("the anchor %s of unreported order %s has no dispatch basis", anchor, tid)
+			}
+		}
 		if row.FirstFailedTime == 0 {
 			return fmt.Errorf("unreported order %s has no first_failed_time", tid)
 		}

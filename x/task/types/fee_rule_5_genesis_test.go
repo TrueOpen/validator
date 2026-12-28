@@ -87,6 +87,9 @@ func TestFeeRule5GenesisCrossChecks(t *testing.T) {
 		"unreported order without a time": func(gs *GenesisState) {
 			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1)}}
 		},
+		"unreported order of an anchor that is gone": func(gs *GenesisState) {
+			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1), FirstFailedTime: 1, AnchorTaskId: hash(9)}}
+		},
 		"unreported fee of nobody": func(gs *GenesisState) {
 			gs.FeeRule_5.UnreportedOrders = []UnreportedOrderState{{TaskId: hash(1), ComputeAmount: shared.NewAmount(1), FirstFailedTime: 1, CheckerFees: []UnreportedCheckerFeeV1{{Amount: shared.NewAmount(1)}}}}
 		},
