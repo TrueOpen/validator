@@ -25,7 +25,7 @@ func TestMixDepositOntoBootstrap(t *testing.T) {
 		f.k.bankKeeper = mixBank{f.hub.bootstrapFakeBase}
 		f.k.SetVotingReaders(&fakeHost{}, &fakeHost{})
 		holder := bootstrapHolder(1)
-		f.lend(t, holder, role, 100, bootstrapStart+30, oneCard(role))
+		f.lend(t, holder, role, 100, bootstrapStart+30)
 		for _, step := range []struct{ amount, real, left, replaced uint64 }{{40, 40, 60, 40}, {100, 140, 0, 60}, {5, 145, 0, 0}} {
 			res, err := NewMsgServerImpl(f.k).DepositRealStake(f.ctx, &types.MsgDepositRealStake{
 				DepositorAddress: f.address(t, holder), Role: types.StakeRole(role), Amount: shared.NewAmount(step.amount),
