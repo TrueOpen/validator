@@ -178,6 +178,9 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	if waiting, err := k.hasUnreported(ctx, taskKey); err != nil || waiting {
 		return waiting, err
 	}
+	if anchored, err := k.hasRenewals(ctx, taskKey); err != nil || anchored {
+		return anchored, err
+	}
 	// A task with a Verifier-panel audit keeps its rows while a panel may
 	// still have to read them, for this task or for one proven with it.
 	if height, err := currentBlockHeight(ctx); err != nil {

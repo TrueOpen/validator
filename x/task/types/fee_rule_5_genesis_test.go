@@ -66,6 +66,10 @@ func TestFeeRule5GenesisCrossChecks(t *testing.T) {
 		"renewal without anchor": func(gs *GenesisState) {
 			gs.FeeRule_5.DispatchBases[0].Kind = DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL
 		},
+		"renewal whose anchor is gone": func(gs *GenesisState) {
+			gs.FeeRule_5.DispatchBases[0].Kind = DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL
+			gs.FeeRule_5.DispatchBases[0].AnchorTaskIdOrZero32 = hash(9)
+		},
 		"basis of fee rule 3":   func(gs *GenesisState) { gs.TaskBudgets = nil },
 		"other gateway":         func(gs *GenesisState) { gs.TaskSettlements[0].GatewayFeePayee = address(9) },
 		"other channel":         func(gs *GenesisState) { gs.TaskSettlements[0].ChannelAddress = address(9) },

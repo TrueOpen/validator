@@ -55,7 +55,7 @@ func (k Keeper) overturnDispatchBasis(ctx context.Context, taskID []byte, builde
 
 // setBasisOverturned makes a task COMMERCIAL and queues it for this block.
 func (k Keeper) setBasisOverturned(ctx context.Context, key types.TaskKey) error {
-	if err := k.Econ.DispatchBasis.Set(ctx, key, types.TaskDispatchBasisState{
+	if err := k.setDispatchBasis(ctx, types.TaskDispatchBasisState{
 		TaskId: bytes.Clone(key), Kind: types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL, AnchorTaskIdOrZero32: make([]byte, types.Hash32Len),
 	}); err != nil {
 		return err

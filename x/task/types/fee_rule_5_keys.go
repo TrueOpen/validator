@@ -9,6 +9,7 @@ import (
 var (
 	EconDispatchBasisKey     = MustVersionedStorePrefix("econ_dispatch_basis", CurrentStoreSchemaVersion)
 	EconRenewalGroupKey      = MustVersionedStorePrefix("econ_renewal_group", CurrentStoreSchemaVersion)
+	EconRenewalsKey          = MustVersionedStorePrefix("econ_renewals", CurrentStoreSchemaVersion)
 	EconImmediatePaidKey     = MustVersionedStorePrefix("econ_immediate_paid", CurrentStoreSchemaVersion)
 	EconGatewayOpenOrderKey  = MustVersionedStorePrefix("econ_gateway_open_order", CurrentStoreSchemaVersion)
 	EconOpenOrderGatewayKey  = MustVersionedStorePrefix("econ_open_order_gateway", CurrentStoreSchemaVersion)

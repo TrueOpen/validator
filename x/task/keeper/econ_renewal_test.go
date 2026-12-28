@@ -258,3 +258,137 @@ func TestRenewalGroupGenesisNeedsItsAnchor(t *testing.T) {
 	genesis.FeeRule_5 = &types.FeeRule5GenesisState{RenewalGroups: exported.FeeRule_5.RenewalGroups}
 	require.ErrorContains(t, genesis.Validate(), "no anchor task")
 }
+
+// The rows of a drawn order stay until its renewals are gone, however long one of them is
+// open or waits for the day ledger: they all share the limit that its group counts.
+func TestAnAnchorIsCleanedAfterItsRenewals(t *testing.T) {
+	const limit = types.RecommendedRenewalMaxAmount
+	f := newRenewalFixture(t)
+	anchor := types.NewTaskKey(f.anchor)
+	var renewals []types.TaskDispatchBasisState
+	for sequence := uint64(1); sequence <= 2; sequence++ {
+		entry := f.renewedEntry(sequence)
+		result, err := f.recordEntry(entry)
+		require.NoError(t, err)
+		require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, result.Status, result.String())
+		basis, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, entry.Record.TaskId)
+		require.NoError(t, err)
+		require.Equal(t, renewalKind, basis.Kind)
+		renewals = append(renewals, basis)
+	}
+	f.settle(f.setAnchor(1), 0)
+
+	height := uint64(sdk.UnwrapSDKContext(f.ctx).BlockHeight()) + 1_000_000
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(height)))
+	cleaned := func(id []byte) bool {
+		t.Helper()
+		key := types.NewTaskKey(id)
+		core, err := f.keeper.TaskCore.Get(f.ctx, key)
+		require.NoError(t, err)
+		due := core.GetTaskFinalityHeight()
+		require.NoError(t, addDeadlineIndex(f.ctx, f.keeper.EvidenceCleanupIndex, key, due))
+		progress, err := f.keeper.runTaskCleanup(f.ctx, types.NewSessionStoreKey(core.SessionId), key, due, 1_000)
+		require.NoError(t, err)
+		has, err := f.keeper.Econ.DispatchBasis.Has(f.ctx, key)
+		require.NoError(t, err)
+		require.Equal(t, progress.done, !has)
+		return progress.done
+	}
+	valid := func() {
+		t.Helper()
+		var genesis types.GenesisState
+		require.NoError(t, f.keeper.exportFeeRule5Genesis(f.ctx, &genesis))
+		bases := map[string]bool{}
+		for _, row := range genesis.FeeRule_5.DispatchBases {
+			bases[string(row.TaskId)] = true
+		}
+		for _, row := range genesis.FeeRule_5.DispatchBases {
+			require.True(t, row.Kind != renewalKind || bases[string(row.AnchorTaskIdOrZero32)])
+		}
+		fresh := newV1FixtureUndispatched(t, false)
+		require.NoError(t, fresh.keeper.initFeeRule5Genesis(fresh.ctx, genesis))
+		before, err := f.keeper.hasRenewals(f.ctx, anchor)
+		require.NoError(t, err)
+		after, err := fresh.keeper.hasRenewals(fresh.ctx, anchor)
+		require.NoError(t, err)
+		require.Equal(t, before, after, "after an import")
+	}
+	final := func(id []byte) {
+		t.Helper()
+		key, zero := types.NewTaskKey(id), shared.NewAmount(0)
+		core, err := f.keeper.TaskCore.Get(f.ctx, key)
+		require.NoError(t, err)
+		core.FinalityStatus = shared.TaskFinalityStatusV1_TASK_FINALITY_STATUS_V1_FINAL
+		core.XTaskFinalityHeight = &types.TaskCoreState_TaskFinalityHeight{TaskFinalityHeight: 123}
+		require.NoError(t, f.keeper.TaskCore.Set(f.ctx, key, core))
+		require.NoError(t, f.keeper.WriteTaskSettlement(f.ctx, id, types.TaskSettlementState{
+			TaskId: id, TaskFinalityHeight: 123, WorkerGross: zero, WorkerMaintenance: zero, WorkerNet: zero, VerifierSlotGross: zero,
+			MaintenanceFee: zero, RefundAmount: zero, OriginalReservedAmount: zero, GasReimbursedTotal: zero,
+		}))
+		require.NoError(t, f.keeper.TaskRoundSummary.Set(f.ctx, key, types.TaskRoundSummaryState{
+			TaskId: id, XRoundsClosedHeight: &types.TaskRoundSummaryState_RoundsClosedHeight{RoundsClosedHeight: 123},
+			XSettlementFactsCutoffHeight: &types.TaskRoundSummaryState_SettlementFactsCutoffHeight{SettlementFactsCutoffHeight: 123},
+		}))
+	}
+
+	_, batch, batchKey, found, err := f.keeper.workerBatchOfTask(f.ctx, anchor)
+	require.NoError(t, err)
+	require.True(t, found)
+	batch.Status = batchSettled
+	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, batchKey, batch))
+	final(f.anchor)
+	require.False(t, cleaned(f.anchor), "both renewals are open")
+	// The first renewal settles after that, and the day ledger refuses it.
+	first, second := renewals[0], renewals[1]
+	final(first.TaskId)
+	f.keeper.queueUnreported(f.ctx, first.TaskId, 10, limit, nil)
+	require.False(t, cleaned(first.TaskId), "it waits")
+	require.False(t, cleaned(f.anchor))
+	valid()
+	require.Equal(t, uint64(limit), f.settle(second, limit))
+	final(second.TaskId)
+	require.True(t, cleaned(second.TaskId))
+	require.False(t, cleaned(f.anchor))
+	valid()
+	require.Zero(t, f.settle(first, limit), "one limit for all of them")
+	waiting, err := collectMapValues(f.ctx, f.keeper.Econ.UnreportedOrders)
+	require.NoError(t, err)
+	require.Len(t, waiting, 1)
+	for _, row := range waiting {
+		require.NoError(t, f.keeper.removeUnreported(f.ctx, row))
+	}
+	require.True(t, cleaned(first.TaskId))
+	valid()
+	require.True(t, cleaned(f.anchor))
+	has, err := f.keeper.Econ.RenewalGroups.Has(f.ctx, anchor)
+	require.NoError(t, err)
+	require.False(t, has)
+}
+
+// A renewal whose dispatch was overturned has no anchor any more, and a task that is being
+// cleaned cannot become one.
+func TestAnAnchorIsHeldByItsRenewalsOnly(t *testing.T) {
+	f := newRenewalFixture(t)
+	anchor := types.NewTaskKey(f.anchor)
+	held := func() bool {
+		has, err := f.keeper.hasRenewals(f.ctx, anchor)
+		require.NoError(t, err)
+		return has
+	}
+	require.False(t, held())
+	entry := f.renewedEntry(1)
+	_, err := f.recordEntry(entry)
+	require.NoError(t, err)
+	require.True(t, held())
+	require.NoError(t, f.keeper.setBasisOverturned(f.ctx, types.NewTaskKey(entry.Record.TaskId)))
+	require.False(t, held())
+
+	require.NoError(t, f.keeper.TaskCleanupCursor.Set(f.ctx, anchor, types.TaskCleanupCursorState{TaskId: f.anchor}))
+	late := f.renewedEntry(2)
+	_, err = f.recordEntry(late)
+	require.NoError(t, err)
+	basis, err := f.keeper.Econ.DispatchBasis.Get(f.ctx, late.Record.TaskId)
+	require.NoError(t, err)
+	require.Equal(t, types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL, basis.Kind)
+	require.False(t, held())
+}

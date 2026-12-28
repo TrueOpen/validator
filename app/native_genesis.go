@@ -81,6 +81,7 @@ func NativeHubParams(params hubtypes.HubParamsV2) (hubtypes.HubParamsV2, error) 
 func NativeTaskParams(params tasktypes.TaskParamsV1) (tasktypes.TaskParamsV1, error) {
 	params = params.WithV1Recommended(1)
 	params.Evidence.MaxEvidenceRetentionBlocks = mainnetEvidenceRetentionBlocks
+	params.Verification.BatchSettlementPeriodBlocks = mainnetMinSettlementBlocks
 	dispatch := &params.Dispatch
 	dispatch.DispatchChallengeWindowBlocks = tasktypes.RecommendedDispatchChallengeWindowBlocks
 	dispatch.DispatchChallengeResponseBlocks = tasktypes.RecommendedDispatchChallengeResponseBlocks
