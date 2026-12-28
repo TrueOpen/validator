@@ -64,7 +64,9 @@ func (k Keeper) lacksOnlyAdmissionCheck(ctx context.Context, pool hubtypes.Candi
 // The pool of a ticket is kept until nothing can be claimed for it any more; without the
 // pool the ticket counts as an ordinary one.
 func (k Keeper) isAdmissionCheckTicket(ctx context.Context, order types.TaskOrderV3, ticket *types.DispatchTicketV1) (bool, error) {
-	if k.hubKeeper.GetHubParams(sdkContextFrom(ctx)).AdmissionCheckRule == 0 {
+	// Off, the rule changes no gas.
+	free := sdkContextFrom(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
+	if k.hubKeeper.GetHubParams(free).AdmissionCheckRule == 0 {
 		return false, nil
 	}
 	pool, found := k.hubKeeper.GetCandidatePoolSnapshot(sdkContextFrom(ctx), ticket.CandidatePoolSnapshotId)
