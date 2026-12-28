@@ -108,7 +108,9 @@ func (h *operatorHost) GetBondedValidatorsByPower(context.Context) (list []staki
 	}
 	return list, nil
 }
-func (h *operatorHost) OldestClaimableDay(context.Context) (uint64, error) { return h.oldest, nil }
+func (h *operatorHost) IsGateway(context.Context, sdk.AccAddress) (bool, error) { return true, nil }
+func (h *operatorHost) IsGPUNode(context.Context, sdk.AccAddress) (bool, error) { return true, nil }
+func (h *operatorHost) OldestClaimableDay(context.Context) (uint64, error)      { return h.oldest, nil }
 
 // strictLogger fails the test on an error line: block steps only log failures.
 type strictLogger struct {
@@ -752,10 +754,12 @@ func TestDelegationCapBoundary(t *testing.T) {
 
 func TestDelegateNeedsAValidator(t *testing.T) {
 	f := newOperatorFixture(t)
-	f.deposit(1, opValidator, 100)
+	name := f.validator(1, 100)
+	registered := f.host.validators[name]
+	delete(f.host.validators, name)
 	require.ErrorIs(t, f.delegate(2, 1, 1), types.ErrValidatorUnavailable, "own stake alone makes no validator")
 	require.ErrorIs(t, f.delegate(2, 1, 0), types.ErrOperatorInput)
-	f.validator(1, 0)
+	f.host.validators[name] = registered
 	require.NoError(t, f.delegate(2, 1, 1))
 	require.ErrorIs(t, f.undelegate(2, 1, 2), types.ErrOperatorStake)
 	require.ErrorIs(t, f.redelegate(2, 1, 1, 1), types.ErrOperatorInput)
