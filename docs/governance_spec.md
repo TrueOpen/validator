@@ -561,7 +561,7 @@ chain is**, not a future plan.
 | **What carries voting power** | the non-circulating internal denom `ubond`; each validator self-delegates the same amount | `app/config.go:7` |
 | **Business / deposit denom** | `uusdc` (USDC bridged in over Hyperlane) | `x/hub/types/params.go:32` |
 | **Who decides model freezing/delisting** | **standard governance (the validators)**, using x/gov's default tally — the protocol is explicit that Builders are not given governance voting power, and Builders have no bond left to weight by | `app/gov_domain.go` |
-| **Custom tally** | The SDK's own, until 210 million TO1 of real stake have been there for 14 days without a break. From then on proposals are decided by staked TO1, for good. While less than that is staked again, more than half of the validators have to say yes too, and a validator without TO1 can vote for that; without any stake only they decide | `app/gov_stake_tally.go`, decision of 2026-12-27 |
+| **Custom tally** | The SDK's own, until 210 million TO1 of real stake have been there for 14 days without a break. From then on proposals are decided by staked TO1, for good. The 14 days are block time: they go on over a software upgrade, and time in which the chain stands still counts. While less than that is staked again, more than half of the validators have to say yes too, and a validator without TO1 can vote for that; without any stake only they decide | `app/gov_stake_tally.go`, decision of 2026-12-27 |
 | **gov deposit denom** | forced to the business denom at genesis | `cmd/noded/cmd/genesis_seed.go:744` |
 | **veto deposit** | nominally burned, actually **transferred into hub_treasury and recorded** | `app/governance_bank_guard.go:27` |
 

@@ -56,6 +56,9 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	if err != nil {
 		return err
 	}
+	if params.Verification.MaterialLockedByWorker() {
+		judge.MaterialCheckVersion = types.V1MaterialCheckVersion
+	}
 	backlog, err := k.v1Backlog(ctx, core.ModelId, env)
 	if err != nil {
 		return err
@@ -548,10 +551,14 @@ func v1GroupEntities(candidates []v1Candidate, worker []string) []v1Entity {
 
 // v1ReferenceCandidates lists the idle active reference Verifiers covering
 // the panel's (model, environment class), in operator order, and the
-// reference capacity C_ref of the pair. From fee rule 5 on, one without a bond
-// of its own is left out.
+// reference capacity C_ref of the pair. One that v1ReferenceBondRule does not admit
+// is left out.
 func (k Keeper) v1ReferenceCandidates(ctx context.Context, hub V1PanelHubKeeper, panel types.V1PanelAssignmentState, params types.TaskParamsV1, pool *v1Pool) error {
 	refs, err := k.v1CoveringReferences(ctx, panel.ModelId, panel.RequiredEnvClassId)
+	if err != nil {
+		return err
+	}
+	rule, err := k.v1PanelReferenceBondRule(ctx, hub, panel, params)
 	if err != nil {
 		return err
 	}
@@ -560,7 +567,7 @@ func (k Keeper) v1ReferenceCandidates(ctx context.Context, hub V1PanelHubKeeper,
 		if err != nil {
 			return err
 		}
-		if v1ReferenceBondRequired(params) && !(exists && v1LiveReferenceBond(bond)) {
+		if !rule.admits(bond, exists) {
 			continue
 		}
 		capacity := v1VerifierCapacity(bond, exists, params)

@@ -60,6 +60,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
 	g.stakebook.Params.ValidatorVotesNeedMajority = true
 	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
+	g.emission.Params.OperatorDailyRewardBpsOfBond = emissiontypes.RecommendedOperatorDailyRewardBpsOfBond
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
 		beneficiary := custodytypes.CustodyAddress(4)
@@ -173,11 +174,12 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"with the economics group":                              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"model_profile_registration_fee must be 1000000000uto1": func(g *mainnetGenesis) { g.hub.Params.Treasury.ModelProfileRegistrationFee = one },
 		"worker_quota_period_value_bps_of_bond":                 func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
-		"allocated or frozen":                                   func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
+		"nothing frozen":                                        func(g *mainnetGenesis) { g.stakebook.BootstrapPool.Frozen = one },
 		"validator_votes_need_majority must be true":            func(g *mainnetGenesis) { g.stakebook.Params.ValidatorVotesNeedMajority = false },
 		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
 		"stake_voting_since_time 0":                             func(g *mainnetGenesis) { g.stakebook.StakeVotingSinceTime = 1 },
 		"stake_voting_activation_days must be at least 14":      func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 13 },
+		"operator_daily_reward_bps_of_bond":                     func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond = 0 },
 		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
 		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
 		"must start unreleased":                                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
@@ -289,10 +291,17 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"turns expedited proposals off": func(g *mainnetGenesis) {
 			g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(emissiontypes.MaxSupply)))
 		},
-		"voting_period must be": func(g *mainnetGenesis) { *g.gov.Params.VotingPeriod -= time.Second },
-		"got 0.149":             func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.149" },
-		"got 0.334":             func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.334" },
-		"threshold must be":     func(g *mainnetGenesis) { g.gov.Params.Threshold = "0.499" },
+		"must add up to less than 336h0m0s": func(g *mainnetGenesis) {
+			five := 5 * 24 * time.Hour // with 7 days and 48 hours it is 14 days
+			g.gov.Params.MaxDepositPeriod = &five
+		},
+		"max_deposit_period 336h0m0s":                                     func(g *mainnetGenesis) { long := 14 * 24 * time.Hour; g.gov.Params.MaxDepositPeriod = &long },
+		"the timelock of 432000s":                                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = 5 * 24 * 60 * 60 },
+		"gov genesis of chain \"trueopen-1\": the parameters are missing": func(g *mainnetGenesis) { g.gov.Params.MaxDepositPeriod = nil },
+		"voting_period must be":                                           func(g *mainnetGenesis) { *g.gov.Params.VotingPeriod -= time.Second },
+		"got 0.149":                                                       func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.149" },
+		"got 0.334":                                                       func(g *mainnetGenesis) { g.gov.Params.Quorum = "0.334" },
+		"threshold must be":                                               func(g *mainnetGenesis) { g.gov.Params.Threshold = "0.499" },
 	} {
 		require.ErrorContains(t, check("trueopen-1", change), want)
 		require.NoError(t, check("trueopen-testnet-1", change), "a chain without real value may do as it likes")

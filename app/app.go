@@ -325,6 +325,10 @@ func New(
 		if err := CheckMainnetGenesis(app.appCodec, req.ChainId, req.InitialHeight, req.AppStateBytes); err != nil {
 			return nil, err
 		}
+		block := req.GetConsensusParams().GetBlock()
+		if err := CheckMainnetBlockLimits(req.ChainId, req.InitialHeight, req.AppStateBytes, block.GetMaxBytes(), block.GetMaxGas()); err != nil {
+			return nil, err
+		}
 		response, err := app.App.InitChainer(ctx, req)
 		if err != nil {
 			return nil, err

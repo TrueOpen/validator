@@ -101,6 +101,11 @@ func validateV1DataUnavailableReport(report V1DataUnavailableReportState) error 
 	if report.ReporterIsReferenceSeat && report.Stage != V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL {
 		return fmt.Errorf("reporter_is_reference_seat is a panel-stage flag")
 	}
+	if report.NoProgressDueHeight != 0 && (report.NoProgressDueHeight < report.ReportHeight ||
+		report.Reason != DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE ||
+		report.Stage != V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL) {
+		return fmt.Errorf("no_progress_due_height belongs to a panel-stage unavailability report")
+	}
 	switch report.Reason {
 	case DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE:
 		if (report.ResolvedHeight == 0) != (report.ResolvedOutcome == MaterialDisputeOutcomeV1_MATERIAL_DISPUTE_OUTCOME_V1_UNSPECIFIED) {

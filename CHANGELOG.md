@@ -9,6 +9,21 @@
   `late_unsubmitted_forfeit_batch`, `late_unsubmitted_jail_blocks` and
   `late_submission_slash_bps`. Rule 0, the value of every existing parameter
   body, keeps the current rules and every parameter hash.
+- **Audit material committed by the Worker.** Same plan. Task parameters
+  `verification.material_lock_rule`, `material_no_progress_blocks`,
+  `escalation_extensions_max` and `material_fault_min_references`; rule 0, the
+  value of every existing parameter body, changes nothing. Under rule 1:
+  - a material receipt locks only a bundle the Worker's service key signed
+    for; the Worker can register it itself with `MsgRegisterAuditMaterial`
+    (a fee-exempt protocol message once governance lists it); the first locked
+    bundle is the only one;
+  - Verifiers may take the bundle from the Worker, at its
+    `SERVICE_ENDPOINT_KIND_WORKER_MATERIAL` endpoint, once the chain has opened
+    the sources (`EventV1MaterialSourcesOpened`); the open window then runs
+    once more;
+  - an audit whose material was not verified concludes `MATERIAL_UNAVAILABLE`:
+    the user is refunded, nobody is paid and nobody is at fault;
+  - a bundle is found invalid by at least two reference Verifiers.
 - **Configurable write buffer for application.db.** The new `app.toml` setting
   `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
   the state database in MiB (at most 256). The default 0 keeps the database's

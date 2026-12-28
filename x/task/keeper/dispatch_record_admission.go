@@ -71,6 +71,15 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if height > deadline {
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, fmt.Errorf("dispatch record is late"))
 	}
+	if accept.AcceptHeight != 0 && !sessionParams.Dispatch.AcceptWindowOn() {
+		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height needs a session frozen with an accept expiry"))
+	}
+	if accept.AcceptHeight > height {
+		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height is above the current height"))
+	}
+	if height > sessionParams.Dispatch.AcceptExpiryHeight(accept.AcceptHeight, deadline) {
+		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, fmt.Errorf("the accept has expired"))
+	}
 	if err := k.requireUnusedDispatchSequence(ctx, admission); err != nil {
 		return admission, state, liability, err
 	}

@@ -888,13 +888,10 @@
           "format": "int64",
           "type": "integer"
         },
-        "operator_daily_reward_caps": {
-          "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nby the size of its bond. The last entry whose from_bond the bond reaches applies,\nand the first one below that. What is above it stays in the bucket; the pay for\norders is not affected. Empty sets no limit. Ascending by from_bond, each value\nonce, with max_reward never lower than in the entry before; at most 16 entries.",
-          "items": {
-            "$ref": "#/definitions/emission.v1.OperatorDailyRewardCapV1",
-            "type": "object"
-          },
-          "type": "array"
+        "operator_daily_reward_bps_of_bond": {
+          "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nas a part of its whole bond in basis points. What is above it stays in the\nbucket; the pay for orders is not affected. Zero sets no limit. At most 10000.",
+          "format": "int64",
+          "type": "integer"
         },
         "outlier_bucket_width_bps": {
           "description": "Relative width of one histogram bucket, in basis points.",
@@ -978,19 +975,6 @@
         "MODEL_DAY_OUTCOME_FEW_ENTITIES"
       ],
       "type": "string"
-    },
-    "emission.v1.OperatorDailyRewardCapV1": {
-      "description": "OperatorDailyRewardCapV1 is the daily reward limit from a size of the bond on.",
-      "properties": {
-        "from_bond": {
-          "$ref": "#/definitions/shared.v1.Amount"
-        },
-        "max_reward": {
-          "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Positive."
-        }
-      },
-      "type": "object"
     },
     "emission.v1.OverflowVaultState": {
       "description": "OverflowVaultState is the sealed vault that receives overflow, forfeited and\nexpired rewards.",
@@ -5050,14 +5034,15 @@
     },
     "hub.v1.ServiceEndpointKind": {
       "default": "SERVICE_ENDPOINT_KIND_UNSPECIFIED",
-      "description": "ServiceEndpointKind is the closed descriptor endpoint kind; numbers are frozen by 9.6b.\n\n - SERVICE_ENDPOINT_KIND_UNSPECIFIED: Never written; rejects zero-value endpoints.\nSERVICE_ENDPOINT_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_NEXUS_GRPC: Nexus gRPC endpoint.\nSERVICE_ENDPOINT_KIND_NEXUS_GRPC identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS: Object gateway HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_HEALTH_HTTPS: Health probe HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_HEALTH_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_DA: Data-availability store a Worker serves its anchor audit material from\n(openings, proofs, epoch manifests). An http:// or https:// URL ending in\n\"/\"; it is used as a prefix of every location the Worker records for an\naudit sampled while this descriptor is current.\nSERVICE_ENDPOINT_KIND_ANCHOR_DA identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_RELAY: Where a panel Verifier serves audit material to the other Verifiers of\nthe same audit, by content hash. An http:// or https:// URL ending in \"/\".",
+      "description": "ServiceEndpointKind is the closed descriptor endpoint kind; numbers are frozen by 9.6b.\n\n - SERVICE_ENDPOINT_KIND_UNSPECIFIED: Never written; rejects zero-value endpoints.\nSERVICE_ENDPOINT_KIND_UNSPECIFIED identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_NEXUS_GRPC: Nexus gRPC endpoint.\nSERVICE_ENDPOINT_KIND_NEXUS_GRPC identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS: Object gateway HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_HEALTH_HTTPS: Health probe HTTPS endpoint.\nSERVICE_ENDPOINT_KIND_HEALTH_HTTPS identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_DA: Data-availability store a Worker serves its anchor audit material from\n(openings, proofs, epoch manifests). An http:// or https:// URL ending in\n\"/\"; it is used as a prefix of every location the Worker records for an\naudit sampled while this descriptor is current.\nSERVICE_ENDPOINT_KIND_ANCHOR_DA identifies the corresponding protocol value.\n - SERVICE_ENDPOINT_KIND_ANCHOR_RELAY: Where a panel Verifier serves audit material to the other Verifiers of\nthe same audit, by content hash. An http:// or https:// URL ending in \"/\".\n - SERVICE_ENDPOINT_KIND_WORKER_MATERIAL: Where a Worker serves cortex.v1.WorkerMaterialService. An https:// URL; its\ntls_pubkey_hash is required and is the SHA-256 of the SubjectPublicKeyInfo\n(DER) of the server certificate, which the caller pins.",
       "enum": [
         "SERVICE_ENDPOINT_KIND_UNSPECIFIED",
         "SERVICE_ENDPOINT_KIND_NEXUS_GRPC",
         "SERVICE_ENDPOINT_KIND_OBJECT_GATEWAY_HTTPS",
         "SERVICE_ENDPOINT_KIND_HEALTH_HTTPS",
         "SERVICE_ENDPOINT_KIND_ANCHOR_DA",
-        "SERVICE_ENDPOINT_KIND_ANCHOR_RELAY"
+        "SERVICE_ENDPOINT_KIND_ANCHOR_RELAY",
+        "SERVICE_ENDPOINT_KIND_WORKER_MATERIAL"
       ],
       "type": "string"
     },
@@ -8392,7 +8377,7 @@
     },
     "task.v1.AuditConclusionV1": {
       "default": "AUDIT_CONCLUSION_V1_UNSPECIFIED",
-      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.",
+      "description": "AuditConclusionV1 is the final conclusion of one task's audit.\n\n - AUDIT_CONCLUSION_V1_UNSPECIFIED: No conclusion yet.\n - AUDIT_CONCLUSION_V1_UNSELECTED_PASS: Not selected by the draw: settled as passed.\n - AUDIT_CONCLUSION_V1_PASS: Selected and verified.\n - AUDIT_CONCLUSION_V1_GRAY: Gray zone: refunded in full, no bond penalty.\n - AUDIT_CONCLUSION_V1_HARD_REJECT: Hard reject: refunded in full; C2 decides escalation or cheating.\n - AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED: The Worker never delivered the audit material.\n - AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT: Reference arbitration timed out, or a verifier-side outage outlasted the\nextension cap: closed without fault.\n - AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE: material_lock_rule 1: the material could not be verified and the chain\ncannot tell why. The user is refunded in full, the Worker is neither paid\nnor penalised, and no verification fee is paid. The cause is in\nTaskAuditMetaState.unavailable_reason.",
       "enum": [
         "AUDIT_CONCLUSION_V1_UNSPECIFIED",
         "AUDIT_CONCLUSION_V1_UNSELECTED_PASS",
@@ -8400,7 +8385,8 @@
         "AUDIT_CONCLUSION_V1_GRAY",
         "AUDIT_CONCLUSION_V1_HARD_REJECT",
         "AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED",
-        "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT"
+        "AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT",
+        "AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE"
       ],
       "type": "string"
     },
@@ -9085,6 +9071,11 @@
     "task.v1.DispatchParamsV1": {
       "description": "DispatchParamsV1 defines the canonical DispatchParamsV1 fields.",
       "properties": {
+        "accept_expiry_blocks": {
+          "description": "How long an accept is good for, and how long after that the Worker may put\nthe order on chain itself. Both are zero (the earlier rule: an accept is\ngood until the record deadline and only Task Builders record it) or both\npositive; the Session freezes them. They are framed in the params hash only\nwhen at least one of them is set.\nAn accept without accept_height keeps the earlier rule. One that carries it\nexpires at min(accept_height + accept_expiry_blocks, record deadline).",
+          "format": "uint64",
+          "type": "string"
+        },
         "builder_compensation_account_min_balance": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -9129,6 +9120,11 @@
         },
         "dispatch_record_retention_blocks": {
           "description": "Exceeds the sum of the protocol hard claim, rebuttal, challenge and response\nwindows, preserving all consumers through terminal resolution.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "full_walk_height": {
+          "description": "Orders with an earliest_submit_height at or above this height are walked from\nrank 0 in every round (DispatchRecordV1.walk_rule 2); earlier orders keep the\nearlier walk. Zero: no order is. The chain reads the current value, never the\none a Session froze, because Task Builders and Workers must agree on it at\ndispatch time. Outside genesis it can only be set, moved or cleared with\nnotice; see docs/PHASE1_CONTRACT.md. It is framed in the params hash only\nwhen it is set.",
           "format": "uint64",
           "type": "string"
         },
@@ -9188,6 +9184,11 @@
           "description": "ServiceBond slash for a Worker signing both rejection and acceptance; 0..10000.",
           "format": "int64",
           "type": "integer"
+        },
+        "worker_record_window_blocks": {
+          "description": "The Worker may record the order after its accept expired and up to\nmin(accept expiry + worker_record_window_blocks, record deadline,\norder_expire_height). The sum of both parameters is at most\nrecord_deadline_blocks.",
+          "format": "uint64",
+          "type": "string"
         }
       },
       "type": "object"
@@ -9696,6 +9697,59 @@
       },
       "type": "object"
     },
+    "task.v1.GatewayLapseReasonV1": {
+      "default": "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
+      "description": "GatewayLapseReasonV1 is why a gateway lost its standing. When several apply\nat once the lowest number is recorded.\n\n - GATEWAY_LAPSE_REASON_V1_UNSPECIFIED: Never written.\n - GATEWAY_LAPSE_REASON_V1_NOT_IN_SET: It is not in the BuilderSet in force, or its admission was revoked.\n - GATEWAY_LAPSE_REASON_V1_SERVICE_KEY: Its service key is not active.\n - GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE: Its compensation account is below builder_compensation_account_min_balance.",
+      "enum": [
+        "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
+        "GATEWAY_LAPSE_REASON_V1_NOT_IN_SET",
+        "GATEWAY_LAPSE_REASON_V1_SERVICE_KEY",
+        "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE"
+      ],
+      "type": "string"
+    },
+    "task.v1.GatewayLapseV1": {
+      "description": "GatewayLapseV1 is one span of heights in which a gateway had no standing.",
+      "properties": {
+        "from_height": {
+          "description": "First block at whose end the standing was missing.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/definitions/task.v1.GatewayLapseReasonV1",
+          "description": "Reason at from_height."
+        },
+        "until_height": {
+          "description": "First block at whose end it was back; zero while the lapse is open.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.GatewayStandingState": {
+      "description": "GatewayStandingState records the heights at which a gateway could not record\norders (key builder_address). It is kept at the end of each block, for the\nmembers of the BuilderSet and for the gateways that already have a row. That\nstarts when worker_record_window_blocks is first set and does not stop when it\nis cleared: a Session keeps the value it was created with. The balance is\ncompared with the parameters in force. An order recorded with\nMsgRecordOwnDispatch needs an accept_height in no lapse, that is outside\nfrom_height \u003c= accept_height \u003c until_height, and not below since_height.",
+      "properties": {
+        "builder_address": {
+          "type": "string"
+        },
+        "lapses": {
+          "description": "Ascending and disjoint; only the last can be open. A lapse that no order\ncan still refer to is dropped, and so is the oldest above the limit of 16.",
+          "items": {
+            "$ref": "#/definitions/task.v1.GatewayLapseV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "since_height": {
+          "description": "First height this row covers.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.GenerationLimitParamsV1": {
       "description": "GenerationLimitParamsV1 bounds GenerationParamsV1 wire collections.",
       "properties": {
@@ -9898,6 +9952,13 @@
           "description": "V1 protocol, C4: operator address of the Task Builder that holds the\nlocked material (the batch submitter, or the signer of a self-rescued\nreceipt). Verifiers download from it and only it rules on the material.",
           "type": "string"
         },
+        "holder_builders": {
+          "description": "material_lock_rule 1: the operator address of every Task Builder that holds\nthe locked bundle, in the order they were recorded; the first is\nholder_builder. Empty when only the Worker registered the bundle.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "key_fingerprint": {
           "description": "Fingerprint of the per-object audit key the locking receipt names.",
           "format": "trueopen-hash32",
@@ -9948,6 +10009,14 @@
           "format": "uint64",
           "type": "string"
         },
+        "sources_open_height": {
+          "description": "Height the sources opened: from then on the Verifiers of the task may also\nfetch the bundle from the Worker. Zero while they are closed; they open at\nmost once.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "sources_open_reason": {
+          "$ref": "#/definitions/task.v1.V1MaterialSourcesOpenReasonV1"
+        },
         "task_id": {
           "format": "trueopen-hash32",
           "maxLength": 66,
@@ -9955,8 +10024,16 @@
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         },
+        "windows_restarted": {
+          "description": "Opening the sources restarted the commit window of the seats without a\ncommitment, or the reference window.",
+          "type": "boolean"
+        },
         "worker": {
           "type": "string"
+        },
+        "worker_registered": {
+          "description": "The bundle was registered by the Worker with MsgRegisterAuditMaterial.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -10461,6 +10538,15 @@
       "properties": {
         "cleanup": {
           "$ref": "#/definitions/task.v1.TaskCleanupProgressViewV1"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryGatewayStandingResponse": {
+      "description": "QueryGatewayStandingResponse returns its row.",
+      "properties": {
+        "standing": {
+          "$ref": "#/definitions/task.v1.GatewayStandingState"
         }
       },
       "type": "object"
@@ -11659,7 +11745,7 @@
     },
     "task.v1.SettlementItemKindV1": {
       "default": "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
-      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.\n - SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE: Kinds 10-13 are fee rule 5 only. The gateway fee, to gateway_fee_payee.\n - SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE: The validator fee, credited to the validators' cash pool of emission.v1 in\nthe block the task settles; it does not wait for the daily rewards. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE: The treasury part of the protocol fee. No beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL: The verify share that no payout of this task used, sent to the audit pool.\nNo beneficiary.",
+      "description": "SettlementItemKindV1 names where one amount of a settled task went. Items\nare listed in ascending kind order.\n\n - SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED: Unset; rejected.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE: The Worker's inference net. Under fee rule 3 it is\n(worker_gross - worker_verify_share_gross) -\n(worker_maintenance - worker_verify_share_maintenance); under fee rule 2 it\nis the whole worker_net.\n - SETTLEMENT_ITEM_KIND_V1_WORKER_VERIFY_SHARE: The verify share paid to the Worker of an anchor-only task, net of its\nmaintenance. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_VERIFIER_FEE: One Verifier payout net, one item per payout in plan order.\n - SETTLEMENT_ITEM_KIND_V1_ROUTING_FEE: The routing fee, to routing_fee_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_MODEL_REVENUE: The model revenue, to model_revenue_payee. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_GAS_REIMBURSEMENT: One gas reimbursement, to its fee_payer, one item per reimbursement in\nplan order.\n - SETTLEMENT_ITEM_KIND_V1_NETWORK_FEE: Maintenance sent to the treasury, maintenance_fee - unpaid_seat_total. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_UNPAID_SEAT: Seats of panel members that did not vote, sent to the treasury. No\nbeneficiary. Fee rule 3 only.\n - SETTLEMENT_ITEM_KIND_V1_REFUND: The refund, which stays in the session balance of the session owner.\n - SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE: Kinds 10-13 are fee rule 5 only. The gateway fee, to gateway_fee_payee.\n - SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE: The validator fee, credited to the validators' cash pool of emission.v1 in\nthe block the task settles; it does not wait for the daily rewards. No\nbeneficiary.\n - SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE: The treasury part of the protocol fee. No beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL: The verify share that no payout of this task used, sent to the audit pool.\nNo beneficiary.\n - SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND: The gateway fee of a plan with gateway_fee_to_security_fund, in place of\nkind 10. Fee rule 5 only. No beneficiary.",
       "enum": [
         "SETTLEMENT_ITEM_KIND_V1_UNSPECIFIED",
         "SETTLEMENT_ITEM_KIND_V1_WORKER_INFERENCE",
@@ -11674,12 +11760,13 @@
         "SETTLEMENT_ITEM_KIND_V1_GATEWAY_FEE",
         "SETTLEMENT_ITEM_KIND_V1_VALIDATOR_FEE",
         "SETTLEMENT_ITEM_KIND_V1_TREASURY_FEE",
-        "SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL"
+        "SETTLEMENT_ITEM_KIND_V1_VERIFY_POOL",
+        "SETTLEMENT_ITEM_KIND_V1_SECURITY_FUND"
       ],
       "type": "string"
     },
     "task.v1.SettlementItemV1": {
-      "description": "SettlementItemV1 is one amount of a settled task. The list is a pure function\nof the SettlementPlanV1, the Worker and session owner addresses and\nTaskSettlementState.worker_net_held_for_batch; it is not committed by any\nhash. Items with a zero amount are omitted, and the amounts sum to\noriginal_reserved_amount. Under fee rule 2 only kinds 1, 3, 6, 7 and 9\nappear: worker_net and maintenance_fee are not split. Under fee rule 5 only\nkinds 1, 3, 6 and 9-13 appear, and kind 1 is the whole worker_net.\n\nQuerySettlement serves the list while the task's settlement row exists. Once\nthe task is compacted, EventTaskSettled.items is the record; an indexer that\nkept a QuerySettlement response can still check its plan against\nTaskTerminalSummaryState.settlement_plan_hash.",
+      "description": "SettlementItemV1 is one amount of a settled task. The list is a pure function\nof the SettlementPlanV1, the Worker and session owner addresses and\nTaskSettlementState.worker_net_held_for_batch; it is not committed by any\nhash. Items with a zero amount are omitted, and the amounts sum to\noriginal_reserved_amount. Under fee rule 2 only kinds 1, 3, 6, 7 and 9\nappear: worker_net and maintenance_fee are not split. Under fee rule 5 only\nkinds 1, 3, 6 and 9-14 appear, and kind 1 is the whole worker_net.\n\nQuerySettlement serves the list while the task's settlement row exists. Once\nthe task is compacted, EventTaskSettled.items is the record; an indexer that\nkept a QuerySettlement response can still check its plan against\nTaskTerminalSummaryState.settlement_plan_hash.",
       "properties": {
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -11699,7 +11786,7 @@
       "type": "object"
     },
     "task.v1.SettlementPlanV1": {
-      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present. Fields 29-42 must be zero or empty in both.\n\nA fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19\nfollowed by fields 29-42, and fields 20-28 must be zero or empty. There,\ncompute_amount is G, the net compute amount the buyer owes, and in_quota_amount\nis q, its part inside the channel quota:\n  verify share      V = floor(G * verify_share_bps / 10000)\n  worker_gross        = worker_net = G - V\n  protocol_fee        = floor(q * fee_in_quota_bps / 10000) +\n                        floor((G - q) * fee_over_quota_bps / 10000)\n  validator_fee       = min(floor(G * validator_fee_bps / 10000), protocol_fee)\n  gateway_fee         = min(floor(G * gateway_fee_bps / 10000),\n                            protocol_fee - validator_fee)\n  treasury_fee        = protocol_fee - gateway_fee - validator_fee\n  verify_pool_amount  = V - the gross of every verifier payout\nworker_maintenance, maintenance_fee and every payout maintenance are zero, and\nG + protocol_fee + the reimbursed gas + refund_amount equals\noriginal_reserved_amount. A task that is refunded in full has G = 0 and pays\nno protocol fee.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
+      "description": "SettlementPlanV1 is the complete immutable transfer plan applied at Task\nfinality. Callers never submit it.\n\nA fee rule 2 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19,\nand fields 20-28 must be zero or empty. A fee rule 3 plan commits under\nTRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, and\nboth payees must be present. Fields 29-43 must be zero or empty in both.\n\nA fee rule 5 plan commits under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19\nfollowed by fields 29-43, and fields 20-28 must be zero or empty. There,\ncompute_amount is G, the net compute amount the buyer owes, and in_quota_amount\nis q, its part inside the channel quota:\n  verify share      V = floor(G * verify_share_bps / 10000)\n  worker_gross        = worker_net = G - V\n  protocol_fee        = floor(q * fee_in_quota_bps / 10000) +\n                        floor((G - q) * fee_over_quota_bps / 10000)\n  validator_fee       = min(floor(G * validator_fee_bps / 10000), protocol_fee)\n  gateway_fee         = min(floor(G * gateway_fee_bps / 10000),\n                            protocol_fee - validator_fee)\n  treasury_fee        = protocol_fee - gateway_fee - validator_fee\n  verify_pool_amount  = V - the gross of every verifier payout\nworker_maintenance, maintenance_fee and every payout maintenance are zero, and\nG + protocol_fee + the reimbursed gas + refund_amount equals\noriginal_reserved_amount. A task that is refunded in full has G = 0 and pays\nno protocol fee. With gateway_fee_to_security_fund the gateway fee is the same\namount but goes to the security fund; the field is framed after field 42, and\nonly when it is true.\nSettlementPlanV1 defines the SettlementPlanV1 wire type.",
       "properties": {
         "channel_address": {
           "description": "Channel whose quota was used; empty when the payer has none.",
@@ -11707,7 +11794,7 @@
         },
         "compute_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "Fields 29-42 belong to fee rule 5. The rates, the gateway, the channel and\nthe day are the admission snapshots."
+          "description": "Fields 29-43 belong to fee rule 5. The rates, the gateway, the channel and\nthe day are the admission snapshots."
         },
         "effective_verify_round": {
           "format": "int64",
@@ -11748,6 +11835,10 @@
         },
         "gateway_fee_payee": {
           "type": "string"
+        },
+        "gateway_fee_to_security_fund": {
+          "description": "The Worker submitted what the Task Builders did not: gateway_fee goes to the\nsecurity fund. gateway_fee_payee stays the admission snapshot. It follows\nTaskAuditMetaState.gateway_share_rule whatever the amount is, also when the\ntask is refunded and gateway_fee is zero. Always false under another fee rule.",
+          "type": "boolean"
         },
         "generated_token_count": {
           "format": "uint64",
@@ -13086,6 +13177,10 @@
         "gateway_fee_payee": {
           "type": "string"
         },
+        "gateway_fee_to_security_fund": {
+          "description": "Copy of SettlementPlanV1.gateway_fee_to_security_fund.",
+          "type": "boolean"
+        },
         "generated_token_count": {
           "format": "uint64",
           "type": "string"
@@ -13686,6 +13781,11 @@
           "description": "The model had an audit configuration with a deviation configuration.",
           "type": "boolean"
         },
+        "material_check_version": {
+          "description": "Version of the bundle checks the task is judged under; zero on a task\nsampled before the version was recorded. A Verifier whose program does not\nimplement it reports CHECK_VERSION_UNSUPPORTED.",
+          "format": "int64",
+          "type": "integer"
+        },
         "step_hard_reject_min_fp_1e6": {
           "items": {
             "format": "int64",
@@ -13759,6 +13859,18 @@
         "V1_MATERIAL_PHASE_V1_AWAITING_LATE",
         "V1_MATERIAL_PHASE_V1_LOCKED",
         "V1_MATERIAL_PHASE_V1_CLOSED"
+      ],
+      "type": "string"
+    },
+    "task.v1.V1MaterialSourcesOpenReasonV1": {
+      "default": "V1_MATERIAL_SOURCES_OPEN_REASON_V1_UNSPECIFIED",
+      "description": "V1MaterialSourcesOpenReasonV1 is why the material sources of a task opened.\n\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_UNSPECIFIED: The sources are closed.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_HOLDER: The bundle was registered while no Task Builder held it.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_HOLDER_UNAVAILABLE: A holder stated that it cannot serve the bundle.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_PROGRESS: A seat reported the bundle unavailable and still had not committed after\nmaterial_no_progress_blocks, or when its commit window ended.\n - V1_MATERIAL_SOURCES_OPEN_REASON_V1_REFERENCE_REPORT: A reference Verifier reported the bundle unavailable.",
+      "enum": [
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_UNSPECIFIED",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_HOLDER",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_HOLDER_UNAVAILABLE",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_NO_PROGRESS",
+        "V1_MATERIAL_SOURCES_OPEN_REASON_V1_REFERENCE_REPORT"
       ],
       "type": "string"
     },
@@ -14294,6 +14406,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "escalation_extensions_max": {
+          "description": "Rule 1: times an escalation's supplement phase is extended while orders it\ndrew are given back unverified, or no order comes.",
+          "format": "int64",
+          "type": "integer"
+        },
         "escalation_orders": {
           "description": "Orders audited after a hard reject.",
           "format": "int64",
@@ -14406,6 +14523,21 @@
           "format": "int64",
           "type": "integer"
         },
+        "material_fault_min_references": {
+          "description": "Rule 1: distinct reference Verifiers that must agree before a bundle that\nmatches its commitment but fails bundle checks 1-4 is a hard reject.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "material_lock_rule": {
+          "description": "V1 protocol: who fixes the audit material of a task. Fields 199, 200, 214\nand 215 are framed in the params hash only when at least one of them is set.\n0: the Task Builder's receipt locks the material; the others must be unset.\n1: a lock needs the Worker's own commitment (WorkerMaterialCommitmentV1).\nThe first valid one fixes the task's only bundle hash, further Task Builders\nmay add themselves as holders of the same bundle, and the Worker may\nregister the bundle itself with MsgRegisterAuditMaterial.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "material_no_progress_blocks": {
+          "description": "Rule 1: blocks after a Verifier's open BUILDER_UNAVAILABLE report from which\nthe material sources open when that Verifier still has not committed.",
+          "format": "uint64",
+          "type": "string"
+        },
         "max_audit_lifecycle_blocks": {
           "description": "Hard cap on the life of one audit, counted from its draw height.",
           "format": "uint64",
@@ -14491,6 +14623,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "receipt_worker_window_blocks": {
+          "description": "V1 protocol: receipts that the winner Worker submits itself. Each of 230\nand 231 set to 0 keeps the earlier rule. They are framed in the params hash\nonly when at least one of them is set, and frozen per task.\nThe Task Builders' receipt window ends this many blocks before\ninfer_deadline_height, that height included. After it the Worker may submit\nthe receipt of every task class; a Task Builder still may as well. 0: no\nsuch window.",
+          "format": "uint64",
+          "type": "string"
+        },
         "reference_arb_fee_bps_of_panel": {
           "description": "Reference arbitration fee as a share of the three-seat panel fee.",
           "format": "int64",
@@ -14554,6 +14691,11 @@
           "type": "integer"
         },
         "transition_cheat_slash_tier3_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "unsubmitted_gateway_share_rule": {
+          "description": "Where the gateway share of the fee goes when the Worker submitted the\nreceipt after the Task Builders' window, or recorded the order itself.\n0: to the recording Task Builder, as before. 1: to the security fund.",
           "format": "int64",
           "type": "integer"
         },
@@ -19136,6 +19278,37 @@
           }
         },
         "summary": "EpochTaskSummary returns the retained immutable receipt. Epoch zero is\ninvalid, an in-progress fold fails precondition, and a missing or pruned\nreceipt is not found. Partial cursor state is never returned.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/gateway_standing/{builder_address}": {
+      "get": {
+        "operationId": "Query_GatewayStanding",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "builder_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryGatewayStandingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "GatewayStanding returns the heights at which a gateway could not record\norders. NotFound when the chain keeps no row for it.",
         "tags": [
           "Query"
         ]

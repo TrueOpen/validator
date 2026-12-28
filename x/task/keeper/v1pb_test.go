@@ -59,7 +59,8 @@ func (f *v1Fixture) pbAttestAs(t *testing.T, submitter string, height uint64, bu
 		SubmitterAddress: submitter,
 		Items: []types.MaterialReceiptAttestationV1{{
 			TaskId: f.taskID, MaterialBundleHash: bytes32(bundle), MaterialSizeBytes: 1024, LockedAtHeight: height,
-			AuditKeyFingerprint: bytes32(0x4b),
+			AuditKeyFingerprint:             bytes32(0x4b),
+			WorkerServiceAuthorizationNonce: f.hub.nonce, WorkerServiceSignature: make([]byte, 64),
 		}},
 	})
 	require.NoError(t, err)

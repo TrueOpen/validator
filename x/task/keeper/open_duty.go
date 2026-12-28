@@ -44,6 +44,8 @@ func (k Keeper) OpenDuty(ctx context.Context, msg sdk.Msg) (string, bool) {
 		return duty("reference", m.TaskId, 0, m.ReferenceOperator, k.referenceVerdictDue(ctx, m.TaskId, m.ReferenceOperator))
 	case *types.MsgSubmitSignedMaterialReceipt:
 		return duty("material", m.Receipt.TaskId, 0, m.SubmitterAddress, k.materialReceiptDue(ctx, m))
+	case *types.MsgRegisterAuditMaterial:
+		return duty("material", m.TaskId, 0, m.SubmitterAddress, k.materialRegistrationDue(ctx, m))
 	case *types.MsgSubmitInferReceipt:
 		return duty("infer", m.Receipt.TaskId, 0, m.SubmitterAddress, k.inferReceiptDue(ctx, m, height))
 	case *types.MsgRespondDispatchChallenge:
@@ -243,6 +245,26 @@ func (k Keeper) materialReceiptDue(ctx context.Context, m *types.MsgSubmitSigned
 		(lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD || lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE))
 }
 
+// materialRegistrationDue reports whether the Worker still has to register the
+// material of its audited task: nothing is locked for it yet.
+func (k Keeper) materialRegistrationDue(ctx context.Context, m *types.MsgRegisterAuditMaterial) bool {
+	if len(m.TaskId) != types.Hash32Len {
+		return false
+	}
+	taskKey := types.NewTaskKey(m.TaskId)
+	params, err := k.ParamsForTask(ctx, taskKey)
+	if err != nil || !params.Verification.MaterialLockedByWorker() || !k.v1AuditOpen(ctx, taskKey) {
+		return false
+	}
+	assignment, err := k.ReadTaskAssignment(ctx, taskKey)
+	if err != nil || assignment.WinnerWorker == "" || !k.isServiceOf(ctx, assignment.WinnerWorker, m.SubmitterAddress) {
+		return false
+	}
+	lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
+	return err == nil && lock.LockedHeight == 0 &&
+		(lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD || lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE)
+}
+
 func (k Keeper) inferReceiptDue(ctx context.Context, m *types.MsgSubmitInferReceipt, height uint64) bool {
 	if len(m.Receipt.TaskId) != types.Hash32Len {
 		return false
@@ -253,7 +275,29 @@ func (k Keeper) inferReceiptDue(ctx context.Context, m *types.MsgSubmitInferRece
 		return false
 	}
 	assignment, err := k.ReadTaskAssignment(ctx, taskKey)
-	return err == nil && assignment.WinnerWorker != "" && height <= assignment.InferDeadlineHeight && k.isServiceOf(ctx, assignment.WinnerWorker, m.SubmitterAddress)
+	if err != nil || assignment.WinnerWorker == "" || !k.isServiceOf(ctx, assignment.WinnerWorker, m.SubmitterAddress) {
+		return false
+	}
+	sdkCtx := sdkContextFrom(ctx)
+	if sdkCtx.IsCheckTx() {
+		// The state is that of the last block; the message runs in a later one.
+		height++
+	}
+	if height > assignment.InferDeadlineHeight {
+		return false
+	}
+	profile, found := k.hubKeeper.GetProfileState(sdkCtx, core.ModelId, core.ProfileVersion)
+	if !found {
+		return false
+	}
+	if _, diffusion := shared.DiffusionAnchorRequirement(profile.ExecutionSnapshot.VerificationProfile.EvidenceSchema); !diffusion {
+		return true
+	}
+	// Such a receipt is the Worker's to submit only after the Task Builders'
+	// window; before that the message would fail.
+	params, err := k.ParamsForTask(ctx, taskKey)
+	return err == nil && v1TaskEnabled(params) &&
+		height > params.Verification.BuilderReceiptWindowEnd(assignment.RecordHeight, assignment.InferDeadlineHeight)
 }
 
 func (k Keeper) challengeAnswerDue(ctx context.Context, m *types.MsgRespondDispatchChallenge, height uint64) bool {

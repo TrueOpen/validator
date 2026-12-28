@@ -318,6 +318,13 @@ var registryDescriptiveFieldAliases = map[string]string{
 	"canonical SettlementPlanV1 rule 5": "settlement_plan",
 }
 
+// registryOptionalLastField names, per domain, a last field that is framed only
+// when it is set. A vector may leave it out; every field before it stays fixed.
+var registryOptionalLastField = map[string]string{
+	"TRUEOPEN_DISPATCH_ACCEPT_V1": "accept_height",
+	"TRUEOPEN_DISPATCH_RECORD_V1": "walk_rule",
+}
+
 var registryDomainFieldAliases = map[string]map[string]string{
 	shared.DomainHubParamsV2: {
 		"new_version": "params_version",
@@ -497,6 +504,12 @@ func assertRegistryFieldOrder(t *testing.T, spec shared.DomainSpec, label, varia
 		return
 	}
 
+	if last, optional := registryOptionalLastField[spec.Domain]; optional {
+		require.Equal(t, last, want[len(want)-1], "%s: the optional field is not the last one of %s", label, spec.Domain)
+		if len(got) == len(want)-1 {
+			want = want[:len(want)-1]
+		}
+	}
 	if !repeatedTail {
 		require.Equal(t, want, got,
 			"%s: the vector's field order does not match DomainRegistryV1[%s].Fields. One of the two is wrong about the frozen preimage; %s decides which.",

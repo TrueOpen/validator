@@ -351,3 +351,34 @@ func TestMostValidatorsHaveToSayYesBeforeTheSwitch(t *testing.T) {
 	require.False(t, passes(ctx, true, yes, no, yes), "the third is jailed")
 	require.True(t, passes(ctx, true, yes, yes))
 }
+
+// The 14 days are counted by the time of the blocks. A software upgrade does not start
+// them again, and the time the chain stands still for it counts.
+func TestAnUpgradeKeepsTheCountToStakeVoting(t *testing.T) {
+	const day = 24 * time.Hour
+	app, ctx, _, _ := doubleSignChain(t)
+	require.NoError(t, app.EmissionKeeper.DayRecords.Remove(ctx, 20_600))
+	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
+	params, err := app.StakebookKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	params.StakeVotingActivationTotal = shared.NewAmount(21) // what the genesis has
+	require.NoError(t, app.StakebookKeeper.Params.Set(ctx, params))
+	chain.block(time.Second)
+	since, err := app.StakebookKeeper.StakeVotingSinceTime.Get(chain.context())
+	require.NoError(t, err)
+	require.Equal(t, uint64(chain.now.Unix()), since)
+
+	chain.block(5 * day)
+	height := app.LastBlockHeight() + 1
+	require.NoError(t, app.UpgradeKeeper.ScheduleUpgrade(chain.context(), upgradetypes.Plan{Name: "later", Height: height}))
+	app.UpgradeKeeper.SetUpgradeHandler("later", app.upgradeHandler(upgrade{name: "later"}))
+	chain.block(3 * day) // no block for three days
+	done, err := app.UpgradeKeeper.GetDoneHeight(chain.context(), "later")
+	require.NoError(t, err)
+	require.Equal(t, height, done)
+	kept, err := app.StakebookKeeper.StakeVotingSinceTime.Get(chain.context())
+	require.NoError(t, err)
+	require.Equal(t, since, kept)
+	require.Zero(t, countEvents(chain.block(6*day-time.Second), "stakebook.v1.EventStakeVotingActivated"))
+	require.Equal(t, 1, countEvents(chain.block(time.Second), "stakebook.v1.EventStakeVotingActivated"))
+}

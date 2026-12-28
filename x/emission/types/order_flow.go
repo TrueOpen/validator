@@ -44,10 +44,22 @@ type OrderFlow struct {
 	ComputeAmount uint64
 	// InferenceFee is the part of ComputeAmount the GPU node was paid.
 	InferenceFee uint64
-	// CheckerFees are the check fees paid with this order. They count for the
-	// model whether or not the order itself earns emission.
+	// CheckerFees are the check fees paid with this order that count for the model.
+	// The caller leaves them out for an order that a limit keeps from emission. Those
+	// of an order that was not paid, or not settled yet, count without its amount.
 	CheckerFees []CheckerFee
 	Basis       DispatchBasis
+	// GatewayUnpaid is set when the gateway share of the order went to the
+	// security fund: the order earns the gateway no emission either.
+	GatewayUnpaid bool
+}
+
+// GatewayWeight is what the order adds to the GATEWAY weight.
+func (f OrderFlow) GatewayWeight() uint64 {
+	if f.GatewayUnpaid {
+		return 0
+	}
+	return f.ComputeAmount
 }
 
 // Validate checks what does not need the store.

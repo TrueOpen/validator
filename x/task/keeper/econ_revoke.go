@@ -254,6 +254,7 @@ func (k Keeper) revokeRecordedFlow(ctx context.Context, key types.TaskKey) error
 	if err != nil {
 		return err
 	}
+	flow.GatewayUnpaid = settlement.GatewayFeeToSecurityFund
 	amount := mustAmount(settlement.EmissionAmount)
 	if err := setFlowAmount(&flow, budget, amount); err != nil {
 		return err

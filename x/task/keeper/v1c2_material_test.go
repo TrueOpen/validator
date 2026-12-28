@@ -134,6 +134,7 @@ func (f *v1Fixture) attest(t *testing.T, height uint64, bundle byte, reupload bo
 		Items: []types.MaterialReceiptAttestationV1{{
 			TaskId: f.taskID, MaterialBundleHash: bytes32(bundle), MaterialSizeBytes: 1024, LockedAtHeight: height,
 			IsReupload: reupload, AuditKeyFingerprint: bytes32(0x4b),
+			WorkerServiceAuthorizationNonce: f.hub.nonce, WorkerServiceSignature: make([]byte, 64),
 		}},
 	})
 	require.NoError(t, err)

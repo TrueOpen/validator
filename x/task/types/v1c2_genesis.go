@@ -24,6 +24,10 @@ func ValidateV1C2Genesis(gs V1ConsequenceGenesisState) error {
 			return fmt.Errorf("material lock task_id is invalid or repeated")
 		}
 		seenTask[string(lock.TaskId)] = true
+		if lock.Phase == V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED && lock.DueHeight != 0 && len(lock.HolderBuilders) != 0 && lock.SourcesOpenHeight == 0 {
+			// MaterialLockRuleWorker: a report waits for progress on it.
+			continue
+		}
 		if lock.Phase == V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_UNSPECIFIED ||
 			(lock.DueHeight != 0) != (lock.Phase == V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_UPLOAD ||
 				lock.Phase == V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_REUPLOAD || lock.Phase == V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE) {

@@ -521,8 +521,58 @@ func v1LiveReferenceBond(bond hubtypes.ServiceBondState) bool {
 		bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
 }
 
-// v1ReferenceBondRequired tells whether the panel of a task takes only reference
-// Verifiers with a bond of their own. Tasks before fee rule 5 did not ask.
-func v1ReferenceBondRequired(params types.TaskParamsV1) bool {
-	return params.Fee.FeeRuleVersion == types.TaskFeeRuleVersionV5
+// v1ReferenceBondRule is what a reference Verifier needs a bond of its own for. From
+// fee rule 5 on that bond must reach the floor of the profile's resource tier, or a
+// lower one the operator joined under. Tasks before it did not ask for any.
+type v1ReferenceBondRule struct {
+	required bool
+	tier     uint32
+	terms    hubtypes.WorkerQuotaTerms
+}
+
+// admits leaves the bootstrap funds out: active_bond has none.
+func (r v1ReferenceBondRule) admits(bond hubtypes.ServiceBondState, exists bool) bool {
+	if !r.required {
+		return true
+	}
+	joined := hubtypes.ServiceBondSnapshot{BondFloorSnapshots: bond.BondFloorSnapshots}
+	return exists && v1LiveReferenceBond(bond) && bond.ActiveBond >= joined.BondFloorFor(r.terms, r.tier)
+}
+
+// v1ReferenceBondRule reads the rule for one profile of the model, or for the latest
+// one when profileVersion is zero.
+func (k Keeper) v1ReferenceBondRule(ctx context.Context, hub V1PanelHubKeeper, modelID []byte, profileVersion uint32, params types.TaskParamsV1) (v1ReferenceBondRule, error) {
+	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+		return v1ReferenceBondRule{}, nil
+	}
+	if profileVersion == 0 {
+		var err error
+		if profileVersion, err = hub.V1LatestProfileVersion(ctx, modelID); err != nil {
+			return v1ReferenceBondRule{}, err
+		}
+	}
+	profile, ok := k.hubKeeper.GetProfileState(sdk.UnwrapSDKContext(ctx), modelID, profileVersion)
+	if !ok {
+		return v1ReferenceBondRule{}, fmt.Errorf("profile version %d of model %x is not found", profileVersion, modelID)
+	}
+	hubParams, err := hub.V1HubParams(ctx)
+	if err != nil {
+		return v1ReferenceBondRule{}, err
+	}
+	return v1ReferenceBondRule{
+		required: true, tier: profile.ResourceTier,
+		terms: hubtypes.WorkerQuotaTerms{BondFloorByTier: hubParams.Service.WorkerBondFloorByTier},
+	}, nil
+}
+
+// v1PanelReferenceBondRule reads the rule for the profile the panel's task runs on.
+func (k Keeper) v1PanelReferenceBondRule(ctx context.Context, hub V1PanelHubKeeper, panel types.V1PanelAssignmentState, params types.TaskParamsV1) (v1ReferenceBondRule, error) {
+	if params.Fee.FeeRuleVersion != types.TaskFeeRuleVersionV5 {
+		return v1ReferenceBondRule{}, nil
+	}
+	core, err := k.TaskCore.Get(ctx, types.NewTaskKey(panel.TaskId))
+	if err != nil {
+		return v1ReferenceBondRule{}, err
+	}
+	return k.v1ReferenceBondRule(ctx, hub, panel.ModelId, core.ProfileVersion, params)
 }
