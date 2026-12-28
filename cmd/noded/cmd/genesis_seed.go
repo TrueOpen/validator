@@ -1463,8 +1463,8 @@ func genesisSeedProjection(seed genesisSeedProfile, modelID []byte) (shared.Mode
 	if seed.MinStake.Denom == "" || seed.MinStake.Amount == 0 {
 		return shared.ModelProfileProjection{}, fmt.Errorf("min_stake must be a positive coin")
 	}
-	if seed.RegistrationFee.Denom == "" || seed.RegistrationFee.Amount == 0 {
-		return shared.ModelProfileProjection{}, fmt.Errorf("registration_fee must be a positive coin")
+	if seed.RegistrationFee.Denom == "" {
+		return shared.ModelProfileProjection{}, fmt.Errorf("registration_fee must name a denom")
 	}
 	manifestHash, err := decodeGenesisSeedHash("manifest_hash", seed.ManifestHash, false)
 	if err != nil {
