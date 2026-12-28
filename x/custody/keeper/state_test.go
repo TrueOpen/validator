@@ -12,50 +12,39 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/TrueOpen/node/x/custody/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
-func TestADisabledChainWritesNothing(t *testing.T) {
-	f := newFixture(t)
-	p := f.transfer(0, 1)
-	due := f.pass(f.transfer(0, dailyLimit+1))
-	f.host.enabled = false
+// A chain without custody accounts keeps no rows, and a transfer between accounts that
+// are none costs the gas it cost without this module.
+func TestAChainWithoutAccountsWritesNothing(t *testing.T) {
+	f := emptyFixture(t)
+	require.NoError(t, f.k.InitGenesis(f.ctx, *types.DefaultGenesis()))
 	before := dump(f.ctx, f.key)
 	for name, tc := range actionCases(f) {
 		_, err := f.send(tc.content)
-		require.ErrorIs(t, err, types.ErrDisabled, name)
+		require.Error(t, err, name)
 	}
-	member := f.members[1]
-	for name, call := range map[string]func() error{
-		"transfer": func() error {
-			_, err := f.msg.CustodyTransfer(f.ctx, &types.MsgCustodyTransfer{MemberAddress: member, CustodyId: 1})
-			return err
-		},
-		"members": func() error {
-			_, err := f.msg.CustodySetMembers(f.ctx, &types.MsgCustodySetMembers{MemberAddress: member, CustodyId: 1})
-			return err
-		},
-		"limits": func() error {
-			_, err := f.msg.CustodySetLimits(f.ctx, &types.MsgCustodySetLimits{MemberAddress: member, CustodyId: 1})
-			return err
-		},
-		"approve": func() error { _, err := f.approve(member, p); return err },
-		"cancel":  func() error { _, err := f.cancel(member, p.Id); return err },
-		"hot": func() error {
-			_, err := f.msg.CustodyHotWithdraw(f.ctx, &types.MsgCustodyHotWithdraw{HotOperatorAddress: f.hot, CustodyId: 1})
-			return err
-		},
-	} {
-		require.ErrorIs(t, call(), types.ErrDisabled, name)
-	}
-	f.at(delaySeconds)
 	f.endBlock()
-	require.Equal(t, waiting, f.get(due.Id).Status)
-	// Another denom, as on a chain that settles in uusdc.
 	gas := f.ctx.GasMeter().GasConsumed()
-	_, err := f.k.BookTransfer(f.ctx, f.self, f.self, sdk.NewCoins(sdk.NewInt64Coin("uusdc", 5)))
+	_, err := f.k.BookTransfer(f.ctx, sdk.MustAccAddressFromBech32(f.hot), sdk.MustAccAddressFromBech32(f.to), sdk.NewCoins(sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, 5)))
 	require.NoError(t, err)
 	require.Equal(t, gas, f.ctx.GasMeter().GasConsumed(), "no gas, so old blocks keep their result")
+	require.Equal(t, before, dump(f.ctx, f.key))
+}
+
+// Only the business denom counts. Another coin neither moves the totals nor leaves by a
+// payment of the members.
+func TestOtherDenomsAreNotBooked(t *testing.T) {
+	f := newFixture(t)
+	before := dump(f.ctx, f.key)
+	for _, coins := range []sdk.Coins{sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, 5)), sdk.NewCoins(sdk.NewInt64Coin("ubond", 5))} {
+		_, err := f.k.BookTransfer(f.ctx, sdk.MustAccAddressFromBech32(f.to), f.self, coins)
+		require.NoError(t, err)
+		_, err = f.k.BookTransfer(f.ctx, f.self, sdk.MustAccAddressFromBech32(f.to), coins)
+		require.NoError(t, err)
+	}
 	require.Equal(t, before, dump(f.ctx, f.key))
 }
 
@@ -124,7 +113,9 @@ func TestPlainTransfersAreBooked(t *testing.T) {
 	f := newFixture(t)
 	stranger := sdk.MustAccAddressFromBech32(addressOf(0x60))
 	f.host.set(f.ctx, stranger, 500)
-	coins := func(amount int64) sdk.Coins { return sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, amount)) }
+	coins := func(amount int64) sdk.Coins {
+		return sdk.NewCoins(sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, amount))
+	}
 	require.NoError(t, f.host.SendCoins(f.ctx, stranger, f.self, coins(200)))
 	require.NoError(t, f.host.SendCoins(f.ctx, stranger, sdk.MustAccAddressFromBech32(f.to), coins(1)))
 	totals, err := f.k.totals(f.ctx, 1)
@@ -175,7 +166,7 @@ func TestRandomOperationsConserveFunds(t *testing.T) {
 					hotToday += amount
 				}
 			case 6:
-				err = f.host.SendCoins(f.ctx, sdk.MustAccAddressFromBech32(stranger), f.self, sdk.NewCoins(sdk.NewInt64Coin(shared.NativeDenom, int64(1+rng.Intn(5000)))))
+				err = f.host.SendCoins(f.ctx, sdk.MustAccAddressFromBech32(stranger), f.self, sdk.NewCoins(sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, int64(1+rng.Intn(5000)))))
 			}
 			f.ctx = parent
 			if err == nil {

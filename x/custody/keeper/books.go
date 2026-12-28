@@ -7,6 +7,7 @@ import (
 
 	"cosmossdk.io/collections"
 	sdkmath "cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/custody/types"
@@ -16,35 +17,45 @@ import (
 const secondsPerDay = 24 * 60 * 60
 
 // BookTransfer is installed in x/bank as a send restriction, the one place every
-// transfer passes, a plain MsgSend included. It refuses nothing: it adds native
-// tokens that enter or leave a custody account to CustodyTotals. Nothing reads
-// the totals to decide on a payment, so a wrong total can never lock funds.
+// transfer passes, a plain MsgSend included. It refuses nothing: it adds the
+// business denom that enters or leaves a custody account to CustodyTotals. Nothing
+// reads the totals to decide on a payment, so a wrong total can never lock funds.
 //
 // The bank calls it before it moves the coins. If the move then fails, the
 // caller's transaction or cache context drops the booking with everything else.
-// A chain without the native token returns at the first check and pays no gas.
+// A transfer between other accounts costs no more gas than it did without this module.
 func (k Keeper) BookTransfer(ctx context.Context, from, to sdk.AccAddress, coins sdk.Coins) (sdk.AccAddress, error) {
-	amount := coins.AmountOf(shared.NativeDenom)
-	if !amount.IsPositive() || !amount.IsUint64() || from.Equals(to) {
+	if coins.Empty() || from.Equals(to) {
 		return to, nil
 	}
-	if err := k.book(ctx, from, 0, amount.Uint64()); err != nil {
-		return nil, err
-	}
-	if err := k.book(ctx, to, amount.Uint64(), 0); err != nil {
-		return nil, err
+	free := sdk.WrapSDKContext(sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter()))
+	for _, side := range []struct {
+		account sdk.AccAddress
+		sends   bool
+	}{{from, true}, {to, false}} {
+		id, err := k.CustodyByAddress.Get(free, side.account)
+		if errors.Is(err, collections.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		amount := coins.AmountOf(k.denom(ctx))
+		if !amount.IsPositive() || !amount.IsUint64() {
+			continue
+		}
+		received, paid := amount.Uint64(), uint64(0)
+		if side.sends {
+			received, paid = paid, received
+		}
+		if err := k.book(ctx, id, received, paid); err != nil {
+			return nil, err
+		}
 	}
 	return to, nil
 }
 
-func (k Keeper) book(ctx context.Context, account sdk.AccAddress, received, paid uint64) error {
-	id, err := k.CustodyByAddress.Get(ctx, account)
-	if errors.Is(err, collections.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+func (k Keeper) book(ctx context.Context, id, received, paid uint64) error {
 	totals, err := k.totals(ctx, id)
 	if err != nil {
 		return err
@@ -84,7 +95,7 @@ func (k Keeper) CheckTotals(ctx context.Context) error {
 }
 
 func (k Keeper) balance(ctx context.Context, id uint64) sdkmath.Int {
-	return k.deps.Bank.GetBalance(ctx, types.CustodyAddress(id), shared.NativeDenom).Amount
+	return k.deps.Bank.GetBalance(ctx, types.CustodyAddress(id), k.denom(ctx)).Amount
 }
 
 func (k Keeper) totals(ctx context.Context, id uint64) (types.CustodyTotals, error) {
@@ -110,7 +121,7 @@ func (k Keeper) today(ctx context.Context, id uint64) (types.CustodyDayUsage, er
 	return usage, err
 }
 
-// pay sends native tokens out of the account and counts them on the current day.
+// pay sends coins out of the account and counts them on the current day.
 func (k Keeper) pay(ctx context.Context, id uint64, recipient string, amount uint64, hot bool) error {
 	to, err := types.ParseAddress("recipient_address", recipient)
 	if err != nil {
@@ -119,7 +130,7 @@ func (k Keeper) pay(ctx context.Context, id uint64, recipient string, amount uin
 	if k.deps.Bank.BlockedAddr(to) {
 		return types.ErrRecipientForbidden.Wrap(recipient)
 	}
-	coins := sdk.NewCoins(sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(amount)))
+	coins := sdk.NewCoins(sdk.NewCoin(k.denom(ctx), sdkmath.NewIntFromUint64(amount)))
 	if err := k.deps.Bank.SendCoins(ctx, types.CustodyAddress(id), to, coins); err != nil {
 		return err
 	}

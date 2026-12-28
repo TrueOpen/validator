@@ -23,7 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TrueOpen/node/x/custody/types"
-	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
@@ -59,26 +58,23 @@ func sorted(addresses ...string) []string {
 	return addresses
 }
 
-// host stands in for x/bank, x/hub, x/emission, x/stakebook and x/timelock. Its
+// host stands in for x/bank, x/hub and x/timelock. Its
 // balances are in the store, so that a cache context drops them like the real
 // bank does.
 type host struct {
 	key       storetypes.StoreKey
-	enabled   bool
 	accounts  map[string]bool
 	blocked   string
 	restrict  banktypes.SendRestrictionFn
 	calls     []string
 	refuse    error
 	panicking bool
-	vested    uint64
-	slot      uint64 // what the only bootstrap slot holds
-	inUse     uint64 // the part of it that a recall leaves for now
+	panicsFor string // the recipient a transfer to whom panics
 	emergency uint64 // the emergency upgrade that is open
 }
 
 func (h *host) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
-	return hubtypes.HubParamsSnapshot{NativeTokenEnabled: h.enabled}
+	return hubtypes.HubParamsSnapshot{BusinessDenom: hubtypes.DefaultBusinessDenom}
 }
 
 func (h *host) BlockedAddr(address sdk.AccAddress) bool { return address.String() == h.blocked }
@@ -97,13 +93,16 @@ func (h *host) SendCoins(ctx context.Context, from, to sdk.AccAddress, coins sdk
 	if err != nil {
 		return err
 	}
-	amount := coins.AmountOf(shared.NativeDenom).Uint64()
-	balance := h.GetBalance(ctx, from, shared.NativeDenom).Amount.Uint64()
+	if to.String() == h.panicsFor {
+		panic("broken module")
+	}
+	amount := coins.AmountOf(hubtypes.DefaultBusinessDenom).Uint64()
+	balance := h.GetBalance(ctx, from, hubtypes.DefaultBusinessDenom).Amount.Uint64()
 	if balance < amount {
 		return sdkerrors.ErrInsufficientFunds.Wrapf("%d is smaller than %d", balance, amount)
 	}
 	h.set(ctx, from, balance-amount)
-	h.set(ctx, to, h.GetBalance(ctx, to, shared.NativeDenom).Amount.Uint64()+amount)
+	h.set(ctx, to, h.GetBalance(ctx, to, hubtypes.DefaultBusinessDenom).Amount.Uint64()+amount)
 	return nil
 }
 
@@ -113,42 +112,6 @@ func (h *host) call(format string, args ...any) error {
 		panic("broken module")
 	}
 	return h.refuse
-}
-
-func (h *host) AllocateBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount, day uint64, cards uint32) error {
-	return h.call("allocate %s %s %d %d %d %d", operator, holder, role, amount, day, cards)
-}
-
-func (h *host) RecallBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error {
-	if err := h.call("recall %s %s %d %d", operator, holder, role, amount); err != nil {
-		return err
-	}
-	h.slot = max(h.slot-amount, min(h.slot, h.inUse))
-	return nil
-}
-
-func (h *host) BootstrapOf(context.Context, sdk.AccAddress, uint32) (uint64, error) {
-	return h.slot, nil
-}
-
-func (h *host) ClaimVestedFor(_ context.Context, beneficiary sdk.AccAddress, grant uint64) (uint64, error) {
-	return h.vested, h.call("claim %s %d", beneficiary, grant)
-}
-
-func (h *host) ProposeBeneficiaryFor(_ context.Context, beneficiary sdk.AccAddress, grant uint64, next sdk.AccAddress) error {
-	return h.call("propose beneficiary %s %d %s", beneficiary, grant, next)
-}
-
-func (h *host) AcceptBeneficiaryFor(_ context.Context, next sdk.AccAddress, grant uint64) error {
-	return h.call("accept beneficiary %s %d", next, grant)
-}
-
-func (h *host) ProposeBuilderPayeeFor(_ context.Context, payee sdk.AccAddress, category emissiontypes.BuilderCategory, next sdk.AccAddress) error {
-	return h.call("propose payee %s %d %s", payee, category, next)
-}
-
-func (h *host) AcceptBuilderPayeeFor(_ context.Context, next sdk.AccAddress, category emissiontypes.BuilderCategory) error {
-	return h.call("accept payee %s %d", next, category)
 }
 
 func (h *host) CancelTimelockedFor(_ context.Context, canceller string, operation uint64, reason string) error {
@@ -208,7 +171,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15}
+var allActions = []types.CustodyActionKind{1, 9, 10, 12, 13, 14, 15}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {
@@ -239,9 +202,9 @@ func emptyFixture(t *testing.T) *fixture {
 	ctx := testutil.DefaultContextWithKeys(
 		map[string]*storetypes.KVStoreKey{types.StoreKey: key, "fakebank": bankKey}, nil, nil,
 	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("trueopen-test-1").WithEventManager(sdk.NewEventManager())
-	h := &host{key: bankKey, enabled: true, accounts: map[string]bool{}, slot: 1_000, emergency: 7}
+	h := &host{key: bankKey, accounts: map[string]bool{}, emergency: 7}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
-		Dependencies{Account: h, Bank: h, Hub: h, Emission: h, Stakebook: h, BuilderPayee: h, Timelock: h})
+		Dependencies{Account: h, Bank: h, Hub: h, Timelock: h})
 	h.restrict = k.BookTransfer
 	k.SetPenaltyReviewer(h)
 	return &fixture{
@@ -308,7 +271,7 @@ func (f *fixture) balance(address string) uint64 {
 	f.t.Helper()
 	parsed, err := sdk.AccAddressFromBech32(address)
 	require.NoError(f.t, err)
-	return f.host.GetBalance(f.ctx, parsed, shared.NativeDenom).Amount.Uint64()
+	return f.host.GetBalance(f.ctx, parsed, hubtypes.DefaultBusinessDenom).Amount.Uint64()
 }
 
 func (f *fixture) custody() types.Custody {
