@@ -31,6 +31,9 @@ import (
 // a second,
 // non-authoritative copy of the session binding to 15 primary and 10 index keys.
 type Keeper struct {
+	// Sweep holds the records that an upgrade step could not use.
+	Sweep sweepIsolationStores
+
 	ValueEvidenceReceipt          collections.Map[types.ValueEvidenceReceiptKey, internaltypes.ValueEvidenceReceiptStoreState]
 	ValueEvidenceWindowCloseIndex collections.KeySet[types.DeadlineIndexKey]
 	// Shared across dependency-injected Keeper copies; configured before execution.
@@ -479,6 +482,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 	k.V1C5 = newV1C5Stores(sb, cdc)
 	k.V1PB = newV1PBStores(sb, cdc)
 
+	k.Sweep = newSweepIsolationStores(sb)
 	schema, err := sb.Build()
 	if err != nil {
 		panic(err)
