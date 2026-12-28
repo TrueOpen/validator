@@ -117,9 +117,13 @@ func TestVoidDayWhoseReserveWentBackInPart(t *testing.T) {
 			overflow := units(t, f.record(bad).Overflow)
 			start := water()
 
-			// The amounts are computed.
+			// The amounts are computed, but do not add up over the payees.
 			broken = false
 			key := collections.Join(bad, modelKey(testModel(1), 1))
+			model, err := f.k.DayModelFlows.Get(f.last, key)
+			require.NoError(t, err)
+			model.GpuTotalWeight = 1
+			require.NoError(t, f.k.DayModelFlows.Set(f.last, key, model))
 			f.retryNow(testGenesisDay + 3)
 			record := f.record(bad)
 			require.NotZero(t, record.ClosedHeight)
@@ -130,11 +134,7 @@ func TestVoidDayWhoseReserveWentBackInPart(t *testing.T) {
 			require.NotZero(t, kept)
 			require.Equal(t, reserved, first+kept)
 
-			// Their sum over the payees fails, for good.
-			model, err := f.k.DayModelFlows.Get(f.last, key)
-			require.NoError(t, err)
-			model.GpuTotalWeight = 1
-			require.NoError(t, f.k.DayModelFlows.Set(f.last, key, model))
+			// Their sum over the payees goes on failing.
 			for range 2 * closeAttempts {
 				f.block(testGenesisDay + 3)
 			}
