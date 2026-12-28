@@ -63,7 +63,9 @@ func newMainnetGenesis() mainnetGenesis {
 	for i, bond := range []uint64{120_000, 180_000, 250_000, 300_000, 300_000} {
 		params.Service.WorkerBondFloorByTier = append(params.Service.WorkerBondFloorByTier, hubtypes.WorkerBondFloorV1{ResourceTier: uint32(i + 1), MinBond: shared.NewAmount(bond * to1)})
 	}
+	params.Builder.BuilderFaultRetentionBlocks = 3_628_800
 	g.slashing.Params.SlashFractionDowntime = sdkmath.LegacyZeroDec()
+	g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(20, 2)
 	g.emission.Bucket = emissiontypes.BucketState{
 		Water: shared.NewAmount(0), SupplySideStandard: shared.NewAmount(13_440_000 * to1), BuilderSideStandard: shared.NewAmount(3_780_000 * to1),
 		ValidatorFloor: shared.NewAmount(300_000 * to1), Day: 20_832, GenesisDay: 20_833,
@@ -73,7 +75,6 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
-	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
 	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
 	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
@@ -201,14 +202,16 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"stake_voting_active must be false":                     func(g *mainnetGenesis) { g.stakebook.StakeVotingActive = true },
 		"stake_voting_since_time 0":                             func(g *mainnetGenesis) { g.stakebook.StakeVotingSinceTime = 1 },
 		"stake_voting_activation_days must be at least 14":      func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 13 },
-		"per_address_cap of STAKE_ROLE_GATEWAY":                 func(g *mainnetGenesis) { g.stakebook.Params.BootstrapRoleCaps[2].PerAddressCap = shared.NewAmount(0) },
+		"params: bootstrap_role_caps must be":                   func(g *mainnetGenesis) { g.stakebook.Params.BootstrapRoleCaps[2].PerAddressCap = shared.NewAmount(0) },
 		"operator_daily_reward_bps_of_bond must be 500":         func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond++ },
 		"operator_daily_reward_bps_of_bond must be 500, got 0":  func(g *mainnetGenesis) { g.emission.Params.OperatorDailyRewardBpsOfBond = 0 },
-		"slash_fraction_double_sign":                            func(g *mainnetGenesis) { g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyZeroDec() },
-		"12 cliff and 24 linear months":                         func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
-		"must start unreleased":                                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
-		"tx_policy.params.rule_version":                         func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
-		"business_denom must be uto1":                           func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },
+		"slash_fraction_double_sign": func(g *mainnetGenesis) {
+			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
+		},
+		"12 cliff and 24 linear months": func(g *mainnetGenesis) { g.emission.VestingGrants[0].CliffMonths = 11 },
+		"must start unreleased":         func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
+		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"business_denom must be uto1":   func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },
 		"bridge.bootstrap must not be armed": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},
@@ -306,7 +309,9 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"v1_protocol_enabled must be true":        func(g *mainnetGenesis) { g.task.Params.Verification.V1ProtocolEnabled = false },
 		"task schema_version must be at least 3":  func(g *mainnetGenesis) { g.task.Params.SchemaVersion = 2 },
 		"max_evidence_retention_blocks must be 2": func(g *mainnetGenesis) { g.task.Params.Evidence.MaxEvidenceRetentionBlocks-- },
-		"material_lock_rule must be 1":            func(g *mainnetGenesis) { g.task.Params.Verification.MaterialLockRule = 0 },
+		"material_lock_rule 1 is not ready":       func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithRecommendedMaterialLock() },
+		"must be [500 2000 10000], got [500 1999": func(g *mainnetGenesis) { g.task.Params.Verification.TransitionCheatSlashTier2Bps-- },
+		"builder_fault_retention_blocks must be":  func(g *mainnetGenesis) { g.hub.Params.Builder.BuilderFaultRetentionBlocks-- },
 		"cheat_rolling_window_blocks must be 648": func(g *mainnetGenesis) { g.task.Params.Verification.CheatRollingWindowBlocks-- },
 		"a compensation needs 7200 blocks":        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks-- },
 		"and 1800 to object":                      func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks-- },
@@ -382,15 +387,31 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 	} {
 		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.Bucket) }), "the bucket must be empty", name)
 	}
-	for name, change := range map[string]func(*emissiontypes.EmissionParamsV1){
-		"rate":   func(p *emissiontypes.EmissionParamsV1) { p.EmissionRatePpm-- },
-		"split":  func(p *emissiontypes.EmissionParamsV1) { p.GatewaySplitParts++ },
-		"bucket": func(p *emissiontypes.EmissionParamsV1) { p.BucketCapDays-- },
-		"relief": func(p *emissiontypes.EmissionParamsV1) { p.ReliefMultiple-- },
-		"delay":  func(p *emissiontypes.EmissionParamsV1) { p.RewardDelayDays-- },
-		"expiry": func(p *emissiontypes.EmissionParamsV1) { p.ClaimExpiryDays-- },
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) { g.emission.Params.RewardFlowBpsOfBond = 2_500 }), "the constant, written out")
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) { g.stakebook.Params.StakeVotingActivationDays = 30 }))
+	for want, change := range map[string]func(*emissiontypes.EmissionParamsV1){
+		"emission_rate_ppm must be 330000, got 329999": func(p *emissiontypes.EmissionParamsV1) { p.EmissionRatePpm-- },
+		"gateway_split_parts must be 2, got 3":         func(p *emissiontypes.EmissionParamsV1) { p.GatewaySplitParts++ },
+		"claim_expiry_days must be 90":                 func(p *emissiontypes.EmissionParamsV1) { p.ClaimExpiryDays-- },
+		"validator_equal_share_bps must be 5000":       func(p *emissiontypes.EmissionParamsV1) { p.ValidatorEqualShareBps-- },
+		"concentration_multiple_bps must be 30000":     func(p *emissiontypes.EmissionParamsV1) { p.ConcentrationMultipleBps++ },
+		"reward_flow_bps_of_bond must be 0, got 2501":  func(p *emissiontypes.EmissionParamsV1) { p.RewardFlowBpsOfBond = 2_501 },
 	} {
-		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.Params) }), "must be the decided ones", name)
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.emission.Params) }), want)
+	}
+	for want, change := range map[string]func(*stakebooktypes.StakebookParamsV1){
+		"stake_voting_activation_total must be": func(p *stakebooktypes.StakebookParamsV1) { p.StakeVotingActivationTotal = one },
+		"routine_tier must be":                  func(p *stakebooktypes.StakebookParamsV1) { p.RoutineTier.QuorumBps-- },
+		"high_tier must be": func(p *stakebooktypes.StakebookParamsV1) {
+			p.HighTier.ThresholdNumerator, p.HighTier.ThresholdDenominator = 1, 2
+		},
+		"channel_stake_multiple must be 15":  func(p *stakebooktypes.StakebookParamsV1) { p.ChannelStakeMultiple-- },
+		"fee_over_quota_bps must be 2100":    func(p *stakebooktypes.StakebookParamsV1) { p.FeeOverQuotaBps++ },
+		"delegation_cap_multiple must be 10": func(p *stakebooktypes.StakebookParamsV1) { p.DelegationCapMultiple++ },
+		"frozen_releases_role_cap must be":   func(p *stakebooktypes.StakebookParamsV1) { p.FrozenReleasesRoleCap = true },
+	} {
+		require.ErrorContains(t, check("trueopen-1", func(g *mainnetGenesis) { change(&g.stakebook.Params) }), want)
+		require.NoError(t, check("trueopen-testnet-1", func(g *mainnetGenesis) { change(&g.stakebook.Params) }))
 	}
 	for name, change := range map[string]func(*emissiontypes.GenesisState){
 		"day":    func(e *emissiontypes.GenesisState) { e.DayRecords = make([]emissiontypes.DayRecord, 1) },

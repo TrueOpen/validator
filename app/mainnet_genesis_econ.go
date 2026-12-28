@@ -3,7 +3,9 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	sdkmath "cosmossdk.io/math"
@@ -78,6 +80,9 @@ const (
 	// mainnetServiceUnbondingBlocks is fourteen days at three blocks a second, faster
 	// than the chain has run.
 	mainnetServiceUnbondingBlocks = uint64(3_628_800)
+	// mainnetFaultRetentionBlocks keeps the faults of a gateway as long as those of a
+	// GPU node.
+	mainnetFaultRetentionBlocks = uint64(3_628_800)
 	// mainnetCheatWindowBlocks is thirty days at two and a half blocks a second.
 	mainnetCheatWindowBlocks = uint64(6_480_000)
 	// mainnetEvidenceRetentionBlocks is one day at two and a half blocks a second.
@@ -89,16 +94,27 @@ const (
 	mainnetCompensationRebuttalBlocks = uint64(1_800)
 )
 
+// mainnetCheatSlashBps is what a GPU node loses the first, the second and the third
+// time it cheats.
+var mainnetCheatSlashBps = [3]uint32{500, 2_000, 10_000}
+
 var (
 	// The quorum of the routine tier. x/gov applies its own quorum on top of the tiers
 	// of stake voting, so a higher one would replace theirs.
 	mainnetQuorum       = sdkmath.LegacyMustNewDecFromStr("0.15")
 	mainnetMinThreshold = sdkmath.LegacyMustNewDecFromStr("0.5")
+	// MainnetMinDoubleSignSlash is the least a validator that signs two blocks at one
+	// height loses of its stake.
+	MainnetMinDoubleSignSlash = sdkmath.LegacyMustNewDecFromStr("0.20")
 )
 
 // feeRule5Ready says whether orders on a chain with real value may earn emission.
 // See docs/UPGRADING_economic_model.md for what has to be done first.
 const feeRule5Ready = false
+
+// materialLockReady says whether a chain with real value may use
+// tasktypes.MaterialLockRuleWorker. It needs the recheck of earlier orders first.
+const materialLockReady = false
 
 // checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the
 // economic model and the parameters it relies on. Genesis import compares the
@@ -215,11 +231,16 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
 	}
-	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
-		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
+	if params.Verification.MaterialLockRule == tasktypes.MaterialLockRuleWorker && !materialLockReady {
+		return fmt.Errorf("verification.material_lock_rule %d is not ready", tasktypes.MaterialLockRuleWorker)
 	}
 	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
+	}
+	verification := params.Verification
+	tiers := [3]uint32{verification.TransitionCheatSlashTier1Bps, verification.TransitionCheatSlashTier2Bps, verification.TransitionCheatSlashTier3Bps}
+	if tiers != mainnetCheatSlashBps {
+		return fmt.Errorf("verification.transition_cheat_slash_tier1_bps to tier3 must be %v, got %v", mainnetCheatSlashBps, tiers)
 	}
 	return nil
 }
@@ -271,6 +292,9 @@ func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
 	// economics.service_unbonding_seconds, which the parameters themselves bound.
 	if blocks := params.Service.ServiceUnbondingPeriodBlocks; blocks < mainnetServiceUnbondingBlocks {
 		return fmt.Errorf("service.service_unbonding_period_blocks must be at least %d, got %d", mainnetServiceUnbondingBlocks, blocks)
+	}
+	if blocks := params.Builder.BuilderFaultRetentionBlocks; blocks != mainnetFaultRetentionBlocks {
+		return fmt.Errorf("builder.builder_fault_retention_blocks must be %d, got %d", mainnetFaultRetentionBlocks, blocks)
 	}
 	want := make([]hubtypes.WorkerBondFloorV1, 0, len(mainnetWorkerBonds))
 	for i, bond := range mainnetWorkerBonds {
@@ -337,9 +361,6 @@ func checkMainnetEmission(emission emissiontypes.GenesisState) error {
 	if want := (emissiontypes.MintTotals{Genesis: mainnetGenesisMint}); totals != want {
 		return fmt.Errorf("the chain must mint %d%s at genesis and nothing else, the ledger says %+v", want.Genesis, shared.NativeDenom, totals)
 	}
-	if limit := emission.Params.OperatorDailyRewardBpsOfBond; limit != emissiontypes.RecommendedOperatorDailyRewardBpsOfBond {
-		return fmt.Errorf("operator_daily_reward_bps_of_bond must be %d, got %d", emissiontypes.RecommendedOperatorDailyRewardBpsOfBond, limit)
-	}
 	for i, entry := range append(emission.Whitelist[:len(emission.Whitelist):len(emission.Whitelist)], emission.PendingWhitelist...) {
 		if err := entry.ValidateReference(); err != nil {
 			return fmt.Errorf("whitelist entry %d: %w", i, err)
@@ -395,12 +416,35 @@ func checkMainnetFirstDays(emission emissiontypes.GenesisState) error {
 		len(emission.NodeWeightShares)+len(emission.DayModelPoolWeights)+len(emission.NodeDayBonds) != 0 {
 		return fmt.Errorf("a new chain has no rows of days and no parameters that wait")
 	}
-	params, decided := emission.Params, emissiontypes.DefaultParams()
-	if params.DailyParams() != decided.DailyParams() || params.RewardDelayDays != decided.RewardDelayDays || params.ClaimExpiryDays != decided.ClaimExpiryDays {
-		return fmt.Errorf("the rate, the split, the bucket, the relief, the delay and the expiry of rewards must be the decided ones, got %+v", params)
+	return checkMainnetEmissionParams(emission.Params)
+}
+
+// checkMainnetEmissionParams requires the defaults, which are the decided values,
+// except where it says otherwise.
+func checkMainnetEmissionParams(params emissiontypes.EmissionParamsV1) error {
+	decided := emissiontypes.DefaultParams()
+	decided.OperatorDailyRewardBpsOfBond = emissiontypes.RecommendedOperatorDailyRewardBpsOfBond
+	decided.OverflowAnnualSpendCap = shared.NewAmount(mainnetVaultAnnualCap)
+	// Unset is the same as the constant.
+	if uint64(params.RewardFlowBpsOfBond) == emissiontypes.RewardFlowBpsOfBond {
+		decided.RewardFlowBpsOfBond = params.RewardFlowBpsOfBond
 	}
-	if want := shared.NewAmount(mainnetVaultAnnualCap); params.OverflowAnnualSpendCap != want {
-		return fmt.Errorf("params.overflow_annual_spend_cap must be %s%s, got %s", want.AtomicUnits, shared.NativeDenom, params.OverflowAnnualSpendCap.AtomicUnits)
+	return requireDecided(params, decided)
+}
+
+// requireDecided names every field of params that is not the decided one. A field
+// that is added later is compared as well.
+func requireDecided[T any](params, decided T) error {
+	got, want := reflect.ValueOf(params), reflect.ValueOf(decided)
+	var wrong []string
+	for i := range got.NumField() {
+		if g, w := got.Field(i).Interface(), want.Field(i).Interface(); !reflect.DeepEqual(g, w) {
+			name, _, _ := strings.Cut(got.Type().Field(i).Tag.Get("json"), ",")
+			wrong = append(wrong, fmt.Sprintf("%s must be %v, got %v", name, w, g))
+		}
+	}
+	if len(wrong) != 0 {
+		return fmt.Errorf("params: %s", strings.Join(wrong, "; "))
 	}
 	return nil
 }
@@ -420,21 +464,22 @@ func (app *App) ensureEmissionStartsToday(ctx sdk.Context) error {
 }
 
 func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
-	if !stakebook.Params.ValidatorVotesNeedMajority {
-		return fmt.Errorf("params.validator_votes_need_majority must be true")
-	}
 	if stakebook.StakeVotingActive || stakebook.StakeVotingSinceTime != 0 {
 		return fmt.Errorf("stake_voting_active must be false and stake_voting_since_time 0: the chain switches by itself when enough is staked")
 	}
-	if days := stakebook.Params.StakeVotingActivationDays; days < mainnetMinStakeVotingDays {
+	params := stakebook.Params
+	if days := params.StakeVotingActivationDays; days < mainnetMinStakeVotingDays {
 		return fmt.Errorf("stake_voting_activation_days must be at least %d, got %d", mainnetMinStakeVotingDays, days)
 	}
-	for _, entry := range stakebook.Params.BootstrapRoleCaps {
-		if want := shared.NewAmount(mainnetBootstrapPerAddress[entry.Role]); entry.PerAddressCap != want {
-			return fmt.Errorf("params.bootstrap_role_caps: per_address_cap of %s must be %s%s, got %s", entry.Role, want.AtomicUnits, shared.NativeDenom, entry.PerAddressCap.AtomicUnits)
-		}
+	// The defaults are the decided values, except these.
+	decided := stakebooktypes.DefaultParams()
+	decided.ValidatorVotesNeedMajority = true
+	decided.StakeVotingActivationDays = params.StakeVotingActivationDays
+	decided.BootstrapOperatorAddress = params.BootstrapOperatorAddress // see checkMainnetSeats
+	for i, entry := range decided.BootstrapRoleCaps {
+		decided.BootstrapRoleCaps[i].PerAddressCap = shared.NewAmount(mainnetBootstrapPerAddress[entry.Role])
 	}
-	return nil
+	return requireDecided(params, decided)
 }
 
 // mainnetBootstrapPerAddress is the most one address may be lent in each role. A GPU
@@ -627,8 +672,8 @@ func checkMainnetSigners(custody custodytypes.GenesisState, auth authtypes.Genes
 }
 
 func checkMainnetSlashing(params slashingtypes.Params) error {
-	if params.SlashFractionDoubleSign.IsNil() || !params.SlashFractionDoubleSign.IsPositive() {
-		return fmt.Errorf("slash_fraction_double_sign must be positive")
+	if params.SlashFractionDoubleSign.IsNil() || params.SlashFractionDoubleSign.LT(MainnetMinDoubleSignSlash) {
+		return fmt.Errorf("slash_fraction_double_sign must be at least %s, got %s", MainnetMinDoubleSignSlash, params.SlashFractionDoubleSign)
 	}
 	if params.SlashFractionDowntime.IsNil() || !params.SlashFractionDowntime.IsZero() {
 		return fmt.Errorf("slash_fraction_downtime must be 0: a validator that is offline is jailed and loses no stake")

@@ -238,7 +238,7 @@ func TestGenesisSeedForMainnetRefusesDevelopmentSettings(t *testing.T) {
 
 	_, err := applyGenesisSeed(cdc, raw, genesisSeed{Version: genesisSeedVersion, FaucetAccounts: faucet})
 	require.ErrorContains(t, err, "faucet_accounts are for test chains")
-	seed := genesisSeed{Version: genesisSeedVersion, SlashingParams: genesisSeedSlashingParams{SlashFractionDoubleSign: "0.05"}}
+	seed := genesisSeed{Version: genesisSeedVersion, SlashingParams: genesisSeedSlashingParams{SlashFractionDoubleSign: "0.2"}}
 	_, err = applyGenesisSeed(cdc, raw, seed)
 	require.ErrorContains(t, err, "vrf_required_from_height")
 	seed.HubParams = json.RawMessage(`{"beacon":{"vrf_required_from_height":"1"}}`)
@@ -976,7 +976,7 @@ func TestGenesisSeedQuorum(t *testing.T) {
 			govtypes.ModuleName:      mustGenesisSeedJSON(t, cdc, govv1.DefaultGenesisState()),
 			slashingtypes.ModuleName: mustGenesisSeedJSON(t, cdc, slashingtypes.DefaultGenesisState()),
 		}
-		require.NoError(t, applySDKGenesisParams(cdc, state, "uto1", chainID, genesisSeedSlashingParams{SlashFractionDoubleSign: "0.05"}))
+		require.NoError(t, applySDKGenesisParams(cdc, state, "uto1", chainID, genesisSeedSlashingParams{SlashFractionDoubleSign: "0.2"}))
 		var governance govv1.GenesisState
 		require.NoError(t, cdc.UnmarshalJSON(state[govtypes.ModuleName], &governance))
 		require.Equal(t, want, governance.Params.Quorum)
@@ -995,13 +995,13 @@ func TestGenesisSeedSlashingParams(t *testing.T) {
 	require.True(t, params.SlashFractionDowntime.IsZero())
 
 	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDowntime: "0.0001"})
-	require.ErrorContains(t, err, "slash_fraction_double_sign must be positive")
-	params, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0.05"})
+	require.ErrorContains(t, err, "slash_fraction_double_sign must be at least 0.2")
+	params, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0.2"})
 	require.NoError(t, err)
-	require.Equal(t, "0.050000000000000000", params.SlashFractionDoubleSign.String())
+	require.Equal(t, "0.200000000000000000", params.SlashFractionDoubleSign.String())
 	require.True(t, params.SlashFractionDowntime.IsZero())
-	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0"})
-	require.ErrorContains(t, err, "slash_fraction_double_sign must be positive", "copied from a test network seed")
+	_, err = apply("trueopen-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0.199"})
+	require.ErrorContains(t, err, "slash_fraction_double_sign must be at least 0.2")
 
 	_, err = apply("trueopen-testnet-1", genesisSeedSlashingParams{SlashFractionDoubleSign: "0"})
 	require.NoError(t, err, "a test network may leave it off")
