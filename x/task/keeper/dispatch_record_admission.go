@@ -59,7 +59,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err := recordInputAttestation(params.Dispatch, order, ticket, accept, height, &admission.assignment); err != nil {
 		return admission, state, liability, err
 	}
-	liability, err = k.dispatchWinnerLiability(ctx, admission, ticket, pool, height)
+	liability, err = k.dispatchWinnerLiability(ctx, &admission, ticket, pool, height)
 	if err != nil {
 		return admission, state, liability, err
 	}
@@ -122,11 +122,11 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 		ReferenceHeight: record.ReferenceHeight, CandidatePoolSnapshotId: bytes.Clone(pool.SnapshotId), VrfEpoch: record.VrfEpoch, EarliestSubmitHeight: order.EarliestSubmitHeight, ServiceAuthorizationNonce: record.ServiceAuthorizationNonce, BoundChangeHeight: record.BoundChangeHeight,
 		VrfOutput: bytes.Clone(record.VrfOutput), VrfProof: bytes.Clone(record.VrfProof), RandomnessScheme: record.RandomnessScheme, Rounds: record.Rounds,
 		WinnerRound: ticket.DispatchRound, StickyAnchorSequence: record.StickyAnchorSequence, StickyRunCount: record.StickyRunCount, StickyApplied: record.StickyApplied,
-		StickySnapshot: sticky, Winner: ticket.Target, RecordedHeight: height, AcceptedEntryDigest: identity[:], ClaimWindowCloseHeight: closeHeight}
+		StickySnapshot: sticky, Winner: ticket.Target, RecordedHeight: height, AcceptedEntryDigest: identity[:], ClaimWindowCloseHeight: closeHeight, AdmissionCheck: admission.admissionCheck}
 	return admission, state, liability, nil
 }
 
-func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
+func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
 	var empty hubtypes.FrozenFactLiabilityRequest
 	target := ticket.Target
 	if target == nil {
@@ -152,6 +152,11 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 		return empty, err
 	}
 	if weight == 0 {
+		if admission.admissionCheck, err = k.isAdmissionCheckOrder(ctx, admission.order.ModelId, target.OperatorAddress, pool, inputs, profile); err != nil {
+			return empty, err
+		}
+	}
+	if weight == 0 && !admission.admissionCheck {
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("winner has no eligible frozen profile weight"))
 	}
 	current, err := k.hubKeeper.GetCurrentServiceKey(ctx, shared.ParticipantTypeCortexNode, target.OperatorAddress)
@@ -180,6 +185,9 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 	}
 	reason := dispatchWinnerBondRefusal(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap)
 	if reason != types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED {
+		if admission.admissionCheck {
+			return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("the Worker cannot take its check order: %s", reason))
+		}
 		return empty, &dispatchWinnerIneligibleError{reason: reason}
 	}
 	if !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {
@@ -278,9 +286,21 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 		if err := k.v1AdmitModelAudit(ctx, admission.core.ModelId, admission.core.TaskType); err != nil {
 			return err
 		}
+		if state.AdmissionCheck {
+			hub, err := k.admissionCheckHub()
+			if err != nil {
+				return err
+			}
+			if err := hub.StartAdmissionCheck(ctx, state.Winner.OperatorAddress, admission.core.ModelId, admission.taskID[:], height); err != nil {
+				return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
+			}
+		}
 		if err := k.v1OnDispatchRecorded(ctx, taskKey, admission.assignment.WinnerWorker, admission.core.ModelId, height, params); err != nil {
 			return err
 		}
+	} else if state.AdmissionCheck {
+		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE,
+			fmt.Errorf("an admission check needs the V1 protocol"))
 	}
 	if err := k.StoreTaskBuilderSelection(ctx, taskKey, admission.selection); err != nil {
 		return err
@@ -352,7 +372,9 @@ func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrder
 		return err
 	}
 	offDraw := admission.budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 && !admission.followsDraw
-	k.recordDispatchPerformance(ctx, state, admission.order, liability.OrderValue, pool.StakelessAdmission, offDraw)
+	if !state.AdmissionCheck {
+		k.recordDispatchPerformance(ctx, state, admission.order, liability.OrderValue, pool.StakelessAdmission, offDraw)
+	}
 	return emitTypedEvent(ctx, &types.EventDispatchRecorded{SessionId: admission.order.SessionId, TaskId: admission.taskID[:], OrderSequence: admission.order.OrderSequence, Builder: state.BuilderAddress, WinnerWorker: state.Winner.OperatorAddress, DispatchRecordHash: state.DispatchRecordHash, DispatchTicketHash: state.DispatchTicketHash, ReferenceHeight: state.ReferenceHeight, ReservedAmount: admission.order.MaxFee, InferDeadline: admission.assignment.InferDeadlineHeight})
 }
 

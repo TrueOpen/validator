@@ -66,6 +66,7 @@ message DispatchRecordStoreState {
   uint64 claim_window_close_height = 21;
   uint64 service_authorization_nonce = 22;
   uint64 bound_change_height = 23;
+  bool admission_check = 24;
 }
 
 // TakeoverEntryReceiptStoreState retains exact replay identity across binding generations.

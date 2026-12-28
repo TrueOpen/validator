@@ -22,12 +22,18 @@ func waivedParams() types.HubParamsV2 {
 
 func waivedFixture(t *testing.T) *fixture {
 	t.Helper()
+	return waivedFixtureWith(t, func(*types.HubParamsV2) {})
+}
+
+func waivedFixtureWith(t *testing.T, change func(*types.HubParamsV2)) *fixture {
+	t.Helper()
 	f := initFixture(t)
 	f.at(1, econStart)
 	hooks := newEconHooks()
 	f.keeper.SetEconomicsHooks(hooks, hooks, hooks)
 	genesis := types.DefaultGenesis()
 	genesis.Params = waivedParams()
+	change(&genesis.Params)
 	require.NoError(t, f.keeper.InitGenesis(f.ctx, *genesis))
 	return f
 }
@@ -215,9 +221,6 @@ func TestBuilderCompensatesANodeWithoutABond(t *testing.T) {
 
 func TestGenesisRefusesRowsOfMissingRules(t *testing.T) {
 	genesis := types.DefaultGenesis()
-	genesis.AdmissionChecks = []types.AdmissionCheckState{{}}
-	require.ErrorContains(t, genesis.Validate(), "admission_checks are not supported")
-	genesis = types.DefaultGenesis()
 	genesis.CortexNodes = []types.CortexNodeState{{PreviousKeyRevoked: true}}
 	require.ErrorContains(t, genesis.Validate(), "previous_key_revoked is not supported")
 	genesis = types.DefaultGenesis()

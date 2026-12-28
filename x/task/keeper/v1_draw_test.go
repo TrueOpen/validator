@@ -269,7 +269,7 @@ func TestV1TierFollowsEarlierReceiptsOfTheSamePeriod(t *testing.T) {
 	require.NoError(t, f.keeper.V1.WorkerFloor.Set(f.ctx, v1ActorPeriodKey(worker, 0), floor))
 	rate := func(period, seq uint64) uint32 {
 		decision, err := f.keeper.v1DecideDraw(f.ctx,
-			types.TaskAuditMetaState{Worker: f.worker, DispatchPeriod: period, DispatchSeq: seq, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED},
+			types.TaskAuditMetaState{TaskId: bytes32(1), Worker: f.worker, DispatchPeriod: period, DispatchSeq: seq, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED},
 			types.DrawHeightSeedState{}, bytes32(1), f.v1Params)
 		require.NoError(t, err)
 		require.Equal(t, types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RANDOM_TIER, decision.trigger)
@@ -412,7 +412,7 @@ func TestV1ForcedAuditPriorities(t *testing.T) {
 			// Past the first order and the floor: the random tier would be 5%.
 			require.NoError(t, f.keeper.v1FenwickAdd(f.ctx, f.workerKey(t), 0, 1, 1, types.RecommendedDefaultFloorTierAmount))
 			decision, err := f.keeper.v1DecideDraw(f.ctx,
-				types.TaskAuditMetaState{Worker: f.worker, DispatchSeq: 2, BillingStatus: tc.status, OpsForceAudit: tc.opsForce},
+				types.TaskAuditMetaState{TaskId: bytes32(1), Worker: f.worker, DispatchSeq: 2, BillingStatus: tc.status, OpsForceAudit: tc.opsForce},
 				types.DrawHeightSeedState{ForceSampleAll: tc.noBacon}, bytes32(1), f.v1Params)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, decision.trigger)

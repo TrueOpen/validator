@@ -29,14 +29,15 @@ func (k Keeper) V1FeeBypassParams(ctx context.Context) (typeURLs []string, maxGa
 // service key and its service bond; every read is metered on ctx.
 func (k Keeper) ResolveActiveCortexServiceOperator(ctx context.Context, serviceAddress string) (operatorAddress string, role types.ServiceRoleLockV1, ok bool) {
 	bond, ok := k.cortexServiceBond(ctx, serviceAddress)
-	if !ok || bond.ActiveBond == 0 {
+	if !ok || !types.IsLiveServiceBondStatus(bond.Status) || bond.ActiveBond == 0 {
 		return "", 0, false
 	}
 	return bond.OperatorAddress, bond.RoleLock, true
 }
 
-// cortexServiceBond returns the live bond, of any amount, of the operator whose
-// current, active service address this is.
+// cortexServiceBond returns the bond, of any amount, of the operator in service whose
+// current, active service address this is. A jailed operator is in service: it takes
+// the orders that end the jail.
 func (k Keeper) cortexServiceBond(ctx context.Context, serviceAddress string) (types.ServiceBondState, bool) {
 	serviceAddress = strings.TrimSpace(serviceAddress)
 	if serviceAddress == "" {
@@ -52,7 +53,7 @@ func (k Keeper) cortexServiceBond(ctx context.Context, serviceAddress string) (t
 		return types.ServiceBondState{}, false
 	}
 	bond, exists, err := k.loadServiceBond(ctx, index.OperatorAddress)
-	if err != nil || !exists || !types.IsLiveServiceBondStatus(bond.Status) {
+	if err != nil || !exists || !types.IsCandidateEligibleBondStatus(bond.Status) {
 		return types.ServiceBondState{}, false
 	}
 	return bond, true
@@ -60,9 +61,9 @@ func (k Keeper) cortexServiceBond(ctx context.Context, serviceAddress string) (t
 
 // V1FeeExemptCortexRole resolves a transaction signer to the Cortex operator
 // whose current, active service address it is and reports the role the
-// operator's live service bond holds. ok is false when the signer is no current
-// Cortex service address, its key is not active, or the operator has no live
-// bond (status REGISTERED or ACTIVE with a positive active bond, or with
+// operator's service bond holds. ok is false when the signer is no current
+// Cortex service address, its key is not active, or the operator is not in
+// service (status REGISTERED, ACTIVE or JAILED with a positive active bond, or with
 // bootstrap funds or the waived bond behind it: such a node does the same work).
 //
 // It reads, in order, the service-address index, the operator's current

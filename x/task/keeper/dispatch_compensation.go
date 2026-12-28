@@ -139,6 +139,13 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 	if excluded {
 		return row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE, fmt.Errorf("recorded or ineligible winner cannot claim"))
 	}
+	// A Worker is offered one check order at a time, and one that is not recorded, such as
+	// a second one, leaves nobody owing anything.
+	if check, err := k.isAdmissionCheckTicket(ctx, order, ticket); err != nil {
+		return row, err
+	} else if check {
+		return row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE, fmt.Errorf("the order of an admission check carries no compensation"))
+	}
 	if paused, err := k.dispatchClaimWorkerCheatPaused(ctx, ticket.Target.OperatorAddress, max(order.EarliestSubmitHeight, ticket.BoundChangeHeight), deadline, params); err != nil {
 		return row, err
 	} else if paused {

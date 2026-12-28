@@ -62,6 +62,11 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 			return err
 		}
 	}
+	if check, err := k.isAdmissionCheckTask(ctx, taskKey); err != nil {
+		return err
+	} else if check {
+		return k.concludeAdmissionCheck(ctx, taskKey, modelID, meta.Worker, admissionCheckReason(meta.Conclusion), height)
+	}
 	escalation, escalationActive, err := k.v1Escalation(ctx, worker)
 	if err != nil {
 		return err
