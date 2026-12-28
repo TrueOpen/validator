@@ -195,6 +195,9 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	} else if found && !workerBatchEnded(batch.Status) {
 		return true, nil
 	}
+	if needed, err := k.v1RecheckKeepsTask(ctx, taskKey); err != nil || needed {
+		return needed, err
+	}
 	// Finalized Tasks still own proof authority until their frozen challenge
 	// window closes. A cleanup timer alone cannot retire those consumers.
 	if record, err := k.readDispatchRecord(ctx, taskKey); err == nil {

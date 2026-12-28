@@ -10848,6 +10848,15 @@
       },
       "type": "object"
     },
+    "task.v1.QueryRecheckOrderResponse": {
+      "description": "QueryRecheckOrderResponse returns its recheck row.",
+      "properties": {
+        "order": {
+          "$ref": "#/definitions/task.v1.RecheckOrderState"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryResultReceiptResponse": {
       "description": "QueryResultReceiptResponse returns the authoritative (task, round, verifier)\ncredential. A settlement aggregate is never substituted for it; once the detail is\ndeleted the RPC returns NotFound.\nQueryResultReceiptResponse defines the QueryResultReceiptResponse wire type.",
       "properties": {
@@ -11469,6 +11478,31 @@
       },
       "type": "object"
     },
+    "task.v1.QueryWorkerRecheckResponse": {
+      "description": "QueryWorkerRecheckResponse returns the Worker's forced audits and its open\nrechecks.",
+      "properties": {
+        "must_audit": {
+          "$ref": "#/definitions/task.v1.WorkerMustAuditState",
+          "description": "Unset when the chain keeps no row for the Worker."
+        },
+        "next": {
+          "description": "Pass as start_after for the next page; empty on the last one.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "rechecks": {
+          "items": {
+            "$ref": "#/definitions/task.v1.RecheckTriggerState",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.ReceiptConfirmationV1": {
       "default": "RECEIPT_CONFIRMATION_V1_UNSPECIFIED",
       "description": "ReceiptConfirmationV1 is where a receipt stands that the Worker submitted\nitself under receipt_pending_blocks.\n\n - RECEIPT_CONFIRMATION_V1_UNSPECIFIED: The rule does not apply to this receipt.\n - RECEIPT_CONFIRMATION_V1_PENDING: Waiting for the recording Task Builder, until slow_due_height.\n - RECEIPT_CONFIRMATION_V1_CONFIRMED: It checked the receipt against the output it holds: the task goes on to the\ndraw like any other.\n - RECEIPT_CONFIRMATION_V1_NOT_RECEIVED: It says that no output reached it. A record, never a ground for a penalty.\n - RECEIPT_CONFIRMATION_V1_LAPSED: It said nothing in time.",
@@ -11489,6 +11523,234 @@
         "RECEIPT_STATUS_NONE",
         "RECEIPT_STATUS_RECEIPT_ACCEPTED",
         "RECEIPT_STATUS_RECEIPT_TIMEOUT"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckCountReasonV1": {
+      "default": "RECHECK_COUNT_REASON_V1_UNSPECIFIED",
+      "description": "RecheckCountReasonV1 is why a recheck counted towards the Worker's\nmust_audit_orders, at most once per recheck.\n\n - RECHECK_COUNT_REASON_V1_UNSPECIFIED: Not counted.\n - RECHECK_COUNT_REASON_V1_NOT_REGISTERED: The bundle was never registered.\n - RECHECK_COUNT_REASON_V1_REPORTED: No verdict, and at least three distinct Verifiers reported the bundle: two\npanel seats BUILDER_UNAVAILABLE and one more seat or reference Verifier\neither that or WORKER_EVIDENCE_INVALID.\n - RECHECK_COUNT_REASON_V1_RECHECK_FAILED: An order of the recheck failed: a hard reject, no bundle, or no verdict with\ntwo seats reporting BUILDER_UNAVAILABLE.",
+      "enum": [
+        "RECHECK_COUNT_REASON_V1_UNSPECIFIED",
+        "RECHECK_COUNT_REASON_V1_NOT_REGISTERED",
+        "RECHECK_COUNT_REASON_V1_REPORTED",
+        "RECHECK_COUNT_REASON_V1_RECHECK_FAILED"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckOrderState": {
+      "description": "RecheckOrderState is an order that was not drawn and is, or was, part of a\nrecheck. A held order that is released unaudited has no row any more; one that\nwas audited keeps its row and is never a candidate again.",
+      "properties": {
+        "audit_height": {
+          "description": "Height the audit started at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "due_height": {
+          "description": "End of the current step under recheck_hold_max_blocks: the wait for a place,\nor the audit.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "held_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The Worker's net taken out of the batch; zero once it left the holding."
+        },
+        "holds": {
+          "description": "Rechecks that hold it.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "holds_place": {
+          "description": "It takes a place under must_audit_network_max_open.",
+          "type": "boolean"
+        },
+        "period": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "queued_height": {
+          "description": "Height it entered the queue at; zero while it is not queued.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.RecheckOrderStatusV1"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "trigger_task_id": {
+          "description": "The recheck that audits it.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.RecheckOrderStatusV1": {
+      "default": "RECHECK_ORDER_STATUS_V1_UNSPECIFIED",
+      "description": "RecheckOrderStatusV1 is where an order of a recheck stands.\n\n - RECHECK_ORDER_STATUS_V1_UNSPECIFIED: Never written.\n - RECHECK_ORDER_STATUS_V1_HELD: Its net is out of the batch; nothing is audited yet.\n - RECHECK_ORDER_STATUS_V1_AUDITING: Being audited like a drawn order.\n - RECHECK_ORDER_STATUS_V1_QUEUED: Its bundle is registered and waits for a place under\nmust_audit_network_max_open.\n - RECHECK_ORDER_STATUS_V1_RELEASED: Ended: the net went back to the batch, or was paid when the batch was.\n - RECHECK_ORDER_STATUS_V1_REFUNDED: Ended: the net was refunded to the user.\n - RECHECK_ORDER_STATUS_V1_FORFEITED: Ended: the batch was forfeited and the net went with it.\n - RECHECK_ORDER_STATUS_V1_RELEASE_WAIT: Decided in the Worker's favour, but the batch waits for a pending cheat\neffect.",
+      "enum": [
+        "RECHECK_ORDER_STATUS_V1_UNSPECIFIED",
+        "RECHECK_ORDER_STATUS_V1_HELD",
+        "RECHECK_ORDER_STATUS_V1_AUDITING",
+        "RECHECK_ORDER_STATUS_V1_QUEUED",
+        "RECHECK_ORDER_STATUS_V1_RELEASED",
+        "RECHECK_ORDER_STATUS_V1_REFUNDED",
+        "RECHECK_ORDER_STATUS_V1_FORFEITED",
+        "RECHECK_ORDER_STATUS_V1_RELEASE_WAIT"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckPeriodV1": {
+      "description": "RecheckPeriodV1 is one settlement period whose orders are candidates.",
+      "properties": {
+        "orders": {
+          "description": "Orders the Worker had recorded in the period at trigger_height. A candidate\nis named by its dispatch_seq, 1..orders.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "period": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.RecheckReasonV1": {
+      "default": "RECHECK_REASON_V1_UNSPECIFIED",
+      "description": "RecheckReasonV1 is what started a recheck.\n\n - RECHECK_REASON_V1_UNSPECIFIED: Never written.\n - RECHECK_REASON_V1_NOT_REGISTERED: No bundle was registered before the upload window ended.\n - RECHECK_REASON_V1_UNREACHABLE: Two distinct Verifiers of the panel reported BUILDER_UNAVAILABLE.\n - RECHECK_REASON_V1_REFERENCE_REPORTS: The panel has no seat, and recheck_unseated_reference_reports different\nreference Verifiers reported BUILDER_UNAVAILABLE. No new order is audited\nbecause of it, and it does not count towards must_audit_orders.",
+      "enum": [
+        "RECHECK_REASON_V1_UNSPECIFIED",
+        "RECHECK_REASON_V1_NOT_REGISTERED",
+        "RECHECK_REASON_V1_UNREACHABLE",
+        "RECHECK_REASON_V1_REFERENCE_REPORTS"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckTriggerState": {
+      "description": "RecheckTriggerState is one recheck, keyed by the order whose material could not\nbe had.",
+      "properties": {
+        "audit_orders": {
+          "description": "With origin_closed: whether the held orders are audited or released.",
+          "type": "boolean"
+        },
+        "audited_orders": {
+          "description": "Orders this recheck started to audit, ended ones included.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "count_reason": {
+          "$ref": "#/definitions/task.v1.RecheckCountReasonV1"
+        },
+        "cursor": {
+          "description": "Candidates visited so far.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "h1": {
+          "description": "The first two verified proposer beacons, of different validators, from\ntrigger_height + 2 on.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "held_orders": {
+          "description": "Orders this recheck holds, and how many of them no other one held before.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "must_audit_active": {
+          "description": "Every new order of the Worker is audited because of this recheck.",
+          "type": "boolean"
+        },
+        "newly_held_orders": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "open_orders": {
+          "description": "Orders this recheck started to audit that have not ended.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "origin_closed": {
+          "description": "Set when the audit of task_id ended before the selection did.",
+          "type": "boolean"
+        },
+        "periods": {
+          "items": {
+            "$ref": "#/definitions/task.v1.RecheckPeriodV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "proposer1": {
+          "type": "string"
+        },
+        "rand1": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/definitions/task.v1.RecheckReasonV1"
+        },
+        "receipt_height_max": {
+          "description": "Draw height of task_id. A candidate's receipt is not younger.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "seed": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "seed_height": {
+          "description": "Last height whose beacon was looked at while SEED_WAIT.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.RecheckTriggerStatusV1"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "trigger_height": {
+          "description": "The candidates are fixed here: every condition and age is read as of this\nheight.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.RecheckTriggerStatusV1": {
+      "default": "RECHECK_TRIGGER_STATUS_V1_UNSPECIFIED",
+      "description": "RecheckTriggerStatusV1 is where a recheck stands.\n\n - RECHECK_TRIGGER_STATUS_V1_UNSPECIFIED: Never written.\n - RECHECK_TRIGGER_STATUS_V1_SEED_WAIT: Waiting for the proposer beacons of two different validators. The batches\nthat may hold a candidate are not paid meanwhile.\n - RECHECK_TRIGGER_STATUS_V1_SELECTING: Walking the candidates in the order the seed gives, a bounded number of them\nper block; the batches still wait.\n - RECHECK_TRIGGER_STATUS_V1_HELD: The selected orders are held until the audit that started the recheck ends.\n - RECHECK_TRIGGER_STATUS_V1_AUDITING: The held orders are being audited.",
+      "enum": [
+        "RECHECK_TRIGGER_STATUS_V1_UNSPECIFIED",
+        "RECHECK_TRIGGER_STATUS_V1_SEED_WAIT",
+        "RECHECK_TRIGGER_STATUS_V1_SELECTING",
+        "RECHECK_TRIGGER_STATUS_V1_HELD",
+        "RECHECK_TRIGGER_STATUS_V1_AUDITING"
       ],
       "type": "string"
     },
@@ -13980,6 +14242,10 @@
           "$ref": "#/definitions/task.v1.V1PanelAssignmentState",
           "description": "The C3 Verifier panel of a sampled task, once drawn. The Task Builder\nserves a version-pinned download only to a current seat occupant, or to an\nactive reference Verifier of the model and environment class while the\nreference stage is open."
         },
+        "recheck_possible": {
+          "description": "The order is not sampled and a recheck can still audit it, or already holds\nit: the Worker keeps what the bundle is built from. False for good once the\norder's earnings are paid or lost, and always while recheck_unpaid_orders is\nzero in the parameters of the order.",
+          "type": "boolean"
+        },
         "reference_verifiers": {
           "description": "Active reference Verifiers registered for the panel's model and\nenvironment class (at most 64), when a panel exists.",
           "items": {
@@ -14866,6 +15132,25 @@
           "format": "int64",
           "type": "integer"
         },
+        "must_audit_decay_blocks": {
+          "description": "Blocks without a further count after which must_audit_orders applies again\nfrom the start, provided the Worker delivered at least as many orders as the\nlast count added.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "must_audit_network_max_open": {
+          "description": "Rechecked orders with a registered bundle that may be audited at a time, all\nWorkers together; further ones wait in a queue. 0: no limit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "must_audit_orders": {
+          "description": "V1 protocol: what follows when the audit material of a drawn order cannot be\nhad. Fields 209, 211, 212, 213 and 240-243 are framed in the params hash only\nwhen at least one of them is set, and frozen per task. They need\nmaterial_lock_rule 1, and must_audit_orders and recheck_unpaid_orders are set\ntogether. recheck_unpaid_orders excludes immediate settlement.\nThe Worker's next orders that are all audited. Every further time in\nmust_audit_decay_blocks doubles the number, up to must_audit_orders_max.\n0: none.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "must_audit_orders_max": {
+          "format": "int64",
+          "type": "integer"
+        },
         "outage_extension_max_blocks": {
           "description": "Cap on the outage extension one task may use, shared by C1, C2 and C3.",
           "format": "uint64",
@@ -14910,6 +15195,31 @@
           "description": "V1 protocol: receipts that the winner Worker submits itself. Each of 230\nand 231 set to 0 keeps the earlier rule. They are framed in the params hash\nonly when at least one of them is set, and frozen per task.\nThe Task Builders' receipt window ends this many blocks before\ninfer_deadline_height, that height included. After it the Worker may submit\nthe receipt of every task class; a Task Builder still may as well. 0: no\nsuch window.",
           "format": "uint64",
           "type": "string"
+        },
+        "recheck_count_reference_reports": {
+          "description": "1: the reports of reference Verifiers together count as one Verifier when the\ntwo reports that start a recheck are counted; one panel seat is still needed.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "recheck_hold_max_blocks": {
+          "description": "Longest a picked order waits for a place, and longest its audit takes; each\nis counted on its own. At least max_audit_lifecycle_blocks.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "recheck_max_order_age_blocks": {
+          "description": "Largest age, from the receipt, of an order that can be picked.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "recheck_unpaid_orders": {
+          "description": "The Worker's orders that were not drawn and are not paid yet, of which this\nmany are picked at random and audited. 0: none.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "recheck_unseated_reference_reports": {
+          "description": "An order whose panel has no seat (every Verifier is busy, say) is reported by\nreference Verifiers only: this many different ones that report its material\nunavailable start a recheck. Such a recheck never counts towards\nmust_audit_orders. 0: none does; otherwise at least 3.",
+          "format": "int64",
+          "type": "integer"
         },
         "reference_arb_fee_bps_of_panel": {
           "description": "Reference arbitration fee as a share of the three-seat panel fee.",
@@ -15632,6 +15942,22 @@
           "format": "uint64",
           "type": "string"
         },
+        "recheck_held_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "V1 protocol: Worker net of member tasks that a recheck holds (not part of\nworker_due), how many tasks that is, and what rechecks refunded to users.\nUnset until a recheck holds a member. worker_due (paid_amount once paid),\nheld, refunded and forfeited amounts add up to the worker_net of the members."
+        },
+        "recheck_held_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "recheck_refunded_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "recheck_selecting_count": {
+          "description": "Rechecks that still pick orders of this batch; while non-zero the batch is\nnot paid.",
+          "format": "int64",
+          "type": "integer"
+        },
         "settled_height": {
           "format": "uint64",
           "type": "string"
@@ -15777,6 +16103,39 @@
         },
         "timeout_recorded_height": {
           "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.WorkerMustAuditState": {
+      "description": "WorkerMustAuditState is a Worker's forced audits under must_audit_orders.",
+      "properties": {
+        "active_rechecks": {
+          "description": "Rechecks with must_audit_active. While there is one, every order is audited\nand remaining does not go down.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "delivered": {
+          "description": "Orders paid since the last count.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "last_counted_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "level": {
+          "description": "Orders the last count added; the next one adds twice as many, up to\nmust_audit_orders_max.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "remaining": {
+          "description": "Orders still to be audited.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker": {
           "type": "string"
         }
       },
@@ -20795,6 +21154,41 @@
         ]
       }
     },
+    "/TrueOpen/task/v1/task/{task_id}/recheck": {
+      "get": {
+        "operationId": "Query_RecheckOrder",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryRecheckOrderResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "RecheckOrder returns the recheck row of one order. NotFound when the chain\nkeeps none.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/task/{task_id}/result_receipt/{verify_round}/{verifier_operator_address}": {
       "get": {
         "operationId": "Query_ResultReceipt",
@@ -21695,6 +22089,55 @@
           }
         },
         "summary": "WorkerLateSubmissions lists a Worker's audits that await or carry a late submission.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/worker_recheck/{worker}": {
+      "get": {
+        "operationId": "Query_WorkerRecheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Order of the last recheck of the previous page; empty for the first page.",
+            "format": "trueopen-hash32",
+            "in": "query",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "start_after",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryWorkerRecheckResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "WorkerRecheck returns a Worker's forced audits and its open rechecks.",
         "tags": [
           "Query"
         ]
