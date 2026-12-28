@@ -177,6 +177,7 @@ var nativeCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
@@ -184,10 +185,14 @@ var nativeCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 	custodytypes.InvestorCustodyID: {
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE,
 	},
 	custodytypes.TeamCustodyID: {
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE,
 	},
 }
 

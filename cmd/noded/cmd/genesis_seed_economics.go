@@ -26,10 +26,12 @@ import (
 
 // genesisSeedEconomics starts a chain with the native token and the economic model at
 // the values of a mainnet. hub_params, task_params and the *_params below change single
-// fields of them. Amounts named *_to1 are whole tokens, all others are uto1.
+// fields of them, and their amounts are not converted. Amounts named *_to1 are whole
+// tokens, all others are uto1.
 //
 // Everything the seed gives to other accounts comes out of the foundation's part, so the
-// supply is always the genesis issue.
+// supply is always the genesis issue. The first day of the emission is that of genesis_time,
+// so genesis_time must have its final value before the seed is applied.
 type genesisSeedEconomics struct {
 	// Custodies are the accounts 1 to 5: liquidity, exchange, foundation, investors, team.
 	Custodies []genesisSeedCustody `json:"custodies"`

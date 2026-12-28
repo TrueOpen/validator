@@ -20,7 +20,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	nodeapp "github.com/TrueOpen/node/app"
+	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -132,6 +134,65 @@ func TestGenesisSeedStartsAChainWithTheNativeToken(t *testing.T) {
 	day, err := application.EmissionKeeper.GenesisDay(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(start.Unix()/86_400), day)
+	requireCustodyHandsOver(t, application, ctx)
+}
+
+// requireCustodyHandsOver moves the grant of the investors and the payments of the
+// foundation to custody 5, by the members of the accounts.
+func requireCustodyHandsOver(t *testing.T, application *nodeapp.App, ctx sdk.Context) {
+	server := custodykeeper.NewMsgServerImpl(application.CustodyKeeper)
+	act := func(id uint64, send func(member string) (uint64, error)) {
+		custody, err := application.CustodyKeeper.Custodies.Get(ctx, id)
+		require.NoError(t, err)
+		proposed, err := send(custody.MemberAddresses[0])
+		require.NoError(t, err)
+		proposal, err := application.CustodyKeeper.Proposals.Get(ctx, proposed)
+		require.NoError(t, err)
+		for _, member := range custody.MemberAddresses[1:custody.Threshold] {
+			_, err = server.CustodyApprove(ctx, &custodytypes.MsgCustodyApprove{MemberAddress: member, ProposalId: proposed, CustodyId: id, ActionHash: proposal.ActionHash})
+			require.NoError(t, err)
+		}
+	}
+	const (
+		propose = custodytypes.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_PROPOSE
+		accept  = custodytypes.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT
+		grant   = uint64(2)
+	)
+	beneficiary := func(id uint64, step custodytypes.CustodyBeneficiaryStep, next string) {
+		act(id, func(member string) (uint64, error) {
+			response, err := server.CustodyBeneficiary(ctx, &custodytypes.MsgCustodyBeneficiary{MemberAddress: member, CustodyId: id, GrantId: grant, Step: step, NewBeneficiaryAddress: next})
+			if err != nil {
+				return 0, err
+			}
+			return response.ProposalId, nil
+		})
+	}
+	payee := func(id uint64, step custodytypes.CustodyBeneficiaryStep, next string) {
+		act(id, func(member string) (uint64, error) {
+			response, err := server.CustodyBuilderPayee(ctx, &custodytypes.MsgCustodyBuilderPayee{
+				MemberAddress: member, CustodyId: id, Category: custodytypes.CustodyBuilderCategory_CUSTODY_BUILDER_CATEGORY_FOUNDATION, Step: step, NewPayeeAddress: next,
+			})
+			if err != nil {
+				return 0, err
+			}
+			return response.ProposalId, nil
+		})
+	}
+	next := custodytypes.CustodyAddress(5).String()
+	beneficiary(4, propose, next)
+	payee(3, propose, next)
+	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(custodytypes.MinDelaySeconds * time.Second))
+	require.NoError(t, application.CustodyKeeper.EndBlocker(ctx))
+	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(emissiontypes.PresetBeneficiaryChangeDelay * time.Second))
+	beneficiary(5, accept, "")
+	payee(5, accept, "")
+
+	moved, err := application.EmissionKeeper.VestingGrants.Get(ctx, grant)
+	require.NoError(t, err)
+	require.Equal(t, next, moved.BeneficiaryAddress)
+	paid, err := application.EmissionKeeper.BuilderPayees.Get(ctx, uint32(emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION))
+	require.NoError(t, err)
+	require.Equal(t, next, paid.PayeeAddress)
 }
 
 // The same seed under a mainnet name is checked as that of a mainnet, which cannot start
