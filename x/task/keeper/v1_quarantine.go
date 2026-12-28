@@ -481,7 +481,7 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 			sdkCtx.Logger().Error("V1 quarantined task could not be taken out of its batch",
 				"task_id", hex.EncodeToString(taskKey), "error", err.Error())
 		}
-		if err := k.holdUnrefundedTask(ctx, taskKey, height, settleErr); err != nil {
+		if err := k.holdUnrefundedTask(ctx, taskKey, height, height, settleErr); err != nil {
 			return err
 		}
 	}

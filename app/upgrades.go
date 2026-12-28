@@ -173,7 +173,9 @@ func (app *App) plannedUpgrades() []upgrade {
 		// v0.6.19: a record that a block step cannot process is kept to itself.
 		// New working rows live in the existing task and shield stores; no
 		// module version or parameter changes. The plan lists the tasks that
-		// were closed in quarantine without a refund before the list existed.
+		// were closed in quarantine without a refund before the list existed. Here
+		// and in the recount that ends every plan, a record that cannot be used is
+		// held and announced (noded query held-rows) instead of ending the plan.
 		//
 		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): the
 		// rules are not gated by height, and the binaries write different state.
@@ -846,7 +848,9 @@ func (app *App) upgradeHandler(u upgrade) upgradetypes.UpgradeHandler {
 		if err := app.ensureTrackedCustodyBalancesInitialized(sdkCtx); err != nil {
 			return nil, fmt.Errorf("upgrade %q: initialize tracked custody totals: %w", u.name, err)
 		}
-		if err := app.reconcilePendingStageDuties(sdkCtx, "upgrade "+u.name); err != nil {
+		if err := app.reconcilePendingStageDuties(sdkCtx, "upgrade "+u.name, func(skipped []hubtypes.SkippedRecord) error {
+			return app.TaskKeeper.HoldStageDutyRecords(sdkCtx, skipped)
+		}); err != nil {
 			return nil, fmt.Errorf("upgrade %q: recount pending stage duties: %w", u.name, err)
 		}
 		return toVM, nil

@@ -15,10 +15,10 @@ import (
 // closed in quarantine without one.
 const EventTypeQuarantineRefundSettled = "task_quarantine_refund_settled"
 
-// holdUnrefundedTask lists a closed task whose refund failed and counts that as
-// its first attempt.
-func (k Keeper) holdUnrefundedTask(ctx context.Context, taskKey types.TaskKey, height uint64, cause error) error {
-	row := types.NewDeadlineIndexKey(height, taskKey)
+// holdUnrefundedTask lists a task closed at closeHeight whose refund failed at
+// height and counts that as its first attempt.
+func (k Keeper) holdUnrefundedTask(ctx context.Context, taskKey types.TaskKey, closeHeight, height uint64, cause error) error {
+	row := types.NewDeadlineIndexKey(closeHeight, taskKey)
 	if err := k.Sweep.UnrefundedTasks.Set(ctx, row); err != nil {
 		return err
 	}
@@ -37,23 +37,31 @@ func (k Keeper) v1RetryRefunds(ctx context.Context, height uint64, limit uint32)
 		func(ctx context.Context, row types.DeadlineIndexKey) error { return k.v1RetryRefund(ctx, row, height) }, nil)
 }
 
+// v1RetryRefund settles one listed task. A task that is settled already, or that
+// was listed only because its audit record could not be read and turns out not to
+// be closed, is taken off the list.
 func (k Keeper) v1RetryRefund(ctx context.Context, row types.DeadlineIndexKey, height uint64) error {
 	taskKey := types.TaskKey(row.K2())
+	meta, metaErr := k.V1.AuditMeta.Get(ctx, taskKey)
+	if metaErr != nil && !errIsNotFound(metaErr) {
+		return metaErr
+	}
 	waiting, err := k.v1RefundIsOpen(ctx, taskKey)
 	if err != nil {
 		return err
 	}
 	if waiting {
-		meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
-		if err != nil {
-			return err
+		if metaErr != nil {
+			return metaErr
 		}
-		if err := k.v1SettleTask(ctx, taskKey, &meta, false, 0, height); err != nil {
-			return err
+		if meta.ForceClosedHeight != 0 {
+			if err := k.v1SettleTask(ctx, taskKey, &meta, false, 0, height); err != nil {
+				return err
+			}
+			sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(EventTypeQuarantineRefundSettled,
+				sdk.NewAttribute("task_id", hex.EncodeToString(taskKey)),
+			))
 		}
-		sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(EventTypeQuarantineRefundSettled,
-			sdk.NewAttribute("task_id", hex.EncodeToString(taskKey)),
-		))
 	}
 	return k.Sweep.UnrefundedTasks.Remove(ctx, row)
 }
@@ -70,22 +78,46 @@ func (k Keeper) v1RefundIsOpen(ctx context.Context, taskKey types.TaskKey) (bool
 // QueueUnrefundedTasks lists every task that was closed in quarantine and is not
 // settled. A genesis import calls it, and so must the upgrade that brings the
 // list to a running chain.
+//
+// A task whose records cannot be read is listed as well, as a refund that failed
+// once: v1RetryRefund decides about it when they can be read.
 func (k Keeper) QueueUnrefundedTasks(ctx context.Context) error {
-	var rows []types.DeadlineIndexKey
-	if err := k.V1.AuditMeta.Walk(ctx, nil, func(taskKey types.TaskKey, meta types.TaskAuditMetaState) (bool, error) {
-		if meta.ForceClosedHeight == 0 {
-			return false, nil
-		}
-		open, err := k.v1RefundIsOpen(ctx, taskKey)
-		if open {
-			rows = append(rows, types.NewDeadlineIndexKey(meta.ForceClosedHeight, taskKey))
-		}
-		return false, err
-	}); err != nil {
+	height := uint64(sdk.UnwrapSDKContext(ctx).BlockHeight())
+	type unrefundedTask struct {
+		taskKey     types.TaskKey
+		closeHeight uint64
+		cause       error
+	}
+	var tasks []unrefundedTask
+	records, err := k.V1.AuditMeta.Iterate(ctx, nil)
+	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if err := k.Sweep.UnrefundedTasks.Set(ctx, row); err != nil {
+	defer records.Close()
+	for ; records.Valid(); records.Next() {
+		taskKey, err := records.Key()
+		if err != nil {
+			return err
+		}
+		meta, err := records.Value()
+		if err != nil {
+			tasks = append(tasks, unrefundedTask{taskKey, height, err})
+			continue
+		}
+		if meta.ForceClosedHeight == 0 {
+			continue
+		}
+		if open, err := k.v1RefundIsOpen(ctx, taskKey); open || err != nil {
+			tasks = append(tasks, unrefundedTask{taskKey, meta.ForceClosedHeight, err})
+		}
+	}
+	for _, task := range tasks {
+		if task.cause == nil {
+			err = k.Sweep.UnrefundedTasks.Set(ctx, types.NewDeadlineIndexKey(task.closeHeight, task.taskKey))
+		} else {
+			err = k.holdUnrefundedTask(ctx, task.taskKey, task.closeHeight, height, task.cause)
+		}
+		if err != nil {
 			return err
 		}
 	}

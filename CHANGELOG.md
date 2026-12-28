@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Upgrade steps hold records they cannot use.** The step of
+  `v0.6.19-record-isolation` that lists open refunds, and the recount of stage
+  duties that ends every upgrade, pass over such a record, announce it
+  (`task_sweep_row_held`) and list it in `noded query held-rows`; the rest is
+  processed. The recount keeps a duty count that the held records may explain.
+  A genesis import is as strict as before. State changes only in the block of an
+  upgrade, so this ships with a coordinated one.
 - **Start-up passes over held records.** The consistency checks at start no
   longer refuse a state for records the chain itself holds
   (`noded query held-rows`); the node logs them. For any other inconsistency

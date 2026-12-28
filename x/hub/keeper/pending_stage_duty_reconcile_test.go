@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	internaltypes "github.com/TrueOpen/node/x/hub/internal/types"
 	"github.com/TrueOpen/node/x/hub/types"
 )
 
@@ -35,7 +36,7 @@ func TestReconcilePendingStageDutyCounts(t *testing.T) {
 		wantChanged bool
 		wantRetired bool
 		wantRevoked bool
-		wantErr     string
+		wantSkipped string
 	}{
 		{name: "matching count is kept", count: 2, holds: 2, wantCount: 2},
 		{name: "leaked count drops to the holds", count: 3, holds: 1, wantCount: 1, wantChanged: true},
@@ -45,8 +46,8 @@ func TestReconcilePendingStageDutyCounts(t *testing.T) {
 		{name: "terminal identity with a retained slot is revoked", count: 1, terminal: true, wantChanged: true, wantRevoked: true},
 		{name: "terminal identity with holds is revoked", count: 2, holds: 1, terminal: true, noSlot: true, wantCount: 1, wantChanged: true, wantRevoked: true},
 		{name: "holds behind a terminal bond without identity are accepted", holds: 1, terminal: true, unregistered: true, wantRetired: true},
-		{name: "holds behind a live bond without identity are refused", holds: 1, unregistered: true, wantErr: "pending stage duty owner"},
-		{name: "holds of an unknown operator are refused", stranger: true, wantErr: "pending stage duty owner"},
+		{name: "holds behind a live bond without identity are reported", holds: 1, unregistered: true, wantSkipped: "pending stage duty owner"},
+		{name: "holds of an unknown operator are reported", stranger: true, wantSkipped: "pending stage duty owner"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := initStageDutyFixture(t)
@@ -73,13 +74,15 @@ func TestReconcilePendingStageDutyCounts(t *testing.T) {
 				holds[hubIdentity(t, 62).Address] = 1
 			}
 
-			changed, err := f.keeper.ReconcilePendingStageDutyCounts(f.ctx, holds)
-			if testCase.wantErr != "" {
-				require.ErrorIs(t, err, types.ErrInvariantBroken)
-				require.ErrorContains(t, err, testCase.wantErr)
+			changed, skipped, err := f.keeper.ReconcilePendingStageDutyCounts(f.ctx, types.StageDutyHolds{Counted: holds})
+			require.NoError(t, err)
+			if testCase.wantSkipped != "" {
+				require.Len(t, skipped, 1)
+				require.ErrorIs(t, skipped[0].Cause, types.ErrInvariantBroken)
+				require.ErrorContains(t, skipped[0].Cause, testCase.wantSkipped)
 				return
 			}
-			require.NoError(t, err)
+			require.Empty(t, skipped)
 			if testCase.wantChanged {
 				require.Equal(t, []string{identity.Address}, changed)
 			} else {
@@ -96,9 +99,38 @@ func TestReconcilePendingStageDutyCounts(t *testing.T) {
 			}
 
 			// A second recount over the same holds changes nothing.
-			again, err := f.keeper.ReconcilePendingStageDutyCounts(f.ctx, holds)
+			again, _, err := f.keeper.ReconcilePendingStageDutyCounts(f.ctx, types.StageDutyHolds{Counted: holds})
 			require.NoError(t, err)
 			require.Empty(t, again)
 		})
 	}
+}
+
+// An identity that cannot be settled stays as it is; the others are settled.
+func TestReconcilePendingStageDutyCountsPassesOverUnusableRecords(t *testing.T) {
+	f := initStageDutyFixture(t)
+	good, noBond, unreadable := hubIdentity(t, 61), hubIdentity(t, 62), hubIdentity(t, 63)
+	for _, identity := range []hubTestIdentity{good, noBond, unreadable} {
+		registerCortexNodeIdentityForTest(t, f, identity.Address, identity, 2*testServiceBondMinInitial, 1, 0)
+		node, err := f.keeper.GetCortexNodeState(f.ctx, identity.Address)
+		require.NoError(t, err)
+		node.PendingStageDutyCount = 2
+		require.NoError(t, f.keeper.StoreCortexNode(f.ctx, identity.Address, node))
+	}
+	require.NoError(t, f.keeper.ServiceBond.Remove(f.ctx, types.NewServiceBondKey(noBond.Address)))
+	require.NoError(t, f.keeper.CortexNode.Set(f.ctx, unreadable.Address, internaltypes.CortexNodeStoreState{}))
+
+	changed, skipped, err := f.keeper.ReconcilePendingStageDutyCounts(f.ctx, types.StageDutyHolds{Counted: map[string]uint32{unreadable.Address: 1}})
+	require.NoError(t, err)
+	require.Equal(t, []string{good.Address}, changed)
+	var names []string
+	for _, record := range skipped {
+		require.Equal(t, types.CortexNodeRecords, record.Collection)
+		require.Error(t, record.Cause)
+		names = append(names, string(record.Key))
+	}
+	require.ElementsMatch(t, []string{noBond.Address, unreadable.Address}, names)
+	node, err := f.keeper.GetCortexNodeState(f.ctx, noBond.Address)
+	require.NoError(t, err)
+	require.Equal(t, uint32(2), node.PendingStageDutyCount)
 }

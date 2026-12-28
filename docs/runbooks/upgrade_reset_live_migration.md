@@ -189,6 +189,14 @@ check: it passes over no held record and ignores the operator switch, so a
 failure stops every node at the upgrade height. Call it only when the drill on a
 copy of the live state shows that it passes, held records included.
 
+A step that goes over all records must not end the plan because of one of them:
+hold the record with its event and go on. After an upgrade, compare
+`noded query held-rows` with the list from before; each new entry is a record to
+look at. `task_candidate_fact`, `task_stage_handraise_union` and
+`hub_cortex_node` name a record itself, not a queue row, and stay listed until
+the next upgrade counts again. A node starts with such records unless others
+need them; then the steps of "A start refused by a consistency check" apply.
+
 ## Live migration
 
 For a mainnet incident — misdirected funds, a consensus fork, a payload
