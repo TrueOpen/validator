@@ -56,11 +56,11 @@ func (k Keeper) prepareRegisterService(
 		return StakeServiceResult{}, err
 	}
 	stakeless := params.DispatchWeight.StakelessAdmission
-	inForce, bootstrap, err := k.replaceBootstrapByDeposit(ctx, operatorAddress, amount)
+	inForce, credit, err := k.replaceBootstrapByDeposit(ctx, operatorAddress, amount)
 	if err != nil {
 		return StakeServiceResult{}, err
 	}
-	if chainID == "" || (amount == 0 && !stakeless && bootstrap == 0) {
+	if chainID == "" || (amount == 0 && !stakeless && credit == 0) {
 		return StakeServiceResult{}, fmt.Errorf("chain_id and positive amount are required")
 	}
 	pub, err := parseServicePubKey("service_pubkey", servicePubkey)
@@ -89,7 +89,7 @@ func (k Keeper) prepareRegisterService(
 	if err != nil {
 		return StakeServiceResult{}, fmt.Errorf("invalid service_bond_min_initial: %w", err)
 	}
-	backing, err := checkedAdd(amount, bootstrap)
+	backing, err := checkedAdd(amount, credit)
 	if err != nil {
 		return StakeServiceResult{}, fmt.Errorf("initial service bond: %w", err)
 	}
@@ -215,7 +215,7 @@ func (k Keeper) prepareTopUpService(ctx context.Context, operatorAddress string,
 	if bond.Status == types.ServiceBondStatus_SERVICE_BOND_STATUS_TOMBSTONED {
 		return StakeServiceResult{}, fmt.Errorf("service bond is tombstoned")
 	}
-	inForce, bootstrap, err := k.replaceBootstrapByDeposit(ctx, operatorAddress, amount)
+	inForce, credit, err := k.replaceBootstrapByDeposit(ctx, operatorAddress, amount)
 	if err != nil {
 		return StakeServiceResult{}, err
 	}
@@ -251,7 +251,7 @@ func (k Keeper) prepareTopUpService(ctx context.Context, operatorAddress string,
 		if err != nil {
 			return StakeServiceResult{}, fmt.Errorf("invalid service_bond_min_initial: %w", err)
 		}
-		if backing, err := checkedAdd(bond.ActiveBond, bootstrap); err != nil || backing < minInitial {
+		if backing, err := checkedAdd(bond.ActiveBond, credit); err != nil || backing < minInitial {
 			return StakeServiceResult{}, fmt.Errorf("returning service bond must be at least %d", minInitial)
 		}
 		bond.Status = types.ServiceBondStatus_SERVICE_BOND_STATUS_REGISTERED

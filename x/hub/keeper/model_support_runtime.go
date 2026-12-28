@@ -1223,12 +1223,12 @@ func (k Keeper) deriveSupportWeight(ctx context.Context, model types.ModelState,
 	if err != nil {
 		return 0, false, err
 	}
-	bootstrap, err := k.usableBootstrap(ctx, support.OperatorAddress)
+	credit, err := k.bondCredit(ctx, support.OperatorAddress, true)
 	if err != nil {
 		return 0, false, err
 	}
 	return types.SupportVoteWeight(types.SupportEligibilityInputs{
-		Bootstrap: bootstrap,
+		Bootstrap: credit,
 		Node:      node, Bond: bond, Model: model,
 		Capability: capability, Support: support,
 	}, currentEpoch, params.Support)

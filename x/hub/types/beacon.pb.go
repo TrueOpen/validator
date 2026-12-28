@@ -38,7 +38,6 @@ type BeaconState struct {
 	// placeholder_blockhash_v1 or proposer_vrf_v1.
 	SourceTag string `protobuf:"bytes,3,opt,name=source_tag,json=sourceTag,proto3" json:"source_tag,omitempty"`
 	// Types that are valid to be assigned to XProofDigest:
-	//
 	//	*BeaconState_ProofDigest
 	XProofDigest isBeaconState_XProofDigest `protobuf_oneof:"_proof_digest"`
 	// proposer_consensus_address is the consensus proposer identity checked by
