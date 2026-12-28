@@ -92,15 +92,20 @@ func TestActionHashMatchesWire(t *testing.T) {
 		action, ok := actions[row.Name]
 		require.True(t, ok, row.Name)
 		kinds[action.Kind()] = true
-		hash, err := ActionHash("trueopen-golden-1", 2, 11, 1, action)
+		// Only the first account issues coins, so those vectors are of account 1.
+		account := uint64(2)
+		if IssuanceActionKind(action.Kind()) {
+			account = IssuerCustodyID
+		}
+		hash, err := ActionHash("trueopen-golden-1", account, 11, 1, action)
 		require.NoError(t, err, row.Name)
 		require.Equal(t, row.ActionHash, hash, row.Name)
 
 		for _, other := range []func() (string, error){
-			func() (string, error) { return ActionHash("trueopen-golden-2", 2, 11, 1, action) },
-			func() (string, error) { return ActionHash("trueopen-golden-1", 3, 11, 1, action) },
-			func() (string, error) { return ActionHash("trueopen-golden-1", 2, 12, 1, action) },
-			func() (string, error) { return ActionHash("trueopen-golden-1", 2, 11, 2, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-2", account, 11, 1, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-1", account+1, 11, 1, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-1", account, 12, 1, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-1", account, 11, 2, action) },
 		} {
 			changed, err := other()
 			require.NoError(t, err)
