@@ -14,6 +14,8 @@
     `infer_timeout_pause_blocks`: more accepted orders without a result than the
     first in a window, from two gateways at least, stop new orders for a Worker for
     the last. No money is taken. An outage during an order leaves it out.
+    `EventInferTimeoutPaused` names the orders and their gateways. A mainnet
+    genesis has to start with the three at 0.
   - `verification.withdraw_hold_max_blocks` and `penalty_lock_max_blocks`: a hold
     nobody decides on is withdrawn after the first, once extended by governance.
     A penalty that is frozen or could not be executed then locks its own amount

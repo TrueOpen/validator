@@ -165,7 +165,11 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"timelock canceller_address must be a custody account":     func(g *mainnetGenesis) { g.timelock.Params.CancellerAddress = oneKey },
 		"must be allowed to CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE":  func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:2] },
 		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) { custodyOf(g, 1).AllowedActions = custodyOf(g, 1).AllowedActions[:1] },
-		"delay_seconds":                                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"delay_seconds": func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"infer_timeout_pause fields must be zero": func(g *mainnetGenesis) {
+			v := &g.task.Params.Verification
+			v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 9_000, 1_500
+		},
 		"fee rule 5 is not ready":                               func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"got 7199 and 1800":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
 		"got 7200 and 1799":                                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
@@ -186,9 +190,9 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"penalty_rules must be empty": func(g *mainnetGenesis) {
 			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
 		},
-		"must start unreleased":                                 func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
-		"tx_policy.params.rule_version":                         func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
-		"business_denom must be uto1":                           func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },
+		"must start unreleased":         func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
+		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"business_denom must be uto1":   func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },
 		"bridge.bootstrap must not be armed": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},

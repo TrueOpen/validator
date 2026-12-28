@@ -354,7 +354,9 @@ func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1,
 	}
 	state.WorkerAddress = operator
 	// The newest ones first: no more of one gateway than are needed.
-	entries := append(state.Entries, types.InferTimeoutEntryV1{Height: height, GatewayAddress: gateway})
+	entries := append(state.Entries, types.InferTimeoutEntryV1{
+		Height: height, GatewayAddress: gateway, TaskId: append([]byte(nil), core.TaskId...),
+	})
 	gateways := map[string]uint32{}
 	kept := make([]types.InferTimeoutEntryV1, 0, len(entries))
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -386,7 +388,13 @@ func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1,
 	if err := k.Penalty.InferPauseDue.Set(ctx, collections.Join(state.PausedUntilHeight, worker)); err != nil {
 		return err
 	}
-	return k.v1RefreshPendingCheatPause(ctx, operator, worker, height)
+	if err := k.v1RefreshPendingCheatPause(ctx, operator, worker, height); err != nil {
+		return err
+	}
+	slices.Reverse(kept)
+	return emitTypedEvent(ctx, &types.EventInferTimeoutPaused{
+		WorkerAddress: operator, Height: height, PausedUntilHeight: state.PausedUntilHeight, Timeouts: kept,
+	})
 }
 
 // inferTimeoutPaused reports a stop of noteInferTimeout that has not run out.

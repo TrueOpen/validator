@@ -27,6 +27,9 @@ func (g PenaltyRulesGenesisState) Validate() error {
 			if _, err := shared.CanonicalBech32Address("gateway_address", entry.GatewayAddress); err != nil {
 				return fmt.Errorf("infer_timeout_pauses[%d].entries[%d]: %w", i, j, err)
 			}
+			if len(entry.TaskId) != 32 {
+				return fmt.Errorf("infer_timeout_pauses[%d].entries[%d].task_id must have 32 bytes", i, j)
+			}
 			if entry.Height == 0 || j > 0 && entry.Height < row.Entries[j-1].Height {
 				return fmt.Errorf("infer_timeout_pauses[%d].entries[%d] is not in order", i, j)
 			}

@@ -678,11 +678,13 @@ func TestUnfinishedOrdersPauseAWorker(t *testing.T) {
 	f := newPenaltyFixture(t)
 	core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
 	require.NoError(t, err)
+	var last context.Context
 	miss := func(height uint64, gateway string) {
+		last = f.at(int64(height))
 		address, err := f.keeper.sessionAddressToStore("gateway", gateway)
 		require.NoError(t, err)
 		require.NoError(t, f.keeper.DispatchRecord.Set(f.ctx, f.taskKey, internaltypes.DispatchRecordStoreState{TaskId: append([]byte(nil), f.taskID...), BuilderAddress: address, EarliestSubmitHeight: 4}))
-		require.NoError(t, f.keeper.noteInferTimeout(f.at(int64(height)), f.v1Params, core, f.worker, height))
+		require.NoError(t, f.keeper.noteInferTimeout(last, f.v1Params, core, f.worker, height))
 	}
 	a, b := f.builders[0], v1TestAddress(0xb7)
 	for i := uint64(0); i < 40; i++ {
@@ -691,6 +693,13 @@ func TestUnfinishedOrdersPauseAWorker(t *testing.T) {
 	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat), "one gateway alone cannot stop it")
 	miss(1_050, b)
 	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.Equal(t, &types.EventInferTimeoutPaused{
+		WorkerAddress: f.worker, Height: 1_050, PausedUntilHeight: 1_350,
+		Timeouts: []types.InferTimeoutEntryV1{
+			{Height: 1_037, GatewayAddress: a, TaskId: f.taskID}, {Height: 1_038, GatewayAddress: a, TaskId: f.taskID},
+			{Height: 1_039, GatewayAddress: a, TaskId: f.taskID}, {Height: 1_050, GatewayAddress: b, TaskId: f.taskID},
+		},
+	}, lastTypedEvent(t, last, &types.EventInferTimeoutPaused{}))
 	require.Equal(t, uint64(c2Bond), f.st.c2.bonds[f.worker], "no money is taken")
 	require.Empty(t, f.cheatHistory(t))
 	require.NoError(t, f.keeper.endInferTimeoutPauses(f.at(1_349), 1_349, 10))
@@ -718,7 +727,7 @@ func TestPenaltyRowsSurviveGenesis(t *testing.T) {
 	require.NoError(t, f.keeper.notePenaltyDay(f.at(1_700), f.v1Params, 1_700))
 	require.NoError(t, f.keeper.Penalty.ExpiredHolds.Set(f.ctx, governance, 3))
 	require.NoError(t, f.keeper.Penalty.InferTimeouts.Set(f.ctx, f.workerKey(t), types.InferTimeoutPauseState{
-		WorkerAddress: f.worker, Entries: []types.InferTimeoutEntryV1{{Height: 5, GatewayAddress: f.builders[0]}}, PausedUntilHeight: 2_000,
+		WorkerAddress: f.worker, Entries: []types.InferTimeoutEntryV1{{Height: 5, GatewayAddress: f.builders[0], TaskId: bytes32(0x51)}}, PausedUntilHeight: 2_000,
 	}))
 	var exported types.GenesisState
 	exported.Params = f.v1Params

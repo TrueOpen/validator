@@ -171,6 +171,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if params.Verification.BatchSettlementPeriodBlocks == 0 {
 		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive")
 	}
+	if v := params.Verification; v.InferTimeoutPauseFree != 0 || v.InferTimeoutPauseWindowBlocks != 0 || v.InferTimeoutPauseBlocks != 0 {
+		return fmt.Errorf("the verification.infer_timeout_pause fields must be zero: governance sets them once acceptances attest the input")
+	}
 	return nil
 }
 
