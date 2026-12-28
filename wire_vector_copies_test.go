@@ -18,6 +18,7 @@ import (
 var nodeOwnedFixtures = map[string]string{
 	"x/task/keeper/testdata/settlement_build_facts_v1.json": "REST response fixture for the SettlementBuildFacts query; node owns the endpoint",
 	"x/task/keeper/testdata/c4_material_vectors_v1.json":    "C4 signing vectors (receipt and the four material-plane requests) published by the C4 wire branch but not yet by the pinned wire release; replaced by the vendored release copy once tagged",
+	"x/task/types/testdata/params_groups_v1.json":          "Vectors of the optional verification parameter groups, published by wire release/v0.7-usdc (8490eb14) but not yet by the pinned release; replaced by the vendored release copy once pinned",
 	"x/shield/types/testdata/real_groth16_vectors.json":     "Circom/snarkjs BN254 Groth16 cross-language proof fixture for x/shield; node owns the test",
 	"x/shield/types/testdata/real_groth16_v2_vectors.json":  "Circom 2.2.3 ShieldJoinSplitV2 BN254 Groth16 cross-language proof fixture for x/shield; node owns the test",
 }

@@ -780,6 +780,7 @@ func newUnseatedFixture(t *testing.T, n int, change func(*types.VerificationPara
 // audits the picked orders, has no new order audited and never counts.
 func TestRecheckOfAnOrderWithoutSeats(t *testing.T) {
 	f := newUnseatedFixture(t, 3, nil)
+	f.ctx = sdk.UnwrapSDKContext(f.ctx).WithEventManager(sdk.NewEventManager())
 	f.mustReport(t, f.last, pbUnavailable, c3Addr(0xe1), c3Addr(0xe2))
 	_, found := f.trigger(t)
 	require.False(t, found, "two are not enough")
@@ -802,6 +803,29 @@ func TestRecheckOfAnOrderWithoutSeats(t *testing.T) {
 	require.Zero(t, f.must(t).Level)
 	require.Empty(t, f.pendingEffects(t))
 	require.Empty(t, f.c3.slashes)
+	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE, f.meta(t).Conclusion)
+	require.Empty(t, eventsOf(sdk.UnwrapSDKContext(f.ctx), "task.v1.EventRecheckNotStarted"), "it did start")
+}
+
+// As many reports of reference Verifiers start nothing when the panel has a seat.
+func TestRecheckOfAnOrderWithSeatsNeedsASeat(t *testing.T) {
+	f := newRCFixture(t, 3, nil)
+	require.NotEmpty(t, f.panelOfOrigin(t))
+	for _, tag := range []byte{0xd1, 0xd2, 0xd3} {
+		raw, err := f.keeper.addressCodec.StringToBytes(c3Addr(tag))
+		require.NoError(t, err)
+		const stage = types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_REFERENCE
+		require.NoError(t, f.keeper.V1PB.DataUnavailable.Set(f.ctx, v1DataUnavailableKey(types.NewTaskKey(f.origin), raw, stage), types.V1DataUnavailableReportState{
+			TaskId: f.origin, Reporter: c3Addr(tag), Stage: stage, ReportHeight: f.last,
+			Reason: types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE,
+		}))
+	}
+	reports, err := f.keeper.v1CountRecheckReports(f.ctx, types.NewTaskKey(f.origin))
+	require.NoError(t, err)
+	require.True(t, reports.unseatedUnreachable(f.v1Params.Verification))
+	require.NoError(t, f.keeper.v1RecheckReported(f.at(int64(f.last)), types.NewTaskKey(f.origin), f.v1Params, f.last))
+	_, found := f.trigger(t)
+	require.False(t, found)
 }
 
 // One reference Verifier that gets the material after all ends the order with a
