@@ -10,8 +10,10 @@
     height on, a record refused because of its winner's own unbonding leaves a
     winner-ineligible receipt with reason `UNBONDING`, and its ticket carries no
     dispatch compensation. The receipt is no fault and no performance count. A
-    refusal for another pause, a raised floor or a slash is compensated as before,
-    and a record past its deadline leaves no receipt.
+    refusal for another pause, a raised floor or a slash is compensated as before.
+    From the same height on, a record past its deadline is refused as `RECORD_LATE`
+    whatever the winner's bond is by then: it leaves no receipt and no fault, and the
+    ticket keeps its compensation.
   - New Task parameters `dispatch.worker_claim_window_blocks` and
     `dispatch.max_worker_claims_per_window`: how many compensation claims one Worker
     registers in that many blocks, with or without a bond. A claim above the limit

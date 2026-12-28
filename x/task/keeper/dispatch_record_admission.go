@@ -63,9 +63,13 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err != nil {
 		return admission, state, liability, err
 	}
-	liability, err = k.dispatchWinnerLiability(ctx, admission, ticket, pool, params.Dispatch.UnbondingClaimExclusionOn(height), height)
+	excludeUnbonding := params.Dispatch.UnbondingClaimExclusionOn(height)
+	liability, err = k.dispatchWinnerLiability(ctx, admission, ticket, pool, excludeUnbonding, height)
 	if err != nil {
-		return admission, state, liability, onTimeUnbondingRefusal(err, order, ticket, sessionParams.Dispatch, height)
+		if excludeUnbonding {
+			err = onTimeWinnerRefusal(err, order, ticket, sessionParams.Dispatch, height)
+		}
+		return admission, state, liability, err
 	}
 	deadline, closeHeight, err := dispatchWindowBounds(order.EarliestSubmitHeight, ticket.BoundChangeHeight, sessionParams.Dispatch.RecordDeadlineBlocks, sessionParams.Dispatch.DispatchCompensationClaimWindowBlocks)
 	if err != nil {

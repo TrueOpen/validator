@@ -119,26 +119,70 @@ func TestOtherBondRefusalsStillCarryCompensation(t *testing.T) {
 	}
 }
 
-// A record sent after its deadline was missed by the Task Builder. What the Worker
-// did in the meantime does not matter.
-func TestLateRecordLeavesNoUnbondingReceipt(t *testing.T) {
-	for _, late := range []uint64{0, 1} {
-		f := newClaimLimitsFixture(t, excludeUnbondingFrom(1))
-		entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
-		_, deadline := f.i4RecordWindow(t, entry)
-		f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
-		dispatchFixtureHeight(f, deadline+late)
-		response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0], Entries: []*types.DispatchRecordEntryV1{dispatchEntryItem(entry)}})
-		require.NoError(t, err)
-		excluded, err := f.keeper.DispatchWinnerIneligible.Has(f.ctx, entry.Accept.DispatchTicketHash)
-		require.NoError(t, err)
-		require.Equal(t, late == 0, excluded)
-		if late == 0 {
-			requireNotClaimable(t, f, entry, f.claimAfterDeadline(t, entry))
-			continue
+// A record sent after its deadline was missed by the Task Builder. From the height
+// on, what became of the Worker's bond since then leaves no receipt and no fault, and
+// the claim is paid, registered before the record or after it. A record in time, and
+// every record before the height, is judged as it always was.
+func TestLateRecordKeepsTheCompensation(t *testing.T) {
+	none := uint64(0)
+	for name, bond := range map[string]struct {
+		change func(*dispatchFixture)
+		faults int
+		always bool // the refusal leaves a receipt with the height unset, too
+	}{
+		"paused for the unbonding": {func(f *dispatchFixture) {
+			f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
+		}, 0, false},
+		"unbonding":         {func(f *dispatchFixture) { f.hub.bondStatus = hubtypes.ServiceBondStatusUnbonding }, 1, true},
+		"insufficient bond": {func(f *dispatchFixture) { f.hub.availableBond = &none }, 1, true},
+	} {
+		for _, tc := range []struct {
+			name         string
+			height, late uint64
+			claimedFirst bool
+			receipt      bool
+		}{
+			{"in time", 1, 0, false, true},
+			{"late", 1, 1, false, false},
+			{"late after the claim", 1, 1, true, false},
+			{"in time, height unset", 0, 0, false, bond.always},
+			{"late, height unset", 0, 1, false, bond.always},
+			{"late, height not reached", 1_000, 1, false, bond.always},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				f := newClaimLimitsFixture(t, excludeUnbondingFrom(tc.height))
+				entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
+				_, deadline := f.i4RecordWindow(t, entry)
+				dispatchFixtureHeight(f, deadline+tc.late)
+				if tc.claimedFirst {
+					require.NoError(t, f.claim(entry))
+				}
+				bond.change(f)
+				response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0], Entries: []*types.DispatchRecordEntryV1{dispatchEntryItem(entry)}})
+				require.NoError(t, err)
+				code := types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE
+				if tc.height == 1 && tc.late != 0 {
+					code = types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE
+				}
+				require.Equal(t, code, response.Results[0].RejectCode)
+				excluded, err := f.keeper.DispatchWinnerIneligible.Has(f.ctx, entry.Accept.DispatchTicketHash)
+				require.NoError(t, err)
+				require.Equal(t, tc.receipt, excluded)
+				if tc.receipt {
+					require.Len(t, f.hub.roleFaults, bond.faults)
+					requireNotClaimable(t, f, entry, f.claimAfterDeadline(t, entry))
+					return
+				}
+				require.Empty(t, f.hub.roleFaults)
+				requireClaimed(t, f, entry, f.claimAfterDeadline(t, entry))
+				row, err := f.keeper.readDispatchClaim(f.ctx, entry.Accept.DispatchTicketHash)
+				require.NoError(t, err)
+				runDispatchFixtureQueue(t, f, dispatchClaimMaturity, row.RebuttalDeadlineHeight+1)
+				row, err = f.keeper.readDispatchClaim(f.ctx, entry.Accept.DispatchTicketHash)
+				require.NoError(t, err)
+				require.Equal(t, types.DispatchCompensationClaimStatusV1_DISPATCH_COMPENSATION_CLAIM_STATUS_V1_PAID, row.Status)
+			})
 		}
-		require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, response.Results[0].RejectCode)
-		requireClaimed(t, f, entry, f.claimAfterDeadline(t, entry))
 	}
 }
 
