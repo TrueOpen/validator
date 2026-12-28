@@ -123,7 +123,7 @@ func TestVoidDayWhoseReserveWentBackInPart(t *testing.T) {
 			key := collections.Join(bad, modelKey(testModel(1), 1))
 			model, err := f.k.DayModelFlows.Get(f.last, key)
 			require.NoError(t, err)
-			model.GpuTotalWeight = 1
+			model.GatewayTotalWeight = 1
 			require.NoError(t, f.k.DayModelFlows.Set(f.last, key, model))
 			f.retryNow(testGenesisDay + 3)
 			record := f.record(bad)
