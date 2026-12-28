@@ -286,15 +286,17 @@ func (k Keeper) requireBootstrapOperator(ctx context.Context, operator sdk.AccAd
 }
 
 // AllocateBootstrapFor lends bootstrap funds; operator must be the configured one.
-func (k Keeper) AllocateBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64) error {
-	_, err := k.allocateBootstrap(ctx, operator, holder, role, amount, expiryDay)
+func (k Keeper) AllocateBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64, verifiedCards uint32) error {
+	_, err := k.allocateBootstrap(ctx, operator, holder, role, amount, expiryDay, verifiedCards)
 	return err
 }
 
 // allocateBootstrap adds amount to a slot and moves its expiry to expiryDay,
 // which may never come earlier than it was. The allocation id stays the same
-// for as long as the slot holds anything.
-func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64) (types.BootstrapSlot, error) {
+// for as long as the slot holds anything. verifiedCards is how many cards of a GPU
+// node the operator verified; it scales what the address may hold, and zero leaves it
+// as it is, unless the loan of a GPU node is extended: that needs a new verification.
+func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64, verifiedCards uint32) (types.BootstrapSlot, error) {
 	none := types.BootstrapSlot{}
 	if !k.Enabled(ctx) {
 		return none, types.ErrDisabled
@@ -322,14 +324,28 @@ func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccA
 		return none, types.ErrBootstrapInput.Wrapf("the slot already runs until day %d", old.ExpiryDay)
 	case amount == 0 && held == 0:
 		return none, types.ErrBootstrapInput.Wrap("there is no slot to extend")
-	case amount == 0 && expiryDay == old.ExpiryDay:
+	case verifiedCards != 0 && old.Role != types.StakeRole_STAKE_ROLE_GPU:
+		return none, types.ErrBootstrapInput.Wrap("only a GPU node has verified_cards")
+	case verifiedCards == 0 && old.Role == types.StakeRole_STAKE_ROLE_GPU && held != 0 && expiryDay > old.ExpiryDay:
+		return none, types.ErrBootstrapInput.Wrap("the loan of a GPU node is extended only with its verified_cards")
+	case amount == 0 && expiryDay == old.ExpiryDay && (verifiedCards == 0 || verifiedCards == old.VerifiedCards):
 		return none, types.ErrBootstrapInput.Wrap("the request changes nothing")
 	}
 	next := old
 	next.ExpiryDay = expiryDay
+	if verifiedCards != 0 {
+		next.VerifiedCards = verifiedCards
+	}
+	addressCap, err := addressLimit(params, old.Role, next.VerifiedCards)
+	if err != nil {
+		return none, err
+	}
+	if next.VerifiedCards != old.VerifiedCards && addressCap != 0 && held > addressCap {
+		return none, types.ErrBootstrapCap.Wrapf("the address holds %d of at most %d with %d cards", held, addressCap, next.VerifiedCards)
+	}
 	err = inBootstrapCache(ctx, func(ctx context.Context) error {
 		if amount > 0 {
-			units, err := k.lendFromPool(ctx, params, old.Role, held, amount, today)
+			units, err := k.lendFromPool(ctx, params, old.Role, held, amount, today, addressCap)
 			if err != nil {
 				return err
 			}
@@ -362,6 +378,7 @@ func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccA
 		}
 		return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventBootstrapAllocated{
 			AllocationId: next.AllocationId, Address: next.Address, Role: next.Role, Amount: shared.NewAmount(amount), ExpiryDay: expiryDay,
+			VerifiedCards: next.VerifiedCards,
 		})
 	})
 	if err != nil {
@@ -370,21 +387,39 @@ func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccA
 	return next, nil
 }
 
-// lendFromPool checks every limit, books amount as allocated and returns what
+// addressLimit is the most one address may hold in the role, or zero when only the cap
+// of the role applies. A GPU node may hold per_address_cap for each verified card, up to
+// per_cluster_cap; without the latter it counts as one card.
+func addressLimit(params types.StakebookParamsV1, role types.StakeRole, cards uint32) (uint64, error) {
+	for _, entry := range params.BootstrapRoleCaps {
+		if entry.Role != role {
+			continue
+		}
+		one, err := shared.ParseAmount(entry.PerAddressCap)
+		if err != nil || role != types.StakeRole_STAKE_ROLE_GPU || cards <= 1 {
+			return one, err
+		}
+		cluster, err := entry.ClusterCap()
+		if err != nil || cluster == 0 {
+			return one, err
+		}
+		return min(shared.SaturatingMulUint64(one, uint64(cards)), cluster), nil
+	}
+	return 0, nil
+}
+
+// lendFromPool checks every limit, addressCap for the address among them, books amount as allocated and returns what
 // the slot holds afterwards. A role without a cap gets nothing. An amount that
 // comes back does not give the daily allowance back.
-func (k Keeper) lendFromPool(ctx context.Context, params types.StakebookParamsV1, role types.StakeRole, held, amount, today uint64) (uint64, error) {
+func (k Keeper) lendFromPool(ctx context.Context, params types.StakebookParamsV1, role types.StakeRole, held, amount, today, addressCap uint64) (uint64, error) {
 	pool, err := k.BootstrapPool.Get(ctx)
 	if err != nil {
 		return 0, err
 	}
-	var roleCap, addressCap uint64
+	var roleCap uint64
 	for _, entry := range params.BootstrapRoleCaps {
 		if entry.Role == role {
 			if roleCap, err = shared.ParseAmount(entry.Cap); err != nil {
-				return 0, err
-			}
-			if addressCap, err = shared.ParseAmount(entry.PerAddressCap); err != nil {
 				return 0, err
 			}
 		}
