@@ -73,6 +73,11 @@ type Keeper struct {
 	// WorkerQuota holds, per operator and settlement period, the order value
 	// reserved by tasks that are not final and the value of the final ones.
 	WorkerQuota                         collections.Map[types.WorkerQuotaKeyPair, internaltypes.WorkerQuotaUsage]
+	// AdmissionCheck holds the checks of the nodes per model. The two indexes, by
+	// status and by the height a running check ends at, are rebuilt at genesis.
+	AdmissionCheck                      collections.Map[types.AdmissionCheckKey, types.AdmissionCheckState]
+	AdmissionCheckStatusIndex           collections.KeySet[types.AdmissionCheckIndexKey]
+	AdmissionCheckDeadlineIndex         collections.KeySet[types.AdmissionCheckIndexKey]
 	ServiceDescriptor                   collections.Map[types.ParticipantKeyPair, internaltypes.ServiceDescriptorStoreState]
 	CurrentServiceAddressIndex          collections.Map[types.CurrentServiceAddressIndexKeyPair, internaltypes.CurrentServiceAddressIndexStoreState]
 	TaskLiabilityReservation            collections.Map[types.TaskLiabilityReservationKeyTriple, internaltypes.TaskLiabilityStoreState]
@@ -586,6 +591,10 @@ func NewKeeper(
 	}
 
 	k.ModelAuditConfig = collections.NewMap(sb, types.ModelAuditConfigKey, "model_audit_config", shared.Hash32KeyCodec, codec.CollValue[types.ModelAuditConfigState](cdc))
+	admissionIndexCodec := collections.TripleKeyCodec(collections.Uint64Key, addressStringKeyCodec, shared.Hash32KeyCodec)
+	k.AdmissionCheck = collections.NewMap(sb, types.AdmissionCheckRowKey, "admission_check", collections.PairKeyCodec(addressStringKeyCodec, shared.Hash32KeyCodec), codec.CollValue[types.AdmissionCheckState](cdc))
+	k.AdmissionCheckStatusIndex = collections.NewKeySet(sb, types.AdmissionCheckStatusIndexKey, "admission_check_by_status", admissionIndexCodec)
+	k.AdmissionCheckDeadlineIndex = collections.NewKeySet(sb, types.AdmissionCheckDeadlineIndexKey, "admission_check_deadline", admissionIndexCodec)
 	k.SecurityFund = collections.NewItem(sb, types.SecurityFundStateKey, "security_fund_state", codec.CollValue[types.SecurityFundState](cdc))
 
 	k.EconUnbondingMaturityTime = collections.NewKeySet(sb, types.EconUnbondingMaturityTimeKey, "econ_unbonding_maturity_time", unbondingMaturityCodec)

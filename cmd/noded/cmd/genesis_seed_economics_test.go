@@ -128,8 +128,8 @@ func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 	}
 }
 
-// The same seed under a mainnet name is checked as that of a mainnet. None can start yet,
-// and that is the last check: a seed with the rule for locked material passes the others.
+// The same seed under a mainnet name is checked as that of a mainnet: it needs the rule
+// for locked material, and passes with it.
 func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	const chainID = "trueopen-1"
 	application := newSeedApp(t, chainID)
@@ -152,7 +152,7 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
-	require.ErrorContains(t, err, "verification.material_lock_rule 1 is not ready")
+	require.NoError(t, err)
 }
 
 func TestGenesisSeedEconomicsRefusals(t *testing.T) {

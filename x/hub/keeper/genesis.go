@@ -112,6 +112,9 @@ func (k Keeper) InitGenesis(ctx context.Context, genState types.GenesisState) er
 	if err := k.importWorkerQuotas(ctx, genState.WorkerQuotas); err != nil {
 		return err
 	}
+	if err := k.importAdmissionChecks(ctx, genState.AdmissionChecks); err != nil {
+		return err
+	}
 	for _, state := range genState.ServiceUnbondings {
 		id := shared.Hash32Key(state.UnbondingId)
 		if err := k.WriteUnbondingValue(ctx, types.NewUnbondingKey(state.OperatorAddress, id), state); err != nil {
@@ -681,6 +684,10 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	genesis.WorkerQuotas, err = k.exportWorkerQuotas(ctx)
+	if err != nil {
+		return nil, err
+	}
+	genesis.AdmissionChecks, err = k.exportAdmissionChecks(ctx)
 	if err != nil {
 		return nil, err
 	}

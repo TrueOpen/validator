@@ -476,6 +476,9 @@ func (k Keeper) v1ChargeLateSubmission(ctx context.Context, params types.TaskPar
 	if !booked {
 		return nil
 	}
+	if check, err := k.isAdmissionCheckTask(ctx, taskKey); err != nil || check {
+		return err
+	}
 	workerKey, err := k.v1WorkerKey(lock.Worker)
 	if err != nil {
 		return err

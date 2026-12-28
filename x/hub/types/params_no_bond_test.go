@@ -25,6 +25,13 @@ func TestNoBondParams(t *testing.T) {
 	require.NoError(t, params.Validate())
 	require.Equal(t, uint64(1_000_000_000), params.WaivedBondUnits())
 	require.Zero(t, DefaultHubParams().WaivedBondUnits())
+	require.False(t, params.AdmissionCheckRuleOn())
+	checked := noBondTestParams()
+	checked.NoBond.AdmissionCheckRule, checked.NoBond.AdmissionCheckDeadlineBlocks, checked.NoBond.AdmissionCheckRetryBlocks = 1, 9_000, 1_500
+	require.NoError(t, checked.Validate())
+	require.True(t, checked.AdmissionCheckRuleOn())
+	checked.NoBond.WaivedBond = shared.NewAmount(0)
+	require.NoError(t, checked.Validate(), "a node with a bond can be held to it too")
 
 	for name, tc := range map[string]struct {
 		change func(*HubParamsV2)
@@ -37,9 +44,13 @@ func TestNoBondParams(t *testing.T) {
 		"below a floor": {func(p *HubParamsV2) {
 			p.Service.WorkerBondFloorByTier = []WorkerBondFloorV1{{ResourceTier: 1, MinBond: shared.NewAmount(1_000_000_001)}}
 		}, "floor 1000000001 of tier 1"},
-		"check rule":     {func(p *HubParamsV2) { p.NoBond.AdmissionCheckRule = 1 }, "not supported by this version"},
-		"check deadline": {func(p *HubParamsV2) { p.NoBond.AdmissionCheckDeadlineBlocks = 1 }, "not supported by this version"},
-		"check retry":    {func(p *HubParamsV2) { p.NoBond.AdmissionCheckRetryBlocks = 1 }, "not supported by this version"},
+		"unknown rule":     {func(p *HubParamsV2) { p.NoBond.AdmissionCheckRule = 2 }, "is unknown"},
+		"times alone":      {func(p *HubParamsV2) { p.NoBond.AdmissionCheckDeadlineBlocks = 1 }, "need admission_check_rule 1"},
+		"rule alone":       {func(p *HubParamsV2) { p.NoBond.AdmissionCheckRule = 1 }, "deadline_blocks must be within"},
+		"no time to retry": {func(p *HubParamsV2) { p.NoBond.AdmissionCheckRule, p.NoBond.AdmissionCheckDeadlineBlocks = 1, 1 }, "retry_blocks must be within"},
+		"too long": {func(p *HubParamsV2) {
+			p.NoBond.AdmissionCheckRule, p.NoBond.AdmissionCheckRetryBlocks, p.NoBond.AdmissionCheckDeadlineBlocks = 1, 1, maxAdmissionCheckBlocks+1
+		}, "deadline_blocks must be within"},
 		"old schema": {func(p *HubParamsV2) {
 			p.SchemaVersion, p.Economics = HubParamsSchemaVersionV3, nil
 		}, "no_bond requires Hub schema_version 4"},

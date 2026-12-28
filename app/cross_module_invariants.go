@@ -41,14 +41,15 @@ func (app *App) EnsureCrossModuleReferences(ctx context.Context) error {
 	}
 	// V1 protocol: the switch checks MsgUpdateTaskParams and MsgUpdateHubParams
 	// run in both directions also hold for a state that did not come through
-	// those messages (a genesis, an upgrade). A chain with V1 off runs none.
+	// those messages (a genesis, an upgrade). A chain with V1 off must not have
+	// what needs it.
 	if windows.V1ProtocolEnabled {
 		if err := hubkeeper.ValidateV1SwitchAgainstHubParams(windows, hubParams); err != nil {
 			return fmt.Errorf("V1 protocol switch: %w", err)
 		}
-		if err := app.TaskKeeper.EnsureV1SwitchConsistent(ctx); err != nil {
-			return fmt.Errorf("V1 protocol switch: %w", err)
-		}
+	}
+	if err := app.TaskKeeper.EnsureV1SwitchConsistent(ctx); err != nil {
+		return fmt.Errorf("V1 protocol switch: %w", err)
 	}
 	if err := hubtypes.ValidateServiceUnbondingCoverage(hubParams.Service.ServiceUnbondingPeriodBlocks, hubParams.Service.UnbondingSlashSafetyMarginBlocks, hubtypes.ProfileChallengeOpenWindowMaxBlocks, windows.ChallengeResolveWindowBlocks, windows.EvidenceResponseWindowBlocks); err != nil {
 		return err

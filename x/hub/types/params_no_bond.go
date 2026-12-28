@@ -36,11 +36,14 @@ func validateNoBondParams(p HubParamsV2) error {
 	if err != nil {
 		return fmt.Errorf("no_bond.waived_bond: %w", err)
 	}
-	if n.AdmissionCheckRule != 0 || n.AdmissionCheckDeadlineBlocks != 0 || n.AdmissionCheckRetryBlocks != 0 {
-		return fmt.Errorf("no_bond.admission_check_rule is not supported by this version")
+	if err := validateAdmissionCheckParams(n); err != nil {
+		return err
 	}
 	if waived == 0 {
-		return fmt.Errorf("no_bond must be left out when every field of it is zero")
+		if n.AdmissionCheckRule == 0 {
+			return fmt.Errorf("no_bond must be left out when every field of it is zero")
+		}
+		return nil
 	}
 	if waived > maxWaivedBond {
 		return fmt.Errorf("no_bond.waived_bond must be at most %d", maxWaivedBond)

@@ -53,6 +53,8 @@ type HubParamsSnapshot struct {
 	WorkerQuota WorkerQuotaTerms
 	// WaivedBond is no_bond.waived_bond, zero on a chain where every node needs a bond.
 	WaivedBond uint64
+	// AdmissionCheckRule is no_bond.admission_check_rule.
+	AdmissionCheckRule uint32
 }
 
 type EndBlockBudgetSnapshot struct {

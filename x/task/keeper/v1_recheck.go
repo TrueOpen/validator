@@ -184,7 +184,8 @@ func (k Keeper) v1CountRecheckReports(ctx context.Context, taskKey types.TaskKey
 
 // v1RecheckTrigger starts the recheck of an audited order whose material cannot
 // be had, once per order. A later reason on the same order goes on with the same
-// recheck and only has the Worker's orders audited again.
+// recheck and only has the Worker's orders audited again. The order of an
+// admission check starts none.
 func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, reason types.RecheckReasonV1, height uint64) error {
 	params, err := k.ParamsForTask(ctx, taskKey)
 	if err != nil || !params.Verification.RecheckOn() {
@@ -196,6 +197,9 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 	}
 	if meta.RecheckOpen || !meta.Sampled || meta.Worker == "" || !v1AuditIsOpen(meta) {
 		return nil
+	}
+	if check, err := k.isAdmissionCheckTask(ctx, taskKey); err != nil || check {
+		return err
 	}
 	if clock, found, err := k.v1Clock(ctx); err != nil || (found && v1ClockPaused(clock)) {
 		return err
