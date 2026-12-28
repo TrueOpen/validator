@@ -27,6 +27,7 @@ var (
 	_ stakebooktypes.ServiceBondHub   = StakebookHub{}
 	_ stakebooktypes.ServiceBondCover = StakebookHub{}
 	_ stakebooktypes.GatewayOrderView = StakebookHub{}
+	_ stakebooktypes.OperatorRegistry = StakebookHub{}
 )
 
 func ProvideStakebookHub(hub hubkeeper.Keeper) StakebookHub {
@@ -79,4 +80,12 @@ func (h StakebookHub) ProtocolFeeParts(ctx context.Context) (gatewayBps, validat
 
 func (h StakebookHub) HasOpenGatewayOrders(ctx context.Context, gateway sdk.AccAddress, acceptedBefore uint64) (bool, error) {
 	return h.task.HasOpenGatewayOrders(ctx, gateway, acceptedBefore)
+}
+
+func (h StakebookHub) IsGPUNode(ctx context.Context, address sdk.AccAddress) (bool, error) {
+	return h.hub.IsGPUNode(ctx, address)
+}
+
+func (h StakebookHub) IsGateway(ctx context.Context, address sdk.AccAddress) (bool, error) {
+	return h.hub.IsGateway(ctx, address)
 }

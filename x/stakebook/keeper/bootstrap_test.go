@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
 	"time"
 
 	storetypes "cosmossdk.io/store/types"
+	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cosmos/cosmos-sdk/codec"
 	addresscodec "github.com/cosmos/cosmos-sdk/codec/address"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -21,6 +23,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/address"
 	authkeeper "github.com/cosmos/cosmos-sdk/x/auth/keeper"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -90,6 +93,7 @@ type bootstrapFakeHub struct {
 	*bootstrapFakeBase
 	busy      map[string]bool
 	covered   map[string]bool
+	stranger  map[string]bool // not registered
 	unknown   map[string]bool
 	bonds     map[string]uint64
 	refuse    bool
@@ -126,6 +130,26 @@ func (f *bootstrapFakeHub) HasOpenGatewayOrders(_ context.Context, gateway sdk.A
 	return f.busy[string(gateway)], nil
 }
 
+func (f *bootstrapFakeHub) IsGateway(_ context.Context, address sdk.AccAddress) (bool, error) {
+	return !f.stranger[string(address)], nil
+}
+func (f *bootstrapFakeHub) IsGPUNode(ctx context.Context, address sdk.AccAddress) (bool, error) {
+	return f.IsGateway(ctx, address)
+}
+
+// bootstrapConsensus knows the same strangers as the hub.
+type bootstrapConsensus struct {
+	types.ConsensusValidators
+	hub *bootstrapFakeHub
+}
+
+func (c bootstrapConsensus) GetValidator(_ context.Context, address sdk.ValAddress) (stakingtypes.Validator, error) {
+	if c.hub.stranger[string(address)] {
+		return stakingtypes.Validator{}, stakingtypes.ErrNoValidatorFound
+	}
+	return stakingtypes.Validator{}, nil
+}
+
 type bootstrapFixture struct {
 	k        Keeper
 	ctx      sdk.Context
@@ -154,9 +178,10 @@ func newBootstrapFixture(t *testing.T, change ...func(*types.GenesisState)) *boo
 	base := &bootstrapFakeBase{enabled: true, accounts: map[string]sdk.AccountI{}, modules: map[string]uint64{
 		types.BootstrapPoolModuleName: bootstrapPoolSize, "emission": 10 * bootstrapPoolSize,
 	}}
-	hub := &bootstrapFakeHub{bootstrapFakeBase: base, busy: map[string]bool{}, covered: map[string]bool{}, unknown: map[string]bool{}, bonds: map[string]uint64{}}
+	hub := &bootstrapFakeHub{bootstrapFakeBase: base, busy: map[string]bool{}, covered: map[string]bool{}, stranger: map[string]bool{}, unknown: map[string]bool{}, bonds: map[string]uint64{}}
 	f := &bootstrapFixture{hub: hub, operator: bootstrapHolder(60_000)}
 	f.k, f.ctx, f.key = newBootstrapKeeper(t, base, hub)
+	f.k.SetOperatorLinks(bootstrapConsensus{hub: hub}, nil)
 	gs := types.DefaultGenesis()
 	gs.BootstrapPool.Available = shared.NewAmount(bootstrapPoolSize)
 	gs.Params.BootstrapOperatorAddress = f.address(t, f.operator)
@@ -179,9 +204,17 @@ func (f *bootstrapFixture) atDay(day uint64) {
 	f.ctx = f.ctx.WithBlockTime(time.Unix(int64(day*bootstrapDaySeconds), 0)).WithBlockHeight(f.ctx.BlockHeight() + 1)
 }
 
+// oneCard is what the operator verified of a GPU node, and zero in the other roles.
+func oneCard(role uint32) uint32 {
+	if role == roleGPU {
+		return 1
+	}
+	return 0
+}
+
 func (f *bootstrapFixture) lend(t *testing.T, holder sdk.AccAddress, role uint32, amount, expiry uint64) {
 	t.Helper()
-	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, expiry))
+	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, expiry, oneCard(role)))
 }
 
 func (f *bootstrapFixture) held(t *testing.T, holder sdk.AccAddress, role uint32) uint64 {
@@ -238,6 +271,7 @@ func TestAllocateRefusals(t *testing.T) {
 		"role beyond int32":      {role: 1<<32 - 1, amount: 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapInput},
 		"no holder":              {holder: sdk.AccAddress{}, role: roleGPU, amount: 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapInput},
 		"expires today":          {role: roleGPU, amount: 1, expiry: bootstrapStart, want: types.ErrBootstrapInput},
+		"beyond the term":        {role: roleGPU, amount: 1, expiry: bootstrapStart + 181, want: types.ErrBootstrapInput},
 		"extends nothing":        {role: roleGPU, amount: 0, expiry: bootstrapStart + 1, want: types.ErrBootstrapInput},
 		"more than the pool":     {role: roleGPU, amount: bootstrapPoolSize + 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapCap},
 		"overflow":               {role: roleGPU, amount: 1<<64 - 1, expiry: bootstrapStart + 1, want: types.ErrBootstrapCap},
@@ -262,10 +296,23 @@ func TestAllocateRefusals(t *testing.T) {
 				tc.holder = holder
 			}
 			before := f.dump()
-			require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, tc.operator, tc.holder, tc.role, tc.amount, tc.expiry), tc.want)
+			require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, tc.operator, tc.holder, tc.role, tc.amount, tc.expiry, 0), tc.want)
 			require.Equal(t, before, f.dump())
 		})
 	}
+}
+
+// Funds are lent for 180 days at most, counted from the day of the request.
+func TestLongestTermOfALoan(t *testing.T) {
+	f := newBootstrapFixture(t)
+	holder := bootstrapHolder(1)
+	f.lend(t, holder, roleGPU, 100, bootstrapStart+180)
+	extend := func() error {
+		return f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 0, bootstrapStart+181, 1)
+	}
+	require.ErrorIs(t, extend(), types.ErrBootstrapInput)
+	f.ctx = f.ctx.WithBlockTime(f.ctx.BlockTime().Add(24 * time.Hour))
+	require.NoError(t, extend())
 }
 
 func TestPresetHasNoOperator(t *testing.T) {
@@ -288,6 +335,71 @@ func TestPresetLimitsOneGPUAddress(t *testing.T) {
 	}
 }
 
+// The funds of a GPU node grow with its verified cards, up to the cap of a cluster.
+func TestSeveralCardsOfOneGPUAddress(t *testing.T) {
+	const one, cluster = uint64(300), uint64(1_000)
+	f := newBootstrapFixture(t, func(gs *types.GenesisState) {
+		gs.Params.BootstrapRoleCaps[0].PerAddressCap = shared.NewAmount(one)
+		gs.Params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(cluster)
+		gs.Params.BootstrapRoleCaps[1].PerAddressCap = shared.NewAmount(one)
+	})
+	node, day := bootstrapHolder(1), bootstrapStart+30
+	lend := func(role uint32, amount uint64, cards uint32) error {
+		return f.k.AllocateBootstrapFor(f.ctx, f.operator, node, role, amount, day, cards)
+	}
+	slot := func() types.BootstrapSlot {
+		slot, _, err := f.k.slotOf(f.ctx, node, roleGPU)
+		require.NoError(t, err)
+		return slot
+	}
+	require.ErrorIs(t, lend(roleGPU, one+1, 0), types.ErrBootstrapCap, "nobody verified a card: it counts as one")
+	require.NoError(t, lend(roleGPU, one, 0))
+	require.ErrorIs(t, lend(roleGPU, 1, 1), types.ErrBootstrapCap)
+	require.ErrorIs(t, lend(roleGPU, one+1, 2), types.ErrBootstrapCap)
+	require.Zero(t, slot().VerifiedCards, "a refused request leaves nothing")
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	require.NoError(t, lend(roleGPU, one, 2))
+	events := f.ctx.EventManager().Events()
+	event, err := sdk.ParseTypedEvent(abci.Event(events[len(events)-1]))
+	require.NoError(t, err)
+	require.Equal(t, uint32(2), event.(*types.EventBootstrapAllocated).VerifiedCards)
+	require.Equal(t, uint32(2), slot().VerifiedCards)
+	require.ErrorIs(t, lend(roleGPU, 1, 0), types.ErrBootstrapCap, "the number stays")
+	require.ErrorIs(t, lend(roleGPU, 0, 1), types.ErrBootstrapCap, "it holds more than one card allows")
+	require.ErrorIs(t, lend(roleGPU, 0, 2), types.ErrBootstrapInput, "nothing changes")
+	require.NoError(t, lend(roleGPU, 0, 3), "only the number changes")
+	require.NoError(t, lend(roleGPU, one, 0))
+	require.ErrorIs(t, lend(roleGPU, cluster-3*one+1, math.MaxUint32), types.ErrBootstrapCap, "the cluster cap")
+	require.NoError(t, lend(roleGPU, cluster-3*one, math.MaxUint32))
+
+	require.ErrorIs(t, lend(roleValidator, 1, 2), types.ErrBootstrapInput, "only a GPU node has cards")
+	require.NoError(t, lend(roleValidator, one, 0))
+	require.ErrorIs(t, lend(roleValidator, 1, 0), types.ErrBootstrapCap)
+
+	require.ErrorContains(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, node, roleGPU, 0, day+1, 0), "extended only with its verified_cards")
+	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, node, roleGPU, 0, day+1, 4))
+	require.Equal(t, uint32(4), slot().VerifiedCards)
+	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, node, roleValidator, 0, day+1, 0), "the others have no cards")
+
+	// Without the cluster cap, cards change nothing.
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.BootstrapRoleCaps[0].PerClusterCap = shared.NewAmount(0)
+	require.NoError(t, params.Validate())
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(2), roleGPU, one+1, day, 9), types.ErrBootstrapCap)
+
+	exported, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	for i, slot := range exported.BootstrapSlots {
+		if slot.Role == types.StakeRole_STAKE_ROLE_VALIDATOR {
+			exported.BootstrapSlots[i].VerifiedCards = 1
+		}
+	}
+	k, ctx, _ := newBootstrapKeeper(t, f.hub.bootstrapFakeBase, f.hub)
+	require.ErrorContains(t, k.InitGenesis(ctx, *exported), "bootstrap_slots")
+}
+
 // TestFrozenFundsUseUpTheRoleCap lends to a new cheat after every slash. The role
 // can lose its own cap and no more, unless governance decides otherwise.
 func TestFrozenFundsUseUpTheRoleCap(t *testing.T) {
@@ -299,7 +411,7 @@ func TestFrozenFundsUseUpTheRoleCap(t *testing.T) {
 		})
 		lent := uint64(0)
 		for i := 0; i < 30; i++ {
-			err := f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(i), roleGPU, loan, bootstrapStart+30)
+			err := f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(i), roleGPU, loan, bootstrapStart+30, 0)
 			if err != nil {
 				require.ErrorIs(t, err, types.ErrBootstrapCap)
 				break
@@ -324,7 +436,7 @@ func TestFrozenFundsUseUpTheRoleCap(t *testing.T) {
 		require.NoError(t, err)
 		params.FrozenReleasesRoleCap = !releases
 		require.NoError(t, f.k.Params.Set(f.ctx, params))
-		err = f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(101), roleGPU, loan, bootstrapStart+30)
+		err = f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(101), roleGPU, loan, bootstrapStart+30, 0)
 		if releases {
 			require.ErrorIs(t, err, types.ErrBootstrapCap)
 		} else {
@@ -386,7 +498,7 @@ func TestDailyAllowance(t *testing.T) {
 	f := newBootstrapFixture(t, func(gs *types.GenesisState) { gs.Params.BootstrapDailyAllocationCap = shared.NewAmount(100) })
 	f.lend(t, bootstrapHolder(1), roleChannel, 100, bootstrapStart+5)
 	require.NoError(t, f.k.RecallBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleChannel, 100))
-	err := f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(2), roleChannel, 1, bootstrapStart+5)
+	err := f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(2), roleChannel, 1, bootstrapStart+5, 0)
 	require.ErrorIs(t, err, types.ErrBootstrapCap, "a recall does not give the day back")
 	f.atDay(bootstrapStart + 1)
 	f.lend(t, bootstrapHolder(2), roleChannel, 100, bootstrapStart+5)
@@ -462,7 +574,7 @@ func TestReplacementThatFailsChangesNothing(t *testing.T) {
 	f.lend(t, bootstrapHolder(2), roleGateway, 1_000, bootstrapStart+30)
 	before, money := f.dump(), f.hub.modules["emission"]
 	f.hub.refuse = true
-	require.ErrorContains(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1, bootstrapStart+30), "the hub refuses")
+	require.ErrorContains(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1, bootstrapStart+30, 0), "the hub refuses")
 	require.ErrorContains(t, f.k.RecallBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1), "the hub refuses")
 	_, err := f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", bootstrapHolder(1), roleGPU, 10)
 	require.ErrorContains(t, err, "the bond has ended")
@@ -644,7 +756,7 @@ func TestRecallEndsASlotInUse(t *testing.T) {
 		f := newBootstrapFixture(t)
 		holder := bootstrapHolder(1)
 		key := string(holder)
-		f.lend(t, holder, role, 100, bootstrapStart+300)
+		f.lend(t, holder, role, 100, bootstrapStart+types.MaxBootstrapTermDays)
 		f.hub.busy[key], f.hub.told = true, nil
 		recall := func(amount uint64) error { return f.k.RecallBootstrapFor(f.ctx, f.operator, holder, role, amount) }
 
@@ -735,11 +847,22 @@ func TestBusySlotsDoNotBlockTheOthers(t *testing.T) {
 	require.False(t, set)
 }
 
-// TestWithoutTheHubNothingIsTakenBack uses the hub as it is today, which cannot
-// tell whether a node has open work.
+// bootstrapRegistryHub knows who is registered and nothing else.
+type bootstrapRegistryHub struct{ *bootstrapFakeBase }
+
+func (bootstrapRegistryHub) IsGateway(context.Context, sdk.AccAddress) (bool, error) {
+	return true, nil
+}
+func (bootstrapRegistryHub) IsGPUNode(context.Context, sdk.AccAddress) (bool, error) {
+	return true, nil
+}
+
+// TestWithoutTheHubNothingIsTakenBack uses a hub that cannot tell whether a node has
+// open work.
 func TestWithoutTheHubNothingIsTakenBack(t *testing.T) {
 	base := &bootstrapFakeBase{enabled: true, modules: map[string]uint64{types.BootstrapPoolModuleName: bootstrapPoolSize, "emission": 10}}
-	k, ctx, _ := newBootstrapKeeper(t, base, base)
+	k, ctx, _ := newBootstrapKeeper(t, base, bootstrapRegistryHub{base})
+	k.SetOperatorLinks(bootstrapConsensus{hub: &bootstrapFakeHub{}}, nil)
 	operator := bootstrapHolder(9)
 	gs := types.DefaultGenesis()
 	gs.BootstrapPool.Available = shared.NewAmount(bootstrapPoolSize)
@@ -747,10 +870,10 @@ func TestWithoutTheHubNothingIsTakenBack(t *testing.T) {
 	gs.Params.BootstrapOperatorAddress, err = k.addressCodec.BytesToString(operator)
 	require.NoError(t, err)
 	require.NoError(t, k.InitGenesis(ctx, *gs))
-	require.ErrorIs(t, k.AllocateBootstrapFor(ctx, operator, bootstrapHolder(0), roleGPU, 10, bootstrapStart+1), types.ErrNotImplemented)
+	require.ErrorIs(t, k.AllocateBootstrapFor(ctx, operator, bootstrapHolder(0), roleGPU, 10, bootstrapStart+1, 0), types.ErrNotImplemented)
 	roles := []uint32{roleGateway, roleValidator, roleChannel}
 	for i, role := range roles {
-		require.NoError(t, k.AllocateBootstrapFor(ctx, operator, bootstrapHolder(i), role, 10, bootstrapStart+1))
+		require.NoError(t, k.AllocateBootstrapFor(ctx, operator, bootstrapHolder(i), role, 10, bootstrapStart+1, 0))
 	}
 	require.ErrorIs(t, k.RecallBootstrapFor(ctx, operator, bootstrapHolder(0), roleGateway, 10), types.ErrNotImplemented)
 	ctx = ctx.WithBlockTime(time.Unix(int64((bootstrapStart+1)*bootstrapDaySeconds), 0))
@@ -834,7 +957,7 @@ func TestSlashReturnsWhatItFroze(t *testing.T) {
 	require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
 
 	// Frozen funds cannot be lent again.
-	err = f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, bootstrapPoolSize-999, bootstrapStart+30)
+	err = f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, bootstrapPoolSize-999, bootstrapStart+30, 0)
 	require.ErrorIs(t, err, types.ErrBootstrapCap)
 }
 
@@ -863,7 +986,7 @@ func TestBlacklist(t *testing.T) {
 	sum := sha256.Sum256(key.Bytes())
 	require.Equal(t, sum[:], entry.KeyFingerprint)
 	for _, addr := range []sdk.AccAddress{holder, twin} {
-		require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, addr, roleGPU, 1, bootstrapStart+30), types.ErrBlacklisted)
+		require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, addr, roleGPU, 1, bootstrapStart+30, 0), types.ErrBlacklisted)
 		answer, err := NewQueryServerImpl(f.k).BootstrapSlot(f.ctx, &types.QueryBootstrapSlotRequest{Address: f.address(t, addr)})
 		require.NoError(t, err)
 		require.True(t, answer.Blacklisted)
@@ -901,7 +1024,7 @@ func TestBlacklistWithoutAKnownKey(t *testing.T) {
 	f := newBootstrapFixture(t)
 	_, err := f.k.SlashBootstrap(f.ctx, bootstrapHolder(1), roleGPU, 0, true)
 	require.NoError(t, err)
-	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1, bootstrapStart+1), types.ErrBlacklisted)
+	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, bootstrapHolder(1), roleGPU, 1, bootstrapStart+1, 0), types.ErrBlacklisted)
 	f.lend(t, bootstrapHolder(2), roleGPU, 1, bootstrapStart+1) // another account without a key is not affected
 	require.NoError(t, f.k.EnsureBootstrapInvariant(f.ctx))
 }
@@ -919,7 +1042,7 @@ func TestDisabledChainKeepsTheBootstrapBook(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrDisabled)
 	_, err = server.RemoveBlacklistEntry(f.ctx, &types.MsgRemoveBlacklistEntry{})
 	require.ErrorIs(t, err, types.ErrDisabled)
-	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 1, bootstrapStart+9), types.ErrDisabled)
+	require.ErrorIs(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 1, bootstrapStart+9, 0), types.ErrDisabled)
 	require.ErrorIs(t, f.k.RecallBootstrapFor(f.ctx, f.operator, holder, roleGPU, 1), types.ErrDisabled)
 	_, err = f.k.ReplaceBootstrap(f.ctx, bootstrapRewardDay, "emission", holder, roleGPU, 1)
 	require.ErrorIs(t, err, types.ErrDisabled)
@@ -1060,7 +1183,7 @@ func TestRandomBook(t *testing.T) {
 			before := f.held(t, holder, role)
 			switch random.Intn(9) {
 			case 0, 1, 2:
-				if err := f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, day+uint64(random.Intn(6))); err == nil {
+				if err := f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, day+uint64(random.Intn(6)), oneCard(role)); err == nil {
 					require.Equal(t, before+amount, f.held(t, holder, role))
 				}
 			case 3:

@@ -76,36 +76,44 @@ func v1ReceiptGross(units uint64, budget types.TaskBudgetState) (uint64, error) 
 }
 
 // v1ReceiptAdmission loads the audit record of a V1 task whose receipt is
-// about to be accepted and applies the slow-channel quota: outside an outage
-// pause a Worker may hold at most max_unattested_slow_receipts_per_period
-// unchecked slow receipts per settlement period.
+// about to be accepted and applies the slow-channel quota (v1SlowQuotaFull).
+// With receipt_worker_window_blocks a receipt over the quota is not refused:
+// v1OnReceiptAccepted has it audited.
 func (k Keeper) v1ReceiptAdmission(ctx context.Context, taskKey types.TaskKey, worker string, attest *v1ReceiptAttestation, params types.TaskParamsV1, _ uint64) (types.TaskAuditMetaState, error) {
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil || meta.Worker != worker || meta.ReceiptHeight != 0 {
 		return meta, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no open audit record")
 	}
-	if attest != nil {
+	if attest != nil || params.Verification.ReceiptWindowOn() {
 		return meta, nil
 	}
-	clock, _, err := k.v1Clock(ctx)
+	full, err := k.v1SlowQuotaFull(ctx, meta, params)
 	if err != nil {
 		return meta, err
 	}
-	if v1ClockPaused(clock) {
-		return meta, nil
-	}
-	workerKey, err := k.sessionAddressToStore("worker_operator_address", worker)
-	if err != nil {
-		return meta, err
-	}
-	count, err := k.V1.WorkerSlowCnt.Get(ctx, v1ActorPeriodKey(workerKey, meta.DispatchPeriod))
-	if err != nil && !errIsNotFound(err) {
-		return meta, err
-	}
-	if count >= params.Verification.MaxUnattestedSlowReceiptsPerPeriod {
+	if full {
 		return meta, errorsmod.Wrap(types.ErrSlowChannelQuotaExceeded, "the Worker holds the period's maximum of unchecked slow-channel receipts")
 	}
 	return meta, nil
+}
+
+// v1SlowQuotaFull reports whether, outside an outage pause, the Worker holds
+// max_unattested_slow_receipts_per_period unchecked slow receipts of the task's
+// settlement period.
+func (k Keeper) v1SlowQuotaFull(ctx context.Context, meta types.TaskAuditMetaState, params types.TaskParamsV1) (bool, error) {
+	clock, _, err := k.v1Clock(ctx)
+	if err != nil || v1ClockPaused(clock) {
+		return false, err
+	}
+	workerKey, err := k.sessionAddressToStore("worker_operator_address", meta.Worker)
+	if err != nil {
+		return false, err
+	}
+	count, err := k.V1.WorkerSlowCnt.Get(ctx, v1ActorPeriodKey(workerKey, meta.DispatchPeriod))
+	if err != nil && !errIsNotFound(err) {
+		return false, err
+	}
+	return count >= params.Verification.MaxUnattestedSlowReceiptsPerPeriod, nil
 }
 
 // v1NoteOpsForce counts a forced audit against the Task Builder that asked
@@ -187,7 +195,8 @@ func (k Keeper) v1FenwickNote(ctx context.Context, meta *types.TaskAuditMetaStat
 // figure), and queued for the draw anchored at this block.
 //
 // Slow channel: the receipt is entered without revenue and waits for the Task
-// Builder's check.
+// Builder's check. One over the quota (receipt_worker_window_blocks only) does
+// not wait: it is billing-pending at once, so it is always audited.
 func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, receipt types.InferReceiptV3, budget types.TaskBudgetState, attest *v1ReceiptAttestation, taskType shared.TaskType, height uint64, params types.TaskParamsV1) error {
 	payable, err := v1PayableUnits(taskType, budget, receipt.GeneratedTokenCount, receipt.GeneratedTokenCount)
 	if err != nil {
@@ -200,12 +209,23 @@ func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, 
 	meta.ReceiptHeight = height
 	meta.ReceiptGrossAmount = shared.NewAmount(gross)
 	if attest == nil {
+		full, err := k.v1SlowQuotaFull(ctx, meta, params)
+		if err != nil {
+			return err
+		}
 		meta.BillingStatus = types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW
 		if err := k.v1FenwickNote(ctx, &meta, 1, 0); err != nil {
 			return err
 		}
 		if err := k.v1AddSlowCount(ctx, meta.Worker, meta.DispatchPeriod, 1); err != nil {
 			return err
+		}
+		if full {
+			meta.BillingStatus = types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING
+			if err := k.v1EnqueueDraw(ctx, taskKey, &meta, height); err != nil {
+				return err
+			}
+			return k.V1.AuditMeta.Set(ctx, taskKey, meta)
 		}
 		due, overflow := checkedHeightAdd(height, params.Verification.SlowReceiptCheckWindowBlocks)
 		if overflow {

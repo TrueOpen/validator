@@ -12,6 +12,7 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -35,6 +36,8 @@ func (app *App) taskEconHooks() taskkeeper.EconHooks {
 		Policy:  taskEmissionPolicy{emission: app.EmissionKeeper, addresses: codec},
 		Gateway: app.StakebookKeeper,
 		Review:  reviewAuthority{app.CustodyKeeper},
+
+		KeepsV1On: shieldtypes.RequiresMainnetSafeguards,
 	}
 }
 
@@ -105,7 +108,8 @@ func emissionOrderFlow(flow tasktypes.OrderFlow) emissiontypes.OrderFlow {
 		Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
 		ComputeAmount: flow.ComputeAmount, InferenceFee: flow.InferenceFee,
 		// Both sides number the kinds alike; x/emission refuses an unknown one.
-		Basis: emissiontypes.DispatchBasis(flow.Basis),
+		Basis:         emissiontypes.DispatchBasis(flow.Basis),
+		GatewayUnpaid: flow.GatewayUnpaid,
 	}
 	for _, fee := range flow.CheckerFees {
 		converted.CheckerFees = append(converted.CheckerFees, emissiontypes.CheckerFee{Checker: fee.Checker, Amount: fee.Amount})

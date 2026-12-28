@@ -140,11 +140,11 @@ func (k Keeper) reportLate(ctx context.Context, row types.UnreportedOrderState) 
 		}
 		fees[i].Verifier = fee.CheckerAddress
 	}
-	counted, reason, day, err := k.writeFlow(ctx, core, budget, assignment.WinnerWorker, row.OutputTokens, compute, fees)
+	settlement, err := k.ReadTaskSettlement(ctx, key)
 	if err != nil {
 		return err
 	}
-	settlement, err := k.ReadTaskSettlement(ctx, key)
+	counted, reason, day, err := k.writeFlow(ctx, core, budget, assignment.WinnerWorker, row.OutputTokens, compute, fees, settlement.GatewayFeeToSecurityFund)
 	if err != nil {
 		return err
 	}

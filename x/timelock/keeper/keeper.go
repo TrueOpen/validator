@@ -32,12 +32,17 @@ type Keeper struct {
 	NextOperationID collections.Item[uint64]
 	// Queue holds (executable_time, id) of every queued operation.
 	Queue collections.KeySet[queueKey]
+	// PendingCanceller is the address that may take the seat of the canceller.
+	PendingCanceller collections.Item[string]
+	// Emergency is what the emergency lane remembers.
+	Emergency collections.Item[types.EmergencyLaneState]
 }
 
 // lateDependencies holds what depinject cannot give, because x/custody needs this
 // module.
 type lateDependencies struct {
 	checkCanceller func(ctx context.Context, address string) error
+	emergency      EmergencyDeps
 }
 
 // SetCancellerCheck sets what refuses a new canceller, an empty one included. The
@@ -50,6 +55,9 @@ func (k Keeper) SetCancellerCheck(check func(ctx context.Context, address string
 func (k Keeper) CheckWiring() error {
 	if k.late == nil || k.late.checkCanceller == nil {
 		return fmt.Errorf("timelock: SetCancellerCheck was not called")
+	}
+	if deps := k.late.emergency; deps.Upgrades == nil || deps.Seats == nil || deps.Validators == nil {
+		return fmt.Errorf("timelock: SetEmergencyDeps was not called")
 	}
 	return nil
 }
@@ -77,6 +85,8 @@ func NewKeeper(
 		NextOperationID: collections.NewItem(sb, types.NextOperationIDKey, "next_operation_id", collections.Uint64Value),
 		Queue: collections.NewKeySet(sb, types.QueuePrefix, "queue",
 			collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)),
+		PendingCanceller: collections.NewItem(sb, types.PendingCancellerKey, "pending_canceller", collections.StringValue),
+		Emergency:        collections.NewItem(sb, types.EmergencyKey, "emergency", codec.CollValue[types.EmergencyLaneState](cdc)),
 	}
 	schema, err := sb.Build()
 	if err != nil {
@@ -108,6 +118,19 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	}
 	if err := k.checkParams(ctx, gs.Params); err != nil {
 		return err
+	}
+	if gs.PendingCancellerAddress != "" {
+		if _, err := k.addressCodec.StringToBytes(gs.PendingCancellerAddress); err != nil {
+			return fmt.Errorf("pending_canceller_address: %w", err)
+		}
+		if err := k.PendingCanceller.Set(ctx, gs.PendingCancellerAddress); err != nil {
+			return err
+		}
+	}
+	if gs.Emergency != nil {
+		if err := k.Emergency.Set(ctx, *gs.Emergency); err != nil {
+			return err
+		}
 	}
 	if err := k.Params.Set(ctx, gs.Params); err != nil {
 		return err
@@ -144,6 +167,14 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 	}
 	if gs.NextOperationId, err = k.NextOperationID.Get(ctx); err != nil {
 		return nil, err
+	}
+	if gs.PendingCancellerAddress, err = k.pendingCanceller(ctx); err != nil {
+		return nil, err
+	}
+	if lane, found, err := k.lane(ctx); err != nil {
+		return nil, err
+	} else if found {
+		gs.Emergency = &lane
 	}
 	if gs.Operations, err = modulekit.ExportRows(ctx, "operations", k.Operations); err != nil {
 		return nil, err

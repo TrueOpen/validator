@@ -14,6 +14,7 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // The transaction policy (x/hub TxPolicyParamsV1) is the rule on fees that every
@@ -54,6 +55,21 @@ type txPolicyHub interface {
 type txPolicyTask interface {
 	OpenDuty(ctx context.Context, msg sdk.Msg) (string, bool)
 	GatewayOf(ctx context.Context, signer string) (string, bool)
+}
+
+// policyDuties adds the duty of a validator to those of x/task.
+type policyDuties struct {
+	txPolicyTask
+	emergency interface {
+		EmergencyDuty(ctx context.Context, msg *timelocktypes.MsgSignEmergencyUpgrade) (string, bool)
+	}
+}
+
+func (d policyDuties) OpenDuty(ctx context.Context, msg sdk.Msg) (string, bool) {
+	if sign, ok := msg.(*timelocktypes.MsgSignEmergencyUpgrade); ok {
+		return d.emergency.EmergencyDuty(ctx, sign)
+	}
+	return d.txPolicyTask.OpenDuty(ctx, msg)
 }
 
 type txPolicyCustody interface {
@@ -97,7 +113,8 @@ var txPolicyQuotas = func() map[string]hubtypes.ProtocolQuotaBucketKind {
 }()
 
 func isDutyMsg(url string) bool {
-	return slices.Contains(hubtypes.NodeDutyMsgTypeURLs, url) || slices.Contains(hubtypes.GatewayDutyMsgTypeURLs, url)
+	return slices.Contains(hubtypes.NodeDutyMsgTypeURLs, url) || slices.Contains(hubtypes.GatewayDutyMsgTypeURLs, url) ||
+		slices.Contains(hubtypes.ValidatorDutyMsgTypeURLs, url)
 }
 
 // txStanding is what the chain knows about a transaction besides its fee.

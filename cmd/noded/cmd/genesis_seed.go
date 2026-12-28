@@ -70,7 +70,8 @@ type genesisSeed struct {
 }
 
 // genesisSeedSlashingParams are fractions of the stake, "0.05" being 5%. A
-// field left out is 0; a production chain needs a positive double-sign one.
+// field left out is 0; a production chain needs at least
+// app.MainnetMinDoubleSignSlash for double signing.
 type genesisSeedSlashingParams struct {
 	SlashFractionDoubleSign string `json:"slash_fraction_double_sign,omitempty"`
 	SlashFractionDowntime   string `json:"slash_fraction_downtime,omitempty"`
@@ -98,8 +99,8 @@ func (s genesisSeedSlashingParams) apply(params *slashingtypes.Params, chainID s
 		}
 		*field.target = fraction
 	}
-	if shieldtypes.RequiresMainnetSafeguards(chainID) && !params.SlashFractionDoubleSign.IsPositive() {
-		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be positive for chain %q", chainID)
+	if shieldtypes.RequiresMainnetSafeguards(chainID) && params.SlashFractionDoubleSign.LT(app.MainnetMinDoubleSignSlash) {
+		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be at least %s for chain %q", app.MainnetMinDoubleSignSlash, chainID)
 	}
 	return nil
 }

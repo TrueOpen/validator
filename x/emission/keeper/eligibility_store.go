@@ -30,8 +30,8 @@ type EligibilityStore struct {
 	// WorkerShares is the largest part of a model's dispatch weight a node had on
 	// a day, out of types.ShareDenominator.
 	WorkerShares collections.Map[workerShareKey, uint64]
-	// WorkerBonds is the largest bond a node had in the pool on a day, bootstrap
-	// funds included.
+	// WorkerBonds is the largest bond a node had on a day: in the pool, bootstrap funds
+	// included, or its own when a check fee of it was recorded.
 	WorkerBonds collections.Map[collections.Pair[uint64, string], uint64]
 	// ShareTotals has a row for every day and model the shares were read for: the
 	// weight of the pool at the last read.

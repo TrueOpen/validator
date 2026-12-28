@@ -15,8 +15,10 @@ const (
 	maxParamDays   = uint32(365)
 	// minUnbondDays is the shortest unbonding time governance may set for channels,
 	// gateways and validators. Hub has the same limit for GPU nodes.
-	minUnbondDays          = uint32(14)
-	maxExpiriesPerBlock    = uint32(1_000)
+	minUnbondDays       = uint32(14)
+	maxExpiriesPerBlock = uint32(1_000)
+	// MaxBootstrapTermDays is the longest time bootstrap funds are lent for at once.
+	MaxBootstrapTermDays   = uint64(180)
 	maxStakeParamsMultiple = uint32(1_000_000)
 )
 
@@ -62,6 +64,14 @@ func DefaultParams() StakebookParamsV1 {
 	}
 }
 
+// ClusterCap returns per_cluster_cap, and zero for parameters stored before it existed.
+func (c RoleCap) ClusterCap() (uint64, error) {
+	if c.PerClusterCap.AtomicUnits == "" {
+		return 0, nil
+	}
+	return shared.ParseAmount(c.PerClusterCap)
+}
+
 // Validate refuses a parameter body whose rules contradict each other.
 func (p StakebookParamsV1) Validate() error {
 	if p.SchemaVersion != StakebookParamsSchemaVersionV1 {
@@ -104,6 +114,17 @@ func (p StakebookParamsV1) Validate() error {
 			return fmt.Errorf("bootstrap_role_caps must name each role once, ascending")
 		}
 		previous = roleCap.Role
+		cluster, err := roleCap.ClusterCap()
+		if err != nil {
+			return fmt.Errorf("bootstrap_role_caps: per_cluster_cap: %w", err)
+		}
+		if cluster == 0 {
+			continue
+		}
+		one, err := shared.ParseAmount(roleCap.PerAddressCap)
+		if err != nil || roleCap.Role != StakeRole_STAKE_ROLE_GPU || one == 0 || cluster < one {
+			return fmt.Errorf("per_cluster_cap is only for GPU nodes and at least per_address_cap, which it needs")
+		}
 	}
 	if p.MaxBootstrapExpiriesPerBlock == 0 || p.MaxBootstrapExpiriesPerBlock > maxExpiriesPerBlock {
 		return fmt.Errorf("max_bootstrap_expiries_per_block must be in [1, %d]", maxExpiriesPerBlock)

@@ -37,6 +37,13 @@ const mainnetTestChainID = "trueopen-1"
 // InitChain: a block of such a chain needs a VRF proof.
 func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	t.Helper()
+	app, err := startMainnetTestApp(t, members, time.Unix(1_800_000_000, 0))
+	require.NoError(t, err)
+	return app
+}
+
+func startMainnetTestApp(t *testing.T, members []feeExemptKey, genesisTime time.Time) (*App, error) {
+	t.Helper()
 	db := dbm.NewMemDB()
 	t.Cleanup(func() { _ = db.Close() })
 	app := New(log.NewNopLogger(), db, nil, true, smokeAppOptions(), baseapp.SetChainID(mainnetTestChainID))
@@ -44,10 +51,11 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	cdc := app.AppCodec()
 
 	genesis := newMainnetGenesis()
-	genesis.task.Params.Evidence.MaxEvidenceRetentionBlocks = 10_000
 	reviewer, period := genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks
-	genesis.task.Params = genesis.task.Params.WithV1Recommended(1)
-	genesis.task.Params.Verification.V1ProtocolEnabled = false
+	genesis.task.Params = genesis.task.Params.WithV1Recommended(1).WithRecommendedMaterialLock()
+	genesis.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
+	genesis.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
+	genesis.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
 	genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks = reviewer, period
 	var staking stakingtypes.GenesisState
 	cdc.MustUnmarshalJSON(state[stakingtypes.ModuleName], &staking)
@@ -74,7 +82,7 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 		genesis.emission.VestingGrants[i].Id, genesis.emission.VestingGrants[i].StartTime = uint64(i+1), 1_800_000_000
 	}
 	genesis.emission.BuilderPayees = nil
-	for i, id := range []uint64{5, 4, 4} {
+	for i, id := range []uint64{5, 4, 3} {
 		genesis.emission.BuilderPayees = append(genesis.emission.BuilderPayees, emissiontypes.BuilderPayee{
 			Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM + emissiontypes.BuilderCategory(i), PayeeAddress: custodytypes.CustodyAddress(id).String(),
 		})
@@ -114,11 +122,27 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	raw, err := json.Marshal(state)
 	require.NoError(t, err)
 	_, err = app.InitChain(&abci.RequestInitChain{
-		ChainId: mainnetTestChainID, InitialHeight: 1, Time: time.Unix(1_800_000_000, 0),
+		ChainId: mainnetTestChainID, InitialHeight: 1, Time: genesisTime,
 		ConsensusParams: &consensus, AppStateBytes: raw,
 	})
-	require.NoError(t, err)
-	return app
+	return app, err
+}
+
+// The first day of a new mainnet is the day it starts on.
+func TestAMainnetStartsOnItsGenesisDay(t *testing.T) {
+	var members []feeExemptKey
+	for seed := range byte(5) {
+		members = append(members, newFeeExemptKey(0x61+seed))
+	}
+	const midnight = 20_833 * 86_400
+	for at, starts := range map[int64]bool{midnight - 1: false, midnight: true, midnight + 86_399: true, midnight + 86_400: false} {
+		_, err := startMainnetTestApp(t, members, time.Unix(at, 0))
+		if starts {
+			require.NoError(t, err, at)
+		} else {
+			require.ErrorContains(t, err, "the emission bucket has genesis_day 20833, but genesis_time is on day", at)
+		}
+	}
 }
 
 // On a chain with real value, whose nodes ask for a fee, three of the five members

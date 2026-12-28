@@ -12,8 +12,8 @@ import (
 // UrgentFor tells whether msg cannot wait behind the other messages of custody
 // accounts, and for which account, whose threshold it returns. Urgent are a
 // tightening of the limits, which is how members stop a stolen hot key, a review of
-// penalties, the cancellation of a timelocked operation, the release of an upgrade
-// from its wait, and the approvals of the four. Only a member can send them, and an
+// penalties, the cancellation of a timelocked operation, what the lane for emergency
+// upgrades needs, and the approvals of these. Only a member can send them, and an
 // approval only while the proposal is open. It reads at most the account, the
 // proposal and one id.
 func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, threshold uint32, urgent bool) {
@@ -28,9 +28,15 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 	case *types.MsgCustodyCancelTimelocked:
 		member, custodyID = m.MemberAddress, m.CustodyId
 		action.Content = &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{}}
-	case *types.MsgCustodyExpediteUpgrade:
+	case *types.MsgCustodyProposeEmergency:
 		member, custodyID = m.MemberAddress, m.CustodyId
-		action.Content = &types.CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &types.CustodyExpediteUpgrade{}}
+		action.Content = &types.CustodyAction_ProposeEmergency{ProposeEmergency: &types.CustodyProposeEmergency{}}
+	case *types.MsgCustodyWithdrawEmergency:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_WithdrawEmergency{WithdrawEmergency: &types.CustodyWithdrawEmergency{}}
+	case *types.MsgCustodyVetoEmergency:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_VetoEmergency{VetoEmergency: &types.CustodyVetoEmergency{}}
 	case *types.MsgCustodyApprove:
 		proposal, err := k.proposal(ctx, m.ProposalId)
 		if err != nil || proposal.CustodyId != m.CustodyId || proposal.Status != types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN {
@@ -56,7 +62,9 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 		urgent = err == nil && !same
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
 		urgent = slices.Contains(custody.AllowedActions, action.Kind())
 	}
 	if !urgent {

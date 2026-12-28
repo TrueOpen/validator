@@ -171,11 +171,18 @@ func validateFeeRule5Settlements(gs GenesisState) error {
 		}
 		payouts[tid] = sum
 	}
+	toFund := make(map[string]bool, len(gs.TaskAuditMetas))
+	for _, meta := range gs.TaskAuditMetas {
+		toFund[hex.EncodeToString(meta.TaskId)] = meta.GatewayShareRule == UnsubmittedGatewayShareSecurityFund
+	}
 	for _, s := range gs.TaskSettlements {
 		if s.FeeRuleVersion != TaskFeeRuleVersionV5 {
 			continue
 		}
 		tid := hex.EncodeToString(s.TaskId)
+		if rule, ok := toFund[tid]; ok && rule != s.GatewayFeeToSecurityFund {
+			return fmt.Errorf("task settlement %s sends its gateway fee elsewhere than its audit record says", tid)
+		}
 		v, err := parseNamedAmounts(namedAmount{"compute_amount", s.ComputeAmount}, namedAmount{"in_quota_amount", s.InQuotaAmount},
 			namedAmount{"worker_net", s.WorkerNet}, namedAmount{"verify_pool_amount", s.VerifyPoolAmount})
 		if err != nil {

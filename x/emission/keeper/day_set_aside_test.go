@@ -2,7 +2,9 @@ package keeper
 
 import (
 	"math/rand"
+	"strconv"
 	"testing"
+	"time"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -40,6 +42,92 @@ func (f *ledgerFixture) retryNow(day uint64) {
 	height := f.ctx.BlockHeight()
 	f.ctx = f.ctx.WithBlockHeight(height - height%setAsideRetryBlocks + setAsideRetryBlocks - 1)
 	f.block(day)
+}
+
+// A row the model gate cannot read fails its own day only: the days after it are
+// finished, settled and paid on time. Once the row is repaired the day follows, and
+// its older sample does not replace the newer one.
+func TestDayWithABrokenSampleDoesNotHoldBackLaterDays(t *testing.T) {
+	const bad = testGenesisDay + 1
+	k := newStore(t).k
+	sample, err := collections.EncodeKeyWithPrefix(types.ModelGateSamplesPrefix, k.ModelGateSamples.KeyCodec(), collections.Join(bad, modelKey(testModel(1), 1)))
+	require.NoError(t, err)
+	seen, err := collections.EncodeKeyWithPrefix(types.ModelGateSeenPrefix, k.ModelGateSeen.KeyCodec(), bad)
+	require.NoError(t, err)
+	for name, row := range map[string][]byte{"sample": sample, "last second": seen} {
+		t.Run(name, func(t *testing.T) { testBrokenModelGateRow(t, bad, row) })
+	}
+}
+
+func testBrokenModelGateRow(t *testing.T, bad uint64, row []byte) {
+	f := newLedger(t)
+	f.addValidator(100, 1_000, 500, 500)
+	f.gate = f.k.modelGate()
+	key := modelKey(testModel(1), 1)
+	var failed map[string]int
+	block := func(day uint64) {
+		// The gate runs before the ledger, as in BeginBlock.
+		ctx := f.ctx.WithBlockTime(time.Unix(int64(day*secondsPerDay)+f.ctx.BlockHeight(), 0).UTC()).WithEventManager(sdk.NewEventManager())
+		require.NoError(t, f.k.sampleModelGates(ctx))
+		f.block(day)
+		failed = map[string]int{}
+		for _, event := range gateEvents(ctx, types.EventTypeModelGateFailed) {
+			if event[types.AttributeKeyStep] == finishDays {
+				failed[event[types.AttributeKeyDay]]++
+			}
+		}
+	}
+	read := func(day uint64) {
+		for model := byte(1); model <= 3; model++ {
+			reading := collections.Join(1_000*to1+day, uint32(3))
+			require.NoError(t, f.k.ModelGateReadings.Set(f.last, collections.Join3(day, modelKey(testModel(model), 1), uint64(0)), reading))
+		}
+	}
+	var good []byte
+	for day := testGenesisDay; day < testGenesisDay+4; day++ {
+		block(day)
+		read(day)
+		f.send(f.order(1, 10, 20, 1_000*to1))
+		for i := 0; i < 2*closeAttempts; i++ {
+			block(day)
+		}
+		if day == bad {
+			store := f.last.KVStore(f.store)
+			good = store.Get(row)
+			require.NotEmpty(t, good)
+			store.Set(row, []byte{0xff})
+		} else if day > bad {
+			require.Equal(t, map[string]int{strconv.FormatUint(bad, 10): 1}, failed)
+		}
+	}
+	require.Equal(t, types.DayStatus_DAY_STATUS_SET_ASIDE, f.record(bad).Status)
+	next := f.record(bad + 1)
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, next.Status, "%v", next)
+	require.Zero(t, next.FailedAttempts)
+	require.Equal(t, f.record(testGenesisDay).QualifiedFlow, next.QualifiedFlow)
+	require.NotZero(t, units(t, next.QualifiedFlow))
+	last, err := f.k.ModelGateLast.Get(f.last, key)
+	require.NoError(t, err)
+	require.Equal(t, bad+1, last.Day)
+
+	f.last.KVStore(f.store).Set(row, good)
+	block(testGenesisDay + 3)
+	require.Empty(t, failed)
+	f.retryNow(testGenesisDay + 3)
+	late := f.record(bad)
+	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, late.Status, "%v", late)
+	require.Equal(t, next.QualifiedFlow, late.QualifiedFlow)
+	kept, err := f.k.ModelGateLast.Get(f.last, key)
+	require.NoError(t, err)
+	require.Equal(t, last, kept, "the sample of the later day stays")
+
+	for day := testGenesisDay + 4; day <= testGenesisDay+10; day++ {
+		block(day)
+		read(day)
+		f.setAsideDay(day)
+	}
+	require.Equal(t, types.DayStatus_DAY_STATUS_MATURED, f.record(bad+1).Status)
+	require.Equal(t, types.DayStatus_DAY_STATUS_MATURED, f.record(bad).Status)
 }
 
 func TestFailedDayDoesNotHoldBackLaterDays(t *testing.T) {

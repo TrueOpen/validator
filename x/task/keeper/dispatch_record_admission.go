@@ -56,6 +56,9 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if _, err := k.verifyDispatchMaterial(ctx, dispatchAcceptMessageName, accept, &order.EarliestSubmitHeight, &ticket.BoundChangeHeight); err != nil {
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, err)
 	}
+	if err := recordInputAttestation(params.Dispatch, order, ticket, accept, height, &admission.assignment); err != nil {
+		return admission, state, liability, err
+	}
 	liability, err = k.dispatchWinnerLiability(ctx, admission, ticket, pool, height)
 	if err != nil {
 		return admission, state, liability, err

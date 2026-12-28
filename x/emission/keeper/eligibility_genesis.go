@@ -26,6 +26,11 @@ func (s EligibilityStore) importEligibility(ctx context.Context, gs types.Genesi
 		if err != nil {
 			return err
 		}
+		if counted, err := shared.ParseAmount(gatewayAmount(row)); err != nil {
+			return err
+		} else if counted > amount {
+			return fmt.Errorf("day_dispatch_flows: gateway_amount %d exceeds the amount %d", counted, amount)
+		}
 		if err := s.addWorkerDayFlow(ctx, row.Day, row.WorkerAddress, 0, amount); err != nil {
 			return err
 		}

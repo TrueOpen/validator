@@ -36,5 +36,11 @@ func (gs GenesisState) ValidateMainnetGenesis() error {
 	if gs.Params.CancellerAddress == "" {
 		return fmt.Errorf("timelock canceller_address must be set")
 	}
+	if gs.PendingCancellerAddress != "" {
+		return fmt.Errorf("a new chain has no change of the timelock canceller under way")
+	}
+	if gs.Emergency != nil {
+		return fmt.Errorf("a new chain has no emergency upgrade")
+	}
 	return nil
 }

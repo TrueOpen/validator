@@ -105,6 +105,9 @@ func (k Keeper) beginServiceUnstake(ctx context.Context, chainID, operatorAddres
 	if err != nil {
 		return types.ServiceBondState{}, types.UnbondingState{}, err
 	}
+	if err := k.leaveBondFloors(ctx, params, &bond, amount); err != nil {
+		return types.ServiceBondState{}, types.UnbondingState{}, err
+	}
 	openRows, err := k.countOutstandingServiceUnbondings(ctx, operatorAddress, params.Service.MaxOpenUnbondingEntriesPerOperator)
 	if err != nil {
 		return types.ServiceBondState{}, types.UnbondingState{}, err

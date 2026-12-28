@@ -314,6 +314,10 @@ func TestV1C5RefusalReportIsRefusedWithoutItsProofs(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+	attested := r.refusal(t, 42, issued, c5Options{})
+	attested.req.ProbeTicket.IssueHeight, attested.req.ProbeTicket.AnswerByMs = issued, 1
+	_, err := r.report(issued+1, attested)
+	require.ErrorContains(t, err, "a probe ticket carries no issue_height")
 	_, found := r.ledger(t)
 	require.False(t, found)
 

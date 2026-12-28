@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -32,7 +33,11 @@ func (q *queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (
 	if err != nil {
 		return nil, err
 	}
-	return &types.QueryParamsResponse{Params: params, Meta: meta}, nil
+	pending, err := q.k.pendingCanceller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &types.QueryParamsResponse{Params: params, Meta: meta, PendingCancellerAddress: pending}, nil
 }
 
 func (q *queryServer) Operation(ctx context.Context, req *types.QueryOperationRequest) (*types.QueryOperationResponse, error) {
@@ -83,6 +88,29 @@ func (q *queryServer) Operations(ctx context.Context, req *types.QueryOperations
 	})
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return response, nil
+}
+
+// EmergencyUpgrade counts who agrees as of the last block.
+func (q *queryServer) EmergencyUpgrade(ctx context.Context, _ *types.QueryEmergencyUpgradeRequest) (*types.QueryEmergencyUpgradeResponse, error) {
+	params, err := q.k.Params.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	lane, _, err := q.k.lane(ctx)
+	if err != nil {
+		return nil, err
+	}
+	response := &types.QueryEmergencyUpgradeResponse{
+		Enabled: params.EmergencyLaneOpen(sdk.UnwrapSDKContext(ctx).ChainID()), State: lane,
+	}
+	if latest := lane.Latest; latest.Open() {
+		tally, err := q.k.countEmergency(ctx, *latest)
+		if err != nil {
+			return nil, err
+		}
+		response.Tally = &tally
 	}
 	return response, nil
 }

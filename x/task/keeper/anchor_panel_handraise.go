@@ -79,6 +79,9 @@ func (m msgServer) submitAnchorPanelHandraises(
 	if proposerOperator == "" {
 		return nil, errorsmod.Wrap(types.ErrInvalidOpenVerify, "submitter is not a selected Task Builder current service")
 	}
+	if err := m.k.requireTaskBuilderDuty(cache, msg.TaskId, proposerOperator); err != nil {
+		return nil, err
+	}
 	proposalDigest, err := verifierProposalDigest(
 		cacheCtx.ChainID(), msg.TaskId, core.AcceptedTaskHash, window.CandidatePoolSnapshotId,
 		window.CandidatePoolHash, proposerOperator, nil, handraiseDigests,

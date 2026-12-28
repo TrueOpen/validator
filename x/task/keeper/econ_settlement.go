@@ -86,6 +86,9 @@ func (k Keeper) buildFeeRule5Plan(
 	plan.VerifierSlotGross, plan.VerifierPayouts = shared.NewAmount(slot), payouts
 	plan.RefundAmount = shared.NewAmount(reserved - spent)
 	setPlanFeeRule5(&plan, inputs.Budget, split)
+	if plan.GatewayFeeToSecurityFund, err = k.gatewayShareToSecurityFund(ctx, inputs.Core.TaskId); err != nil {
+		return fail(err)
+	}
 	plan.VerifyPoolAmount = shared.NewAmount(split.Verify - paidVerifiers)
 	if reserved == mustAmount(inputs.Budget.OriginalReservedAmount) {
 		if err := types.CheckFeeRule5Plan(plan); err != nil {
@@ -144,10 +147,40 @@ func setPlanFeeRule5(plan *types.SettlementPlanV1, budget types.TaskBudgetState,
 	plan.VerifyPoolAmount, plan.ChannelAddress = shared.NewAmount(split.Verify), budget.ChannelAddress
 }
 
+// gatewayShareToSecurityFund reports whether the Worker did what the Task Builders
+// of the task left undone, under a rule that then sends their share to the
+// security fund.
+func (k Keeper) gatewayShareToSecurityFund(ctx context.Context, taskID []byte) (bool, error) {
+	meta, err := k.V1.AuditMeta.Get(ctx, types.NewTaskKey(taskID))
+	if errIsNotFound(err) {
+		return false, nil
+	}
+	return meta.GatewayShareRule == types.UnsubmittedGatewayShareSecurityFund, err
+}
+
+// payGatewayShareToSecurityFund moves the gateway fee of such a plan and books it.
+func (k Keeper) payGatewayShareToSecurityFund(ctx context.Context, plan types.SettlementPlanV1) error {
+	amount, err := shared.ParseAmount(plan.GatewayFee)
+	if err != nil || amount == 0 || !plan.GatewayFeeToSecurityFund {
+		return err
+	}
+	hub, ok := k.v1C2Hub()
+	if !ok {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "the Hub keeper does not support the security fund")
+	}
+	if err := k.sendFromTaskEscrow(ctx, hubtypes.SecurityFundModuleName, amount); err != nil {
+		return err
+	}
+	return hub.CreditSecurityFund(ctx, amount)
+}
+
 // payFeeRule5Pools moves the parts of a plan that no account can claim: the
-// treasury's and the validators' parts of the protocol fee and what goes to the
-// verification pool.
+// treasury's and the validators' parts of the protocol fee, what goes to the
+// verification pool and a gateway fee that goes to the security fund.
 func (k Keeper) payFeeRule5Pools(ctx context.Context, plan types.SettlementPlanV1) error {
+	if err := k.payGatewayShareToSecurityFund(ctx, plan); err != nil {
+		return err
+	}
 	treasury, err := shared.ParseAmount(plan.TreasuryFee)
 	if err != nil {
 		return err
@@ -198,7 +231,11 @@ func (k Keeper) reportOrderFinal(ctx context.Context, core types.TaskCoreState, 
 	var reason types.EmissionExclusionReasonV1
 	noBasis := false
 	err := k.runEconHook(ctx, "order_final", core.TaskId, func(ctx context.Context) (err error) {
-		counted, reason, day, err = k.writeFlow(ctx, core, budget, worker, units, compute, fees)
+		gatewayUnpaid, err := k.gatewayShareToSecurityFund(ctx, core.TaskId)
+		if err != nil {
+			return err
+		}
+		counted, reason, day, err = k.writeFlow(ctx, core, budget, worker, units, compute, fees, gatewayUnpaid)
 		noBasis = errors.Is(err, errNoDispatchBasis)
 		return err
 	})
@@ -216,7 +253,7 @@ func (k Keeper) reportOrderFinal(ctx context.Context, core types.TaskCoreState, 
 var errNoDispatchBasis = errors.New("the task has no dispatch basis")
 
 // writeFlow applies the emission rules to an order and writes it to the day ledger.
-func (k Keeper) writeFlow(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee) (counted uint64, reason types.EmissionExclusionReasonV1, day uint64, err error) {
+func (k Keeper) writeFlow(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee, gatewayUnpaid bool) (counted uint64, reason types.EmissionExclusionReasonV1, day uint64, err error) {
 	basis, err := k.Econ.DispatchBasis.Get(ctx, types.NewTaskKey(core.TaskId))
 	if errIsNotFound(err) {
 		return 0, 0, 0, errNoDispatchBasis
@@ -239,6 +276,7 @@ func (k Keeper) writeFlow(ctx context.Context, core types.TaskCoreState, budget 
 	if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
 		return 0, 0, 0, err
 	}
+	flow.GatewayUnpaid = gatewayUnpaid
 	if err := setFlowAmount(&flow, budget, counted); err != nil {
 		return 0, 0, 0, err
 	}

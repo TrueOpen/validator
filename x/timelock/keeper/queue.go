@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -105,6 +106,29 @@ func (k Keeper) onlyReplacesCanceller(ctx context.Context, messages []sdk.Msg, c
 	return next.Equal(&current), nil
 }
 
+// refuseKnownUpgrade refuses an upgrade this binary already has or the chain already
+// did. x/upgrade stops the chain when a plan waits for a handler that is there. The
+// handlers are a part of the binary and not of the chain, so only queueing may ask for
+// them: by the time the operation is due, some nodes may run the next one.
+func (k Keeper) refuseKnownUpgrade(ctx context.Context, messages []sdk.Msg) (uint32, error) {
+	upgrades := k.late.emergency.Upgrades
+	for i, msg := range messages {
+		upgrade, ok := msg.(*upgradetypes.MsgSoftwareUpgrade)
+		if !ok {
+			continue
+		}
+		if upgrades.HasHandler(upgrade.Plan.Name) {
+			return uint32(i), fmt.Errorf("this binary already has the upgrade %q", upgrade.Plan.Name)
+		}
+		if done, err := upgrades.GetDoneHeight(ctx, upgrade.Plan.Name); err != nil {
+			return uint32(i), err
+		} else if done != 0 {
+			return uint32(i), fmt.Errorf("the upgrade %q was done at %d", upgrade.Plan.Name, done)
+		}
+	}
+	return 0, nil
+}
+
 // queueOperation stores the messages of a passed proposal until the delay is
 // over. The delay is the one in force now; a later change does not move it.
 func (k Keeper) queueOperation(ctx context.Context, packed []*codectypes.Any) (types.QueuedOperation, error) {
@@ -121,6 +145,9 @@ func (k Keeper) queueOperation(ctx context.Context, packed []*codectypes.Any) (t
 		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
 	}
 	if index, err = k.refuseUnimplemented(ctx, messages, params.MaxOperationGas); err != nil {
+		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
+	}
+	if index, err = k.refuseKnownUpgrade(ctx, messages); err != nil {
 		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
 	}
 	protected, err := k.onlyReplacesCanceller(ctx, messages, params)
@@ -207,54 +234,6 @@ func (k Keeper) queuedOperation(ctx context.Context, id uint64) (types.QueuedOpe
 		return operation, types.ErrOperationNotQueued.Wrapf("%d is %s", id, operation.Status)
 	}
 	return operation, nil
-}
-
-// ExpediteUpgradeFor makes a queued software upgrade due now, in the name of
-// canceller, which has to be the canceller_address in force. Every operation here
-// comes from a proposal that passed, so this shortens a wait and replaces no vote.
-// The operation then runs at the end of this block, which is why it works only
-// once. x/custody is the only caller, so several people must have agreed; the caller
-// must have authenticated the address.
-func (k Keeper) ExpediteUpgradeFor(ctx context.Context, canceller string, operationID uint64, reason string) error {
-	canceller, err := k.checkCanceller(ctx, canceller)
-	if err != nil {
-		return err
-	}
-	if err := types.ValidateCancelReason(reason); err != nil {
-		return types.ErrInvalidReason.Wrap(err.Error())
-	}
-	operation, err := k.queuedOperation(ctx, operationID)
-	if err != nil {
-		return err
-	}
-	if !operation.IsSoftwareUpgrade() {
-		return types.ErrNotExpeditable.Wrapf("%d is not one software upgrade", operationID)
-	}
-	now, err := blockUnix(ctx)
-	if err != nil {
-		return err
-	}
-	if operation.ExecutableTime <= now {
-		return types.ErrNotExpeditable.Wrapf("%d is already due", operationID)
-	}
-	if err := k.Queue.Remove(ctx, queueKeyOf(operation)); err != nil {
-		return err
-	}
-	before := operation.ExecutableTime
-	operation.ExecutableTime = now
-	operation.ExpeditedByAddress, operation.ExpediteReason = canceller, reason
-	if operation.ExpeditedHeight, err = blockHeight(ctx); err != nil {
-		return err
-	}
-	if err := k.Operations.Set(ctx, operationID, operation); err != nil {
-		return err
-	}
-	if err := k.Queue.Set(ctx, queueKeyOf(operation)); err != nil {
-		return err
-	}
-	return emitTypedEvent(ctx, &types.EventOperationExpedited{
-		OperationId: operationID, ExpeditedByAddress: canceller, Reason: reason, PreviousExecutableTime: before,
-	})
 }
 
 // CancelTimelockedFor cancels a queued operation in the name of canceller, which

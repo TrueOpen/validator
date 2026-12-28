@@ -66,14 +66,17 @@ func TestFeeRule5GenesisCrossChecks(t *testing.T) {
 		"renewal without anchor": func(gs *GenesisState) {
 			gs.FeeRule_5.DispatchBases[0].Kind = DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL
 		},
-		"basis of fee rule 3":      func(gs *GenesisState) { gs.TaskBudgets = nil },
-		"other gateway":            func(gs *GenesisState) { gs.TaskSettlements[0].GatewayFeePayee = address(9) },
-		"other channel":            func(gs *GenesisState) { gs.TaskSettlements[0].ChannelAddress = address(9) },
-		"more quota than held":     func(gs *GenesisState) { gs.TaskBudgets[0].QuotaReserved = shared.NewAmount(39_999_999) },
-		"quota without channel":    func(gs *GenesisState) { gs.TaskBudgets[0].ChannelAddress = "" },
-		"fee maximum":              func(gs *GenesisState) { gs.TaskBudgets[0].ProtocolFeeMax = shared.NewAmount(20_999_999) },
-		"treasury one short":       func(gs *GenesisState) { gs.TaskSettlements[0].TreasuryFee = shared.NewAmount(14_499_999) },
-		"pool one short":           func(gs *GenesisState) { gs.TaskSettlements[0].VerifyPoolAmount = shared.NewAmount(1_999_999) },
+		"basis of fee rule 3":   func(gs *GenesisState) { gs.TaskBudgets = nil },
+		"other gateway":         func(gs *GenesisState) { gs.TaskSettlements[0].GatewayFeePayee = address(9) },
+		"other channel":         func(gs *GenesisState) { gs.TaskSettlements[0].ChannelAddress = address(9) },
+		"more quota than held":  func(gs *GenesisState) { gs.TaskBudgets[0].QuotaReserved = shared.NewAmount(39_999_999) },
+		"quota without channel": func(gs *GenesisState) { gs.TaskBudgets[0].ChannelAddress = "" },
+		"fee maximum":           func(gs *GenesisState) { gs.TaskBudgets[0].ProtocolFeeMax = shared.NewAmount(20_999_999) },
+		"treasury one short":    func(gs *GenesisState) { gs.TaskSettlements[0].TreasuryFee = shared.NewAmount(14_499_999) },
+		"pool one short":        func(gs *GenesisState) { gs.TaskSettlements[0].VerifyPoolAmount = shared.NewAmount(1_999_999) },
+		"gateway fee elsewhere": func(gs *GenesisState) {
+			gs.TaskAuditMetas = []TaskAuditMetaState{{TaskId: hash(1), GatewayShareRule: UnsubmittedGatewayShareSecurityFund}}
+		},
 		"emission without its day": func(gs *GenesisState) { gs.TaskSettlements[0].EmissionDay = 0 },
 		"unbooked cash malformed":  func(gs *GenesisState) { gs.FeeRule_5.UnbookedValidatorCash = shared.Amount{AtomicUnits: "-1"} },
 		"emission above compute":   func(gs *GenesisState) { gs.TaskSettlements[0].EmissionAmount = shared.NewAmount(100_000_001) },
