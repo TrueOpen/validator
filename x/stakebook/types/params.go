@@ -15,8 +15,10 @@ const (
 	maxParamDays   = uint32(365)
 	// minUnbondDays is the shortest unbonding time governance may set for channels,
 	// gateways and validators. Hub has the same limit for GPU nodes.
-	minUnbondDays          = uint32(14)
-	maxExpiriesPerBlock    = uint32(1_000)
+	minUnbondDays       = uint32(14)
+	maxExpiriesPerBlock = uint32(1_000)
+	// MaxBootstrapTermDays is the longest time bootstrap funds are lent for at once.
+	MaxBootstrapTermDays   = uint64(180)
 	maxStakeParamsMultiple = uint32(1_000_000)
 )
 

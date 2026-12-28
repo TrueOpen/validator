@@ -321,6 +321,8 @@ func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccA
 	switch {
 	case expiryDay <= today:
 		return none, types.ErrBootstrapInput.Wrapf("expiry_day %d is not after today, %d", expiryDay, today)
+	case expiryDay > today+types.MaxBootstrapTermDays:
+		return none, types.ErrBootstrapInput.Wrapf("expiry_day %d is more than %d days after today, %d", expiryDay, types.MaxBootstrapTermDays, today)
 	case expiryDay < old.ExpiryDay:
 		return none, types.ErrBootstrapInput.Wrapf("the slot already runs until day %d", old.ExpiryDay)
 	case amount == 0 && held == 0:

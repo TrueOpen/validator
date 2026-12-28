@@ -78,11 +78,11 @@ func TestBootstrapFundsInTheApplication(t *testing.T) {
 	operator := sdk.MustAccAddressFromBech32(gs.Params.BootstrapOperatorAddress)
 	validator := sdk.MustAccAddressFromBech32(gs.BootstrapSlots[0].Address)
 	role := uint32(stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR)
-	require.ErrorIs(t, k.AllocateBootstrapFor(ctx, operator, validator, role, 100, 20_800), stakebooktypes.ErrNotRegistered)
+	require.ErrorIs(t, k.AllocateBootstrapFor(ctx, operator, validator, role, 100, 20_780), stakebooktypes.ErrNotRegistered)
 	require.NoError(t, app.StakingKeeper.SetValidator(ctx, stakingtypes.Validator{
 		OperatorAddress: sdk.ValAddress(validator).String(), Tokens: sdkmath.ZeroInt(), DelegatorShares: sdkmath.LegacyZeroDec(), MinSelfDelegation: sdkmath.OneInt(),
 	}))
-	require.NoError(t, k.AllocateBootstrapFor(ctx, operator, validator, role, 100, 20_800))
+	require.NoError(t, k.AllocateBootstrapFor(ctx, operator, validator, role, 100, 20_780))
 	taken, err := k.SlashBootstrap(ctx, validator, role, 50, true)
 	require.NoError(t, err)
 	require.Equal(t, uint64(50), taken)
@@ -113,7 +113,7 @@ func TestGPUBondReturnsBootstrapFundsToThePool(t *testing.T) {
 	params, err := app.StakebookKeeper.Params.Get(ctx)
 	require.NoError(t, err)
 	role := uint32(stakebooktypes.StakeRole_STAKE_ROLE_GPU)
-	require.NoError(t, app.StakebookKeeper.AllocateBootstrapFor(ctx, sdk.MustAccAddressFromBech32(params.BootstrapOperatorAddress), node, role, 300, 20_800))
+	require.NoError(t, app.StakebookKeeper.AllocateBootstrapFor(ctx, sdk.MustAccAddressFromBech32(params.BootstrapOperatorAddress), node, role, 300, 20_780))
 
 	for _, step := range []struct{ amount, lent, available uint64 }{{100, 200, 400}, {250, 0, 600}} {
 		_, err := app.HubKeeper.StakeService(ctx, operator, step.amount, 3, 0)
