@@ -284,6 +284,7 @@ func TestDayClawbacksGenesisIsChecked(t *testing.T) {
 // was a rule to look up.
 func TestClawbackRuleIsReadWithoutGas(t *testing.T) {
 	f := newClawbackLedger(t, 0)
+	f.block(testGenesisDay)
 	meter := storetypes.NewGasMeter(1_000_000)
 	clawed, err := f.k.clawsBack(sdk.UnwrapSDKContext(f.last).WithGasMeter(meter), testGenesisDay)
 	require.NoError(t, err)
