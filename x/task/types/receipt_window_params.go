@@ -97,20 +97,23 @@ func (p TaskParamsV1) validateReceiptWindow() error {
 	return nil
 }
 
-// receiptWindowCanonicalFields frames fields 230 and 231 after field 215, and
-// field 238 after them; a group whose fields are unset adds nothing. The leading
-// field number keeps each apart from any other optional group.
+// receiptWindowCanonicalFields frames fields 230 and 231 when one of them is set. The
+// leading field number keeps the group apart from any other optional one.
 func receiptWindowCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
-	var fields []shared.CanonicalFieldV1
-	if v.ReceiptWorkerWindowBlocks != 0 || v.UnsubmittedGatewayShareRule != 0 {
-		fields = shared.RawCanonicalFieldsV1(
-			shared.Uint32BE(230),
-			shared.Uint64BE(v.ReceiptWorkerWindowBlocks),
-			shared.Uint32BE(v.UnsubmittedGatewayShareRule),
-		)
+	if v.ReceiptWorkerWindowBlocks == 0 && v.UnsubmittedGatewayShareRule == 0 {
+		return nil
 	}
-	if v.ReceiptPendingBlocks != 0 {
-		fields = append(fields, shared.RawCanonicalFieldsV1(shared.Uint32BE(238), shared.Uint64BE(v.ReceiptPendingBlocks))...)
+	return shared.RawCanonicalFieldsV1(
+		shared.Uint32BE(230),
+		shared.Uint64BE(v.ReceiptWorkerWindowBlocks),
+		shared.Uint32BE(v.UnsubmittedGatewayShareRule),
+	)
+}
+
+// receiptPendingCanonicalFields frames field 238 only when it is set.
+func receiptPendingCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
+	if v.ReceiptPendingBlocks == 0 {
+		return nil
 	}
-	return fields
+	return shared.RawCanonicalFieldsV1(shared.Uint32BE(238), shared.Uint64BE(v.ReceiptPendingBlocks))
 }

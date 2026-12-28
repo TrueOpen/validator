@@ -99,6 +99,10 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Short:          "Shows how the receipts of a gateway's orders reached the chain, per settlement period",
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "builder_address"}},
 				},
+				// Rules that this version does not have.
+				{RpcMethod: "QuotaOvercharge", Skip: true},
+				{RpcMethod: "PenaltyHoldCount", Skip: true},
+				{RpcMethod: "WorkerRefusedReceipts", Skip: true},
 				{
 					RpcMethod:      "AnchorAudit",
 					Use:            "anchor-audit [task-id]",
@@ -379,6 +383,10 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					RpcMethod: "UpdateTaskParams",
 					Skip:      true, // authority gated
 				},
+				// Rules that this version does not have.
+				{RpcMethod: "ChallengeDispatchInputMismatch", Skip: true},
+				{RpcMethod: "ClaimGatewayFaultPay", Skip: true},
+				{RpcMethod: "DecideQuotaRefunds", Skip: true},
 				{
 					RpcMethod: "CreateSession",
 					Use:       "create-session",

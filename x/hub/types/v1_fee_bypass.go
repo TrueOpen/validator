@@ -49,16 +49,11 @@ var RecommendedV1FeeBypassTypeURLs = []string{
 // has custody accounts adds them to its genesis.
 var CustodyFeeBypassTypeURLs = []string{
 	"/custody.v1.MsgCustodyAcceptCanceller",
-	"/custody.v1.MsgCustodyAllocateBootstrap",
 	"/custody.v1.MsgCustodyApprove",
-	"/custody.v1.MsgCustodyBeneficiary",
-	"/custody.v1.MsgCustodyBuilderPayee",
 	"/custody.v1.MsgCustodyCancel",
 	"/custody.v1.MsgCustodyCancelTimelocked",
-	"/custody.v1.MsgCustodyClaimVested",
 	"/custody.v1.MsgCustodyHotWithdraw",
 	"/custody.v1.MsgCustodyProposeEmergency",
-	"/custody.v1.MsgCustodyRecallBootstrap",
 	"/custody.v1.MsgCustodyReviewPenalties",
 	"/custody.v1.MsgCustodySetLimits",
 	"/custody.v1.MsgCustodySetMembers",
