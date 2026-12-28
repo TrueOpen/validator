@@ -4526,6 +4526,10 @@
     "hub.v1.QueryServiceBondResponse": {
       "description": "QueryServiceBondResponse returns the bond with recomputed invariants.",
       "properties": {
+        "admission": {
+          "$ref": "#/definitions/hub.v1.ServiceBondAdmissionV1",
+          "description": "What dispatch admission counts at the queried height. Absent in the answer of\na chain that does not report it."
+        },
         "bond": {
           "$ref": "#/definitions/hub.v1.ServiceBondState"
         }
@@ -4976,6 +4980,37 @@
         "ROLE_FAULT_STATUS_SUPERSEDED"
       ],
       "type": "string"
+    },
+    "hub.v1.ServiceBondAdmissionV1": {
+      "description": "ServiceBondAdmissionV1 is the bond of one operator as dispatch admission counts\nit. The stored row alone does not show it: funds that are not the operator's own\ncan stand behind a node too.",
+      "properties": {
+        "available_bond": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "effective_bond less the liability reserved for open orders, at least zero."
+        },
+        "bond_floor_by_tier": {
+          "description": "The floor of each resource tier for this operator, ascending by tier: the\nparameter, or the floor it joined under when that is lower. A tier without a\nfloor has no row.",
+          "items": {
+            "$ref": "#/definitions/hub.v1.WorkerBondFloorV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "bootstrap_bond": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The usable bootstrap funds in effective_bond; zero without any."
+        },
+        "bootstrap_expiry_time": {
+          "description": "The UNIX second of block time from which bootstrap_bond no longer counts; zero\nwithout any. A record made from then on is admitted on the rest alone.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "effective_bond": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The own bond in force in the current epoch and the usable bootstrap funds."
+        }
+      },
+      "type": "object"
     },
     "hub.v1.ServiceBondState": {
       "description": "ServiceBondState is the single operator-global service bond row, including the operator-global jail counters.",
