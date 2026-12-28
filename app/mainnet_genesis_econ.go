@@ -588,6 +588,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
 		}},
 		{name: "bootstrap_operator_address", address: stakebook.Params.BootstrapOperatorAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,

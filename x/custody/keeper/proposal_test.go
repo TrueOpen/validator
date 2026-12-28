@@ -307,7 +307,7 @@ func TestCancelling(t *testing.T) {
 	require.Equal(t, open, status, "one member cannot disable the brake")
 	require.Equal(t, executed, f.pass(f.get(brake.ProposalId)).Status)
 
-	for _, name := range []string{"review penalties", "expedite upgrade"} {
+	for _, name := range []string{"review penalties", "expedite upgrade", "accept canceller"} {
 		p, err := f.send(actionCases(f)[name].content)
 		require.NoError(t, err)
 		status, err = f.cancel(f.members[4], p.Id)

@@ -334,7 +334,7 @@ func TestGovernanceKeepsTheOtherSeatsWithSeveralPeople(t *testing.T) {
 		update func(ctx sdk.Context, to *string) error
 	}{
 		"canceller_address": {
-			[]custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE},
+			[]custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER},
 			func(ctx sdk.Context, to *string) error {
 				params, err := app.TimelockKeeper.Params.Get(ctx)
 				require.NoError(t, err)
