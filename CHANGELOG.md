@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Service bond query reports the amounts dispatch admission uses.**
+  `Query/ServiceBond` returns `admission`: the effective bond, the available bond
+  and the bond floor by resource tier of the operator, from the same functions
+  dispatch admission calls, and the bootstrap funds in it with the time from which
+  they no longer count. Query only; no change to state, parameters or
+  consensus.
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
   while the list below is empty, the value of every existing parameter body.

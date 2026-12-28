@@ -105,6 +105,22 @@ func (k Keeper) usableBootstrap(ctx context.Context, operator string) (uint64, e
 	return k.readBootstrap(ctx, operator, true)
 }
 
+// usableBootstrapEnd is the UNIX second from which usableBootstrap no longer
+// counts, 0 without any.
+func (k Keeper) usableBootstrapEnd(ctx context.Context, operator string) (uint64, error) {
+	if k.economics.bootstrap == nil {
+		return 0, nil
+	}
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, err
+	}
+	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
+	if err != nil {
+		return 0, err
+	}
+	return k.economics.bootstrap.UsableBootstrapEnd(ctx, raw, types.BootstrapRoleGPU)
+}
+
 // replaceBootstrapByDeposit gives back bootstrap funds for amount of the operator's
 // own coins, one for one, before the deposit is booked. inForce is the part of the
 // deposit that is in force at once, because it stands in for bootstrap funds that
