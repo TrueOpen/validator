@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
 func TestRecheckParams(t *testing.T) {
@@ -77,5 +79,59 @@ func TestRecheckCanonicalFields(t *testing.T) {
 		}
 		require.False(t, seen[key])
 		seen[key] = true
+	}
+}
+
+// The params hash commits to every field of the group, the last one included.
+func TestRecheckFieldsChangeTheParamsHash(t *testing.T) {
+	on := DefaultTaskParams().WithV1Recommended(2).WithRecommendedMaterialLock()
+	base, err := TaskParamsHashV1("recheck", 1, on)
+	require.NoError(t, err)
+	for name, change := range map[string]func(*VerificationParamsV1){
+		"must_audit_orders":                  func(v *VerificationParamsV1) { v.MustAuditOrders++ },
+		"must_audit_orders_max":              func(v *VerificationParamsV1) { v.MustAuditOrdersMax++ },
+		"recheck_unpaid_orders":              func(v *VerificationParamsV1) { v.RecheckUnpaidOrders++ },
+		"must_audit_network_max_open":        func(v *VerificationParamsV1) { v.MustAuditNetworkMaxOpen++ },
+		"recheck_max_order_age_blocks":       func(v *VerificationParamsV1) { v.RecheckMaxOrderAgeBlocks++ },
+		"recheck_hold_max_blocks":            func(v *VerificationParamsV1) { v.RecheckHoldMaxBlocks++ },
+		"recheck_count_reference_reports":    func(v *VerificationParamsV1) { v.RecheckCountReferenceReports = 1 - v.RecheckCountReferenceReports },
+		"must_audit_decay_blocks":            func(v *VerificationParamsV1) { v.MustAuditDecayBlocks++ },
+		"recheck_unseated_reference_reports": func(v *VerificationParamsV1) { v.RecheckUnseatedReferenceReports = 0 },
+	} {
+		p := on
+		change(&p.Verification)
+		hash, err := TaskParamsHashV1("recheck", 1, p)
+		require.NoError(t, err, name)
+		require.NotEqual(t, base, hash, name)
+	}
+}
+
+// Whichever of the optional groups are set, no two choices give the same fields,
+// not even with the same values in both: each group starts with its field number.
+func TestOptionalVerificationGroupsStayApart(t *testing.T) {
+	groups := []func(*VerificationParamsV1){
+		func(v *VerificationParamsV1) { v.LateSubmissionSlashBps = 1 },
+		func(v *VerificationParamsV1) { v.EscalationExtensionsMax = 1 },
+		func(v *VerificationParamsV1) { v.ReceiptWorkerWindowBlocks = 1 },
+		func(v *VerificationParamsV1) { v.ReceiptPendingBlocks = 1 },
+		func(v *VerificationParamsV1) { v.RecheckUnseatedReferenceReports = 1 },
+	}
+	seen := map[string]int{}
+	for choice := 0; choice < 1<<len(groups); choice++ {
+		var v VerificationParamsV1
+		for i, set := range groups {
+			if choice&(1<<i) != 0 {
+				set(&v)
+			}
+		}
+		key := ""
+		for _, fields := range [][]shared.CanonicalFieldV1{lateUnsubmittedCanonicalFields(v), materialLockCanonicalFields(v), receiptWindowCanonicalFields(v), recheckCanonicalFields(v)} {
+			for _, field := range fields {
+				key += fmt.Sprintf("%v|", field)
+			}
+		}
+		other, taken := seen[key]
+		require.False(t, taken, "choices %b and %b", other, choice)
+		seen[key] = choice
 	}
 }
