@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 210 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 211 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -193,6 +193,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`DispatchWinnerIneligible`](#rpc-task-dispatchwinnerineligible) | `/TrueOpen/task/v1/dispatch_ineligible/{dispatch_ticket_hash}` |
 | `task` | `Query` | [`EpochTaskSummary`](#rpc-task-epochtasksummary) | `/TrueOpen/task/v1/epoch/{epoch}/task_summary` |
 | `task` | `Query` | [`EvidenceCleanup`](#rpc-task-evidencecleanup) | `/TrueOpen/task/v1/task/{task_id}/cleanup` |
+| `task` | `Query` | [`GatewayReceiptCounts`](#rpc-task-gatewayreceiptcounts) | `/TrueOpen/task/v1/gateway_receipt_counts/{builder_address}` |
 | `task` | `Query` | [`GatewayStanding`](#rpc-task-gatewaystanding) | `/TrueOpen/task/v1/gateway_standing/{builder_address}` |
 | `task` | `Query` | [`InferReceipt`](#rpc-task-inferreceipt) | `/TrueOpen/task/v1/task/{task_id}/infer_receipt` |
 | `task` | `Query` | [`OperatorEnvClass`](#rpc-task-operatorenvclass) | `/TrueOpen/task/v1/operator_env_class/{operator_address}` |
@@ -2400,6 +2401,12 @@ Response fields:
 | `bond.authorized_funder_addresses` | array<`string`> | Third-party bond funders the stake owner authorized, at most four. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
 | `bond.max_concurrent_verifications` | `uint32` | Declared in-flight verification cap; 0 inherits default_verifier_max_concurrent. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `bond.bond_floor_snapshots` | array<`hub.v1.BondFloorSnapshotV1` object> | Bond floors frozen for this operator, ascending by resource_tier. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `admission` | `hub.v1.ServiceBondAdmissionV1` object | What dispatch admission counts at the queried height. Absent in the answer of a chain that does not report it. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `admission.effective_bond` | `shared.v1.Amount` object | The own bond in force in the current epoch and the usable bootstrap funds. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `admission.available_bond` | `shared.v1.Amount` object | effective_bond less the liability reserved for open orders, at least zero. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `admission.bond_floor_by_tier` | array<`hub.v1.WorkerBondFloorV1` object> | The floor of each resource tier for this operator, ascending by tier: the parameter, or the floor it joined under when that is lower. A tier without a floor has no row. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `admission.bootstrap_bond` | `shared.v1.Amount` object | The usable bootstrap funds in effective_bond; zero without any. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `admission.bootstrap_expiry_time` | `uint64` / JSON decimal string | The UNIX second of block time from which bootstrap_bond no longer counts; zero without any. A record made from then on is admitted on the rest alone. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-servicedescriptor"></a> `hub.ServiceDescriptor`
 
@@ -4469,6 +4476,10 @@ Request parameters:
 | `receipt.ciphertext_output_root` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | ciphertext output root; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
 | `receipt.dispatch_ticket_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | dispatch ticket hash; this field is part of the protocol state or of the request. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
 | `submitter_address` | `string` | submitter address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `output_confirmation` | `task.v1.OutputStorageConfirmationV1` object | Optional, for a receipt that will wait under receipt_pending_blocks: the recording Task Builder's own confirmation that it stored the output. When it verifies, that Task Builder can no longer state OUTPUT_NOT_RECEIVED. One that does not verify is ignored and does not make the receipt fail. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `output_confirmation.service_authorization_nonce` | `uint64` / JSON decimal string | service authorization nonce; this field is part of the protocol state or of the request. | Query SessionNonce / the account sequence before calling, or derive it from the deterministic nonce generation rule of the protocol message to be signed. | Must be exactly the nonce expected on chain and may be consumed only once, which prevents replay. |
+| `output_confirmation.retention_until_height` | `uint64` / JSON decimal string | retention until height; this field is part of the protocol state or of the request. | Read the frozen height from the corresponding Query/event; relative windows are computed from on-chain params and must never use local wall-clock time. | Must fall inside the window the current stage permits; too early, past the deadline, a height that moves backwards, or an overflowing computation are all rejected. |
+| `output_confirmation.service_signature` | `bytes` / base64 string | Compact low-S raw64 signature. | Sign the canonical, domain-separated protocol bytes with the service key authorized for the operator and material generation. | Live submission requires the current binding. Retained dispatch material selects the current or previous binding using its signed authorization nonce and material-height bounds; revoked generations, invalid domains and invalid signatures are rejected. |
 
 Response fields:
 
@@ -5507,6 +5518,27 @@ Response fields:
 | `cleanup.visited_count` | `uint64` / JSON decimal string | visited count; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `cleanup.deleted_count` | `uint64` / JSON decimal string | deleted count; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-task-gatewayreceiptcounts"></a> `task.GatewayReceiptCounts`
+
+- gRPC: `/task.v1.Query/GatewayReceiptCounts`
+- REST: `GET /TrueOpen/task/v1/gateway_receipt_counts/{builder_address}`
+- Request/response: `task.v1.QueryGatewayReceiptCountsRequest` -> `task.v1.QueryGatewayReceiptCountsResponse`
+- Purpose: Reads the authoritative on-chain state behind `GatewayReceiptCounts`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `builder_address` | `string` | builder address; this field is part of the protocol state or of the request. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `counts` | array<`task.v1.GatewayReceiptCountState` object> | counts list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+
 ### <a id="rpc-task-gatewaystanding"></a> `task.GatewayStanding`
 
 - gRPC: `/task.v1.Query/GatewayStanding`
@@ -6142,6 +6174,8 @@ Response fields:
 | `builder_attested_billing_units` | `uint64` / JSON decimal string | builder attested billing units; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `attested_billing_digest` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | attested billing digest; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `billing_anomaly_class` | `task.v1.BillingAnomalyClassV1` enum | billing anomaly class; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `receipt_confirmation` | `task.v1.ReceiptConfirmationV1` enum | TaskAuditMetaState.receipt_confirmation. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check_due_height` | `uint64` / JSON decimal string | While the receipt waits for a Task Builder's check, the height at which the wait ends; it moves back while the chain counts an outage. 0 otherwise. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-taskbudget"></a> `task.TaskBudget`
 

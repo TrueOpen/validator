@@ -10,6 +10,9 @@ const (
 	// EventTypeDaySetAside reports a day later days no longer wait for, and the
 	// amount reserved for it.
 	EventTypeDaySetAside = "day_set_aside"
+	// EventTypeDayVoided reports a day that was given up, and the amount that went back
+	// into the bucket.
+	EventTypeDayVoided = "day_voided"
 
 	// RewardFlowBpsOfBond applies while EmissionParamsV1.reward_flow_bps_of_bond is
 	// zero.

@@ -315,7 +315,7 @@ func (k Keeper) checkerFeesEarn(ctx context.Context, basis types.TaskDispatchBas
 
 // orderFlow fills in whose order a flow is, without the amounts.
 func (k Keeper) orderFlow(core types.TaskCoreState, budget types.TaskBudgetState, payer, worker string, day uint64, basis types.DispatchBasisKindV1) (types.OrderFlow, error) {
-	flow := types.OrderFlow{TaskID: core.TaskId, Day: day, ModelID: core.ModelId, ProfileVersion: core.ProfileVersion, Basis: basis}
+	flow := types.OrderFlow{TaskID: core.TaskId, Day: day, RecordDay: budget.QuotaDay, ModelID: core.ModelId, ProfileVersion: core.ProfileVersion, Basis: basis}
 	for _, party := range []struct {
 		name    string
 		address string

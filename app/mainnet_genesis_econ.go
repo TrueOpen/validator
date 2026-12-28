@@ -85,6 +85,8 @@ const (
 	mainnetFaultRetentionBlocks = uint64(3_628_800)
 	// mainnetCheatWindowBlocks is thirty days at two and a half blocks a second.
 	mainnetCheatWindowBlocks = uint64(6_480_000)
+	// mainnetMinSettlementBlocks is one day at two and a half blocks a second.
+	mainnetMinSettlementBlocks = uint64(216_000)
 	// mainnetEvidenceRetentionBlocks is one day at two and a half blocks a second.
 	mainnetEvidenceRetentionBlocks = uint64(216_000)
 	// A GPU node has mainnetCompensationClaimBlocks to ask for the compensation of a
@@ -226,8 +228,8 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if err := checkMainnetCompensation(dispatch); err != nil {
 		return err
 	}
-	if params.Verification.BatchSettlementPeriodBlocks == 0 {
-		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive")
+	if period := params.Verification.BatchSettlementPeriodBlocks; period < mainnetMinSettlementBlocks {
+		return fmt.Errorf("verification.batch_settlement_period_blocks must be at least %d, got %d", mainnetMinSettlementBlocks, period)
 	}
 	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
@@ -586,7 +588,9 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 
 // checkMainnetSeats requires a custody account, which acts only when several members
 // agree, wherever one address holds a power over other people's money: a single key
-// must not. The chain has no multisig keys, so nothing else can stand for several.
+// must not. The chain has no multisig keys, so nothing else can stand for several. The
+// account must also be able to give its place to another one, since what an account may
+// do is fixed at genesis.
 func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
 	type kind = custodytypes.CustodyActionKind
 	type seat struct {
@@ -621,6 +625,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 			needs: []kind{
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY,
 			},
 		})
 	}
@@ -631,7 +636,10 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		seats = append(seats, seat{
 			name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress,
 			private: payee.Category != emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION,
-			needs:   []kind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER},
+			needs: []kind{
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE,
+			},
 		})
 	}
 	accounts := map[string]custodytypes.Custody{}

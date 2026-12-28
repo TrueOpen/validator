@@ -104,7 +104,7 @@ func (l taskLedger) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.
 
 func emissionOrderFlow(flow tasktypes.OrderFlow) emissiontypes.OrderFlow {
 	converted := emissiontypes.OrderFlow{
-		Day: flow.Day, ModelID: flow.ModelID, ProfileVersion: flow.ProfileVersion,
+		Day: flow.Day, RecordDay: flow.RecordDay, ModelID: flow.ModelID, ProfileVersion: flow.ProfileVersion,
 		Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
 		ComputeAmount: flow.ComputeAmount, InferenceFee: flow.InferenceFee,
 		// Both sides number the kinds alike; x/emission refuses an unknown one.

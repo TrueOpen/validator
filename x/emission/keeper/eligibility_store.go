@@ -31,7 +31,7 @@ type EligibilityStore struct {
 	// a day, out of types.ShareDenominator.
 	WorkerShares collections.Map[workerShareKey, uint64]
 	// WorkerBonds is the largest bond a node had on a day: in the pool, bootstrap funds
-	// included, or its own when a check fee of it was recorded.
+	// included, or what it had at stake when a check fee of it was recorded.
 	WorkerBonds collections.Map[collections.Pair[uint64, string], uint64]
 	// ShareTotals has a row for every day and model the shares were read for: the
 	// weight of the pool at the last read.
@@ -96,7 +96,17 @@ func (k Keeper) pruneEligibility(ctx context.Context) error {
 	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1() < next }); err != nil {
 		return err
 	}
-	if err := pruneDays(ctx, k.WorkerBonds, func(key collections.Pair[uint64, string]) bool { return key.K1()+types.ShareWindowDays <= next }); err != nil {
+	if err := pruneDays(ctx, k.DayCheckFees, func(key checkFeeKey) bool { return key.K1() < next }); err != nil {
+		return err
+	}
+	// Its orders may have been recorded RecordLagDays before, and what they left of the
+	// limits is in the days since.
+	if err := pruneDays(ctx, k.RecordDayFlows, func(key recordDayKey) bool { return key.K1()+types.RecordLagDays < next }); err != nil {
+		return err
+	}
+	if err := pruneDays(ctx, k.WorkerBonds, func(key collections.Pair[uint64, string]) bool {
+		return key.K1()+types.RecordLagDays+types.ShareWindowDays <= next
+	}); err != nil {
 		return err
 	}
 	if err := pruneDays(ctx, k.WorkerShares, func(key workerShareKey) bool { return key.K1()+types.ShareWindowDays <= next }); err != nil {

@@ -42,6 +42,9 @@ func (k Keeper) setAsideAfterFailures(ctx context.Context, day uint64, bucket ty
 		if err != nil || record.FailedAttempts < closeAttempts {
 			return err
 		}
+		if err := k.restartLimits(ctx); err != nil {
+			return err
+		}
 		return k.setAside(ctx, record, bucket)
 	}); err != nil {
 		k.countFailure(ctx, ledgerFailure{day: day, step: "set the day aside"}, err)
@@ -133,7 +136,7 @@ func (k Keeper) sumRemainderOrSetAside(ctx context.Context) error {
 }
 
 // retrySetAside tries one day that was set aside again. It only runs in a block
-// that has no day to close, since both use the concentration cursor.
+// that has no day to close, since both use the cursors of the limits.
 func (k Keeper) retrySetAside(ctx context.Context, gate modelGateFunc) error {
 	var waiting []types.DayRecord
 	if err := k.LateDays.Walk(ctx, nil, func(day uint64, _ types.RewardSweepState) (bool, error) {
@@ -145,20 +148,24 @@ func (k Keeper) retrySetAside(ctx context.Context, gate modelGateFunc) error {
 	}); err != nil || len(waiting) == 0 {
 		return err
 	}
-	cursor, err := optional(ctx, k.ConcentrationCursor)
+	limited, started, err := k.limitedDay(ctx)
 	if err != nil {
 		return err
 	}
 	// The rows of a large day take several blocks, which follow each other.
 	next := -1
-	if cursor != nil {
-		next = slices.IndexFunc(waiting, func(record types.DayRecord) bool { return record.Day == cursor.K1() })
+	if started {
+		next = slices.IndexFunc(waiting, func(record types.DayRecord) bool { return record.Day == limited && awaitsSettlement(record) })
 	}
 	if height := uint64(sdk.UnwrapSDKContext(ctx).BlockHeight()); next < 0 {
 		if height%setAsideRetryBlocks != 0 {
 			return nil
 		}
 		next = int(height / setAsideRetryBlocks % uint64(len(waiting)))
+		// Later days were closed since, and what they used of the limits counts now.
+		if err := k.restartLimits(ctx); err != nil {
+			return err
+		}
 	}
 	record := waiting[next]
 	if !awaitsSettlement(record) {
@@ -168,38 +175,43 @@ func (k Keeper) retrySetAside(ctx context.Context, gate modelGateFunc) error {
 		return fmt.Errorf("day %d was set aside without its bucket", record.Day)
 	}
 	if failure := blockstep.Run(ctx, func(ctx context.Context) error {
-		if limited, err := k.limitConcentration(ctx, record); err != nil || !limited {
+		if err := k.limitAndSettle(ctx, record, *record.SetAside.Bucket, gate); err != nil {
 			return err
 		}
-		if err := k.settleDay(ctx, record, *record.SetAside.Bucket, gate); err != nil {
+		if settled, err := k.DayRecords.Get(ctx, record.Day); err != nil || awaitsSettlement(settled) {
 			return err
 		}
-		return k.ConcentrationCursor.Remove(ctx)
+		return k.restartLimits(ctx)
 	}); failure != nil {
 		k.countFailure(ctx, ledgerFailure{day: record.Day, step: stepClose}, failure)
-		return k.ConcentrationCursor.Remove(ctx)
+		return k.restartLimits(ctx)
 	}
 	return nil
 }
 
 // returnReserve puts what a day did not need of its reserve into the bucket, as far
-// as there is room. The rest is overflow of the day. It returns the bucket.
+// as there is room. The rest is overflow of the day. It returns the bucket. A day whose
+// amounts are computed keeps no more than those of its reserve: the rest went back then.
 func (k Keeper) returnReserve(ctx context.Context, record *types.DayRecord, result *types.DayResult) (types.BucketState, error) {
 	bucket, err := k.Bucket.Get(ctx)
 	if err != nil {
 		return bucket, err
 	}
-	var reserved, overflow, waterAfter, water, quota uint64
+	var reserved, pay, topUp, before, overflow, waterAfter, water, quota uint64
 	for _, field := range []struct {
 		amount shared.Amount
 		out    *uint64
 	}{
-		{record.SetAside.Reserved, &reserved}, {record.Overflow, &overflow}, {record.WaterAfter, &waterAfter},
+		{record.SetAside.Reserved, &reserved}, {record.Pay, &pay}, {record.ValidatorTopUp, &topUp},
+		{record.SetAside.Returned, &before}, {record.Overflow, &overflow}, {record.WaterAfter, &waterAfter},
 		{bucket.Water, &water}, {bucket.SupplySideStandard, &quota},
 	} {
 		if *field.out, err = shared.ParseAmount(field.amount); err != nil {
 			return bucket, err
 		}
+	}
+	if !awaitsSettlement(*record) {
+		reserved = pay + topUp
 	}
 	used := result.Paid + result.ValidatorTopUp
 	if used > reserved {
@@ -212,7 +224,7 @@ func (k Keeper) returnReserve(ctx context.Context, record *types.DayRecord, resu
 	result.OverflowBuilder, result.WaterAfter = params.OverflowBuilderPart(result.Overflow), waterAfter
 	bucket.Water = shared.NewAmount(water + returned)
 	aside := *record.SetAside
-	aside.Returned = shared.NewAmount(returned)
+	aside.Returned = shared.NewAmount(before + returned)
 	record.SetAside = &aside
 	return bucket, nil
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 
 	"cosmossdk.io/collections"
@@ -18,7 +17,7 @@ import (
 // maxConcentrationRowsPerBlock bounds the DayDispatchFlow rows limited per block.
 // The rows of one gateway and model are never divided, so a block may go over it
 // by the size of one pool.
-const maxConcentrationRowsPerBlock = 4_096
+const maxConcentrationRowsPerBlock = 1_024
 
 // workerWeight is the weight dispatch draws a node with.
 type workerWeight struct {
@@ -172,14 +171,27 @@ func (k Keeper) workerShare(ctx context.Context, window shareWindow, model Model
 }
 
 // workerLimits returns the exempt amount of a node on a day, and how much of its flow may
-// earn emission, a part of its bond. A node whose bond is not known has the whole exempt
-// amount and no such bound.
-func (k Keeper) workerLimits(ctx context.Context, window shareWindow, params types.EmissionParamsV1, worker string, exemptAmount uint64) (exempt, allowance uint64, err error) {
+// earn emission, a part of its bond for each record day. A node whose bond is not known
+// has the whole exempt amount.
+func (k Keeper) workerLimits(ctx context.Context, window shareWindow, record types.DayRecord, worker string, exemptAmount uint64, limits nodeLimits) (exempt, allowance uint64, err error) {
 	bond, known, err := k.largestBond(ctx, window, worker)
-	if err != nil || !known {
-		return exemptAmount, math.MaxUint64, err
+	if err != nil {
+		return 0, 0, err
 	}
-	return params.ExemptAmount(exemptAmount, bond), params.DailyFlowAllowance(bond), nil
+	key := fmt.Sprintf("%s/%d/%t", worker, bond, known)
+	allowance, cached := limits[key]
+	if !cached {
+		day, err := k.operatorOfDay(ctx, record, worker, bond, known)
+		if err != nil {
+			return 0, 0, err
+		}
+		allowance = day.allowed
+		limits[key] = allowance
+	}
+	if !known {
+		return exemptAmount, allowance, nil
+	}
+	return record.Params.ExemptAmount(exemptAmount, bond), allowance, nil
 }
 
 // largestBond is the largest bond a node had in the days of the window.
@@ -229,6 +241,7 @@ func (k Keeper) limitConcentration(ctx context.Context, record types.DayRecord) 
 	if read == 0 {
 		return true, nil
 	}
+	limits := nodeLimits{}
 	for _, group := range groups {
 		modelRow := collections.Join(record.Day, modelKey(group[0].ModelId, group[0].ProfileVersion))
 		model, err := k.DayModelFlows.Get(ctx, modelRow)
@@ -246,7 +259,7 @@ func (k Keeper) limitConcentration(ctx context.Context, record types.DayRecord) 
 			window = &shareWindow{complete: true}
 			reportMissingShares(ctx, model)
 		}
-		if err := k.limitGroup(ctx, record, *window, group, &model); err != nil {
+		if err := k.limitGroup(ctx, record, *window, group, &model, limits); err != nil {
 			return false, err
 		}
 		if err := k.DayModelFlows.Set(ctx, modelRow, model); err != nil {
@@ -298,7 +311,7 @@ func (k Keeper) takeBackExclusions(ctx context.Context, order types.OrderFlow, m
 
 // limitGroup applies the limit to what one gateway sent the nodes of one model.
 // The caller stores the model.
-func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window shareWindow, group []types.DayDispatchFlow, model *types.DayModelFlow) error {
+func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window shareWindow, group []types.DayDispatchFlow, model *types.DayModelFlow, limits nodeLimits) error {
 	key := modelKey(model.ModelId, model.ProfileVersion)
 	exempt, err := shared.ParseAmount(record.Params.ConcentrationExemptAmount)
 	if err != nil {
@@ -315,7 +328,7 @@ func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window s
 		if err != nil {
 			return err
 		}
-		nodeExempt, allowance, err := k.workerLimits(ctx, window, record.Params, row.WorkerAddress, exempt)
+		nodeExempt, allowance, err := k.workerLimits(ctx, window, record, row.WorkerAddress, exempt, limits)
 		if err != nil {
 			return err
 		}
@@ -361,7 +374,7 @@ func (k Keeper) limitGroup(ctx context.Context, record types.DayRecord, window s
 
 // setExcluded replaces the excluded amount of a row and moves the difference
 // through the GATEWAY row, the INFERENCE row and the totals of the model. The
-// Checkers' weights stay: a check of an excluded order was real work.
+// Checkers' weights follow in limitCheckFees.
 func (k Keeper) setExcluded(ctx context.Context, row types.DayDispatchFlow, excluded uint64, model *types.DayModelFlow) error {
 	amount, err := shared.ParseAmount(row.Amount)
 	if err != nil {
@@ -421,7 +434,7 @@ func (k Keeper) setExcluded(ctx context.Context, row types.DayDispatchFlow, excl
 		if weight.ExcludedWeight > weight.Weight {
 			return fmt.Errorf("excluded weight %d exceeds the weight %d of %s", weight.ExcludedWeight, weight.Weight, part.payee)
 		}
-		if *part.total, err = replacePart(*part.total, part.after, part.before); err != nil {
+		if *part.total, err = replaceExclusion(*part.total, part.before, part.after); err != nil {
 			return err
 		}
 		if err := k.DayPayeeWeights.Set(ctx, key, weight); err != nil {
@@ -438,6 +451,17 @@ func (k Keeper) setExcluded(ctx context.Context, row types.DayDispatchFlow, excl
 	model.ConcentrationExcludedAmount = shared.NewAmount(all)
 	row.ExcludedAmount = shared.NewAmount(excluded)
 	return k.DayDispatchFlows.Set(ctx, collections.Join4(row.Day, row.GatewayAddress, modelKey(row.ModelId, row.ProfileVersion), row.WorkerAddress), row)
+}
+
+// replaceExclusion returns total + before - after: total is what is left of the weights
+// of a pool, and before is the part that was taken out for one row. That part can be more
+// than all that is left, so it goes back first.
+func replaceExclusion(total, before, after uint64) (uint64, error) {
+	whole, overflow := shared.CheckedAddUint64(total, before)
+	if overflow || after > whole {
+		return 0, fmt.Errorf("the excluded part %d does not fit the total %d with %d", after, total, before)
+	}
+	return whole - after, nil
 }
 
 // replacePart returns sum - before + after.

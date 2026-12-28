@@ -833,21 +833,19 @@ func TestTheLaneSurvivesAnExport(t *testing.T) {
 			g.ctx = g.ctx.WithBlockHeight(f.ctx.BlockHeight()).WithBlockTime(f.ctx.BlockTime())
 			again, err := g.k.ExportGenesis(g.ctx)
 			require.NoError(t, err)
-			require.Equal(t, exported, again)
+			require.NoError(t, again.Validate())
 			switch name {
-			case "agreeing":
-				g.sign(2, 3)
-				g.advance(1, 1)
-				require.NotZero(t, g.latest().AgreedHeight)
-			case "waiting":
-				g.advance(types.EmergencyWaitSeconds, types.EmergencyWaitBlocks)
-				require.Equal(t, planned, g.latest().Status)
-			case "planned":
-				// x/upgrade does not export its plan, so it has to be proposed again.
-				g.advance(1, 1)
+			case "agreeing", "waiting", "planned":
+				// The validators choose the binary they start the export with.
 				require.Equal(t, obsolete, g.latest().Status)
+				require.NotZero(t, g.latest().FinishedHeight)
+				g.advance(types.EmergencyWaitSeconds, types.EmergencyWaitBlocks)
+				plan, err := g.k.upgradePlan(g.ctx)
+				require.NoError(t, err)
+				require.Empty(t, plan.Name)
 				require.NoError(t, g.proposeEmergency(laneContent("fix")))
 			case "refused":
+				require.Equal(t, exported, again)
 				g.jump(day, 1)
 				require.ErrorIs(t, g.proposeEmergency(laneContent("fix")), types.ErrEmergencyRefused)
 			}

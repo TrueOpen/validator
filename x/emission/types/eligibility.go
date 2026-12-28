@@ -25,6 +25,9 @@ var (
 	CapRewardsPrefix       = collections.NewPrefix(73)
 	CapSummedKey           = collections.NewPrefix(74)
 	CapModelsPrefix        = collections.NewPrefix(75)
+	RecordDayFlowsPrefix   = collections.NewPrefix(76)
+	DayCheckFeesPrefix     = collections.NewPrefix(77)
+	CheckFeeCursorKey      = collections.NewPrefix(78)
 )
 
 const (
@@ -41,6 +44,10 @@ const (
 	// weight share of a node is taken from. An order may become final after its
 	// node left the pool.
 	ShareWindowDays = uint64(3)
+	// RecordLagDays is how many days after its record day an order may become final and
+	// still count for the limits of that day. A batch, the wait for a billing check and
+	// a challenge together take less.
+	RecordLagDays = uint64(14)
 
 	// ShareWaitSeconds is how long the close of a day waits for a read of the pool
 	// when the days its shares are taken from had none.

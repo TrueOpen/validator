@@ -680,6 +680,11 @@ func (k Keeper) applySettlementPlan(
 	// instead of being credited now. Every other payee is paid with the task.
 	// Membership is recorded on the settlement so the query lists the same
 	// items as the event.
+	if inputs.V1Draw && facts.Verdict == types.TaskVerdict_TASK_VERDICT_PASS {
+		if err := k.v1RejoinWorkerBatch(ctx, taskKey); err != nil {
+			return types.TaskSettlementState{}, err
+		}
+	}
 	batched, err := k.taskSettlesInBatch(ctx, taskKey)
 	if err != nil {
 		return types.TaskSettlementState{}, err

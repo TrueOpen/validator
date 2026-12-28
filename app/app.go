@@ -312,6 +312,9 @@ func New(
 	if err := app.registerUpgrades(append(app.plannedUpgrades(), app.econModulesUpgrade())); err != nil {
 		panic(err)
 	}
+	if err := app.waitForEmergencyPlans(); err != nil {
+		panic(err)
+	}
 
 	// Module-local Genesis validation cannot prove Hub/Task references agree.
 	// Run the cross-module check after both modules have initialized, while the
