@@ -52,6 +52,17 @@ type OrderFlow struct {
 	// of an order that was not paid, or not settled yet, count without its amount.
 	CheckerFees []CheckerFee
 	Basis       DispatchBasis
+	// GatewayUnpaid is set when the gateway share of the order went to the
+	// security fund: the order earns the gateway no emission either.
+	GatewayUnpaid bool
+}
+
+// GatewayWeight is what the order adds to the GATEWAY weight.
+func (f OrderFlow) GatewayWeight() uint64 {
+	if f.GatewayUnpaid {
+		return 0
+	}
+	return f.ComputeAmount
 }
 
 // LimitDay is the day whose limits the order counts for: its record day, or the day it

@@ -50,6 +50,9 @@ type OrderFlow struct {
 	InferenceFee  uint64
 	CheckerFees   []OrderCheckerFee
 	Basis         DispatchBasisKindV1
+	// GatewayUnpaid is set when the gateway share of the order went to the
+	// security fund: the gateway earns no emission with it either.
+	GatewayUnpaid bool
 }
 
 // OrderLedgerKeeper is the day ledger of x/emission.

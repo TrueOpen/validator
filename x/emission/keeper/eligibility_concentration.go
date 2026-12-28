@@ -399,13 +399,25 @@ func (k Keeper) setExcluded(ctx context.Context, row types.DayDispatchFlow, excl
 	if err != nil {
 		return err
 	}
+	gateway, err := shared.ParseAmount(gatewayAmount(row))
+	if err != nil {
+		return err
+	}
+	gatewayBefore, err := types.ExcludedInference(before, gateway, amount)
+	if err != nil {
+		return err
+	}
+	gatewayAfter, err := types.ExcludedInference(excluded, gateway, amount)
+	if err != nil {
+		return err
+	}
 	for _, part := range []struct {
 		payee         string
 		role          types.RewardRole
 		total         *uint64
 		before, after uint64
 	}{
-		{row.GatewayAddress, types.RewardRole_REWARD_ROLE_GATEWAY, &model.GatewayTotalWeight, before, excluded},
+		{row.GatewayAddress, types.RewardRole_REWARD_ROLE_GATEWAY, &model.GatewayTotalWeight, gatewayBefore, gatewayAfter},
 		{row.WorkerAddress, types.RewardRole_REWARD_ROLE_INFERENCE, &model.GpuTotalWeight, inferenceBefore, inferenceAfter},
 	} {
 		if part.before == part.after {
