@@ -1,0 +1,114 @@
+package keeper
+
+import (
+	"context"
+
+	"cosmossdk.io/collections"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+// The stop of a Worker after audit material that came late or not at all, under
+// timeout_fault_rule 1. It takes no money and leaves nothing behind but the row, which
+// goes with its window.
+
+// noteLateMaterial stops new orders for the Worker of a task. What falls due while it is
+// stopped belongs to the same trouble and changes nothing. An outage needs no check
+// here: it has moved the deadline already.
+func (k Keeper) noteLateMaterial(ctx context.Context, params types.TaskParamsV1, meta types.TaskAuditMetaState, undelivered bool, height uint64) error {
+	v := params.Verification
+	if !v.TimeoutFaultsRecordedOnly() || v.MaterialPauseBlocks == 0 {
+		return nil
+	}
+	worker, err := k.v1WorkerKey(meta.Worker)
+	if err != nil {
+		return err
+	}
+	last, err := k.Penalty.MaterialPauses.Get(ctx, worker)
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	if last.PausedUntilHeight > height {
+		return nil
+	}
+	blocks := v.MaterialPauseBlocks
+	if last.RepeatUntilHeight >= height {
+		blocks = min(max(blocks, 2*last.LastPauseBlocks), v.MaterialPauseMaxBlocks)
+	}
+	until, overflow := shared.CheckedHeightAddV1(height, blocks)
+	if overflow {
+		return nil
+	}
+	repeat, overflow := shared.CheckedHeightAddV1(until, v.MaterialPauseWindowBlocks)
+	if overflow {
+		return nil
+	}
+	if due := materialPauseDue(last); due != 0 {
+		if err := k.Penalty.MaterialPauseDue.Remove(ctx, collections.Join(due, worker)); err != nil {
+			return err
+		}
+	}
+	next := types.MaterialPauseState{WorkerAddress: meta.Worker, PausedUntilHeight: until, LastPauseBlocks: blocks, RepeatUntilHeight: repeat}
+	if err := k.setMaterialPause(ctx, worker, next); err != nil {
+		return err
+	}
+	if err := k.v1RefreshPendingCheatPause(ctx, meta.Worker, worker, height); err != nil {
+		return err
+	}
+	return emitTypedEvent(ctx, &types.EventMaterialPaused{
+		WorkerAddress: meta.Worker, TaskId: append([]byte(nil), meta.TaskId...), Height: height, PausedUntilHeight: until, Undelivered: undelivered,
+	})
+}
+
+// materialPauseDue is the height the row is looked at next: the end of the stop, then
+// the first height at which a further stop is a first one again.
+func materialPauseDue(row types.MaterialPauseState) uint64 {
+	if row.PausedUntilHeight != 0 {
+		return row.PausedUntilHeight
+	}
+	if row.RepeatUntilHeight != 0 {
+		return row.RepeatUntilHeight + 1
+	}
+	return 0
+}
+
+func (k Keeper) setMaterialPause(ctx context.Context, worker types.AddrKey, row types.MaterialPauseState) error {
+	if err := k.Penalty.MaterialPauses.Set(ctx, worker, row); err != nil {
+		return err
+	}
+	return k.Penalty.MaterialPauseDue.Set(ctx, collections.Join(materialPauseDue(row), worker))
+}
+
+// materialPaused reports a stop of noteLateMaterial that has not run out.
+func (k Keeper) materialPaused(ctx context.Context, worker types.AddrKey, height uint64) (bool, error) {
+	row, err := k.Penalty.MaterialPauses.Get(ctx, worker)
+	if errIsNotFound(err) {
+		return false, nil
+	}
+	return err == nil && row.PausedUntilHeight > height, err
+}
+
+// endMaterialPauses lifts the stops that ran out and drops the rows whose window did.
+func (k Keeper) endMaterialPauses(ctx context.Context, height uint64, limit int) error {
+	return sweepDueRows(ctx, k, k.Penalty.MaterialPauseDue, dueBy(pairHeight[types.AddrKey], height), height, limit, func(ctx context.Context, key collections.Pair[uint64, types.AddrKey]) error {
+		if err := k.Penalty.MaterialPauseDue.Remove(ctx, key); err != nil {
+			return err
+		}
+		row, err := k.Penalty.MaterialPauses.Get(ctx, key.K2())
+		if errIsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.PausedUntilHeight == 0 {
+			return k.Penalty.MaterialPauses.Remove(ctx, key.K2())
+		}
+		row.PausedUntilHeight = 0
+		if err := k.setMaterialPause(ctx, key.K2(), row); err != nil {
+			return err
+		}
+		return k.v1RefreshPendingCheatPause(ctx, row.WorkerAddress, key.K2(), height)
+	}, nil)
+}

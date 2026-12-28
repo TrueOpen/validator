@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Consensus-breaking: a rule that only records the faults of being late.** Plan
+  `v0.6.20-task-lifecycle`. `verification.timeout_fault_rule` is 0 by default, which
+  keeps the current rules, states and parameter hashes. At 1:
+  - An accepted order without a result, a ticket both accepted and refused, and a
+    missed seat of a Verifier are recorded. They take no money and do not count for
+    a jail, a weight or a further step.
+  - Audit material that is late or missing stops new orders for a Worker for
+    `material_pause_blocks`, twice the last stop when it happens again within
+    `material_pause_window_blocks` of its end, and at most
+    `material_pause_max_blocks`. The row goes with the window. An outage moves
+    the deadlines as before. `EventMaterialPaused` names the order.
+  - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
+    stop also `material_lock_rule` 1. The rule cannot be set back.
+    A mainnet genesis has to start with it.
 - **Consensus-breaking: one ladder for proven faults of a Worker, and penalties
   that wait a limited time.** Same plan `v0.6.20-task-lifecycle`. Every parameter
   is 0 by default, which keeps the current rules, states and parameter hashes.
@@ -65,7 +79,7 @@
 
 - **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
   and messages of rules that this version does not have yet are refused: Task
-  verification 209, 211-213, 240-244, 246-249 and 251, dispatch 33-35, fee 16
+  verification 209, 211-213, 240-244, 251, dispatch 33-35, fee 16
   and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
   `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
   enabled. The params hash frames every one of these groups and is compared with

@@ -64,6 +64,10 @@ func v1WindowStart(height, window uint64) uint64 {
 // v1FaultMiss records a miss and returns the basis points it charged.
 func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte, params types.TaskParamsV1, height uint64, trueMiss bool) (uint32, error) {
 	v := params.Verification
+	kind := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS
+	if !trueMiss {
+		kind = types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS
+	}
 	raw, err := k.v1C3AddrKey("verifier", verifier)
 	if err != nil {
 		return 0, err
@@ -71,6 +75,10 @@ func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte,
 	period, err := k.v1FaultPeriod(ctx, height, params)
 	if err != nil {
 		return 0, err
+	}
+	if v.TimeoutFaultsRecordedOnly() {
+		// The event is the record: a row in the ledger could count later.
+		return 0, emitTypedEvent(ctx, &types.EventV1VerifierFault{Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, Period: period})
 	}
 	standing, err := k.v1Standing(ctx, raw, verifier)
 	if err != nil {
@@ -112,10 +120,6 @@ func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte,
 	}
 	if err := k.V1C3.Standing.Set(ctx, raw, standing); err != nil {
 		return 0, err
-	}
-	kind := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS
-	if !trueMiss {
-		kind = types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS
 	}
 	return charged, emitTypedEvent(ctx, &types.EventV1VerifierFault{
 		Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, SlashBps: charged, SuspendedUntilHeight: suspendUntil, Period: period,

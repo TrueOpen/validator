@@ -360,6 +360,11 @@ func (k Keeper) v1RefreshPendingCheatPause(ctx context.Context, worker string, w
 			return err
 		}
 	}
+	if !pending {
+		if pending, err = k.materialPaused(withoutGas(ctx), workerKey, height); err != nil {
+			return err
+		}
+	}
 	reasons, changed, err := k.hubKeeper.SetWorkerDispatchPause(ctx, worker, hubtypes.WorkerPauseReasonPendingCheat, pending)
 	if err != nil || !changed {
 		return err

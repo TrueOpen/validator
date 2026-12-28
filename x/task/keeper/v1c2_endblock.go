@@ -71,6 +71,7 @@ func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.Ta
 	k.v1Step(ctx, "c2_gates", func(c context.Context) error { return k.v1ProcessGates(c, height, limit) })
 	k.v1Step(ctx, "penalty_days", func(c context.Context) error { return k.notePenaltyDay(c, params, height) })
 	k.v1Step(ctx, "infer_timeout_pauses", func(c context.Context) error { return k.endInferTimeoutPauses(c, height, limit) })
+	k.v1Step(ctx, "material_pauses", func(c context.Context) error { return k.endMaterialPauses(c, height, limit) })
 	k.v1Step(ctx, "penalty_waits", func(c context.Context) error { return k.endPenaltyWaits(c, params, height, limit) })
 	k.v1Step(ctx, "verifier_penalty_waits", func(c context.Context) error { return k.endVerifierWaits(c, params, height, limit) })
 	k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {

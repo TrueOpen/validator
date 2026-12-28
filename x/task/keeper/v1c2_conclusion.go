@@ -125,6 +125,12 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 		}
 		return nil
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE:
+		if meta.UnavailableReason == types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED {
+			// The Worker can register its material itself, without a Task Builder.
+			if err := k.noteLateMaterial(ctx, params, meta, true, height); err != nil {
+				return err
+			}
+		}
 		if bound {
 			return k.v1EscalationReturnSlot(ctx, worker, escalation, params, height)
 		}

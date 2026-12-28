@@ -11,7 +11,7 @@ func (g PenaltyRulesGenesisState) IsEmpty() bool { return g.Size() == 0 }
 
 // Validate checks the rows of the penalty rules.
 func (g PenaltyRulesGenesisState) Validate() error {
-	if len(g.EmissionRevocations)+len(g.RevocationAnchors)+len(g.GatewayFaultPayClaims)+len(g.QuotaOvercharges)+len(g.MaterialPauses) != 0 {
+	if len(g.EmissionRevocations)+len(g.RevocationAnchors)+len(g.GatewayFaultPayClaims)+len(g.QuotaOvercharges) != 0 {
 		return fmt.Errorf("penalty_rules has rows of a rule that is not supported")
 	}
 	for i, row := range g.DayStartHeights {
@@ -38,6 +38,14 @@ func (g PenaltyRulesGenesisState) Validate() error {
 	for i, row := range g.PenaltyHoldCounts {
 		if _, err := shared.CanonicalBech32Address("authority_address", row.AuthorityAddress); err != nil || row.ExpiredTotal == 0 {
 			return fmt.Errorf("penalty_hold_counts[%d] is invalid", i)
+		}
+	}
+	for i, row := range g.MaterialPauses {
+		if _, err := shared.CanonicalBech32Address("worker_address", row.WorkerAddress); err != nil {
+			return fmt.Errorf("material_pauses[%d]: %w", i, err)
+		}
+		if row.LastPauseBlocks == 0 || row.LastPauseBlocks > materialPauseMaximum || !shared.IsBlockHeightV1(row.RepeatUntilHeight) || row.PausedUntilHeight > row.RepeatUntilHeight {
+			return fmt.Errorf("material_pauses[%d] is invalid", i)
 		}
 	}
 	return nil

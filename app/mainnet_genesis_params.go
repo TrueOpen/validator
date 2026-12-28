@@ -208,6 +208,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if v := params.Verification; v.InferTimeoutPauseFree != 0 || v.InferTimeoutPauseWindowBlocks != 0 || v.InferTimeoutPauseBlocks != 0 {
 		return fmt.Errorf("the verification.infer_timeout_pause fields must be zero: governance sets them once acceptances attest the input")
 	}
+	if v := params.Verification; !v.TimeoutFaultsRecordedOnly() || v.MaterialPauseBlocks == 0 {
+		return fmt.Errorf("verification.timeout_fault_rule must be %d with the material_pause fields set", tasktypes.TimeoutFaultRuleRecord)
+	}
 	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
 	}

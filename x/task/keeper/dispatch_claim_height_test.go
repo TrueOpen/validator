@@ -45,6 +45,7 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 	}{
 		{name: "current"},
 		{name: "on the ladder"},
+		{name: "recorded only"},
 		{name: "previous Builder", builderRetired: 240},
 		{name: "previous Cortex", workerRetired: 245},
 		{name: "both previous", builderRetired: 240, workerRetired: 245},
@@ -80,6 +81,13 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 				params, err := f.keeper.Params.Get(f.ctx)
 				require.NoError(t, err)
 				params.Verification.ObjectiveFaultLadderKinds = 2
+				require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+			}
+			recordOnly := tc.name == "recorded only"
+			if recordOnly {
+				params, err := f.keeper.Params.Get(f.ctx)
+				require.NoError(t, err)
+				params.Verification.TimeoutFaultRule = types.TimeoutFaultRuleRecord
 				require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 			}
 			server := NewMsgServerImpl(f.keeper)
@@ -136,7 +144,8 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 			require.Equal(t, hubtypes.FaultTypeWorkerDispatchContradiction, hub.facts[0].FaultType)
 			require.Equal(t, f.worker, hub.facts[0].OperatorAddress)
 			require.Equal(t, digest[:], hub.facts[0].EvidenceDigest)
-			require.Equal(t, onLadder, hub.facts[0].CountOnly)
+			require.Equal(t, onLadder || recordOnly, hub.facts[0].CountOnly)
+			require.Equal(t, onLadder || recordOnly, hub.facts[0].SlashBps == 0)
 			var effects []types.PendingCheatEffectState
 			require.NoError(t, f.keeper.V1C2.PendingEffect.Walk(f.ctx, nil, func(_ uint64, effect types.PendingCheatEffectState) (bool, error) {
 				effects = append(effects, effect)

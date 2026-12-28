@@ -65,7 +65,7 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = 216_000
-	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
+	g.task.Params = g.task.Params.WithRecommendedMaterialLock().WithTimeoutFaultsRecorded()
 	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
 	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
@@ -169,6 +169,10 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		},
 		"delay_seconds":                     func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
 		"fee rule 5 needs the native token": func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
+		"timeout_fault_rule must be": func(g *mainnetGenesis) {
+			v := &g.task.Params.Verification
+			v.TimeoutFaultRule, v.MaterialPauseBlocks, v.MaterialPauseWindowBlocks, v.MaterialPauseMaxBlocks = 0, 0, 0, 0
+		},
 		"infer_timeout_pause fields must be zero": func(g *mainnetGenesis) {
 			v := &g.task.Params.Verification
 			v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 9_000, 1_500

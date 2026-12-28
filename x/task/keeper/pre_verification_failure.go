@@ -168,12 +168,16 @@ func (k Keeper) applyPreVerificationFailure(
 		if assignment.WinnerWorker == "" {
 			return preVerificationFailureResult{}, fmt.Errorf("worker timeout has no assigned Worker")
 		}
+		recordOnly, slashBps := frozen.Verification.TimeoutFaultsRecordedOnly(), assignment.WorkerInferTimeoutSlashBps
+		if recordOnly {
+			slashBps = 0
+		}
 		fault, err := k.hubKeeper.ApplyTaskRoleFault(ctx, hubtypes.TaskRoleFaultFact{
 			SessionID: append([]byte(nil), core.SessionId...), TaskID: append([]byte(nil), core.TaskId...),
 			OperatorAddress: assignment.WinnerWorker, Duty: shared.Duty_DUTY_WORKER,
 			FaultType: hubtypes.FaultTypeWorkerInferTimeout, ClassificationSource: source,
-			EvidenceDigest: evidenceDigest, SlashBps: assignment.WorkerInferTimeoutSlashBps,
-			Height: currentHeight,
+			EvidenceDigest: evidenceDigest, SlashBps: slashBps,
+			CountOnly: recordOnly, Height: currentHeight,
 		})
 		if err != nil {
 			return preVerificationFailureResult{}, err
@@ -203,6 +207,9 @@ func (k Keeper) applyPreVerificationFailure(
 		})
 		// A missed receipt counts as one reject of the winner.
 		k.notePerformance(ctx, "infer timeout", func(ctx context.Context) error {
+			if recordOnly {
+				return nil
+			}
 			bucket, _, err := k.taskPerformanceBucket(ctx, core.ModelId, core.ProfileVersion)
 			if err != nil {
 				return err

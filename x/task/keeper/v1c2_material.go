@@ -420,6 +420,11 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	if err := k.V1StartOutageWindow(ctx, taskKey); err != nil {
 		return rejected, err
 	}
+	if awaitingLate && !onTime {
+		if err := k.noteLateMaterial(withoutGas(ctx), params, meta, false, height); err != nil {
+			return rejected, err
+		}
+	}
 	verifyDeadline, overflow := checkedHeightAdd(height, windows.Verify)
 	if overflow {
 		return rejected, errorsmod.Wrap(types.ErrInvariantBroken, "verify window overflows")
