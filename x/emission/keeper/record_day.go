@@ -403,7 +403,7 @@ func (k Keeper) setExcludedFee(ctx context.Context, fee types.DayCheckFee, exclu
 	if err != nil {
 		return err
 	}
-	if flows.GpuTotalWeight, err = replacePart(flows.GpuTotalWeight, excluded, fee.ExcludedWeight); err != nil {
+	if flows.GpuTotalWeight, err = replaceExclusion(flows.GpuTotalWeight, fee.ExcludedWeight, excluded); err != nil {
 		return err
 	}
 	feeRow := collections.Join4(fee.Day, model, fee.WorkerAddress, fee.CheckerAddress)

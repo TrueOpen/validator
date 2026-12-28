@@ -34,7 +34,14 @@ func (gs GenesisState) validateLimitRows() error {
 }
 
 func (gs GenesisState) validateRecordDays() error {
+	days := make(map[uint64]bool, len(gs.DayRecords))
+	for _, record := range gs.DayRecords {
+		days[record.Day] = true
+	}
 	for i, row := range gs.NodeRecordDayFlows {
+		if !days[row.Day] {
+			return fmt.Errorf("node_record_day_flows[%d]: day %d has no record", i, row.Day)
+		}
 		if row.RecordDay > row.Day || row.Day-row.RecordDay > RecordLagDays {
 			return fmt.Errorf("node_record_day_flows[%d]: record day %d does not fit day %d", i, row.RecordDay, row.Day)
 		}

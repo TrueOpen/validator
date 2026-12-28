@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -262,6 +263,36 @@ func TestCheckFeesFollowTheFlowLimit(t *testing.T) {
 	f.checkBooks()
 }
 
+// What is taken out of a pool can be more than what is left of it. Limits that change
+// before the day is closed are applied again all the same.
+func TestLargeExclusionsAreReplaced(t *testing.T) {
+	day := testGenesisDay
+	f := newRecordLedger(t, 500)
+	f.block(day)
+	f.bond(day, 20, 80) // allows 20
+	fee := types.CheckerFee{Checker: who(21), Amount: 500 * to1}
+	f.send(f.order(1, 10, 20, 90*to1, fee))
+	extra := f.order(1, 10, 20, 10*to1)
+	f.send(extra)
+	f.send(f.order(1, 11, 20, 100*to1, fee))
+	limit := func(kept uint64) {
+		t.Helper()
+		for _, step := range []func(context.Context, types.DayRecord) (bool, error){f.k.limitConcentration, f.k.limitCheckFees} {
+			done, err := step(f.last, f.record(day))
+			require.NoError(t, err)
+			require.True(t, done)
+		}
+		f.checkExclusions(day)
+		require.InDelta(t, float64(kept*to1), float64(f.excluded(day, 10, 20)+f.excluded(day, 11, 20)), 5)
+	}
+	f.last = f.at(day+1, 5)
+	limit(180)
+	require.NoError(t, f.k.RevokeOrderFlow(f.last, extra, who(10)))
+	limit(170)
+	f.closeDay(day)
+	f.checkBooks()
+}
+
 func TestCheckFeesAreLimitedInParts(t *testing.T) {
 	const workers, checkers = 100, 50
 	day := testGenesisDay
@@ -389,6 +420,7 @@ func TestRecordDayRowsAreValidated(t *testing.T) {
 	fee := types.DayCheckFee{Day: 20_020, ModelId: testModel(1), ProfileVersion: 1, WorkerAddress: who(20).String(), CheckerAddress: who(21).String(), Weight: 5, ExcludedWeight: 5}
 	validate := func(change func(*types.NodeRecordDayFlow, *types.DayCheckFee)) error {
 		gs := ledgerGenesis()
+		gs.DayRecords = []types.DayRecord{{Day: 20_020}}
 		flow, fee := flow, fee
 		change(&flow, &fee)
 		gs.NodeRecordDayFlows, gs.DayCheckFees = []types.NodeRecordDayFlow{flow}, []types.DayCheckFee{fee}
@@ -396,6 +428,7 @@ func TestRecordDayRowsAreValidated(t *testing.T) {
 	}
 	require.NoError(t, validate(func(*types.NodeRecordDayFlow, *types.DayCheckFee) {}))
 	for name, change := range map[string]func(*types.NodeRecordDayFlow, *types.DayCheckFee){
+		"no day":           func(r *types.NodeRecordDayFlow, _ *types.DayCheckFee) { r.Day, r.RecordDay = 20_021, 20_021 },
 		"later record day": func(r *types.NodeRecordDayFlow, _ *types.DayCheckFee) { r.RecordDay = r.Day + 1 },
 		"old record day":   func(r *types.NodeRecordDayFlow, _ *types.DayCheckFee) { r.RecordDay = r.Day - types.RecordLagDays - 1 },
 		"operator":         func(r *types.NodeRecordDayFlow, _ *types.DayCheckFee) { r.OperatorAddress = "x" },
@@ -414,24 +447,31 @@ func TestRecordDayRowsAreValidated(t *testing.T) {
 }
 
 // BenchmarkCloseOfALargeDay closes a day of 4,096 nodes that each take orders and check
-// for three models: 24,576 rows in the GPU node pools. It reports each block of the close.
-// The store is in memory, so the times are below those of a node.
+// for three models: 24,576 rows in the GPU node pools. The orders of a node come from 3 or
+// from 12 record days. It reports each block of the close. The store is in memory, so the
+// times are below those of a node.
 func BenchmarkCloseOfALargeDay(b *testing.B) {
+	for _, recordDays := range []uint64{3, 12} {
+		b.Run(fmt.Sprintf("record_days_%d", recordDays), func(b *testing.B) { closeLargeDay(b, recordDays) })
+	}
+}
+
+func closeLargeDay(b *testing.B, recordDays uint64) {
 	const nodes, models = 4_096, 3
 	for range b.N {
 		b.StopTimer()
 		f := newRecordLedger(b, 500)
 		first := testGenesisDay
-		final := first + 2
+		final := first + recordDays - 1
 		f.run(first, final)
 		for i := uint64(0); i < nodes; i++ {
 			for day := first; day <= final; day++ {
 				require.NoError(b, f.k.WorkerBonds.Set(f.last, collections.Join(day, node(i).String()), (100+i%400)*to1))
 			}
-			for model := uint64(0); model < models; model++ {
-				order := f.order(byte(model+1), byte(10+i%8), 20, (100+i%50)*to1, types.CheckerFee{Checker: node((i + 1) % nodes), Amount: 2 * to1})
+			for n := uint64(0); n < recordDays; n++ {
+				order := f.order(byte(n%models+1), byte(10+i%8), 20, (100+i%50)*to1, types.CheckerFee{Checker: node((i + 1) % nodes), Amount: 2 * to1})
 				order.Worker = node(i)
-				f.sendRecorded(first+model, order)
+				f.sendRecorded(first+n, order)
 			}
 		}
 		b.StartTimer()

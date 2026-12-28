@@ -422,7 +422,7 @@ func (k Keeper) setExcluded(ctx context.Context, row types.DayDispatchFlow, excl
 		if weight.ExcludedWeight > weight.Weight {
 			return fmt.Errorf("excluded weight %d exceeds the weight %d of %s", weight.ExcludedWeight, weight.Weight, part.payee)
 		}
-		if *part.total, err = replacePart(*part.total, part.after, part.before); err != nil {
+		if *part.total, err = replaceExclusion(*part.total, part.before, part.after); err != nil {
 			return err
 		}
 		if err := k.DayPayeeWeights.Set(ctx, key, weight); err != nil {
@@ -439,6 +439,17 @@ func (k Keeper) setExcluded(ctx context.Context, row types.DayDispatchFlow, excl
 	model.ConcentrationExcludedAmount = shared.NewAmount(all)
 	row.ExcludedAmount = shared.NewAmount(excluded)
 	return k.DayDispatchFlows.Set(ctx, collections.Join4(row.Day, row.GatewayAddress, modelKey(row.ModelId, row.ProfileVersion), row.WorkerAddress), row)
+}
+
+// replaceExclusion returns total + before - after: total is what is left of the weights
+// of a pool, and before is the part that was taken out for one row. That part can be more
+// than all that is left, so it goes back first.
+func replaceExclusion(total, before, after uint64) (uint64, error) {
+	whole, overflow := shared.CheckedAddUint64(total, before)
+	if overflow || after > whole {
+		return 0, fmt.Errorf("the excluded part %d does not fit the total %d with %d", after, total, before)
+	}
+	return whole - after, nil
 }
 
 // replacePart returns sum - before + after.
