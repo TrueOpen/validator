@@ -245,6 +245,9 @@ func checkMainnetEmission(emission emissiontypes.GenesisState) error {
 	if emission.Params.OperatorDailyRewardBpsOfBond == 0 {
 		return fmt.Errorf("operator_daily_reward_bps_of_bond must be positive, or the bond of a GPU node does not limit its daily reward")
 	}
+	if most, err := emission.Params.OrderCap(); err != nil || most == 0 {
+		return fmt.Errorf("max_order_amount must be positive, or one order can earn any amount of emission")
+	}
 	for i, entry := range append(emission.Whitelist[:len(emission.Whitelist):len(emission.Whitelist)], emission.PendingWhitelist...) {
 		if err := entry.ValidateReference(); err != nil {
 			return fmt.Errorf("whitelist entry %d: %w", i, err)

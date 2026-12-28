@@ -7,6 +7,7 @@ import (
 
 	"github.com/TrueOpen/node/x/emission/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 )
 
 const (
@@ -33,6 +34,9 @@ func (m *msgServer) UpdateEmissionParams(ctx context.Context, req *types.MsgUpda
 	// holders need time to claim.
 	if req.Params.RewardDelayDays < minRewardDelayDays || req.Params.ClaimExpiryDays < minClaimExpiryDays {
 		return nil, types.ErrInvalidParams.Wrapf("reward_delay_days must be at least %d and claim_expiry_days at least %d", minRewardDelayDays, minClaimExpiryDays)
+	}
+	if err := k.keepsOrderCap(ctx, req.Params); err != nil {
+		return nil, err
 	}
 	if req.ValidatorFloor != nil {
 		bucket, err := k.Bucket.Get(ctx)
@@ -92,4 +96,24 @@ func (m *msgServer) UpdateEmissionParams(ctx context.Context, req *types.MsgUpda
 	return &types.MsgUpdateEmissionParamsResponse{
 		NewVersion: next.ParamsVersion, EffectiveDay: next.EffectiveDay, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
 	}, nil
+}
+
+// keepsOrderCap refuses, on a chain with real value, an update that takes the limit
+// of one order away. Another limit may replace it.
+func (k Keeper) keepsOrderCap(ctx context.Context, next types.EmissionParamsV1) error {
+	if !shieldtypes.RequiresMainnetSafeguards(sdk.UnwrapSDKContext(ctx).ChainID()) {
+		return nil
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	now, err := params.OrderCap()
+	if err != nil {
+		return err
+	}
+	if most, err := next.OrderCap(); err != nil || now != 0 && most == 0 {
+		return types.ErrInvalidParams.Wrap("max_order_amount stays positive on this chain")
+	}
+	return nil
 }
