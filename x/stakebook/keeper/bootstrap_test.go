@@ -308,7 +308,7 @@ func TestLongestTermOfALoan(t *testing.T) {
 	holder := bootstrapHolder(1)
 	f.lend(t, holder, roleGPU, 100, bootstrapStart+180)
 	extend := func() error {
-		return f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 0, bootstrapStart+181)
+		return f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, roleGPU, 0, bootstrapStart+181, 1)
 	}
 	require.ErrorIs(t, extend(), types.ErrBootstrapInput)
 	f.ctx = f.ctx.WithBlockTime(f.ctx.BlockTime().Add(24 * time.Hour))
