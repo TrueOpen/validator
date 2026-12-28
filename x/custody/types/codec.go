@@ -20,6 +20,7 @@ var msgRegistrations = []struct {
 	{&MsgCustodyBeneficiary{}, "trueopen/x/custody/MsgCustodyBeneficiary"},
 	{&MsgCustodyBuilderPayee{}, "trueopen/x/custody/MsgCustodyBuilderPayee"},
 	{&MsgCustodyCancelTimelocked{}, "trueopen/x/custody/MsgCustodyCancelTimelocked"},
+	{&MsgCustodyAcceptCanceller{}, "trueopen/x/custody/MsgCustodyAcceptCanceller"},
 	{&MsgCustodyExpediteUpgrade{}, "trueopen/x/custody/MsgCustodyExpediteUpgrade"},
 	{&MsgCustodyReviewPenalties{}, "trueopen/x/custody/MsgCustodyReviewPenalties"},
 	{&MsgCustodySetMembers{}, "trueopen/x/custody/MsgCustodySetMembers"},

@@ -484,3 +484,117 @@ func closeLargeDay(b *testing.B, recordDays uint64) {
 		}
 	}
 }
+
+// setAsideRecordLedger cannot settle its second day while *broken is set. That day has
+// flow above the limit, with check fees, of the record day before it.
+func setAsideRecordLedger(t *testing.T, broken *bool) (*ledgerFixture, uint64) {
+	first := testGenesisDay
+	bad := first + 1
+	f := newRecordLedger(t, 500)
+	f.broken = func(day uint64) bool { return *broken && day == bad }
+	f.run(first, bad)
+	f.bond(first, 20, 60_000) // allows 15,000
+	f.sendRecorded(first, f.order(1, 10, 20, 20_000*to1, types.CheckerFee{Checker: who(21), Amount: 400 * to1}))
+	return f, bad
+}
+
+func (f *ledgerFixture) blocks(day uint64, count int) {
+	for range count {
+		f.block(day)
+	}
+}
+
+// A day that is settled late has the same limits as any other, the one of the check fees
+// included, and gets what the days settled before it left of them.
+func TestDaySetAsideIsLimitedWhenItIsSettled(t *testing.T) {
+	broken := true
+	f, bad := setAsideRecordLedger(t, &broken)
+	first := bad - 1
+	f.blocks(bad+1, 2*closeAttempts)
+	require.Equal(t, types.DayStatus_DAY_STATUS_SET_ASIDE, f.record(bad).Status)
+	require.Equal(t, 100*to1, f.weight(bad, 21, checkerRole).ExcludedWeight, "5,000 of 20,000, before it failed")
+
+	f.sendRecorded(first, f.order(1, 10, 20, 9_000*to1))
+	f.blocks(bad+2, 2)
+	require.NotZero(t, f.record(bad+1).ClosedHeight)
+	require.Equal(t, 9_000*to1, units(t, f.recordDayRow(bad+1, 20, first).CountedAmount), "the day set aside uses nothing")
+
+	broken = false
+	f.retryNow(bad + 2)
+	f.blocks(bad+2, 2)
+	require.NotZero(t, f.record(bad).ClosedHeight)
+	require.InDelta(t, float64(6_000*to1), float64(units(t, f.recordDayRow(bad, 20, first).CountedAmount)), 5)
+	require.Equal(t, 280*to1, f.weight(bad, 21, checkerRole).ExcludedWeight, "14,000 of 20,000")
+	f.checkExclusions(bad)
+	reward := f.recordDayRow(bad, 20, first).Reward + f.recordDayRow(bad+1, 20, first).Reward
+	require.LessOrEqual(t, reward, 3_000*to1)
+	_, found, err := f.k.limitedDay(f.last)
+	require.NoError(t, err)
+	require.False(t, found, "nothing is left of the retry")
+	has, err := f.k.CheckFeeCursor.Has(f.last)
+	require.NoError(t, err)
+	require.False(t, has)
+	f.checkBooks()
+}
+
+// A retry that fails starts over completely: what the days since used counts in all of
+// its steps.
+func TestFailedRetryStartsOver(t *testing.T) {
+	broken := true
+	f, bad := setAsideRecordLedger(t, &broken)
+	first := bad - 1
+	f.blocks(bad+1, 2*closeAttempts)
+	stale := collections.Join4(bad, modelKey(testModel(1), 1), who(20).String(), who(21).String())
+	require.NoError(t, f.k.CheckFeeCursor.Set(f.last, stale))
+	require.NoError(t, f.k.CapSummed.Set(f.last, collections.Join(bad+1, uint64(7))))
+	f.retryNow(bad + 1)
+	for name, has := range map[string]func(context.Context) (bool, error){
+		"flow": f.k.ConcentrationCursor.Has, "fees": f.k.CheckFeeCursor.Has, "sum": f.k.CapCursor.Has, "summed": f.k.CapSummed.Has,
+	} {
+		left, err := has(f.last)
+		require.NoError(t, err)
+		require.False(t, left, name)
+	}
+	f.sendRecorded(first, f.order(1, 10, 20, 9_000*to1))
+	f.blocks(bad+2, 2)
+	broken = false
+	require.NoError(t, f.k.CheckFeeCursor.Set(f.last, stale))
+	f.retryNow(bad + 2)
+	f.blocks(bad+2, 2)
+	require.NotZero(t, f.record(bad).ClosedHeight)
+	require.Equal(t, 280*to1, f.weight(bad, 21, checkerRole).ExcludedWeight)
+	f.checkBooks()
+}
+
+// The retry of a day with more rows than a block reads goes on in the next blocks, also
+// when only Checkers have rewards.
+func TestLargeDaySetAsideIsSettled(t *testing.T) {
+	const operators = 3_000
+	for name, paid := range map[string]bool{"orders": true, "checks only": false} {
+		t.Run(name, func(t *testing.T) {
+			broken := true
+			bad := testGenesisDay
+			f := newRecordLedger(t, 500)
+			f.broken = func(day uint64) bool { return broken && day == bad }
+			f.block(bad)
+			for i := uint64(0); i < operators; i++ {
+				for model := byte(1); model <= 2; model++ {
+					order := f.order(model, 10, 20, 0, types.CheckerFee{Checker: node(i), Amount: to1})
+					if paid {
+						order = f.order(model, 10, 20, 100*to1)
+						order.Worker = node(i)
+					}
+					f.send(order)
+				}
+			}
+			f.blocks(bad+1, 2*closeAttempts+10)
+			require.Equal(t, types.DayStatus_DAY_STATUS_SET_ASIDE, f.record(bad).Status)
+			broken = false
+			f.retryNow(bad + 1)
+			require.Zero(t, f.record(bad).ClosedHeight, "it takes several blocks")
+			f.blocks(bad+1, 10)
+			require.NotZero(t, f.record(bad).ClosedHeight)
+			f.checkBooks()
+		})
+	}
+}

@@ -76,12 +76,16 @@ const (
 	// Never stored.
 	DayStatus_DAY_STATUS_UNSPECIFIED DayStatus = 0
 	// The day is still collecting flow, or its settlement failed and is retried
-	// on the next block. Later days wait until it succeeds.
+	// on the next block. After repeated failures it is set aside.
 	DayStatus_DAY_STATUS_OPEN DayStatus = 1
 	// The day is closed and its result is public; nothing is minted yet.
 	DayStatus_DAY_STATUS_PUBLISHED DayStatus = 2
 	// The day's rewards are minted and claimable.
 	DayStatus_DAY_STATUS_MATURED DayStatus = 3
+	// The settlement of the day failed repeatedly. The most the day can pay is
+	// reserved (DayRecord.set_aside), later days go on, and the settlement is tried
+	// again from time to time. Once it succeeds the day is PUBLISHED.
+	DayStatus_DAY_STATUS_SET_ASIDE DayStatus = 4
 )
 
 var DayStatus_name = map[int32]string{
@@ -89,6 +93,7 @@ var DayStatus_name = map[int32]string{
 	1: "DAY_STATUS_OPEN",
 	2: "DAY_STATUS_PUBLISHED",
 	3: "DAY_STATUS_MATURED",
+	4: "DAY_STATUS_SET_ASIDE",
 }
 
 var DayStatus_value = map[string]int32{
@@ -96,6 +101,7 @@ var DayStatus_value = map[string]int32{
 	"DAY_STATUS_OPEN":        1,
 	"DAY_STATUS_PUBLISHED":   2,
 	"DAY_STATUS_MATURED":     3,
+	"DAY_STATUS_SET_ASIDE":   4,
 }
 
 func (x DayStatus) String() string {
@@ -583,6 +589,85 @@ func (m *BuilderPayee) GetPendingPayeeAddress() string {
 	return ""
 }
 
+// DaySetAside is kept in the record of a day that later days did not wait for.
+//
+// While the day is set aside, water_before + supply_side_standard = reserved +
+// overflow + water_after. After its settlement, reserved = pay + validator_top_up +
+// returned + what the overflow grew by, and the wait before its rewards are minted
+// counts from the day it was settled on.
+type DaySetAside struct {
+	Height uint64 `protobuf:"varint,1,opt,name=height,proto3" json:"height,omitempty"`
+	// The bucket the day is settled with. Unset when the amounts of the day were
+	// computed already and only their division among the payees failed.
+	Bucket *BucketState `protobuf:"bytes,2,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	// The most the day can pay, validator top-up included. It left the bucket.
+	Reserved types.Amount `protobuf:"bytes,3,opt,name=reserved,proto3" json:"reserved"`
+	// The unused part that went back into the bucket. What found no room under the
+	// capacity of the bucket is part of the overflow of the day.
+	Returned types.Amount `protobuf:"bytes,4,opt,name=returned,proto3" json:"returned"`
+}
+
+func (m *DaySetAside) Reset()         { *m = DaySetAside{} }
+func (m *DaySetAside) String() string { return proto.CompactTextString(m) }
+func (*DaySetAside) ProtoMessage()    {}
+func (*DaySetAside) Descriptor() ([]byte, []int) {
+	return fileDescriptor_d565bc002b4d9d9f, []int{3}
+}
+func (m *DaySetAside) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *DaySetAside) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_DaySetAside.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *DaySetAside) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_DaySetAside.Merge(m, src)
+}
+func (m *DaySetAside) XXX_Size() int {
+	return m.Size()
+}
+func (m *DaySetAside) XXX_DiscardUnknown() {
+	xxx_messageInfo_DaySetAside.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_DaySetAside proto.InternalMessageInfo
+
+func (m *DaySetAside) GetHeight() uint64 {
+	if m != nil {
+		return m.Height
+	}
+	return 0
+}
+
+func (m *DaySetAside) GetBucket() *BucketState {
+	if m != nil {
+		return m.Bucket
+	}
+	return nil
+}
+
+func (m *DaySetAside) GetReserved() types.Amount {
+	if m != nil {
+		return m.Reserved
+	}
+	return types.Amount{}
+}
+
+func (m *DaySetAside) GetReturned() types.Amount {
+	if m != nil {
+		return m.Returned
+	}
+	return types.Amount{}
+}
+
 // BucketState is the water level carried between days.
 type BucketState struct {
 	Water types.Amount `protobuf:"bytes,1,opt,name=water,proto3" json:"water"`
@@ -604,7 +689,7 @@ func (m *BucketState) Reset()         { *m = BucketState{} }
 func (m *BucketState) String() string { return proto.CompactTextString(m) }
 func (*BucketState) ProtoMessage()    {}
 func (*BucketState) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{3}
+	return fileDescriptor_d565bc002b4d9d9f, []int{4}
 }
 func (m *BucketState) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -713,7 +798,7 @@ type DayRecord struct {
 	ClosedHeight        uint64       `protobuf:"varint,25,opt,name=closed_height,json=closedHeight,proto3" json:"closed_height,omitempty"`
 	MaturedHeight       uint64       `protobuf:"varint,26,opt,name=matured_height,json=maturedHeight,proto3" json:"matured_height,omitempty"`
 	// Rounding remainder of both division steps, carried into the next day's GPU
-	// node pool.
+	// node pool. That of a day that was set aside goes to the overflow vault.
 	RemainderCarried types.Amount `protobuf:"bytes,27,opt,name=remainder_carried,json=remainderCarried,proto3" json:"remainder_carried"`
 	// Failed settlement attempts of the day, and the reason of the last one.
 	FailedAttempts    uint32 `protobuf:"varint,28,opt,name=failed_attempts,json=failedAttempts,proto3" json:"failed_attempts,omitempty"`
@@ -730,13 +815,15 @@ type DayRecord struct {
 	MaturedFullDays uint64 `protobuf:"varint,33,opt,name=matured_full_days,json=maturedFullDays,proto3" json:"matured_full_days,omitempty"`
 	// Whether a halt touched this day.
 	Halted bool `protobuf:"varint,34,opt,name=halted,proto3" json:"halted,omitempty"`
+	// Set once later days stopped waiting for this one, and kept.
+	SetAside *DaySetAside `protobuf:"bytes,35,opt,name=set_aside,json=setAside,proto3" json:"set_aside,omitempty"`
 }
 
 func (m *DayRecord) Reset()         { *m = DayRecord{} }
 func (m *DayRecord) String() string { return proto.CompactTextString(m) }
 func (*DayRecord) ProtoMessage()    {}
 func (*DayRecord) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{4}
+	return fileDescriptor_d565bc002b4d9d9f, []int{5}
 }
 func (m *DayRecord) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -989,6 +1076,13 @@ func (m *DayRecord) GetHalted() bool {
 	return false
 }
 
+func (m *DayRecord) GetSetAside() *DaySetAside {
+	if m != nil {
+		return m.SetAside
+	}
+	return nil
+}
+
 // DayModelFlow is the qualified net flow of one whitelisted model on one day
 // (key (day, model_id, profile_version)), and its part of the day's pools.
 //
@@ -1043,7 +1137,7 @@ func (m *DayModelFlow) Reset()         { *m = DayModelFlow{} }
 func (m *DayModelFlow) String() string { return proto.CompactTextString(m) }
 func (*DayModelFlow) ProtoMessage()    {}
 func (*DayModelFlow) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{5}
+	return fileDescriptor_d565bc002b4d9d9f, []int{6}
 }
 func (m *DayModelFlow) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1214,7 +1308,7 @@ func (m *NodeWeightShare) Reset()         { *m = NodeWeightShare{} }
 func (m *NodeWeightShare) String() string { return proto.CompactTextString(m) }
 func (*NodeWeightShare) ProtoMessage()    {}
 func (*NodeWeightShare) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{6}
+	return fileDescriptor_d565bc002b4d9d9f, []int{7}
 }
 func (m *NodeWeightShare) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1291,7 +1385,7 @@ func (m *DayModelPoolWeight) Reset()         { *m = DayModelPoolWeight{} }
 func (m *DayModelPoolWeight) String() string { return proto.CompactTextString(m) }
 func (*DayModelPoolWeight) ProtoMessage()    {}
 func (*DayModelPoolWeight) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{7}
+	return fileDescriptor_d565bc002b4d9d9f, []int{8}
 }
 func (m *DayModelPoolWeight) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -1361,7 +1455,7 @@ func (m *NodeDayBond) Reset()         { *m = NodeDayBond{} }
 func (m *NodeDayBond) String() string { return proto.CompactTextString(m) }
 func (*NodeDayBond) ProtoMessage()    {}
 func (*NodeDayBond) Descriptor() ([]byte, []int) {
-	return fileDescriptor_d565bc002b4d9d9f, []int{8}
+	return fileDescriptor_d565bc002b4d9d9f, []int{9}
 }
 func (m *NodeDayBond) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -2285,11 +2379,14 @@ func (m *ValidatorDayReward) GetCashEqualAmount() types.Amount {
 // (key (delegator_address, validator_address)). Cash is paid from the day after
 // it was earned and minted rewards only once they matured, so each has its own
 // day. The row starts at the effective day of the first delegation.
+// skipped_minted_days are the days before next_minted_day whose minted reward is
+// still to be paid, ascending: they were set aside while later days matured.
 type RewardClaimCursor struct {
-	DelegatorAddress string `protobuf:"bytes,1,opt,name=delegator_address,json=delegatorAddress,proto3" json:"delegator_address,omitempty"`
-	ValidatorAddress string `protobuf:"bytes,2,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
-	NextMintedDay    uint64 `protobuf:"varint,3,opt,name=next_minted_day,json=nextMintedDay,proto3" json:"next_minted_day,omitempty"`
-	NextCashDay      uint64 `protobuf:"varint,4,opt,name=next_cash_day,json=nextCashDay,proto3" json:"next_cash_day,omitempty"`
+	DelegatorAddress  string   `protobuf:"bytes,1,opt,name=delegator_address,json=delegatorAddress,proto3" json:"delegator_address,omitempty"`
+	ValidatorAddress  string   `protobuf:"bytes,2,opt,name=validator_address,json=validatorAddress,proto3" json:"validator_address,omitempty"`
+	NextMintedDay     uint64   `protobuf:"varint,3,opt,name=next_minted_day,json=nextMintedDay,proto3" json:"next_minted_day,omitempty"`
+	NextCashDay       uint64   `protobuf:"varint,4,opt,name=next_cash_day,json=nextCashDay,proto3" json:"next_cash_day,omitempty"`
+	SkippedMintedDays []uint64 `protobuf:"varint,5,rep,packed,name=skipped_minted_days,json=skippedMintedDays,proto3" json:"skipped_minted_days,omitempty"`
 }
 
 func (m *RewardClaimCursor) Reset()         { *m = RewardClaimCursor{} }
@@ -2351,6 +2448,13 @@ func (m *RewardClaimCursor) GetNextCashDay() uint64 {
 		return m.NextCashDay
 	}
 	return 0
+}
+
+func (m *RewardClaimCursor) GetSkippedMintedDays() []uint64 {
+	if m != nil {
+		return m.SkippedMintedDays
+	}
+	return nil
 }
 
 // ValidatorCashPoolState holds the validator fee of settled orders until the end
@@ -2986,6 +3090,7 @@ func init() {
 	proto.RegisterType((*MintLedger)(nil), "emission.v1.MintLedger")
 	proto.RegisterType((*VestingGrant)(nil), "emission.v1.VestingGrant")
 	proto.RegisterType((*BuilderPayee)(nil), "emission.v1.BuilderPayee")
+	proto.RegisterType((*DaySetAside)(nil), "emission.v1.DaySetAside")
 	proto.RegisterType((*BucketState)(nil), "emission.v1.BucketState")
 	proto.RegisterType((*DayRecord)(nil), "emission.v1.DayRecord")
 	proto.RegisterType((*DayModelFlow)(nil), "emission.v1.DayModelFlow")
@@ -3414,6 +3519,66 @@ func (m *BuilderPayee) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *DaySetAside) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *DaySetAside) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *DaySetAside) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	{
+		size, err := m.Returned.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x22
+	{
+		size, err := m.Reserved.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintEmission(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x1a
+	if m.Bucket != nil {
+		{
+			size, err := m.Bucket.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintEmission(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Height != 0 {
+		i = encodeVarintEmission(dAtA, i, uint64(m.Height))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func (m *BucketState) Marshal() (dAtA []byte, err error) {
 	size := m.Size()
 	dAtA = make([]byte, size)
@@ -3507,6 +3672,20 @@ func (m *DayRecord) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.SetAside != nil {
+		{
+			size, err := m.SetAside.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintEmission(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x2
+		i--
+		dAtA[i] = 0x9a
+	}
 	if m.Halted {
 		i--
 		if m.Halted {
@@ -4752,6 +4931,24 @@ func (m *RewardClaimCursor) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if len(m.SkippedMintedDays) > 0 {
+		dAtA63 := make([]byte, len(m.SkippedMintedDays)*10)
+		var j62 int
+		for _, num := range m.SkippedMintedDays {
+			for num >= 1<<7 {
+				dAtA63[j62] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j62++
+			}
+			dAtA63[j62] = uint8(num)
+			j62++
+		}
+		i -= j62
+		copy(dAtA[i:], dAtA63[:j62])
+		i = encodeVarintEmission(dAtA, i, uint64(j62))
+		i--
+		dAtA[i] = 0x2a
+	}
 	if m.NextCashDay != 0 {
 		i = encodeVarintEmission(dAtA, i, uint64(m.NextCashDay))
 		i--
@@ -5313,6 +5510,26 @@ func (m *BuilderPayee) Size() (n int) {
 	return n
 }
 
+func (m *DaySetAside) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Height != 0 {
+		n += 1 + sovEmission(uint64(m.Height))
+	}
+	if m.Bucket != nil {
+		l = m.Bucket.Size()
+		n += 1 + l + sovEmission(uint64(l))
+	}
+	l = m.Reserved.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	l = m.Returned.Size()
+	n += 1 + l + sovEmission(uint64(l))
+	return n
+}
+
 func (m *BucketState) Size() (n int) {
 	if m == nil {
 		return 0
@@ -5420,6 +5637,10 @@ func (m *DayRecord) Size() (n int) {
 	}
 	if m.Halted {
 		n += 3
+	}
+	if m.SetAside != nil {
+		l = m.SetAside.Size()
+		n += 2 + l + sovEmission(uint64(l))
 	}
 	return n
 }
@@ -5806,6 +6027,13 @@ func (m *RewardClaimCursor) Size() (n int) {
 	}
 	if m.NextCashDay != 0 {
 		n += 1 + sovEmission(uint64(m.NextCashDay))
+	}
+	if len(m.SkippedMintedDays) > 0 {
+		l = 0
+		for _, e := range m.SkippedMintedDays {
+			l += sovEmission(uint64(e))
+		}
+		n += 1 + sovEmission(uint64(l)) + l
 	}
 	return n
 }
@@ -6575,6 +6803,177 @@ func (m *BuilderPayee) Unmarshal(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			m.PendingPayeeAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipEmission(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *DaySetAside) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowEmission
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: DaySetAside: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: DaySetAside: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Height", wireType)
+			}
+			m.Height = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Height |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Bucket", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Bucket == nil {
+				m.Bucket = &BucketState{}
+			}
+			if err := m.Bucket.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Reserved", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Reserved.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Returned", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.Returned.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
@@ -7747,6 +8146,42 @@ func (m *DayRecord) Unmarshal(dAtA []byte) error {
 				}
 			}
 			m.Halted = bool(v != 0)
+		case 35:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SetAside", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowEmission
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthEmission
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthEmission
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.SetAside == nil {
+				m.SetAside = &DaySetAside{}
+			}
+			if err := m.SetAside.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
 		default:
 			iNdEx = preIndex
 			skippy, err := skipEmission(dAtA[iNdEx:])
@@ -10891,6 +11326,82 @@ func (m *RewardClaimCursor) Unmarshal(dAtA []byte) error {
 				if b < 0x80 {
 					break
 				}
+			}
+		case 5:
+			if wireType == 0 {
+				var v uint64
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowEmission
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					v |= uint64(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				m.SkippedMintedDays = append(m.SkippedMintedDays, v)
+			} else if wireType == 2 {
+				var packedLen int
+				for shift := uint(0); ; shift += 7 {
+					if shift >= 64 {
+						return ErrIntOverflowEmission
+					}
+					if iNdEx >= l {
+						return io.ErrUnexpectedEOF
+					}
+					b := dAtA[iNdEx]
+					iNdEx++
+					packedLen |= int(b&0x7F) << shift
+					if b < 0x80 {
+						break
+					}
+				}
+				if packedLen < 0 {
+					return ErrInvalidLengthEmission
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return ErrInvalidLengthEmission
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.SkippedMintedDays) == 0 {
+					m.SkippedMintedDays = make([]uint64, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint64
+					for shift := uint(0); ; shift += 7 {
+						if shift >= 64 {
+							return ErrIntOverflowEmission
+						}
+						if iNdEx >= l {
+							return io.ErrUnexpectedEOF
+						}
+						b := dAtA[iNdEx]
+						iNdEx++
+						v |= uint64(b&0x7F) << shift
+						if b < 0x80 {
+							break
+						}
+					}
+					m.SkippedMintedDays = append(m.SkippedMintedDays, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field SkippedMintedDays", wireType)
 			}
 		default:
 			iNdEx = preIndex

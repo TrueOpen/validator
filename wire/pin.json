@@ -22,8 +22,8 @@
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 227382,
-    "sha256": "c2e986ce337375581790d0706e2e77ebb56b35e889a767113686bfdf4ed8364d"
+    "bytes": 227516,
+    "sha256": "45f3049de7eb9e08722b220f491cf8b26783f3809111c5c3cbe13553f83127f0"
   },
   "released_packages": [
     "custody.v1",

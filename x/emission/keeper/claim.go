@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -165,7 +166,7 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 			}
 			sum.minted, sum.cash = sum.minted+parts[i].minted, sum.cash+parts[i].cash
 			paid = paid || parts[i] != delegatorDay{}
-			delegations[i].pass(day, record.Status == types.DayStatus_DAY_STATUS_MATURED)
+			delegations[i].pass(record)
 		}
 		if paid {
 			sum.days++
@@ -180,6 +181,7 @@ func (k Keeper) claimDays(ctx context.Context, claimer sdk.AccAddress, address s
 		return sum, nil
 	}
 	for _, delegation := range delegations {
+		delegation.cursor.SkippedMintedDays = slices.DeleteFunc(delegation.cursor.SkippedMintedDays, func(day uint64) bool { return day < first })
 		if err := k.RewardClaimCursors.Set(ctx, collections.Join(address, delegation.cursor.ValidatorAddress), delegation.cursor); err != nil {
 			return sum, err
 		}
@@ -276,16 +278,32 @@ type delegationClaim struct {
 	cursor    types.RewardClaimCursor
 	// stopped is set when a day of it could not be claimed.
 	stopped bool
+	// late are days since NextMintedDay that were set aside and are not minted.
+	late []uint64
 }
 
-// pass moves the position behind a day that was handled.
-func (d *delegationClaim) pass(day uint64, matured bool) {
+// pass moves the position behind a day that was handled. A later day may be minted
+// before one that was set aside, which the position then remembers.
+func (d *delegationClaim) pass(record types.DayRecord) {
+	day, matured := record.Day, record.Status == types.DayStatus_DAY_STATUS_MATURED
 	if day >= d.cursor.NextCashDay {
 		d.cursor.NextCashDay = day + 1
 	}
-	if matured && day >= d.cursor.NextMintedDay {
+	switch {
+	case matured && day >= d.cursor.NextMintedDay:
 		d.cursor.NextMintedDay = day + 1
+		d.cursor.SkippedMintedDays = append(d.cursor.SkippedMintedDays, d.late...)
+		d.late = nil
+	case matured:
+		d.cursor.SkippedMintedDays = slices.DeleteFunc(d.cursor.SkippedMintedDays, func(skipped uint64) bool { return skipped == day })
+	case record.SetAside != nil && day >= d.cursor.NextMintedDay:
+		d.late = append(d.late, day)
 	}
+}
+
+// mintedDue tells whether the minted reward of a day is still to be paid.
+func (d delegationClaim) mintedDue(day uint64) bool {
+	return day >= d.cursor.NextMintedDay || slices.Contains(d.cursor.SkippedMintedDays, day)
 }
 
 // delegationsOf returns the positions of a delegator, by validator address. A
@@ -331,7 +349,7 @@ func (k Keeper) delegatorDayOf(ctx context.Context, record types.DayRecord, dele
 	if err != nil {
 		return delegatorDay{}, err
 	}
-	if record.Day < delegation.cursor.NextMintedDay || record.Status != types.DayStatus_DAY_STATUS_MATURED {
+	if !delegation.mintedDue(record.Day) || record.Status != types.DayStatus_DAY_STATUS_MATURED {
 		due.minted = 0
 	}
 	if record.Day < delegation.cursor.NextCashDay {

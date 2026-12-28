@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -555,8 +556,9 @@ func TestCancelTimelockedMatchesPinnedWire(t *testing.T) {
 		Cases []sessionfixture.AminoCase `json:"cases"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &document))
-	require.Len(t, document.Cases, 1)
-	vector := document.Cases[0]
+	index := slices.IndexFunc(document.Cases, func(c sessionfixture.AminoCase) bool { return c.Name == "cancel_timelocked" })
+	require.GreaterOrEqual(t, index, 0)
+	vector := document.Cases[index]
 	builder := app.TxConfig().NewTxBuilder()
 	require.NoError(t, builder.SetMsgs(&timelocktypes.MsgCancelTimelocked{
 		CancellerAddress: "trueopen1rfjz7r3u8t65teavh5utquj3kwvsj983p3jclz", OperationId: 7, Reason: "wrong recipient",

@@ -15,6 +15,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/shared/modulekit"
@@ -38,6 +39,9 @@ const (
 	modelGateRetryBlocks = int64(100)
 
 	modelGateBasisPoints = 10_000
+
+	// finishDays is the step that fixes the values of the ended days.
+	finishDays = "finish the ended days"
 )
 
 // sampleModelGates keeps the readings of the pool that decide which models earn
@@ -60,24 +64,29 @@ func (k Keeper) sampleModelGates(ctx context.Context) error {
 	const readPool = "read the pool"
 	modulekit.RunSteps(ctx, []modulekit.Step{
 		{Name: "apply the whitelist", Run: func(ctx context.Context) error { return k.applyPendingWhitelist(ctx, day) }},
-		{Name: "finish the ended days", Run: func(ctx context.Context) error { return k.finishModelGateDays(ctx, day) }},
+		{Name: finishDays, Run: func(ctx context.Context) error { return k.finishModelGateDays(ctx, day) }},
 		{Name: "open the day", Run: func(ctx context.Context) error { return k.openModelGateDay(ctx, day) }},
 		{Name: readPool, Run: func(ctx context.Context) error { return k.readModelGatePool(ctx, day) }},
 		{Name: "remove closed days", Run: func(ctx context.Context) error { return k.pruneModelGate(ctx, day) }},
 	}, func(ctx context.Context, step string, err error) {
-		sdkCtx := sdk.UnwrapSDKContext(ctx)
-		sdkCtx.Logger().Error("the model gate failed", "module", types.ModuleName, "step", step, "day", day, "err", err)
-		sdkCtx.EventManager().EmitEvent(sdk.NewEvent(types.EventTypeModelGateFailed,
-			sdk.NewAttribute(types.AttributeKeyStep, step),
-			sdk.NewAttribute(types.AttributeKeyDay, strconv.FormatUint(day, 10))))
+		reportModelGate(ctx, step, day, err)
 		if step != readPool {
 			return
 		}
+		sdkCtx := sdk.UnwrapSDKContext(ctx)
 		if err := k.ModelGateRetry.Set(ctx, sdkCtx.BlockHeight()+modelGateRetryBlocks); err != nil {
 			sdkCtx.Logger().Error("the model gate cannot delay its next read", "module", types.ModuleName, "err", err)
 		}
 	})
 	return nil
+}
+
+func reportModelGate(ctx context.Context, step string, day uint64, err error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	sdkCtx.Logger().Error("the model gate failed", "module", types.ModuleName, "step", step, "day", day, "err", err)
+	sdkCtx.EventManager().EmitEvent(sdk.NewEvent(types.EventTypeModelGateFailed,
+		sdk.NewAttribute(types.AttributeKeyStep, step),
+		sdk.NewAttribute(types.AttributeKeyDay, strconv.FormatUint(day, 10))))
 }
 
 func secondOfDay(ctx context.Context) uint64 {
@@ -420,19 +429,26 @@ func (s WhitelistStore) modelGateDayValue(ctx context.Context, row types.DayMode
 }
 
 // finishModelGateDays fixes the values of the days that have ended. A day keeps
-// its readings until this succeeds, and gateModel refuses it until then.
+// its readings until this succeeds, and gateModel refuses it until then. A day that
+// fails is tried again in the next block and does not hold back the others.
 func (k Keeper) finishModelGateDays(ctx context.Context, today uint64) error {
-	type openDay struct{ day, seen uint64 }
-	var ended []openDay
-	if err := k.ModelGateSeen.Walk(ctx, new(collections.Range[uint64]).EndExclusive(today), func(day, seen uint64) (bool, error) {
-		ended = append(ended, openDay{day, seen})
-		return false, nil
-	}); err != nil {
+	open, err := k.ModelGateSeen.Iterate(ctx, new(collections.Range[uint64]).EndExclusive(today))
+	if err != nil {
 		return err
 	}
-	for _, open := range ended {
-		if err := k.finishModelGateDay(ctx, open.day, open.seen); err != nil {
-			return err
+	ended, err := open.Keys()
+	if err != nil {
+		return err
+	}
+	for _, day := range ended {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error {
+			seen, err := k.ModelGateSeen.Get(ctx, day)
+			if err != nil {
+				return err
+			}
+			return k.finishModelGateDay(ctx, day, seen)
+		}); err != nil {
+			reportModelGate(ctx, finishDays, day, err)
 		}
 	}
 	return nil
@@ -472,6 +488,11 @@ func (k Keeper) finishModelGateDay(ctx context.Context, day, seen uint64) error 
 			emitModelGateEvent(ctx, types.EventTypeModelGateSampleReused, row, sdk.NewAttribute(types.AttributeKeySampleDay, strconv.FormatUint(from, 10)))
 			continue
 		}
+		// A day that is finished late leaves the sample of a later one. A row that
+		// cannot be read is replaced.
+		if last, err := k.ModelGateLast.Get(ctx, model); err == nil && last.Day > day {
+			continue
+		}
 		if err := k.ModelGateLast.Set(ctx, model, row); err != nil {
 			return err
 		}
@@ -493,17 +514,17 @@ func emitModelGateEvent(ctx context.Context, kind string, row types.DayModelFlow
 	}, extra...)...))
 }
 
-// pruneModelGate removes samples of closed days. The closed DayModelFlow keeps
+// pruneModelGate removes samples of settled days. The closed DayModelFlow keeps
 // their values.
 func (k Keeper) pruneModelGate(ctx context.Context, today uint64) error {
-	bucket, err := k.Bucket.Get(ctx)
+	oldest, err := k.oldestUnsettledDay(ctx)
 	if errors.Is(err, collections.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	closed := func(day uint64) bool { return day <= bucket.Day && day < today }
+	closed := func(day uint64) bool { return day < oldest && day < today }
 	var samples []modelGateKey
 	if err := k.ModelGateSamples.Walk(ctx, nil, func(key modelGateKey, _ types.DayModelFlow) (bool, error) {
 		if !closed(key.K1()) || len(samples) == maxModelGatePrune {
@@ -604,9 +625,9 @@ func (k Keeper) gateModel(ctx context.Context, day uint64, key ModelKey, flow ui
 }
 
 // modelGateDayLimits returns the largest order-driven pay of the next day to
-// close and the emission rate it is computed with.
+// close, or of a day that was set aside, and the emission rate it is computed with.
 func (k Keeper) modelGateDayLimits(ctx context.Context, day uint64) (maxOut, ratePPM uint64, err error) {
-	bucket, err := k.Bucket.Get(ctx)
+	bucket, err := k.bucketOfDay(ctx, day)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -699,8 +720,9 @@ func saturatingUint64(value *big.Int) uint64 {
 // reading from the start of the day. The newest row of a model, closed or not, is
 // its last sample.
 func (s WhitelistStore) importModelGate(ctx context.Context, gs types.GenesisState) error {
+	unsettled := unsettledModelFlows(gs)
 	for i, flow := range gs.DayModelFlows {
-		open := openModelFlow(flow, gs.Bucket)
+		open := unsettled(flow)
 		if flow.CapMultiplierBps == 0 || (!open && flow.Outcome == types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED) {
 			continue
 		}
@@ -750,8 +772,9 @@ func (s WhitelistStore) exportModelGate(ctx context.Context, gs *types.GenesisSt
 	for i, flow := range gs.DayModelFlows {
 		rows[rowKey(flow)] = i
 	}
+	unsettled := unsettledModelFlows(*gs)
 	if err := s.ModelGateSamples.Walk(ctx, nil, func(_ modelGateKey, sample types.DayModelFlow) (bool, error) {
-		if !openModelFlow(sample, gs.Bucket) {
+		if !unsettled(sample) {
 			return false, nil
 		}
 		seen, err := s.ModelGateSeen.Get(ctx, sample.Day)
@@ -769,7 +792,7 @@ func (s WhitelistStore) exportModelGate(ctx context.Context, gs *types.GenesisSt
 			return false, nil
 		}
 		flow := &gs.DayModelFlows[i]
-		if openModelFlow(*flow, gs.Bucket) {
+		if unsettled(*flow) {
 			flow.LowestPoolStake, flow.LowestEntityCount = sample.LowestPoolStake, sample.LowestEntityCount
 			flow.MinPoolStake, flow.MinEntities, flow.CapMultiplierBps = sample.MinPoolStake, sample.MinEntities, sample.CapMultiplierBps
 		}
@@ -783,6 +806,15 @@ func (s WhitelistStore) exportModelGate(ctx context.Context, gs *types.GenesisSt
 	return nil
 }
 
-func openModelFlow(flow types.DayModelFlow, bucket types.BucketState) bool {
-	return flow.Day > bucket.Day && flow.Outcome == types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED
+// unsettledModelFlows tells which rows belong to a day that is still to be settled.
+func unsettledModelFlows(gs types.GenesisState) func(types.DayModelFlow) bool {
+	aside := map[uint64]bool{}
+	for _, record := range gs.DayRecords {
+		if awaitsSettlement(record) {
+			aside[record.Day] = true
+		}
+	}
+	return func(flow types.DayModelFlow) bool {
+		return (flow.Day > gs.Bucket.Day || aside[flow.Day]) && flow.Outcome == types.ModelDayOutcome_MODEL_DAY_OUTCOME_UNSPECIFIED
+	}
 }
