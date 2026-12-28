@@ -25,15 +25,17 @@ type economicsHooks struct {
 	genesisDay types.GenesisDayReader
 }
 
-// SetEconomicsHooks is called once while the app is built.
+// SetEconomicsHooks is called once while the app is built. A chain without bootstrap
+// funds and voting power by stake leaves bootstrap and bonds nil.
 func (k Keeper) SetEconomicsHooks(bootstrap types.BootstrapFunds, bonds types.ServiceBondObserver, genesisDay types.GenesisDayReader) {
 	k.economics.bootstrap, k.economics.bonds, k.economics.genesisDay = bootstrap, bonds, genesisDay
 }
 
-// CheckEconomicsWiring fails when the app left out SetEconomicsHooks.
+// CheckEconomicsWiring fails when the app left out SetEconomicsHooks. Without the day
+// the spend years are counted from, every payment of the treasury would fail.
 func (k Keeper) CheckEconomicsWiring() error {
-	if k.economics.bootstrap == nil || k.economics.bonds == nil || k.economics.genesisDay == nil {
-		return fmt.Errorf("hub: SetEconomicsHooks was not called with every dependency")
+	if k.economics.genesisDay == nil {
+		return fmt.Errorf("hub: SetEconomicsHooks was not called with the genesis day")
 	}
 	return nil
 }
