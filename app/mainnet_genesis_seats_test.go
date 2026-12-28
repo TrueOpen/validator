@@ -130,7 +130,7 @@ func TestMainnetGenesisMayListTheFirstSeats(t *testing.T) {
 		"must be within 180 days after genesis_day":     func(g *mainnetGenesis) { slot(g, 2).ExpiryDay++ },
 		"got 20700":                   func(g *mainnetGenesis) { slot(g, 2).ExpiryDay = day },
 		"operator_floors needs a row": func(g *mainnetGenesis) { g.stakebook.OperatorFloors = g.stakebook.OperatorFloors[1:] },
-		"has no row of STAKE_ROLE_VALIDATOR": func(g *mainnetGenesis) {
+		"bootstrap_role_caps must be": func(g *mainnetGenesis) {
 			caps := g.stakebook.Params.BootstrapRoleCaps
 			g.stakebook.Params.BootstrapRoleCaps = []stakebooktypes.RoleCap{caps[0], caps[2], caps[3]}
 		},
