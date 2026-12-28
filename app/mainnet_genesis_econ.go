@@ -403,8 +403,8 @@ func checkMainnetEmission(emission emissiontypes.GenesisState) error {
 	}
 	none := shared.NewAmount(0)
 	if emission.ValidatorCashPool.Balance != none || emission.OverflowVault.Balance != none ||
-		len(emission.ValidatorCashBalances)+len(emission.RewardBalances)+len(emission.RewardDebts)+len(emission.DayClawbacks) != 0 {
-		return fmt.Errorf("a new chain owes no rewards and nobody owes it any: the validator cash, the reward balances, the overflow vault, reward_debts and day_clawbacks must be empty")
+		len(emission.ValidatorCashBalances)+len(emission.RewardBalances)+len(emission.DayClawbacks) != 0 {
+		return fmt.Errorf("a new chain owes no rewards and takes none back: the validator cash, the reward balances, the overflow vault and day_clawbacks must be empty")
 	}
 	return checkMainnetFirstDays(emission)
 }
