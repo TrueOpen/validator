@@ -15,9 +15,6 @@ import (
 func (k Keeper) SentByOperator(ctx context.Context, msg sdk.Msg) bool {
 	switch m := msg.(type) {
 	case *types.MsgCustodyHotWithdraw:
-		if !k.Enabled(ctx) {
-			return false
-		}
 		custody, err := k.custody(ctx, m.CustodyId)
 		return err == nil && custody.Limits.HotOperatorAddress != "" && custody.Limits.HotOperatorAddress == m.HotOperatorAddress
 	case *types.MsgCustodyApprove:
@@ -35,9 +32,6 @@ func (k Keeper) SentByOperator(ctx context.Context, msg sdk.Msg) bool {
 }
 
 func (k Keeper) sentByMember(ctx context.Context, member string, proposalID uint64) bool {
-	if !k.Enabled(ctx) {
-		return false
-	}
 	proposal, err := k.proposal(ctx, proposalID)
 	if err != nil {
 		return false

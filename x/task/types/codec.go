@@ -26,6 +26,7 @@ var msgRegistrations = []msgRegistration{
 	{&MsgClaimDispatchCompensation{}, "trueopen/x/task/MsgClaimDispatchCompensation"},
 	{&MsgChallengeDispatchInputMismatch{}, "trueopen/x/task/MsgChallengeDispatchInputMismatch"},
 	{&MsgClaimGatewayFaultPay{}, "trueopen/x/task/MsgClaimGatewayFaultPay"},
+	{&MsgDecideQuotaRefunds{}, "trueopen/x/task/MsgDecideQuotaRefunds"},
 	{&MsgRecordDispatch{}, "trueopen/x/task/MsgRecordDispatch"},
 	{&MsgUpdateTaskParams{}, "trueopen/x/task/MsgUpdateTaskParams"},
 	{&MsgCreateSession{}, "trueopen/x/task/MsgCreateSession"},

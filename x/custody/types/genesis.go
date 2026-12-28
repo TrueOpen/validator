@@ -13,12 +13,6 @@ func DefaultGenesis() *GenesisState {
 	return &GenesisState{NextProposalId: 1}
 }
 
-// Issued reports whether the state holds any account, which a chain without
-// the native token must not have.
-func (gs GenesisState) Issued() bool {
-	return len(gs.Custodies)+len(gs.Proposals)+len(gs.DayUsages)+len(gs.Totals) != 0
-}
-
 // Validate checks every account, and that the open proposals are ones the
 // module could have stored.
 func (gs GenesisState) Validate() error {

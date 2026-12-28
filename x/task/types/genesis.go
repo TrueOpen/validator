@@ -53,6 +53,9 @@ func (gs GenesisState) Validate() error {
 		}
 	}
 	params = params.WithFeeRuleV3()
+	if err := gs.refuseReservedGenesis(); err != nil {
+		return err
+	}
 	if err := ValidateParamsVersionGenesis(gs); err != nil {
 		return err
 	}

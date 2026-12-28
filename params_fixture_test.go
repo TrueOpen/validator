@@ -192,7 +192,7 @@ func TestParamsFixtureGoldenVectors(t *testing.T) {
 	require.Equal(t, []string{
 		"hub_params_v2", "hub_params_v2_economics", "hub_params_v2_overcharge_refund", "task_params_v1", "task_params_v1_fee_rule_2",
 		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_quota_retry", "task_params_v1_accept_window", "task_params_v1_full_walk", "shield_params_v1",
-		"task_params_v1_input_attestation",
+		"task_params_v1_input_attestation", "task_params_v1_claim_limits",
 	}, names)
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[3]))
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[4]))
@@ -652,7 +652,20 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 // paramsOptionalGroups are the fields that are framed only when one of their group
 // is set.
 var paramsOptionalGroups = map[protoreflect.FullName][][]protoreflect.Name{
-	"task.v1.DispatchParamsV1": {{"accept_expiry_blocks", "worker_record_window_blocks"}, {"full_walk_height"}, {"input_attestation_schedule"}},
+	"task.v1.DispatchParamsV1": {
+		{"accept_expiry_blocks", "worker_record_window_blocks"}, {"full_walk_height"}, {"input_attestation_schedule"},
+		{"unbonding_claim_exclusion_height", "worker_claim_window_blocks", "max_worker_claims_per_window"},
+	},
+	"task.v1.VerificationParamsV1": {
+		{"late_unsubmitted_rule", "late_unsubmitted_slash_tier2_bps", "late_unsubmitted_tombstone_count", "late_unsubmitted_forfeit_batch", "late_unsubmitted_jail_blocks", "late_submission_slash_bps"},
+		{"material_lock_rule", "material_no_progress_blocks", "escalation_extensions_max", "material_fault_min_references"},
+		{"receipt_worker_window_blocks", "unsubmitted_gateway_share_rule"},
+		{"objective_fault_ladder_kinds", "infer_timeout_pause_free", "infer_timeout_pause_window_blocks", "infer_timeout_pause_blocks", "withdraw_hold_max_blocks", "penalty_lock_max_blocks"},
+		{"receipt_pending_blocks"},
+		{"must_audit_orders", "must_audit_orders_max", "recheck_unpaid_orders", "must_audit_network_max_open", "recheck_max_order_age_blocks", "recheck_hold_max_blocks", "recheck_count_reference_reports", "must_audit_decay_blocks", "recheck_unseated_reference_reports"},
+		{"timeout_fault_rule", "material_pause_blocks", "material_pause_window_blocks", "material_pause_max_blocks"},
+		{"max_refused_receipt_records_per_period"},
+	},
 	"task.v1.TaskFeeParamsV1":  {{"quota_retry_interval_blocks"}},
 	"hub.v1.EconomicsParamsV1": {{"overcharge_refund_daily_cap"}},
 }
@@ -844,6 +857,31 @@ func paramsFlipBit(base [][]byte, field, byteIndex, bit int) [][]byte {
 	}
 	mutated[field][byteIndex] ^= 1 << bit
 	return mutated
+}
+
+// TestParamsGroupsMatchThePublishedVectors compares the frame of the producer with
+// wire's vectors of the groups of VerificationParamsV1 that a body carries only when
+// they are set: which fields they have, their order and the number that leads each.
+func TestParamsGroupsMatchThePublishedVectors(t *testing.T) {
+	raw, err := os.ReadFile("testdata/params_groups_v1.json")
+	require.NoError(t, err)
+	var fixture paramsFixture
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	require.NoError(t, decoder.Decode(&fixture))
+	for _, vector := range fixture.Vectors {
+		require.Equal(t, vector.DigestHex, vector.digestOf(vector.encodeFields(t)), vector.Name)
+		// The producer adds the leading numbers itself.
+		message := vector
+		message.Fields = slices.Clone(vector.Fields)
+		message.Fields[2] = paramsCloneField(vector.Fields[2])
+		for i := range message.Fields[2].Fields {
+			section := &message.Fields[2].Fields[i]
+			section.Fields = slices.DeleteFunc(section.Fields, func(field paramsField) bool { return field.Name == "group_lead" })
+		}
+		require.Equal(t, vector.DigestHex, paramsProducerDigest(t, message, vector.ChainID, vector.ParamsVersion), vector.Name)
+	}
+	require.Len(t, fixture.Vectors, 7)
 }
 
 func loadParamsFixture(t *testing.T) paramsFixture {

@@ -11,7 +11,7 @@ func (g PenaltyRulesGenesisState) IsEmpty() bool { return g.Size() == 0 }
 
 // Validate checks the rows of the penalty rules.
 func (g PenaltyRulesGenesisState) Validate() error {
-	if len(g.EmissionRevocations)+len(g.RevocationAnchors)+len(g.GatewayFaultPayClaims)+len(g.QuotaOvercharges) != 0 {
+	if len(g.EmissionRevocations)+len(g.RevocationAnchors)+len(g.GatewayFaultPayClaims)+len(g.QuotaOvercharges)+len(g.MaterialPauses) != 0 {
 		return fmt.Errorf("penalty_rules has rows of a rule that is not supported")
 	}
 	for i, row := range g.DayStartHeights {

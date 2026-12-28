@@ -109,6 +109,9 @@ func (gs GenesisState) Validate() error {
 	if err := gs.Params.Validate(); err != nil {
 		return fmt.Errorf("params: %w", err)
 	}
+	if len(gs.DayClawbacks) != 0 {
+		return fmt.Errorf("day_clawbacks is not supported by this version")
+	}
 	if err := gs.validateLimitRows(); err != nil {
 		return err
 	}
@@ -135,9 +138,6 @@ func (gs GenesisState) Validate() error {
 		if err := gs.ValidateBuilderPayees(); err != nil {
 			return err
 		}
-	}
-	if len(gs.DayClawbacks) != 0 {
-		return fmt.Errorf("day_clawbacks is not supported")
 	}
 	for i, record := range gs.DayRecords {
 		aside := record.Status == DayStatus_DAY_STATUS_SET_ASIDE

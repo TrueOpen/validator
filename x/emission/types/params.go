@@ -79,11 +79,11 @@ func (p EmissionParamsV1) Validate() error {
 	if p.SchemaVersion != EmissionParamsSchemaVersionV1 {
 		return fmt.Errorf("schema_version must be %d", EmissionParamsSchemaVersionV1)
 	}
+	if p.MintedDayClawbackFromDay != 0 {
+		return fmt.Errorf("minted_day_clawback_from_day is not supported by this version")
+	}
 	if err := p.DailyParams().Validate(); err != nil {
 		return err
-	}
-	if p.MintedDayClawbackFromDay != 0 {
-		return fmt.Errorf("minted_day_clawback_from_day is not supported")
 	}
 	for _, days := range []struct {
 		name  string

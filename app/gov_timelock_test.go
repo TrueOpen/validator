@@ -41,7 +41,6 @@ import (
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
-	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
@@ -135,38 +134,37 @@ func TestProposalTimelockDecorator(t *testing.T) {
 		// one while they are still in use.
 		refused, refusedBefore string
 	}{
-		"not a proposal":             {&banktypes.MsgSend{}, "", ""},
-		"a direct message":           {submission(t, direct), "", ""},
-		"a wrapped message":          {submission(t, queue(hub, &tasktypes.MsgUpdateTaskParams{})), "", ""},
-		"wrapped and direct":         {submission(t, direct, queue(hub)), "", ""},
-		"unwrapped beside wrapped":   {submission(t, queue(hub), hub), "message 1: /hub.v1.MsgUpdateHubParams must be wrapped", "must be wrapped"},
-		"unwrapped spend":            {submission(t, direct, &hubtypes.MsgTreasurySpend{}), "must be wrapped", "must be wrapped"},
-		"unwrapped stakebook params": {submission(t, &stakebooktypes.MsgUpdateStakebookParams{}), "must be wrapped", "must be wrapped"},
-		"unwrapped delay change":     {submission(t, &timelocktypes.MsgUpdateTimelockParams{}), "must be wrapped", "must be wrapped"},
-		"unwrapped upgrade":          {submission(t, &upgradetypes.MsgSoftwareUpgrade{}), "must be wrapped", "must be wrapped"},
-		"unwrapped voting rules":     {submission(t, &govv1.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
-		"unwrapped validator limit":  {submission(t, &stakingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
-		"unwrapped block limits":     {submission(t, &consensustypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
-		"unwrapped account rules":    {submission(t, &authtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
-		"unwrapped jailing rules":    {submission(t, &slashingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
-		"unwrapped circuit status":   {submission(t, &shieldtypes.MsgUpdateShieldCircuitStatus{}), "must be wrapped", "must be wrapped"},
-		"wrapped circuit status":     {submission(t, queue(&shieldtypes.MsgUpdateShieldCircuitStatus{})), "", ""},
-		"pausing the pool":           {submission(t, &shieldtypes.MsgUpdateShieldParams{}), "", ""},
-		"wrapped upgrade":            {submission(t, queue(&upgradetypes.MsgSoftwareUpgrade{}, &govv1.MsgUpdateParams{})), "", ""},
-		"withdrawn upgrade":          {submission(t, &upgradetypes.MsgCancelUpgrade{}), "", ""},
-		"nested queue":               {submission(t, queue(queue(hub))), "cannot queue another one", "cannot queue another one"},
-		"proposal in a proposal":     {submission(t, submission(t, hub)), "must be wrapped", "must be wrapped"},
-		"proposal in a queue":        {submission(t, queue(submission(t, submission(t, hub)))), "must be wrapped", "must be wrapped"},
-		"wrapped inner proposal":     {submission(t, submission(t, queue(hub))), "", ""},
-		"wrapped content":            {submission(t, queue(legacy(&hubtypes.MintBondV1{}))), "cannot be timelocked", "cannot be timelocked"},
-		"treasury content":           {submission(t, legacy(spend)), "ExecuteTreasurySpendV1 is retired", ""},
-		"gateway list content":       {submission(t, legacy(list)), "ReplaceBuilderSetV1 is retired", ""},
-		"validator content":          {submission(t, legacy(&hubtypes.MintBondV1{})), "", ""},
-		"old treasury submission":    {oldSubmission(spend), "is retired", ""},
-		"old submission inside":      {submission(t, oldSubmission(list)), "is retired", ""},
-		"old validator submission":   {oldSubmission(&hubtypes.BurnBondV1{}), "", ""},
-		"undecoded message":          {&govv1.MsgSubmitProposal{Messages: []*codectypes.Any{{TypeUrl: "/timelock.v1.MsgQueueTimelocked"}}}, "not decoded", "not decoded"},
-		"empty message":              {&govv1.MsgSubmitProposal{Messages: []*codectypes.Any{nil}}, "empty message", "empty message"},
+		"not a proposal":            {&banktypes.MsgSend{}, "", ""},
+		"a direct message":          {submission(t, direct), "", ""},
+		"a wrapped message":         {submission(t, queue(hub, &tasktypes.MsgUpdateTaskParams{})), "", ""},
+		"wrapped and direct":        {submission(t, direct, queue(hub)), "", ""},
+		"unwrapped beside wrapped":  {submission(t, queue(hub), hub), "message 1: /hub.v1.MsgUpdateHubParams must be wrapped", "must be wrapped"},
+		"unwrapped spend":           {submission(t, direct, &hubtypes.MsgTreasurySpend{}), "must be wrapped", "must be wrapped"},
+		"unwrapped delay change":    {submission(t, &timelocktypes.MsgUpdateTimelockParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped upgrade":         {submission(t, &upgradetypes.MsgSoftwareUpgrade{}), "must be wrapped", "must be wrapped"},
+		"unwrapped voting rules":    {submission(t, &govv1.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped validator limit": {submission(t, &stakingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped block limits":    {submission(t, &consensustypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped account rules":   {submission(t, &authtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped jailing rules":   {submission(t, &slashingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped circuit status":  {submission(t, &shieldtypes.MsgUpdateShieldCircuitStatus{}), "must be wrapped", "must be wrapped"},
+		"wrapped circuit status":    {submission(t, queue(&shieldtypes.MsgUpdateShieldCircuitStatus{})), "", ""},
+		"pausing the pool":          {submission(t, &shieldtypes.MsgUpdateShieldParams{}), "", ""},
+		"wrapped upgrade":           {submission(t, queue(&upgradetypes.MsgSoftwareUpgrade{}, &govv1.MsgUpdateParams{})), "", ""},
+		"withdrawn upgrade":         {submission(t, &upgradetypes.MsgCancelUpgrade{}), "", ""},
+		"nested queue":              {submission(t, queue(queue(hub))), "cannot queue another one", "cannot queue another one"},
+		"proposal in a proposal":    {submission(t, submission(t, hub)), "must be wrapped", "must be wrapped"},
+		"proposal in a queue":       {submission(t, queue(submission(t, submission(t, hub)))), "must be wrapped", "must be wrapped"},
+		"wrapped inner proposal":    {submission(t, submission(t, queue(hub))), "", ""},
+		"wrapped content":           {submission(t, queue(legacy(&hubtypes.MintBondV1{}))), "cannot be timelocked", "cannot be timelocked"},
+		"treasury content":          {submission(t, legacy(spend)), "ExecuteTreasurySpendV1 is retired", ""},
+		"gateway list content":      {submission(t, legacy(list)), "ReplaceBuilderSetV1 is retired", ""},
+		"validator content":         {submission(t, legacy(&hubtypes.MintBondV1{})), "", ""},
+		"old treasury submission":   {oldSubmission(spend), "is retired", ""},
+		"old submission inside":     {submission(t, oldSubmission(list)), "is retired", ""},
+		"old validator submission":  {oldSubmission(&hubtypes.BurnBondV1{}), "", ""},
+		"undecoded message":         {&govv1.MsgSubmitProposal{Messages: []*codectypes.Any{{TypeUrl: "/timelock.v1.MsgQueueTimelocked"}}}, "not decoded", "not decoded"},
+		"empty message":             {&govv1.MsgSubmitProposal{Messages: []*codectypes.Any{nil}}, "empty message", "empty message"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for retired, want := range map[bool]string{true: tc.refused, false: tc.refusedBefore} {
@@ -350,7 +348,7 @@ func (c anyCustody) SeatAccount(context.Context, string, ...custodytypes.Custody
 }
 
 func TestAnEmergencyUpgradeOnTheRealModules(t *testing.T) {
-	app, ctx, _, _ := doubleSignChain(t)
+	app, ctx := validatorChain(t)
 	ctx = ctx.WithBlockTime(time.Unix(1_800_000_000, 0).UTC())
 	move := func(seconds, blocks uint64) {
 		height, now := ctx.BlockHeight()+int64(blocks), ctx.BlockTime().Add(time.Duration(seconds)*time.Second)
@@ -532,7 +530,7 @@ func TestAnEmergencyUpgradeOnTheRealModules(t *testing.T) {
 // While parameters of the node wait, nothing about them changes and the members of the
 // canceller's account can still send their transactions.
 func TestQueuedNodeParametersCanBeCancelled(t *testing.T) {
-	app, ctx, _, _ := doubleSignChain(t)
+	app, ctx := validatorChain(t)
 	chain := &timelockChain{t: t, app: app, now: ctx.BlockTime()}
 	chain.block(0)
 	authority := app.GovKeeper.GetAuthority()

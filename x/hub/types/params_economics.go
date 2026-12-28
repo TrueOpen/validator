@@ -26,16 +26,15 @@ func (p HubParamsV2) EconomicsEnabled() bool {
 	return p.SchemaVersion >= HubParamsSchemaVersionV4 && p.Economics != nil
 }
 
-// CheckStakelessAdmissionOff refuses admission without a bond where the economic
-// model runs or can be turned on. That mode ranks nodes by their own bond alone
-// and lets idle ones go, bootstrap funds or not, and it cannot be turned off
-// again. A chain with the native token is refused before schema version 4 too:
-// otherwise a vote could close its way to the economics group for good.
+// CheckStakelessAdmissionOff refuses admission without a bond on a chain with the
+// native token. That mode ranks nodes by their own bond alone and lets idle ones go,
+// bootstrap funds or not, and it cannot be turned off again. A chain without the
+// native token has no bootstrap funds and may choose it. It is off by default.
 func (p HubParamsV2) CheckStakelessAdmissionOff() error {
-	if !p.DispatchWeight.StakelessAdmission || (p.SchemaVersion < HubParamsSchemaVersionV4 && !p.Phase0.NativeTokenEnabled) {
+	if !p.DispatchWeight.StakelessAdmission || !p.Phase0.NativeTokenEnabled {
 		return nil
 	}
-	return fmt.Errorf("dispatch_weight.stakeless_admission is true: it and the economic model exclude each other, so it must be false in the genesis of a native token chain and before the economics upgrade")
+	return fmt.Errorf("dispatch_weight.stakeless_admission is true: a chain with the native token must not have it")
 }
 
 func validateEconomicsParams(p HubParamsV2) error {

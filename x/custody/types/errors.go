@@ -4,8 +4,6 @@ import errorsmod "cosmossdk.io/errors"
 
 var (
 	ErrInvalidAuthority = errorsmod.Register(ModuleName, 2, "invalid authority")
-	// ErrDisabled is returned while the chain has no native token.
-	ErrDisabled = errorsmod.Register(ModuleName, 4, "custody is disabled on a chain without a native token")
 	// ErrNotImplemented marks an entry point whose rules are not part of this
 	// binary yet. It fails closed.
 	ErrNotImplemented = errorsmod.Register(ModuleName, 5, "not implemented")
@@ -24,5 +22,4 @@ var (
 	ErrHotLimit           = errorsmod.Register(ModuleName, 21, "above what is left of the day's hot limit")
 	ErrRecipientForbidden = errorsmod.Register(ModuleName, 22, "the address may not receive custody funds")
 	ErrInvalidBlockTime   = errorsmod.Register(ModuleName, 23, "block time is before 1970")
-	ErrActionRetired      = errorsmod.Register(ModuleName, 24, "custody accounts no longer take this action")
 )

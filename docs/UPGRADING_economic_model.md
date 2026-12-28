@@ -1,5 +1,8 @@
 # Upgrading to the economic model release
 
+This page is about a chain with the native token. For the program without it see
+[UPGRADING_usdc.md](UPGRADING_usdc.md).
+
 ## One height, all validators
 
 This binary replaces the previous one **only in an upgrade with a height**: every

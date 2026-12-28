@@ -1,7 +1,7 @@
 # Builds the platform binaries for a release tag and attaches them, with a
 # SHA256SUMS.txt, to a DRAFT release for the maintainer to review and publish.
 #
-# This implements steps 3-5 of "Producing a release" in
+# This implements steps 4-6 of "Producing a release" in
 # docs/runbooks/release_artifacts.md. The artifact names and the checksum file
 # are the ones that runbook tells validators to expect, so changing them here
 # means changing it there too.
@@ -48,15 +48,13 @@ jobs:
         with:
           go-version: "1.25.10"
 
-      # CGO_ENABLED=0 is what makes cross-compiling darwin from this runner
-      # work at all, and it is what the Dockerfile already does; the ldflags
-      # match Makefile and Dockerfile so `noded version` agrees across all
-      # three ways of building it.
+      # The compile itself happens in the pinned container of the Dockerfile, the
+      # same way `make release-binary` does it on any other machine. The Go
+      # toolchain set up above only reads the finished binary back.
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME}"
@@ -67,19 +65,10 @@ jobs:
             v0.* | *-testnet*) BUILD_TAGS="" ;;
             *) BUILD_TAGS="mainnet" ;;
           esac
-          mkdir -p dist
-          go build \
-            -tags "${BUILD_TAGS}" \
-            -mod=readonly \
-            -trimpath \
-            -ldflags "-s -w \
-              -X github.com/cosmos/cosmos-sdk/version.Name=node \
-              -X github.com/cosmos/cosmos-sdk/version.AppName=noded \
-              -X github.com/cosmos/cosmos-sdk/version.Version=${VERSION} \
-              -X github.com/cosmos/cosmos-sdk/version.Commit=${COMMIT} \
-              -X github.com/cosmos/cosmos-sdk/version.BuildTags=${BUILD_TAGS}" \
-            -o dist/noded \
-            ./cmd/noded
+          make release-binary \
+            VERSION="$VERSION" COMMIT="$COMMIT" BUILD_TAGS="$BUILD_TAGS" \
+            RELEASE_GOOS="$GOOS" RELEASE_GOARCH="$GOARCH" RELEASE_DIR=dist
+          sha256sum dist/noded
           # Read the tag back from the binary itself, not from the ldflags.
           if [ -n "$BUILD_TAGS" ]; then
             go version -m dist/noded | grep -qE "build[[:space:]]+-tags=${BUILD_TAGS}$"
@@ -87,7 +76,9 @@ jobs:
             echo "$VERSION must not carry the mainnet tag" >&2
             exit 1
           fi
-          tar -czf "noded-${VERSION}-${GOOS}-${GOARCH}.tar.gz" -C dist noded
+          # Fixed metadata, so that the archive is as reproducible as the binary.
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0755 \
+            -C dist -cf - noded | gzip -n > "noded-${VERSION}-${GOOS}-${GOARCH}.tar.gz"
           rm -rf dist
 
       - name: Upload artifact

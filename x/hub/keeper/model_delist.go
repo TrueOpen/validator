@@ -255,22 +255,21 @@ func (k Keeper) noteFinalOrder(ctx context.Context, taskID shared.Hash32Key) err
 }
 
 // rebuildAcceptedOrders marks every order that holds a candidate pool, and every
-// delisted model whose cleanup has not started, after an import or the upgrade.
+// delisted model whose cleanup has not started, after an import.
 func (k Keeper) rebuildAcceptedOrders(ctx context.Context) error {
 	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
 		return err
 	}
-	var orders, delisted []shared.Hash32Key
+	var orders []shared.Hash32Key
+	var models []types.ModelState
 	if err := k.CandidatePoolTaskRef.Walk(ctx, nil, func(key types.CandidatePoolTaskRefKeyPair, _ types.CandidatePoolTaskRefState) (bool, error) {
 		orders = append(orders, key.K1())
 		return false, nil
 	}); err != nil {
 		return err
 	}
-	if err := k.Model.Walk(ctx, nil, func(modelID shared.Hash32Key, model types.ModelState) (bool, error) {
-		if model.StatusSource == types.ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER {
-			delisted = append(delisted, modelID)
-		}
+	if err := k.Model.Walk(ctx, nil, func(_ shared.Hash32Key, model types.ModelState) (bool, error) {
+		models = append(models, model)
 		return false, nil
 	}); err != nil {
 		return err
@@ -280,17 +279,23 @@ func (k Keeper) rebuildAcceptedOrders(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, modelID := range delisted {
-		if sweeping, err := k.ModelSupportDeactivateCursor.Has(ctx, modelID); err != nil {
-			return err
-		} else if sweeping {
-			continue
-		}
-		if err := k.EconDelistedModel.Set(ctx, modelID); err != nil {
+	for _, model := range models {
+		if err := k.noteDelistedModel(ctx, model.ModelId, model); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// noteDelistedModel marks a model its proposer delisted, unless its cleanup runs.
+func (k Keeper) noteDelistedModel(ctx context.Context, modelID shared.Hash32Key, model types.ModelState) error {
+	if model.StatusSource != types.ModelStatusSource_MODEL_STATUS_SOURCE_PROPOSER {
+		return nil
+	}
+	if sweeping, err := k.ModelSupportDeactivateCursor.Has(ctx, modelID); err != nil || sweeping {
+		return err
+	}
+	return k.EconDelistedModel.Set(ctx, modelID)
 }
 
 // GetModelStatusForTask is the model status that counts for one order: an order

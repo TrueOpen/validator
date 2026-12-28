@@ -47,17 +47,26 @@ func (a CustodyAction) Kind() CustodyActionKind {
 	}
 }
 
-// ListableActionKind reports whether kind may stand in allowed_actions.
-// SET_MEMBERS and SET_LIMITS are always allowed and are not listed.
+// AlwaysAllowed reports whether every account may take an action of this kind.
+func AlwaysAllowed(kind CustodyActionKind) bool {
+	return kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS || kind == CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS
+}
+
+// ListableActionKind reports whether kind may stand in allowed_actions. The list is
+// closed: custody.v1 also has kinds for modules this chain does not have, and no
+// account may take those.
 func ListableActionKind(kind CustodyActionKind) bool {
 	switch kind {
-	case CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED,
-		CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS,
-		CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
-		return false
+	case CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+		CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
+		CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
+		CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		return true
 	}
-	_, known := CustodyActionKind_name[int32(kind)]
-	return known
+	return false
 }
 
 // CancelNeedsThreshold reports whether one member is never enough to cancel
@@ -91,29 +100,6 @@ func (a CustodyAction) Validate(custody Custody) error {
 		}
 		return nil
 	}
-	bootstrap := func(address string, role CustodyStakeRole, amount shared.Amount) (uint64, error) {
-		if _, err := ParseAddress("address", address); err != nil {
-			return 0, err
-		}
-		if err := validateEnum("role", int32(role), CustodyStakeRole_name); err != nil {
-			return 0, err
-		}
-		return shared.ParseAmount(amount)
-	}
-	twoStep := func(step CustodyBeneficiaryStep, field, next string) error {
-		switch step {
-		case CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_PROPOSE:
-			return notSelf(field, next)
-		case CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT:
-			if next != "" {
-				return fmt.Errorf("%s must be empty for ACCEPT", field)
-			}
-			return nil
-		default:
-			return fmt.Errorf("step is not known")
-		}
-	}
-
 	switch a.Kind() {
 	case CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER:
 		content := a.GetTransfer()
@@ -121,34 +107,6 @@ func (a CustodyAction) Validate(custody Custody) error {
 			return err
 		}
 		return requirePositive(shared.ParseAmount(content.Amount))
-	case CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP:
-		content := a.GetAllocateBootstrap()
-		if content.ExpiryDay == 0 {
-			return fmt.Errorf("expiry_day must be positive")
-		}
-		if content.VerifiedCards != 0 && content.Role != CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU {
-			return fmt.Errorf("only a GPU node has verified_cards")
-		}
-		// A zero amount only extends the slot.
-		_, err := bootstrap(content.Address, content.Role, content.Amount)
-		return err
-	case CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP:
-		content := a.GetRecallBootstrap()
-		return requirePositive(bootstrap(content.Address, content.Role, content.Amount))
-	case CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED:
-		return requireID("grant_id", a.GetClaimVested().GrantId)
-	case CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
-		content := a.GetBeneficiary()
-		if err := requireID("grant_id", content.GrantId); err != nil {
-			return err
-		}
-		return twoStep(content.Step, "new_beneficiary_address", content.NewBeneficiaryAddress)
-	case CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
-		content := a.GetBuilderPayee()
-		if err := validateEnum("category", int32(content.Category), CustodyBuilderCategory_name); err != nil {
-			return err
-		}
-		return twoStep(content.Step, "new_payee_address", content.NewPayeeAddress)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := a.GetSetMembers()
 		return ValidateMembers(content.MemberAddresses, content.Threshold)
@@ -156,12 +114,6 @@ func (a CustodyAction) Validate(custody Custody) error {
 		return a.GetSetLimits().Validate(self, custody.AllowedActions)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
 		content := a.GetCancelTimelocked()
-		if err := requireID("operation_id", content.OperationId); err != nil {
-			return err
-		}
-		return validateReason(content.Reason)
-	case CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
-		content := a.GetExpediteUpgrade()
 		if err := requireID("operation_id", content.OperationId); err != nil {
 			return err
 		}
@@ -196,7 +148,7 @@ func (a CustodyAction) Validate(custody Custody) error {
 		content := a.GetVetoEmergency()
 		return validateEmergency(content.EmergencyId, content.Reason)
 	default:
-		return fmt.Errorf("the action has no content")
+		return fmt.Errorf("no account of this chain may take an action of kind %s", a.Kind())
 	}
 }
 
@@ -244,7 +196,8 @@ func validateEnum(field string, value int32, names map[int32]string) error {
 	return nil
 }
 
-// ActionHash is the digest of one proposal under TRUEOPEN_CUSTODY_ACTION_V1, in
+// ActionHash knows every kind of custody.v1, also those this chain refuses. It is the
+// digest of one proposal under TRUEOPEN_CUSTODY_ACTION_V1, in
 // 64 lowercase hex digits. The fields of the content follow the head in
 // field-number order.
 func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, action CustodyAction) (string, error) {

@@ -77,6 +77,11 @@ func (p StakebookParamsV1) Validate() error {
 	if p.SchemaVersion != StakebookParamsSchemaVersionV1 {
 		return fmt.Errorf("schema_version must be %d", StakebookParamsSchemaVersionV1)
 	}
+	if p.ValidatorSlashOwnStakeOnly || p.GatewayFaultDoubleDispatchHeight != 0 || p.GatewayFaultDrawHeight != 0 || p.GatewayFaultInputMismatchHeight != 0 ||
+		p.GatewayFaultSlashTier1Bps != 0 || p.GatewayFaultSlashTier2Bps != 0 || p.GatewayFaultDelayBlocks != 0 ||
+		p.GatewayFaultPayMultipleBps != 0 || p.GatewayFaultHoldMaxBlocks != 0 {
+		return fmt.Errorf("fields 28-36 are not supported by this version")
+	}
 	if p.ChannelStakeMultiple == 0 || p.ChannelStakeMultiple > maxStakeParamsMultiple ||
 		p.OperatorThresholdMultiple == 0 || p.OperatorThresholdMultiple > maxStakeParamsMultiple ||
 		p.DelegationCapMultiple > maxStakeParamsMultiple {
@@ -158,5 +163,5 @@ func (p StakebookParamsV1) Validate() error {
 	if tier2 > tier3 {
 		return fmt.Errorf("channel_tier2_min_real exceeds channel_tier3_min_real")
 	}
-	return p.validatePenalties()
+	return nil
 }
