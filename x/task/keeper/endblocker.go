@@ -11,6 +11,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -1131,9 +1132,21 @@ func (k Keeper) processEvidenceCleanupEndBlockWithHead(
 		if core, err := k.TaskCore.Get(ctx, taskID); err == nil {
 			sessionID = core.SessionId
 		}
-		progress, err := k.runTaskCleanup(ctx, sessionID, taskID, head.deadline, limit-processed)
-		if err != nil {
-			return processed, err
+		// One task per cache: a task that cannot be cleaned up is put off with
+		// its rows untouched, and the block goes on with the others.
+		var progress evidenceCleanupProgress
+		if err := blockstep.Run(ctx, func(ctx context.Context) (err error) {
+			progress, err = k.runTaskCleanup(ctx, sessionID, taskID, head.deadline, limit-processed)
+			return err
+		}); err != nil {
+			if err := k.deferFailedDeadlineRow(ctx, k.EvidenceCleanupIndex, taskID, head.deadline, currentHeight, err); err != nil {
+				return processed, err
+			}
+			processed, err = checkedCleanupProgress(processed, max(progress.processed, 1))
+			if err != nil {
+				return 0, err
+			}
+			continue
 		}
 		if progress.processed == 0 {
 			break

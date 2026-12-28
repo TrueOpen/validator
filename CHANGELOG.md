@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **An upgrade holds records it cannot use.** The recount of stage duties that
+  ends every upgrade passes over such a record, announces it
+  (`task_sweep_row_held`) and stores it; the rest is processed. A genesis import
+  is as strict as before. The checks at start pass over held records and log
+  them; for any other inconsistency the start is still refused, and
+  `TRUEOPEN_ACCEPT_INCONSISTENT_STATE=1` lets the operator accept it; the
+  upgrade runbook says when.
+- **The cleanup of one task does not stop the others.** A task that cannot be
+  cleaned up is put off by 7200 blocks with its rows untouched, as the other
+  task deadlines are. Ships with the coordinated upgrade
+  `v0.6.18-validator-exit-evidence`.
+
 - **Configurable write buffer for application.db.** The new `app.toml` setting
   `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
   the state database in MiB (at most 256). The default 0 keeps the database's

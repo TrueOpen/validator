@@ -837,7 +837,9 @@ func (app *App) upgradeHandler(u upgrade) upgradetypes.UpgradeHandler {
 		if err := app.ensureTrackedCustodyBalancesInitialized(sdkCtx); err != nil {
 			return nil, fmt.Errorf("upgrade %q: initialize tracked custody totals: %w", u.name, err)
 		}
-		if err := app.reconcilePendingStageDuties(sdkCtx, "upgrade "+u.name); err != nil {
+		if err := app.reconcilePendingStageDuties(sdkCtx, "upgrade "+u.name, func(skipped []hubtypes.SkippedRecord) error {
+			return app.TaskKeeper.HoldStageDutyRecords(sdkCtx, skipped)
+		}); err != nil {
 			return nil, fmt.Errorf("upgrade %q: recount pending stage duties: %w", u.name, err)
 		}
 		return toVM, nil

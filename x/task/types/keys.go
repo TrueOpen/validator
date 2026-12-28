@@ -612,3 +612,9 @@ var (
 	ParamsHistoryByHeightIndexKey = MustVersionedStorePrefix("params_history_by_height", CurrentStoreSchemaVersion)
 	ParamsHistoryPruneIndexKey    = MustVersionedStorePrefix("params_history_prune", CurrentStoreSchemaVersion)
 )
+
+// Records held by an upgrade step, with the keys of v0.6.19.
+var (
+	SweepRowHoldsKey      = MustVersionedStorePrefix("sweep_row_holds", CurrentStoreSchemaVersion)
+	SweepFailureCountsKey = MustVersionedStorePrefix("sweep_failure_counts", CurrentStoreSchemaVersion)
+)

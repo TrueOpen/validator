@@ -88,16 +88,16 @@ func TestUnassignedVerifierRoundReleasesStageDutiesAtCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, types.TaskPhase_TASK_PHASE_FAILED, core.TaskPhase)
 
-	holds, err := f.keeper.PendingStageDutyHolds(f.ctx)
+	holds, _, err := f.keeper.PendingStageDutyHolds(f.ctx)
 	require.NoError(t, err)
-	require.Len(t, holds, len(facts), "the failed task still holds one duty per hand-raise")
-	require.Equal(t, nonZeroDuties(hub.duties), holds)
+	require.Len(t, holds.Counted, len(facts), "the failed task still holds one duty per hand-raise")
+	require.Equal(t, nonZeroDuties(hub.duties), holds.Counted)
 
 	require.Equal(t, uint64(len(facts)), runCandidateFactCleanup(t, f, taskKey))
 	require.Empty(t, nonZeroDuties(hub.duties), "every hand-raise's stage duty is released")
-	holds, err = f.keeper.PendingStageDutyHolds(f.ctx)
+	holds, _, err = f.keeper.PendingStageDutyHolds(f.ctx)
 	require.NoError(t, err)
-	require.Empty(t, holds)
+	require.Empty(t, holds.Counted)
 }
 
 // Cleanup releases a fact's duty exactly when the fact still holds one: the
@@ -132,9 +132,9 @@ func TestCandidateFactCleanupReleasesOnlyHeldStageDuties(t *testing.T) {
 			}
 			hub := withStageDutyHub(f, held)
 
-			holds, err := f.keeper.PendingStageDutyHolds(f.ctx)
+			holds, _, err := f.keeper.PendingStageDutyHolds(f.ctx)
 			require.NoError(t, err)
-			require.Equal(t, nonZeroDuties(hub.duties), holds)
+			require.Equal(t, nonZeroDuties(hub.duties), holds.Counted)
 
 			// The stub refuses an underflow, so a release of a fact that holds
 			// nothing fails the cleanup step.
@@ -155,16 +155,16 @@ func TestPendingStageDutyHoldsFollowAPanelRound(t *testing.T) {
 		TaskId: f.taskID, Handraises: f.handraises(t, selection), SubmitterAddress: f.builders[0],
 	})
 	require.NoError(t, err)
-	holds, err := f.keeper.PendingStageDutyHolds(f.ctx)
+	holds, _, err := f.keeper.PendingStageDutyHolds(f.ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, holds)
-	require.Equal(t, nonZeroDuties(f.hubState.duties), holds)
+	require.NotEmpty(t, holds.Counted)
+	require.Equal(t, nonZeroDuties(f.hubState.duties), holds.Counted)
 
 	f.sweep(t, selection.Window.SelectionRandomnessHeight)
 	require.Len(t, f.round(t).Members, 3)
-	holds, err = f.keeper.PendingStageDutyHolds(f.ctx)
+	holds, _, err = f.keeper.PendingStageDutyHolds(f.ctx)
 	require.NoError(t, err)
-	require.Empty(t, holds)
+	require.Empty(t, holds.Counted)
 	require.Empty(t, nonZeroDuties(f.hubState.duties))
 }
 
@@ -178,7 +178,66 @@ func TestPendingStageDutyHoldsSkipAnUnreadablePanelRow(t *testing.T) {
 	}))
 	_, _, err := f.keeper.loadAnchorPanelSelection(f.ctx, taskKey)
 	require.Error(t, err)
-	holds, err := f.keeper.PendingStageDutyHolds(f.ctx)
+	holds, _, err := f.keeper.PendingStageDutyHolds(f.ctx)
 	require.NoError(t, err)
-	require.Empty(t, holds)
+	require.Empty(t, holds.Counted)
+}
+
+// A hand-raise or stage that cannot be read does not end the count. It is
+// reported, and what it leaves open is told apart from what was read.
+func TestPendingStageDutyHoldsPassOverUnreadableRecords(t *testing.T) {
+	t.Run("hand-raise", func(t *testing.T) {
+		f, taskKey, _, _, facts := verifierFinalizeFixture(t)
+		key := collections.Join3(taskKey, int32(facts[0].Stage), facts[0].Slot)
+		putUnreadable(t, f, f.keeper.TaskCandidateFact, key)
+		holds, skipped, err := f.keeper.PendingStageDutyHolds(f.ctx)
+		require.NoError(t, err)
+		require.Equal(t, uint32(1), holds.Unattributed)
+		require.Len(t, holds.Counted, len(facts)-1)
+		require.NotContains(t, holds.Counted, facts[0].OperatorAddress)
+		require.Empty(t, holds.Possible)
+		require.Len(t, skipped, 1)
+		require.Equal(t, f.keeper.TaskCandidateFact.GetName(), skipped[0].Collection)
+
+		held, err := f.keeper.IsRecordHeld(f.ctx, skipped[0])
+		require.NoError(t, err)
+		require.False(t, held)
+		ctx := f.endBlockAt(t, 5)
+		require.NoError(t, f.keeper.HoldStageDutyRecords(ctx, skipped))
+		require.Len(t, eventsOf(ctx, EventTypeSweepRowHeld), 1)
+		held, err = f.keeper.IsRecordHeld(ctx, skipped[0])
+		require.NoError(t, err)
+		require.True(t, held)
+		failures, err := f.keeper.Sweep.FailureCounts.Get(ctx, skipped[0].Collection)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), failures.K1())
+
+		view, _ := ctx.CacheContext()
+		names, err := f.keeper.SetHeldRecordsAside(view)
+		require.NoError(t, err)
+		require.Equal(t, []string{fmt.Sprintf("%s/%x", skipped[0].Collection, skipped[0].Key)}, names)
+
+		// The next recount finds the record repaired and holds it no longer.
+		require.NoError(t, f.keeper.WriteTaskCandidateFact(ctx, key, facts[0]))
+		holds, skipped, err = f.keeper.PendingStageDutyHolds(ctx)
+		require.NoError(t, err)
+		require.Empty(t, skipped)
+		require.Zero(t, holds.Unattributed)
+		require.NoError(t, f.keeper.HoldStageDutyRecords(ctx, skipped))
+		rows, err := f.keeper.Sweep.RowHolds.Iterate(ctx, nil)
+		require.NoError(t, err)
+		defer rows.Close()
+		require.False(t, rows.Valid())
+	})
+	t.Run("stage", func(t *testing.T) {
+		f, taskKey, _, _, facts := verifierFinalizeFixture(t)
+		putUnreadable(t, f, f.keeper.TaskStageHandraiseUnion, types.NewTaskStageKey(taskKey, facts[0].Stage))
+		holds, skipped, err := f.keeper.PendingStageDutyHolds(f.ctx)
+		require.NoError(t, err)
+		require.Empty(t, holds.Counted)
+		require.Len(t, holds.Possible, len(facts))
+		require.Zero(t, holds.Unattributed)
+		require.Len(t, skipped, 1, "one record, however many hand-raises it has")
+		require.Equal(t, f.keeper.TaskStageHandraiseUnion.GetName(), skipped[0].Collection)
+	})
 }

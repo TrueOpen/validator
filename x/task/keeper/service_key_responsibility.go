@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"cosmossdk.io/collections"
-	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -132,20 +131,15 @@ func (k Keeper) stageHoldsDuties(ctx context.Context, stageKey types.TaskStageKe
 // PendingStageDutyHolds counts, per operator, the hand-raises that hold a
 // pending stage duty: each candidate fact of a stage that has not reached its
 // assignment, and each accepted hand-raise in the working row of an open panel
-// round. The Hub's pending_stage_duty_count of an operator must equal its
-// entry here.
-func (k Keeper) PendingStageDutyHolds(ctx context.Context) (map[string]uint32, error) {
-	holds := make(map[string]uint32)
-	hold := func(operator string) error {
-		if holds[operator] == ^uint32(0) {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "pending stage duty holds overflow")
-		}
-		holds[operator]++
-		return nil
-	}
+// round. The Hub settles its pending_stage_duty_count to them.
+//
+// A record that cannot be read is returned in skipped, and holds tells what it
+// leaves open.
+func (k Keeper) PendingStageDutyHolds(ctx context.Context) (holds hubtypes.StageDutyHolds, skipped []hubtypes.SkippedRecord, err error) {
+	holds = hubtypes.StageDutyHolds{Counted: map[string]uint32{}, Possible: map[string]uint32{}}
 	facts, err := k.TaskCandidateFact.Iterate(ctx, nil)
 	if err != nil {
-		return nil, err
+		return holds, nil, err
 	}
 	defer facts.Close()
 	// Facts iterate in (task, stage, slot) order, so the facts of one stage
@@ -154,38 +148,46 @@ func (k Keeper) PendingStageDutyHolds(ctx context.Context) (map[string]uint32, e
 		stage     types.TaskStageKey
 		stageRead bool
 		held      bool
+		stageErr  error
 	)
 	for ; facts.Valid(); facts.Next() {
 		key, err := facts.Key()
 		if err != nil {
-			return nil, err
+			return holds, nil, err
 		}
 		if !stageRead || stage.K2() != key.K2() || !bytes.Equal(stage.K1(), key.K1()) {
 			stage, stageRead = collections.Join(key.K1(), key.K2()), true
-			if held, err = k.stageHoldsDuties(ctx, stage); err != nil {
-				return nil, err
+			if held, stageErr = k.stageHoldsDuties(ctx, stage); stageErr != nil {
+				if skipped, err = appendSkipped(skipped, k.TaskStageHandraiseUnion, stage, stageErr); err != nil {
+					return holds, nil, err
+				}
 			}
 		}
-		if !held {
+		if !held && stageErr == nil {
 			continue
 		}
-		fact, err := k.ReadTaskCandidateFact(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		if err := hold(fact.OperatorAddress); err != nil {
-			return nil, err
+		fact, factErr := k.ReadTaskCandidateFact(ctx, key)
+		switch {
+		case factErr != nil:
+			holds.Unattributed++
+			if skipped, err = appendSkipped(skipped, k.TaskCandidateFact, key, factErr); err != nil {
+				return holds, nil, err
+			}
+		case stageErr != nil:
+			holds.Possible[fact.OperatorAddress]++
+		default:
+			holds.Counted[fact.OperatorAddress]++
 		}
 	}
 	selections, err := k.AnchorPanelSelection.Iterate(ctx, nil)
 	if err != nil {
-		return nil, err
+		return holds, nil, err
 	}
 	defer selections.Close()
 	for ; selections.Valid(); selections.Next() {
 		taskKey, err := selections.Key()
 		if err != nil {
-			return nil, err
+			return holds, nil, err
 		}
 		selection, found, err := k.loadAnchorPanelSelection(ctx, taskKey)
 		if err != nil || !found {
@@ -194,12 +196,10 @@ func (k Keeper) PendingStageDutyHolds(ctx context.Context) (map[string]uint32, e
 			continue
 		}
 		for _, fact := range selection.Facts {
-			if err := hold(fact.OperatorAddress); err != nil {
-				return nil, err
-			}
+			holds.Counted[fact.OperatorAddress]++
 		}
 	}
-	return holds, nil
+	return holds, skipped, nil
 }
 
 // releaseFailedTaskResponsibilities closes every terminal Hub responsibility

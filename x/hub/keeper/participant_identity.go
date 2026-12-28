@@ -12,6 +12,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	"github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -1175,15 +1176,20 @@ func (k Keeper) ReleasePendingStageDuty(ctx context.Context, operatorAddress str
 	return nil
 }
 
-// ReconcilePendingStageDutyCounts sets the pending stage duty count of every
-// Cortex identity to holds[operator], the hand-raises Task holds for it, and
-// returns the operators whose count changed, in store order. A changed identity
-// behind a terminal bond is retired the way a release retires it. Holds of an
-// operator without an identity are accepted only behind a terminal bond, where
-// releasing them is a no-op.
-func (k Keeper) ReconcilePendingStageDutyCounts(ctx context.Context, holds map[string]uint32) ([]string, error) {
-	unmatched := make(map[string]struct{}, len(holds))
-	for operator, count := range holds {
+// ReconcilePendingStageDutyCounts settles the pending stage duty count of every
+// Cortex identity to the hand-raises Task holds for it, and returns the operators
+// whose count changed, in store order. A changed identity behind a terminal bond
+// is retired the way a release retires it. Holds of an operator without an
+// identity are accepted only behind a terminal bond, where releasing them is a
+// no-op.
+//
+// An identity that cannot be settled is left as it is and returned in skipped.
+func (k Keeper) ReconcilePendingStageDutyCounts(ctx context.Context, holds types.StageDutyHolds) (operators []string, skipped []types.SkippedRecord, err error) {
+	skip := func(operator string, cause error) {
+		skipped = append(skipped, types.SkippedRecord{Collection: types.CortexNodeRecords, Key: []byte(operator), Cause: cause})
+	}
+	unmatched := make(map[string]struct{}, len(holds.Counted))
+	for operator, count := range holds.Counted {
 		if count != 0 {
 			unmatched[operator] = struct{}{}
 		}
@@ -1191,41 +1197,34 @@ func (k Keeper) ReconcilePendingStageDutyCounts(ctx context.Context, holds map[s
 	var changed []types.CortexNodeState
 	rows, err := k.CortexNode.Iterate(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	defer rows.Close()
 	for ; rows.Valid(); rows.Next() {
+		operator, err := rows.Key()
+		if err != nil {
+			return nil, nil, err
+		}
+		delete(unmatched, operator)
 		stored, err := rows.Value()
 		if err != nil {
-			rows.Close()
-			return nil, err
+			skip(operator, err)
+			continue
 		}
 		node, err := k.ProjectCortexNodeStore(stored)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			skip(operator, err)
+			continue
 		}
-		delete(unmatched, node.OperatorAddress)
-		if want := holds[node.OperatorAddress]; node.PendingStageDutyCount != want {
+		if want := holds.Settle(node.OperatorAddress, node.PendingStageDutyCount); node.PendingStageDutyCount != want {
 			node.PendingStageDutyCount = want
 			changed = append(changed, node)
 		}
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	operators := make([]string, 0, len(changed))
 	for _, node := range changed {
-		if err := k.StoreCortexNode(ctx, node.OperatorAddress, node); err != nil {
-			return nil, err
-		}
-		bond, err := k.ReadServiceBondValue(ctx, node.OperatorAddress)
-		if err != nil {
-			return nil, err
-		}
-		if bond.Status == types.ServiceBondStatusExited || bond.Status == types.ServiceBondStatusTombstoned {
-			if err := k.removeCortexIdentityOnTerminalBond(ctx, node.OperatorAddress); err != nil {
-				return nil, err
-			}
+		if err := blockstep.Run(ctx, func(ctx context.Context) error { return k.settleStageDutyCount(ctx, node) }); err != nil {
+			skip(node.OperatorAddress, err)
+			continue
 		}
 		operators = append(operators, node.OperatorAddress)
 	}
@@ -1236,14 +1235,28 @@ func (k Keeper) ReconcilePendingStageDutyCounts(ctx context.Context, holds map[s
 	sort.Strings(missing)
 	for _, operator := range missing {
 		bond, exists, err := k.loadServiceBond(ctx, operator)
-		if err != nil {
-			return nil, err
+		if err == nil && (!exists || bond.Status != types.ServiceBondStatusExited && bond.Status != types.ServiceBondStatusTombstoned) {
+			err = errorsmod.Wrapf(types.ErrInvariantBroken, "pending stage duty owner %s is missing", operator)
 		}
-		if !exists || bond.Status != types.ServiceBondStatusExited && bond.Status != types.ServiceBondStatusTombstoned {
-			return nil, errorsmod.Wrapf(types.ErrInvariantBroken, "pending stage duty owner %s is missing", operator)
+		if err != nil {
+			skip(operator, err)
 		}
 	}
-	return operators, nil
+	return operators, skipped, nil
+}
+
+func (k Keeper) settleStageDutyCount(ctx context.Context, node types.CortexNodeState) error {
+	if err := k.StoreCortexNode(ctx, node.OperatorAddress, node); err != nil {
+		return err
+	}
+	bond, err := k.ReadServiceBondValue(ctx, node.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	if bond.Status == types.ServiceBondStatusExited || bond.Status == types.ServiceBondStatusTombstoned {
+		return k.removeCortexIdentityOnTerminalBond(ctx, node.OperatorAddress)
+	}
+	return nil
 }
 
 // removeCortexIdentityOnTerminalBond releases the reusable online identity
