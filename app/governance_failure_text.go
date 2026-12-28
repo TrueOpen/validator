@@ -15,7 +15,7 @@ import (
 var GovernanceMessageRouterBinding = bindGuardedInterface[baseapp.MessageRouter, GovernedGovMessageRouter]()
 
 // GovernedGovMessageRouter is the message router x/gov executes a passed
-// proposal through. It keeps the failure reason of a proposal short: every
+// proposal through, and x/timelock a queued one. It keeps the failure reason of a proposal short: every
 // result passes through unchanged, except that an error text holding source
 // positions is replaced by the registered error it stands for. The full text
 // goes to the node log.
@@ -48,8 +48,14 @@ func stableFailureText(next baseapp.MsgServiceHandler) baseapp.MsgServiceHandler
 			if value := recover(); value != nil {
 				if text := fmt.Sprint(value); sourcePosition.MatchString(text) {
 					logFailure(ctx, msg, text)
-					cause, _ := value.(error)
-					panic(failureSummary(cause))
+					cause, isError := value.(error)
+					if !isError {
+						panic(failureSummary(nil))
+					}
+					// It stays an error: x/timelock takes a string for a failure
+					// of the message, and an error for a possible fault of this
+					// node, which must stop it.
+					panic(stableError{text: failureSummary(cause), cause: cause})
 				}
 				panic(value)
 			}

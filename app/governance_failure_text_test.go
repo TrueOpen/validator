@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	errorsmod "cosmossdk.io/errors"
+	"cosmossdk.io/log"
 	storetypes "cosmossdk.io/store/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
@@ -17,6 +19,8 @@ import (
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TrueOpen/node/internal/blockstep"
 )
 
 // x/gov must hold the router that keeps failure reasons short; a binding that
@@ -85,8 +89,19 @@ func TestStableFailureTextOfAPanic(t *testing.T) {
 	outOfGas := storetypes.ErrorOutOfGas{Descriptor: "read"}
 	require.PanicsWithValue(t, outOfGas, call(outOfGas))
 	require.PanicsWithValue(t, "plain", call("plain"))
-	require.PanicsWithValue(t, "invalid request (sdk code 18); the node log has the details",
+	require.PanicsWithValue(t, "message failed; the node log has the details", call("x main.go:7"))
+	require.PanicsWithError(t, "invalid request (sdk code 18); the node log has the details",
 		call(errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "detail")))
+
+	// What stops the node without this router stops it with the router too.
+	fault := errors.New("read x.go:7")
+	inBlock := func(value any) func() {
+		return func() {
+			_ = blockstep.Call(sdk.Context{}.WithLogger(log.NewNopLogger()), func(context.Context) error { call(value)(); return nil })
+		}
+	}
+	require.PanicsWithError(t, "message failed; the node log has the details", inBlock(fault))
+	require.NotPanics(t, inBlock("x main.go:7"))
 }
 
 func TestGovernedRouterKeepsUnroutableMessagesNil(t *testing.T) {
