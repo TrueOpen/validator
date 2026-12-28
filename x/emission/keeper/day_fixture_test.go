@@ -216,6 +216,8 @@ type ledgerFixture struct {
 	step int64
 	// broken names the days that cannot be settled for now.
 	broken func(day uint64) bool
+	// store is the store of the module, for a test that damages a row.
+	store storetypes.StoreKey
 }
 
 func who(b byte) sdk.AccAddress {
@@ -273,7 +275,7 @@ func newStore(t testing.TB) *ledgerFixture {
 	stakes := &ledgerStakes{bank: bank, replaceErr: map[string]bool{}, badSnapshot: map[string]bool{}}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()),
 		addresscodec.NewBech32Codec(sdk.GetConfig().GetBech32AccountAddrPrefix()), address.Module("gov")[:20], bank, bank, bank, stakes)
-	return &ledgerFixture{t: t, k: k, ctx: ctx, bank: bank, stakes: stakes, gate: countAll}
+	return &ledgerFixture{t: t, k: k, ctx: ctx, bank: bank, stakes: stakes, gate: countAll, store: key}
 }
 
 func newLedger(t testing.TB) *ledgerFixture {
