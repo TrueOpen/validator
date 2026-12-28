@@ -128,7 +128,17 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 		}
 	}
 	if gs.Emergency != nil {
-		if err := k.Emergency.Set(ctx, *gs.Emergency); err != nil {
+		// The validators choose the binary they start the exported state with, and
+		// x/upgrade does not export its plan. An upgrade that was open has to be
+		// proposed again.
+		lane := *gs.Emergency
+		if lane.Latest.Open() {
+			latest := *lane.Latest
+			latest.Status, latest.FinishReason = types.EmergencyStatus_EMERGENCY_STATUS_OBSOLETE, "the chain was started from an export"
+			latest.FinishedHeight = uint64(max(sdk.UnwrapSDKContext(ctx).BlockHeight(), 1))
+			lane.Latest = &latest
+		}
+		if err := k.Emergency.Set(ctx, lane); err != nil {
 			return err
 		}
 	}
