@@ -516,3 +516,27 @@ func disallow(g *mainnetGenesis, id uint64, action custodytypes.CustodyActionKin
 	account := custodyOf(g, id)
 	account.AllowedActions = slices.DeleteFunc(slices.Clone(account.AllowedActions), func(kind custodytypes.CustodyActionKind) bool { return kind == action })
 }
+
+// The checks compare with the defaults of the modules. These are the numbers of the final
+// document, written out, so that a changed default does not change what a mainnet needs.
+func TestTheDecidedValuesOfAMainnet(t *testing.T) {
+	to1 := func(amount uint64) shared.Amount { return shared.NewAmount(amount * emissiontypes.UTO1PerTO1) }
+	stake := stakebooktypes.DefaultParams()
+	require.Equal(t, to1(210_000_000), stake.StakeVotingActivationTotal)
+	require.Equal(t, stakebooktypes.VoteTierParams{QuorumBps: 1_500, ThresholdNumerator: 1, ThresholdDenominator: 2}, stake.RoutineTier)
+	require.Equal(t, stakebooktypes.VoteTierParams{QuorumBps: 2_500, ThresholdNumerator: 2, ThresholdDenominator: 3}, stake.HighTier)
+	require.Equal(t, []uint32{15, 600, 2_100, 100, 10, 500, 1_000}, []uint32{
+		stake.ChannelStakeMultiple, stake.FeeInQuotaBps, stake.FeeOverQuotaBps, stake.OperatorThresholdMultiple,
+		stake.DelegationCapMultiple, stake.MinCommissionBps, stake.MaxCommissionBps,
+	})
+	require.Equal(t, to1(300_000), stake.SingleCardAverageBond)
+	require.False(t, stake.FrozenReleasesRoleCap)
+	for i, limit := range []uint64{315_000_000, 120_000_000, 90_000_000, 525_000_000} { // GPU, validator, gateway, channel
+		require.Equal(t, to1(limit), stake.BootstrapRoleCaps[i].Cap)
+	}
+	emission := emissiontypes.DefaultParams()
+	require.Equal(t, []uint32{330_000, 29, 2, 2, 60, 10, 7, 90, 30_000, 5_000}, []uint32{
+		emission.EmissionRatePpm, emission.GpuSplitParts, emission.ValidatorSplitParts, emission.GatewaySplitParts, emission.BucketCapDays,
+		emission.ReliefMultiple, emission.RewardDelayDays, emission.ClaimExpiryDays, emission.ConcentrationMultipleBps, emission.ValidatorEqualShareBps,
+	})
+}
