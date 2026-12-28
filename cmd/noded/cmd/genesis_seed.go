@@ -12,6 +12,7 @@ import (
 	"math/bits"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -279,7 +280,8 @@ type genesisSeedMetricSpec struct {
 
 func (m *genesisSeedModel) UnmarshalJSON(data []byte) error {
 	var metadata struct {
-		ProposerAddress string `json:"proposer_address"`
+		ProposerAddress string          `json:"proposer_address"`
+		AuditConfig     json.RawMessage `json:"audit_config"`
 	}
 	if err := json.Unmarshal(data, &metadata); err != nil {
 		return err
@@ -288,7 +290,7 @@ func (m *genesisSeedModel) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &profile); err != nil {
 		return err
 	}
-	m.ProposerAddress, m.Profile = metadata.ProposerAddress, profile
+	m.ProposerAddress, m.Profile, m.AuditConfig = metadata.ProposerAddress, profile, metadata.AuditConfig
 	return nil
 }
 
@@ -463,18 +465,24 @@ func validateGenesisSeed(seed genesisSeed) error {
 			return fmt.Errorf("models[%d]: %w", i, err)
 		}
 		modelRef := profile.Source.RepoId
+		// Two models can come from one repository. A model_ref would not say which.
 		if proposer, exists := models[modelRef]; exists && proposer != model.ProposerAddress {
-			return fmt.Errorf("repo_id %q has inconsistent proposer_address", modelRef)
+			for _, node := range seed.CortexNodes {
+				if slices.ContainsFunc(node.SupportedModels, func(support genesisSeedModelSupport) bool { return support.ModelRef == modelRef }) {
+					return fmt.Errorf("repo_id %q has two proposers, so model_ref %q of %s is ambiguous", modelRef, modelRef, node.OperatorAddress)
+				}
+			}
 		}
 		models[modelRef] = model.ProposerAddress
 		if profile.ProfileVersion == 0 {
 			return fmt.Errorf("models[%d].profile_version must be greater than 0", i)
 		}
 		key := genesisSeedProfileRef(modelRef, profile.ProfileVersion)
-		if _, exists := profiles[key]; exists {
+		owned := model.ProposerAddress + "\x00" + key
+		if _, exists := profiles[owned]; exists {
 			return fmt.Errorf("duplicate profile %s/%d", modelRef, profile.ProfileVersion)
 		}
-		profiles[key] = struct{}{}
+		profiles[key], profiles[owned] = struct{}{}, struct{}{}
 		projection, err := genesisSeedProjection(profile, modelID)
 		if err != nil {
 			return fmt.Errorf("models[%d]: %w", i, err)

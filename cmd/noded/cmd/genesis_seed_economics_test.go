@@ -141,7 +141,7 @@ func TestGenesisSeedModelsHaveTheirAuditConfiguration(t *testing.T) {
 		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
 	}}
 	seed.AccountBalance = 0
-	for _, repo := range []string{"owner/a", "owner/b", "owner/c"} {
+	for _, repo := range []string{"owner/a", "owner/b", "owner/a"} {
 		model := newGenesisSeedTestModel(newAddress())
 		model.Profile.Source.RepoId, model.Profile.Source.SourceUri = repo, "hf://"+repo+"@"+model.Profile.Source.Revision
 		model.Profile.RegistrationFee.Amount = 0
@@ -149,6 +149,10 @@ func TestGenesisSeedModelsHaveTheirAuditConfiguration(t *testing.T) {
 		seed.Models = append(seed.Models, model)
 	}
 	seed.Models[1].AuditConfig = nil
+
+	var read genesisSeedModel
+	require.NoError(t, json.Unmarshal([]byte(`{"proposer_address":"p","profile_version":1,"audit_config":{"floor_tier_amount":{}}}`), &read))
+	require.JSONEq(t, `{"floor_tier_amount":{}}`, string(read.AuditConfig), "a seed file has it next to the fields of the profile")
 
 	refused := seed
 	refused.Models = slices.Clone(seed.Models)
