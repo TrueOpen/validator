@@ -67,6 +67,8 @@ type genesisSeed struct {
 	VrfKeys []genesisSeedVrfKey `json:"vrf_keys,omitempty"`
 	// SlashingParams sets what a Validator loses for misbehaving.
 	SlashingParams genesisSeedSlashingParams `json:"slashing_params"`
+	// Economics, when set, starts the chain with the native token.
+	Economics *genesisSeedEconomics `json:"economics,omitempty"`
 }
 
 // genesisSeedSlashingParams are fractions of the stake, "0.05" being 5%. A
@@ -306,7 +308,7 @@ func applyGenesisSeedFile(cdc codec.Codec, genesisPath, seedPath string) error {
 	}
 	if len(seed.HubParams) == 0 && len(seed.TaskParams) == 0 &&
 		len(seed.Builders) == 0 && len(seed.CortexNodes) == 0 && len(seed.Models) == 0 &&
-		seed.SlashingParams == (genesisSeedSlashingParams{}) {
+		seed.SlashingParams == (genesisSeedSlashingParams{}) && seed.Economics == nil {
 		return nil
 	}
 	raw, err := os.ReadFile(genesisPath)
@@ -680,9 +682,15 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 		return nil, fmt.Errorf("decode auth genesis: %w", err)
 	}
 	var task tasktypes.GenesisState
-	if len(seed.TaskParams) > 0 {
+	setsTask := len(seed.TaskParams) > 0 || seed.Economics != nil
+	if setsTask {
 		if err := cdc.UnmarshalJSON(appState[tasktypes.ModuleName], &task); err != nil {
 			return nil, fmt.Errorf("decode task genesis: %w", err)
+		}
+	}
+	if seed.Economics != nil {
+		if err := seed.Economics.prepareParams(cdc, appState, &hub, &task); err != nil {
+			return nil, err
 		}
 	}
 	if err := applyHubParamsOverride(cdc, &hub.Params, seed.HubParams); err != nil {
@@ -880,13 +888,18 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	if err := hub.Validate(); err != nil {
 		return nil, fmt.Errorf("validate seeded hub genesis: %w", err)
 	}
+	if seed.Economics != nil {
+		if err := seed.Economics.issue(cdc, document, appState, chainID, &auth, &bank); err != nil {
+			return nil, fmt.Errorf("economics: %w", err)
+		}
+	}
 	if err := bank.Validate(); err != nil {
 		return nil, fmt.Errorf("validate seeded bank genesis: %w", err)
 	}
 	if err := authtypes.ValidateGenesis(auth); err != nil {
 		return nil, fmt.Errorf("validate seeded auth genesis: %w", err)
 	}
-	if len(seed.TaskParams) > 0 {
+	if setsTask {
 		if err := task.Validate(); err != nil {
 			return nil, fmt.Errorf("validate seeded task genesis: %w", err)
 		}
@@ -907,7 +920,7 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	appState[hubtypes.ModuleName] = hubJSON
 	appState[banktypes.ModuleName] = bankJSON
 	appState[authtypes.ModuleName] = authJSON
-	if len(seed.TaskParams) > 0 {
+	if setsTask {
 		taskJSON, err := cdc.MarshalJSON(&task)
 		if err != nil {
 			return nil, fmt.Errorf("encode task genesis: %w", err)
