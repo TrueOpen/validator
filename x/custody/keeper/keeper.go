@@ -27,16 +27,13 @@ type (
 	activeKey = collections.Triple[uint64, string, uint64]
 )
 
-// Dependencies are the other keepers custody calls. BuilderPayee and Timelock
-// may be nil: the actions that need them are then refused.
+// Dependencies are the other keepers custody calls. Timelock may be nil: the actions
+// that need it are then refused.
 type Dependencies struct {
-	Account      types.AccountKeeper
-	Bank         types.BankKeeper
-	Hub          types.HubKeeper
-	Emission     types.EmissionKeeper
-	Stakebook    types.StakebookKeeper
-	BuilderPayee types.BuilderPayeeKeeper
-	Timelock     types.TimelockKeeper
+	Account  types.AccountKeeper
+	Bank     types.BankKeeper
+	Hub      types.HubKeeper
+	Timelock types.TimelockKeeper
 }
 
 // lateDependencies holds what depinject cannot give, because x/task needs x/bank,
@@ -110,9 +107,9 @@ func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec 
 	return k
 }
 
-// Enabled reports whether this chain has the native token.
-func (k Keeper) Enabled(ctx context.Context) bool {
-	return k.deps.Hub.GetHubParams(sdk.UnwrapSDKContext(ctx)).NativeTokenEnabled
+// denom is what the accounts hold and pay: the business denom of the chain.
+func (k Keeper) denom(ctx context.Context) string {
+	return k.deps.Hub.GetHubParams(sdk.UnwrapSDKContext(ctx)).BusinessDenom
 }
 
 func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
@@ -125,7 +122,7 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	}
 	chainID := sdk.UnwrapSDKContext(ctx).ChainID()
 	for _, custody := range gs.Custodies {
-		if err := k.rules.ValidateThreshold(chainID, custody.Id, len(custody.MemberAddresses), custody.Threshold); err != nil {
+		if err := k.rules.ValidateThreshold(chainID, len(custody.MemberAddresses), custody.Threshold); err != nil {
 			return fmt.Errorf("custody %d: %w", custody.Id, err)
 		}
 		if err := k.CustodyByAddress.Set(ctx, types.CustodyAddress(custody.Id), custody.Id); err != nil {
@@ -183,7 +180,6 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 }
 
 // IsCustodyAccount reports whether addr is the address of a custody account.
-// x/stakebook asks it to leave their stake out of the voting power.
 func (k Keeper) IsCustodyAccount(ctx context.Context, addr sdk.AccAddress) (bool, error) {
 	if len(addr) == 0 {
 		return false, nil
@@ -250,7 +246,7 @@ func (k Keeper) SeatAccount(ctx context.Context, address string, needs ...types.
 	if err != nil {
 		return none, err
 	}
-	if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), id, len(account.MemberAddresses), account.Threshold); err != nil {
+	if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), len(account.MemberAddresses), account.Threshold); err != nil {
 		return none, fmt.Errorf("custody %d: %w", id, err)
 	}
 	for _, action := range needs {

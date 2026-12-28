@@ -1,5 +1,8 @@
 # Voting power snapshots
 
+This page is about a chain with the native token. For the program without it see
+[UPGRADING_usdc.md](UPGRADING_usdc.md).
+
 `x/stakebook` keeps the voting power of real stake by height. This page lists
 what a caller and an operator must know; the rules of each row are in the
 comments of `stakebook/v1/stakebook.proto`.

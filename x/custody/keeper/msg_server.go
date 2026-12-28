@@ -10,6 +10,8 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+// msgServer answers Unimplemented for the messages of modules this chain does not have.
+// The application also closes them before they are routed.
 type msgServer struct {
 	types.UnimplementedMsgServer
 	k Keeper
@@ -27,56 +29,6 @@ func (m *msgServer) CustodyTransfer(ctx context.Context, msg *types.MsgCustodyTr
 	return &types.MsgCustodyTransferResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
-func (m *msgServer) CustodyAllocateBootstrap(ctx context.Context, msg *types.MsgCustodyAllocateBootstrap) (*types.MsgCustodyAllocateBootstrapResponse, error) {
-	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_AllocateBootstrap{
-		AllocateBootstrap: &types.CustodyAllocateBootstrap{Address: msg.Address, Role: msg.Role, Amount: msg.Amount, ExpiryDay: msg.ExpiryDay, VerifiedCards: msg.VerifiedCards},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &types.MsgCustodyAllocateBootstrapResponse{ProposalId: p.Id, Status: p.Status}, nil
-}
-
-func (m *msgServer) CustodyRecallBootstrap(ctx context.Context, msg *types.MsgCustodyRecallBootstrap) (*types.MsgCustodyRecallBootstrapResponse, error) {
-	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_RecallBootstrap{
-		RecallBootstrap: &types.CustodyRecallBootstrap{Address: msg.Address, Role: msg.Role, Amount: msg.Amount},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &types.MsgCustodyRecallBootstrapResponse{ProposalId: p.Id, Status: p.Status}, nil
-}
-
-func (m *msgServer) CustodyClaimVested(ctx context.Context, msg *types.MsgCustodyClaimVested) (*types.MsgCustodyClaimVestedResponse, error) {
-	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ClaimVested{
-		ClaimVested: &types.CustodyClaimVested{GrantId: msg.GrantId},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &types.MsgCustodyClaimVestedResponse{ProposalId: p.Id, Status: p.Status}, nil
-}
-
-func (m *msgServer) CustodyBeneficiary(ctx context.Context, msg *types.MsgCustodyBeneficiary) (*types.MsgCustodyBeneficiaryResponse, error) {
-	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_Beneficiary{
-		Beneficiary: &types.CustodyBeneficiary{GrantId: msg.GrantId, Step: msg.Step, NewBeneficiaryAddress: msg.NewBeneficiaryAddress},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &types.MsgCustodyBeneficiaryResponse{ProposalId: p.Id, Status: p.Status}, nil
-}
-
-func (m *msgServer) CustodyBuilderPayee(ctx context.Context, msg *types.MsgCustodyBuilderPayee) (*types.MsgCustodyBuilderPayeeResponse, error) {
-	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_BuilderPayee{
-		BuilderPayee: &types.CustodyBuilderPayee{Category: msg.Category, Step: msg.Step, NewPayeeAddress: msg.NewPayeeAddress},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &types.MsgCustodyBuilderPayeeResponse{ProposalId: p.Id, Status: p.Status}, nil
-}
-
 func (m *msgServer) CustodyCancelTimelocked(ctx context.Context, msg *types.MsgCustodyCancelTimelocked) (*types.MsgCustodyCancelTimelockedResponse, error) {
 	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_CancelTimelocked{
 		CancelTimelocked: &types.CustodyCancelTimelocked{OperationId: msg.OperationId, Reason: msg.Reason},
@@ -85,17 +37,6 @@ func (m *msgServer) CustodyCancelTimelocked(ctx context.Context, msg *types.MsgC
 		return nil, err
 	}
 	return &types.MsgCustodyCancelTimelockedResponse{ProposalId: p.Id, Status: p.Status}, nil
-}
-
-// CustodyExpediteUpgrade is always refused: an emergency upgrade replaced it.
-func (m *msgServer) CustodyExpediteUpgrade(ctx context.Context, msg *types.MsgCustodyExpediteUpgrade) (*types.MsgCustodyExpediteUpgradeResponse, error) {
-	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ExpediteUpgrade{
-		ExpediteUpgrade: &types.CustodyExpediteUpgrade{OperationId: msg.OperationId, Reason: msg.Reason},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &types.MsgCustodyExpediteUpgradeResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
 func (m *msgServer) CustodyAcceptCanceller(ctx context.Context, msg *types.MsgCustodyAcceptCanceller) (*types.MsgCustodyAcceptCancellerResponse, error) {
@@ -210,9 +151,6 @@ func (m *msgServer) CustodyCancel(ctx context.Context, msg *types.MsgCustodyCanc
 }
 
 func (m *msgServer) CustodyHotWithdraw(ctx context.Context, msg *types.MsgCustodyHotWithdraw) (*types.MsgCustodyHotWithdrawResponse, error) {
-	if !m.k.Enabled(ctx) {
-		return nil, types.ErrDisabled
-	}
 	custody, err := m.k.custody(ctx, msg.CustodyId)
 	if err != nil {
 		return nil, err
