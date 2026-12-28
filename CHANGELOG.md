@@ -8,6 +8,8 @@
   fee rule 5, is refused. The upgrade adds the stores of `x/custody` and `x/timelock` and puts Hub parameter schema
   version 4 in force. The `economics` section of a genesis seed writes the values of a
   mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
+  The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
+  with another price is refused.
 
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
