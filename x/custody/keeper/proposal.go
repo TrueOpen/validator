@@ -117,6 +117,9 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if k.late.penalties == nil {
 			return types.ErrNotImplemented.Wrap("penalty review")
 		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT, types.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE, types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS:
+		return k.checkIssuance(ctx, custody, action)
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := action.GetSetMembers()
 		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
@@ -147,6 +150,37 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		}
 	}
 	return nil
+}
+
+// checkIssuance refuses, before others approve it, what x/issuance would refuse now.
+func (k Keeper) checkIssuance(ctx context.Context, custody types.Custody, action types.CustodyAction) error {
+	if k.deps.Issuance == nil {
+		return types.ErrNotImplemented.Wrap("issuance")
+	}
+	if custody.Id != types.IssuerCustodyID {
+		return types.ErrActionNotAllowed.Wrap(action.Kind().String())
+	}
+	if resume := action.GetResumeIssuance(); resume != nil {
+		return k.deps.Issuance.CheckResume(ctx)
+	}
+	if params := action.GetSetIssuanceParams(); params != nil {
+		return k.deps.Issuance.CheckParams(ctx, params.ExpectedVersion, params.Params())
+	}
+	_, err := k.createdAmount(ctx, action)
+	return err
+}
+
+// createdAmount checks a mint or a remint and returns what it creates.
+func (k Keeper) createdAmount(ctx context.Context, action types.CustodyAction) (uint64, error) {
+	if remint := action.GetRemint(); remint != nil {
+		return k.deps.Issuance.CheckRemint(ctx, remint.BurnSequence)
+	}
+	mint := action.GetMint()
+	amount, err := shared.ParseAmount(mint.Amount)
+	if err != nil {
+		return 0, err
+	}
+	return amount, k.deps.Issuance.CheckMint(ctx, mint.RecipientAddress, amount, mint.DepositReference)
 }
 
 // checkOpenProposals refuses one more proposal of a member who has too many open.
@@ -241,8 +275,19 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
 		return 0, nil
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT, types.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT:
+		// The last approval is refused, and the proposal stays open, when the mint could
+		// not run now, for example while mints are stopped.
+		amount, err := k.createdAmount(ctx, action)
+		if err != nil {
+			return 0, err
+		}
+		if waits, err := k.deps.Issuance.MintWaits(ctx, amount); err != nil || !waits {
+			return 0, err
+		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		if k.rules.TighteningIsImmediate {
 			if tightens, err := custody.Limits.Tightens(*action.GetSetLimits()); err != nil || tightens {

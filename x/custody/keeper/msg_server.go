@@ -82,6 +82,79 @@ func (m *msgServer) CustodyVetoEmergency(ctx context.Context, msg *types.MsgCust
 	return &types.MsgCustodyVetoEmergencyResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
+func (m *msgServer) CustodyMint(ctx context.Context, msg *types.MsgCustodyMint) (*types.MsgCustodyMintResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_Mint{
+		Mint: &types.CustodyMint{RecipientAddress: msg.RecipientAddress, Amount: msg.Amount, DepositReference: msg.DepositReference},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyMintResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyRemint(ctx context.Context, msg *types.MsgCustodyRemint) (*types.MsgCustodyRemintResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_Remint{
+		Remint: &types.CustodyRemint{BurnSequence: msg.BurnSequence, Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyRemintResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyResumeIssuance(ctx context.Context, msg *types.MsgCustodyResumeIssuance) (*types.MsgCustodyResumeIssuanceResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ResumeIssuance{
+		ResumeIssuance: &types.CustodyResumeIssuance{Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyResumeIssuanceResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodySetIssuanceParams(ctx context.Context, msg *types.MsgCustodySetIssuanceParams) (*types.MsgCustodySetIssuanceParamsResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_SetIssuanceParams{
+		SetIssuanceParams: &types.CustodySetIssuanceParams{
+			ExpectedVersion: msg.ExpectedVersion, MintLimit: msg.MintLimit, DailyMintLimit: msg.DailyMintLimit, MinBurnAmount: msg.MinBurnAmount,
+		},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodySetIssuanceParamsResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+// CustodyPauseIssuance is no proposal: whoever sees something wrong stops the mints alone.
+func (m *msgServer) CustodyPauseIssuance(ctx context.Context, msg *types.MsgCustodyPauseIssuance) (*types.MsgCustodyPauseIssuanceResponse, error) {
+	custody, err := m.k.memberCustody(ctx, msg.MemberAddress, msg.CustodyId)
+	if err != nil {
+		return nil, err
+	}
+	if m.k.deps.Issuance == nil {
+		return nil, types.ErrNotImplemented.Wrap("issuance")
+	}
+	if !mayPause(custody) {
+		return nil, types.ErrActionNotAllowed.Wrap("stop the mints")
+	}
+	if err := types.ValidateReason(msg.Reason); err != nil {
+		return nil, types.ErrInvalidAction.Wrap(err.Error())
+	}
+	changed, err := m.k.deps.Issuance.PauseFor(ctx, msg.MemberAddress, msg.Reason)
+	if err != nil {
+		return nil, err
+	}
+	status := shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED
+	if !changed {
+		status = shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP
+	}
+	return &types.MsgCustodyPauseIssuanceResponse{Status: status}, nil
+}
+
+// mayPause asks for the account that mints.
+func mayPause(custody types.Custody) bool {
+	return custody.Id == types.IssuerCustodyID && slices.Contains(custody.AllowedActions, types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT)
+}
+
 func (m *msgServer) CustodyReviewPenalties(ctx context.Context, msg *types.MsgCustodyReviewPenalties) (*types.MsgCustodyReviewPenaltiesResponse, error) {
 	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ReviewPenalties{
 		ReviewPenalties: &types.CustodyReviewPenalties{PenaltyKind: msg.PenaltyKind, Decision: msg.Decision, PenaltyIds: msg.PenaltyIds, Reason: msg.Reason},

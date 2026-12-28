@@ -2,10 +2,22 @@
 
 ## Unreleased
 
+- **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
+  any address against a deposit reference, which counts once. A mint above
+  `mint_limit` is refused; one that would go above `daily_mint_limit` waits for the delay
+  of the account, 48 hours or more. Any member stops the mints alone, and the threshold
+  of members resumes them. Any holder burns with a withdrawal reference, also while mints
+  are stopped, and the members can mint the amount of a burn again once when its payment
+  failed. New limits always wait. Both limits are 0 by default, which allows no mint, and
+  the genesis of a mainnet must set them. A chain with a bridge route neither mints nor
+  burns here. The supply is checked against the records in
+  every block.
+
 - **The program for a chain without the native token.** Upgrade plan `usdc-modules`.
   `x/emission` and `x/stakebook` are not part of the program, and a genesis or an
   upgrade of a chain whose business denom is not `uusdc`, or with the native token or
-  fee rule 5, is refused. The upgrade adds the stores of `x/custody` and `x/timelock` and puts Hub parameter schema
+  fee rule 5, is refused. The upgrade adds the stores of `x/custody`, `x/issuance` and
+  `x/timelock` and puts Hub parameter schema
   version 4 in force. The `economics` section of a genesis seed writes the values of a
   mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
 

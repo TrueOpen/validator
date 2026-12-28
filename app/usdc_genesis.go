@@ -99,6 +99,10 @@ var mainnetCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_MINT,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS,
 	},
 	custodytypes.OperationsCustodyID: {
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,

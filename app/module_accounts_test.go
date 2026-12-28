@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
@@ -35,6 +36,7 @@ func TestTrueOpenModuleAccountsAreRegisteredAndBlocked(t *testing.T) {
 		// shield-owned accounts.
 		{name: shieldtypes.ModuleName, wantBlocked: true, wantNoPerms: true},
 		{name: shieldtypes.PoolModuleName, wantBlocked: true, wantNoPerms: true},
+		{name: issuancetypes.ModuleName, wantBlocked: true},
 	}
 
 	for _, tc := range cases {

@@ -87,6 +87,9 @@ func (c Custody) validate() error {
 		if !ListableActionKind(kind) {
 			return fmt.Errorf("allowed_actions[%d] is not an action to list", i)
 		}
+		if IssuanceActionKind(kind) && c.Id != IssuerCustodyID {
+			return fmt.Errorf("allowed_actions[%d]: only custody %d may %s", i, IssuerCustodyID, kind)
+		}
 		if i > 0 && kind <= c.AllowedActions[i-1] {
 			return fmt.Errorf("allowed_actions must be ascending without duplicates")
 		}

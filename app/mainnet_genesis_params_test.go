@@ -22,6 +22,7 @@ import (
 
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
@@ -37,6 +38,7 @@ type mainnetGenesis struct {
 	bank     *banktypes.GenesisState
 	slashing *slashingtypes.GenesisState
 	gov      *govv1.GenesisState
+	issuance *issuancetypes.GenesisState
 }
 
 func newMainnetGenesis() mainnetGenesis {
@@ -44,7 +46,9 @@ func newMainnetGenesis() mainnetGenesis {
 		hub: hubtypes.DefaultGenesis(), task: tasktypes.DefaultGenesis(), timelock: timelocktypes.DefaultGenesis(),
 		custody: custodytypes.DefaultGenesis(),
 		auth:    authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
+		issuance: issuancetypes.DefaultGenesis(),
 	}
+	g.issuance.Params.MintLimit, g.issuance.Params.DailyMintLimit = shared.NewAmount(1), shared.NewAmount(1)
 	g.hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
 	g.hub.Params = g.hub.Params.WithV1C3Recommended()
 	params := &g.hub.Params
@@ -98,7 +102,7 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		hubtypes.ModuleName: cdc.MustMarshalJSON(g.hub), tasktypes.ModuleName: cdc.MustMarshalJSON(g.task),
 		timelocktypes.ModuleName: cdc.MustMarshalJSON(g.timelock), custodytypes.ModuleName: cdc.MustMarshalJSON(g.custody),
 		authtypes.ModuleName: cdc.MustMarshalJSON(g.auth), banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
-		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
+		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov), issuancetypes.ModuleName: cdc.MustMarshalJSON(g.issuance),
 	}
 }
 
@@ -245,6 +249,22 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"fee_bypass_type_urls must contain /custody.v1.MsgCustodyApprove": func(g *mainnetGenesis) {
 			urls := g.hub.Params.Phase0.FeeBypassTypeUrls
 			g.hub.Params.Phase0.FeeBypassTypeUrls = slices.DeleteFunc(slices.Clone(urls), func(url string) bool { return url == "/custody.v1.MsgCustodyApprove" })
+		},
+		": mint_limit must be set":       func(g *mainnetGenesis) { g.issuance.Params.MintLimit = shared.NewAmount(0) },
+		": daily_mint_limit must be set": func(g *mainnetGenesis) { g.issuance.Params.DailyMintLimit = shared.NewAmount(0) },
+		": mint_limit: amount":           func(g *mainnetGenesis) { g.issuance.Params.MintLimit = shared.Amount{} },
+		": daily_mint_limit: amount":     func(g *mainnetGenesis) { g.issuance.Params.DailyMintLimit = shared.Amount{} },
+		"custody 1 must exist and be allowed to CUSTODY_ACTION_KIND_MINT": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_MINT)
+		},
+		"custody 1 must exist and be allowed to CUSTODY_ACTION_KIND_REMINT": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT)
+		},
+		"custody 1 must exist and be allowed to CUSTODY_ACTION_KIND_RESUME_ISSUANCE": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE)
+		},
+		"custody 1 must exist and be allowed to CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS": func(g *mainnetGenesis) {
+			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS)
 		},
 		"a new chain has no proposals": func(g *mainnetGenesis) { g.gov.Proposals = []*govv1.Proposal{{Id: 1}} },
 		": min_deposit must be": func(g *mainnetGenesis) {

@@ -30,12 +30,13 @@ import (
 
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
-var usdcModuleNames = []string{custodytypes.ModuleName, timelocktypes.ModuleName}
+var usdcModuleNames = []string{custodytypes.ModuleName, issuancetypes.ModuleName, timelocktypes.ModuleName}
 
 // fundMintAccount puts coins of any denom on the mint account. The mint account
 // itself may only create the bond, so they are created with the unguarded
@@ -240,6 +241,10 @@ func TestNobodyMintsTheNativeToken(t *testing.T) {
 		require.ErrorContains(t, tryMint(minttypes.ModuleName, denom), "may not mint")
 	}
 	require.ErrorContains(t, tryMint(hlwarptypes.ModuleName, shared.ConsensusBondDenom), "may not mint")
+	require.NoError(t, tryMint(issuancetypes.ModuleName, hubtypes.DefaultBusinessDenom))
+	for _, denom := range []string{shared.ConsensusBondDenom, "other"} {
+		require.ErrorContains(t, tryMint(issuancetypes.ModuleName, denom), "may not mint")
+	}
 	mixed := sdk.NewCoins(sdk.NewInt64Coin(shared.ConsensusBondDenom, 1), sdk.NewInt64Coin(shared.NativeDenom, 1))
 	require.ErrorContains(t, app.BankKeeper.MintCoins(ctx, minttypes.ModuleName, mixed), "may not mint uto1")
 	require.True(t, app.BankKeeper.GetSupply(ctx, shared.NativeDenom).IsZero())
@@ -256,6 +261,7 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 		"app/mint_guard.go":        true, // the guard
 		"app/bridge/bank_guard.go": true, // the bridge
 		"app/governance_wiring.go": true, // the bond of a new validator
+		"x/issuance/keeper/issue.go": true, // the issuer
 		"cmd/noded/cmd/testnet.go": true, // the bond of an in-place testnet
 	}
 	require.NoError(t, filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
@@ -278,7 +284,7 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 }
 
 // TestUsdcModulesUpgradeAddsTheStores runs the upgrade on a database that has
-// never had the two stores.
+// never had the three stores.
 func TestUsdcModulesUpgradeAddsTheStores(t *testing.T) {
 	const chainID = "trueopen-localnet-1"
 	home := t.TempDir()

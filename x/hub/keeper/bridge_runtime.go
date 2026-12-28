@@ -49,6 +49,11 @@ type BridgeTransferContext struct {
 	DestinationRecipient []byte
 }
 
+// HasBridgeRoute reports whether the chain has a bridge route, whatever its state is.
+func (k Keeper) HasBridgeRoute(ctx context.Context) (bool, error) {
+	return k.BridgeRoute.Has(ctx)
+}
+
 // PrepareBridgeTransfer is the pre-ledger half of the guard: everything
 // that can refuse a transfer runs here, before any coin moves.
 //

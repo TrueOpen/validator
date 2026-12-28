@@ -30,6 +30,7 @@ type ModuleInputs struct {
 	BankKeeper     types.BankKeeper
 	HubKeeper      types.HubKeeper
 	TimelockKeeper types.TimelockKeeper
+	IssuanceKeeper types.IssuanceKeeper
 }
 
 // ModuleOutputs exposes the custody keeper, the app module, and the restriction
@@ -44,7 +45,7 @@ type ModuleOutputs struct {
 
 func ProvideModule(in ModuleInputs) ModuleOutputs {
 	k := keeper.NewKeeper(in.StoreService, in.Cdc, in.AddressCodec, keeper.Dependencies{
-		Account: in.AccountKeeper, Bank: in.BankKeeper, Hub: in.HubKeeper, Timelock: in.TimelockKeeper,
+		Account: in.AccountKeeper, Bank: in.BankKeeper, Hub: in.HubKeeper, Timelock: in.TimelockKeeper, Issuance: in.IssuanceKeeper,
 	})
 	return ModuleOutputs{CustodyKeeper: k, Module: NewAppModule(in.Cdc, k), SendRestriction: k.BookTransfer}
 }

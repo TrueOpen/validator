@@ -21,6 +21,7 @@ import (
 
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
@@ -78,6 +79,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		timelock timelocktypes.GenesisState
 		task     tasktypes.GenesisState
 		custody  custodytypes.GenesisState
+		issuance issuancetypes.GenesisState
 		auth     authtypes.GenesisState
 		bank     banktypes.GenesisState
 		gov      govv1.GenesisState
@@ -112,6 +114,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 			}
 			return checkMainnetSeats(custody, timelock, task)
 		}},
+		{issuancetypes.ModuleName, &issuance, func() error { return checkMainnetIssuance(issuance.Params, custody) }},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
 	} {
@@ -459,6 +462,39 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		}
 		if able < 2 {
 			return fmt.Errorf("%s: at least two custody accounts must be allowed to %s, got %d", seat.name, seat.needs, able)
+		}
+	}
+	return nil
+}
+
+// checkMainnetIssuance refuses a chain on which the limits of the mints were not decided,
+// or whose issuer could not use all of x/issuance: the allowed actions are fixed at
+// genesis. The amounts themselves still need a decision, so this program proposes none.
+func checkMainnetIssuance(params issuancetypes.IssuanceParamsV1, custody custodytypes.GenesisState) error {
+	for _, limit := range []struct {
+		name   string
+		amount shared.Amount
+	}{{"mint_limit", params.MintLimit}, {"daily_mint_limit", params.DailyMintLimit}} {
+		value, err := shared.ParseAmount(limit.amount)
+		if err != nil {
+			return fmt.Errorf("%s: %w", limit.name, err)
+		}
+		if value == 0 {
+			return fmt.Errorf("%s must be set", limit.name)
+		}
+	}
+	var issuer custodytypes.Custody
+	for _, account := range custody.Custodies {
+		if account.Id == custodytypes.IssuerCustodyID {
+			issuer = account
+		}
+	}
+	for _, action := range []custodytypes.CustodyActionKind{
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_MINT, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS,
+	} {
+		if !slices.Contains(issuer.AllowedActions, action) {
+			return fmt.Errorf("custody %d must exist and be allowed to %s", custodytypes.IssuerCustodyID, action)
 		}
 	}
 	return nil

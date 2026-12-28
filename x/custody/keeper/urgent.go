@@ -13,12 +13,13 @@ import (
 // accounts, and for which account, whose threshold it returns. Urgent are a
 // tightening of the limits, which is how members stop a stolen hot key, a review of
 // penalties, the cancellation of a timelocked operation, what the lane for emergency
-// upgrades needs, and the approvals of these. Only a member can send them, and an
+// upgrades needs, the stop of all mints and its end, and the approvals of these. Only a member can send them, and an
 // approval only while the proposal is open. It reads at most the account, the
 // proposal and one id.
 func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, threshold uint32, urgent bool) {
 	var member string
 	var action types.CustodyAction
+	pause := false
 	switch m := msg.(type) {
 	case *types.MsgCustodySetLimits:
 		member, custodyID, action = m.MemberAddress, m.CustodyId, limitsAction(m)
@@ -37,6 +38,12 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 	case *types.MsgCustodyVetoEmergency:
 		member, custodyID = m.MemberAddress, m.CustodyId
 		action.Content = &types.CustodyAction_VetoEmergency{VetoEmergency: &types.CustodyVetoEmergency{}}
+	case *types.MsgCustodyResumeIssuance:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_ResumeIssuance{ResumeIssuance: &types.CustodyResumeIssuance{}}
+	case *types.MsgCustodyPauseIssuance:
+		// It is no proposal and has no action kind.
+		member, custodyID, pause = m.MemberAddress, m.CustodyId, true
 	case *types.MsgCustodyApprove:
 		proposal, err := k.proposal(ctx, m.ProposalId)
 		if err != nil || proposal.CustodyId != m.CustodyId || proposal.Status != types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN {
@@ -51,6 +58,8 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 		return 0, 0, false
 	}
 	switch action.Kind() {
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED:
+		urgent = pause && mayPause(custody)
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		next := *action.GetSetLimits()
 		tightens, err := custody.Limits.Tightens(next)
@@ -64,7 +73,8 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
 		urgent = slices.Contains(custody.AllowedActions, action.Kind())
 	}
 	if !urgent {

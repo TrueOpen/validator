@@ -10,26 +10,27 @@
     "Linting and compatibility checking of the contract itself are not repeated here. TrueOpen/wire's CI runs buf lint over the whole module and buf breaking against the previous release before an image is ever published.",
     "withheld_packages are present in the image - the same image feeds wire's own lint and compatibility checks - but excluded from generation. release/packages.json in the wire repository is the authority for why.",
     "To move to a newer wire release: take its wire.binpb and domains.json, replace both vendored artifacts, and update release_tag, release_commit, artifact metadata and package lists from that release's release-manifest.json. Then run make proto-gen and review the regenerated .pb.go diff, which is the readable half of this change.",
-    "custody.v1, emission.v1, stakebook.v1 and timelock.v1 are generated and listed under released_packages because this repository implements them, although release/packages.json in the wire repository still withholds them from a compatibility promise until a test network has run them."
+    "custody.v1, emission.v1, issuance.v1, stakebook.v1 and timelock.v1 are generated and listed under released_packages because this repository implements them, although release/packages.json in the wire repository still withholds them from a compatibility promise until a test network has run them."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.7.1-0.20261228050828-877b9c9bfa01",
-  "release_commit": "877b9c9bfa01a1699cce3a320b9c566696aec7d8",
+  "release_tag": "v0.7.1-0.20261228095811-93ed296e4c38",
+  "release_commit": "93ed296e4c3869bcddbf39791924a29cfbba0ea5",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 2222323,
-    "sha256": "b7b049279fd0ff158b3986dff46afd0748f5ead3e31ff527c12f895542f1b5b9"
+    "bytes": 2255612,
+    "sha256": "16836380d88adbfbfbef31f7c04bc85f1082d25e7f4a5cefa5c508c6ed98c4b0"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 230357,
-    "sha256": "f028f0f096ecee073cddf1158c22c3307c8aeac9f34cc836f9f1af9d7cfddd97"
+    "bytes": 230967,
+    "sha256": "e68cb61702e1906dfa235587f13f78ed8ac35a5423dda7561b6f87fb73347824"
   },
   "released_packages": [
     "custody.v1",
     "emission.v1",
     "hub.module.v1",
     "hub.v1",
+    "issuance.v1",
     "nexus.v1",
     "shared.v1",
     "shield.module.v1",

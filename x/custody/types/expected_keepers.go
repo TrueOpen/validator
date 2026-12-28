@@ -6,6 +6,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
@@ -39,6 +40,25 @@ type TimelockKeeper interface {
 	VetoEmergencyFor(ctx context.Context, canceller string, id uint64, reason string) error
 	// CheckEmergencyOpen fails unless id is the emergency upgrade that is open.
 	CheckEmergencyOpen(ctx context.Context, id uint64) error
+}
+
+// IssuanceKeeper creates coins for the members of the issuer's account. It checks the
+// limits, the references and the pause itself; this module checks who asks, collects the
+// approvals and waits.
+type IssuanceKeeper interface {
+	CheckMint(ctx context.Context, recipient string, amount uint64, depositReference string) error
+	CheckRemint(ctx context.Context, burnSequence uint64) (amount uint64, err error)
+	CheckResume(ctx context.Context) error
+	CheckParams(ctx context.Context, expectedVersion uint64, params issuancetypes.IssuanceParamsV1) error
+	// MintWaits reports whether creating amount now would go above the limit of the day.
+	MintWaits(ctx context.Context, amount uint64) (bool, error)
+
+	MintFor(ctx context.Context, proposalID uint64, recipient string, amount uint64, depositReference string) error
+	RemintFor(ctx context.Context, proposalID, burnSequence uint64) (recipient string, amount uint64, err error)
+	ResumeFor(ctx context.Context, proposalID uint64, reason string) error
+	SetParamsFor(ctx context.Context, proposalID, expectedVersion uint64, params issuancetypes.IssuanceParamsV1) error
+	// PauseFor reports whether it changed anything.
+	PauseFor(ctx context.Context, member, reason string) (changed bool, err error)
 }
 
 // PenaltyReviewer lets a custody account act as the cheat review authority of

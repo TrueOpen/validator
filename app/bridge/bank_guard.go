@@ -31,7 +31,7 @@ type BankKeeper interface {
 
 // GuardedBankKeeper is the only bank keeper the Hyperlane modules ever see.
 //
-// The warp module is the sole legal source of business_denom mint and burn,
+// On a chain with a bridge route the warp module is the sole legal source of business_denom mint and burn,
 // and Cosmos module permissions are not denom-scoped — a module holding Minter
 // may mint anything. Interposing here turns that open permission into a closed set, and makes the mint/burn call the
 // place where the inbound/outbound guard, the epoch limit and the conservation
@@ -75,7 +75,7 @@ func (g GuardedBankKeeper) MintCoins(ctx context.Context, moduleName string, amt
 }
 
 // BurnCoins is the only outbound path and the only legal burn of
-// business_denom anywhere on the chain: every business-side
+// business_denom on a chain with a bridge route, where x/issuance refuses to burn: every business-side
 // forfeiture is routed to the treasury instead.
 func (g GuardedBankKeeper) BurnCoins(ctx context.Context, moduleName string, amt sdk.Coins) error {
 	return g.bracket(ctx, hubkeeper.BridgeOutbound, moduleName, amt, g.inner.BurnCoins)

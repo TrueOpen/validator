@@ -13,14 +13,15 @@ import (
 	hlwarptypes "github.com/bcp-innovations/hyperlane-cosmos/x/warp/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 // MintGuardedBankKeeper is the bank keeper of the application. A Cosmos Minter
 // permission is not scoped to a denom, so this is where it is: the mint account
-// creates only the consensus bond, the bridge never creates the bond or the
-// native token, and nobody else creates anything.
+// creates only the consensus bond, x/issuance only the business denom, the bridge
+// never the bond or the native token, and nobody else creates anything.
 type MintGuardedBankKeeper struct {
 	bankkeeper.Keeper
 }
@@ -35,6 +36,8 @@ func (k MintGuardedBankKeeper) MintCoins(ctx context.Context, moduleName string,
 		switch moduleName {
 		case minttypes.ModuleName:
 			allowed = coin.Denom == shared.ConsensusBondDenom
+		case issuancetypes.ModuleName:
+			allowed = coin.Denom == hubtypes.DefaultBusinessDenom
 		case hlwarptypes.ModuleName:
 			allowed = coin.Denom != shared.ConsensusBondDenom && coin.Denom != shared.NativeDenom
 		}
