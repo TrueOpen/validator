@@ -16,6 +16,14 @@
   The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
   with another price is refused.
 
+- **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
+  and messages of rules that this version does not have yet are refused: Task
+  verification 209, 211-213, 232-237, 240-244, 246-249 and 251, dispatch 33-35, fee 16
+  and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
+  `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
+  enabled. The params hash frames every one of these groups and is compared with
+  wire's vectors; no existing hash changes.
+
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
   while the list below is empty, the value of every existing parameter body.
