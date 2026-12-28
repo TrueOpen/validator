@@ -114,7 +114,7 @@ func TestAdmissionCheckCourse(t *testing.T) {
 		t.Run(tc.status.String()+"/"+tc.reason.String(), func(t *testing.T) {
 			f := newCheckFixture(t)
 			operator := f.node(t, 0x60)
-			task, other := hubHashBytes("task"), hubHashBytes("other")
+			task, other := hubHashBytes("order"), hubHashBytes("other")
 			require.Error(t, f.keeper.StartAdmissionCheck(f.ctx, operator, f.model, task, 5), "it did not ask")
 			require.NoError(t, f.request(operator, operator))
 			require.NoError(t, f.keeper.StartAdmissionCheck(f.ctx, operator, f.model, task, 5))
@@ -209,11 +209,11 @@ func TestAdmissionCheckEndsWithTheService(t *testing.T) {
 	f := newCheckFixture(t)
 	operator := f.node(t, 0x60)
 	require.NoError(t, f.request(operator, operator))
-	require.NoError(t, f.keeper.StartAdmissionCheck(f.ctx, operator, f.model, hubHashBytes("task"), 5))
+	require.NoError(t, f.keeper.StartAdmissionCheck(f.ctx, operator, f.model, hubHashBytes("order"), 5))
 	_, err := keeper.NewMsgServerImpl(f.keeper).BeginServiceUnstake(f.ctx, &types.MsgBeginServiceUnstake{OperatorAddress: operator, Amount: shared.NewAmount(0)})
 	require.NoError(t, err)
 	require.Equal(t, types.AdmissionCheckState{}, f.row(t, operator))
-	require.NoError(t, f.keeper.ConcludeAdmissionCheck(f.ctx, operator, f.model, hubHashBytes("task"), types.AdmissionCheckReason_ADMISSION_CHECK_REASON_UNSPECIFIED, 9))
+	require.NoError(t, f.keeper.ConcludeAdmissionCheck(f.ctx, operator, f.model, hubHashBytes("order"), types.AdmissionCheckReason_ADMISSION_CHECK_REASON_UNSPECIFIED, 9))
 	require.Equal(t, types.AdmissionCheckState{}, f.row(t, operator))
 	requireGenesisRoundTrip(t, f.fixture)
 }

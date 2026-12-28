@@ -185,6 +185,9 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 	}
 	reason := dispatchWinnerBondRefusal(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap)
 	if reason != types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED {
+		if admission.admissionCheck {
+			return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("the Worker cannot take its check order: %s", reason))
+		}
 		return empty, &dispatchWinnerIneligibleError{reason: reason}
 	}
 	if !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {

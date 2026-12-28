@@ -37,13 +37,8 @@ func (k Keeper) admissionCheckHub() (AdmissionCheckHub, error) {
 // check order this Worker waits for. Whatever else keeps the Worker out of the draw
 // keeps it out here too.
 func (k Keeper) isAdmissionCheckOrder(ctx context.Context, modelID []byte, winner string, pool hubtypes.CandidatePoolSnapshotState, inputs *hubtypes.CandidateWeightInputsV1, profile *hubtypes.CandidateProfileWeightInputV1) (bool, error) {
-	if k.hubKeeper.GetHubParams(sdkContextFrom(ctx)).AdmissionCheckRule == 0 || profile == nil || profile.InferenceCapable {
-		return false, nil
-	}
-	checked := *profile
-	checked.InferenceCapable = true
-	weight, err := hubtypes.FrozenWorkerCandidateWeight(pool, inputs, &checked)
-	if err != nil || weight == 0 {
+	unchecked, err := k.lacksOnlyAdmissionCheck(ctx, pool, inputs, profile)
+	if err != nil || !unchecked {
 		return false, err
 	}
 	hub, err := k.admissionCheckHub()
@@ -51,6 +46,36 @@ func (k Keeper) isAdmissionCheckOrder(ctx context.Context, modelID []byte, winne
 		return false, err
 	}
 	return hub.AdmissionCheckWaits(ctx, winner, modelID)
+}
+
+// lacksOnlyAdmissionCheck tells whether nothing else than the check keeps a member of a
+// pool out of the draw of a profile.
+func (k Keeper) lacksOnlyAdmissionCheck(ctx context.Context, pool hubtypes.CandidatePoolSnapshotState, inputs *hubtypes.CandidateWeightInputsV1, profile *hubtypes.CandidateProfileWeightInputV1) (bool, error) {
+	if k.hubKeeper.GetHubParams(sdkContextFrom(ctx)).AdmissionCheckRule == 0 || profile == nil || profile.InferenceCapable {
+		return false, nil
+	}
+	checked := *profile
+	checked.InferenceCapable = true
+	weight, err := hubtypes.FrozenWorkerCandidateWeight(pool, inputs, &checked)
+	return weight != 0, err
+}
+
+// isAdmissionCheckTicket tells whether a ticket without a record offered a check order.
+// The pool of a ticket is kept until nothing can be claimed for it any more; without the
+// pool the ticket counts as an ordinary one.
+func (k Keeper) isAdmissionCheckTicket(ctx context.Context, order types.TaskOrderV3, ticket *types.DispatchTicketV1) (bool, error) {
+	if k.hubKeeper.GetHubParams(sdkContextFrom(ctx)).AdmissionCheckRule == 0 {
+		return false, nil
+	}
+	pool, found := k.hubKeeper.GetCandidatePoolSnapshot(sdkContextFrom(ctx), ticket.CandidatePoolSnapshotId)
+	if !found || pool.PublishedHeight == 0 {
+		return false, nil
+	}
+	member, _, err := k.hubKeeper.ResolveCandidatePoolMember(ctx, pool.SnapshotId, ticket.Target.Slot)
+	if err != nil || member.OperatorAddress != ticket.Target.OperatorAddress || member.WeightInputs == nil {
+		return false, nil
+	}
+	return k.lacksOnlyAdmissionCheck(ctx, pool, member.WeightInputs, snapshotProfileInput(member.WeightInputs, order.ModelId, order.ProfileVersion))
 }
 
 // isAdmissionCheckTask reads the mark of the record, which is kept as long as the task.
