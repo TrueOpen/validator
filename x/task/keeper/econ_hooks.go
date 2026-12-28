@@ -253,7 +253,7 @@ func (k Keeper) admitFeeRule5Task(ctx context.Context, admission *dispatchOrderA
 	}); err != nil {
 		basis.RenewalOverLimit = false
 	}
-	return k.Econ.DispatchBasis.Set(ctx, types.NewTaskKey(admission.taskID[:]), basis)
+	return k.setDispatchBasis(ctx, basis)
 }
 
 // reserveChannelQuota holds channel quota for the largest compute amount of the

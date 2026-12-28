@@ -100,7 +100,7 @@ func (k Keeper) deriveDispatchBasis(ctx context.Context, admission dispatchOrder
 
 // qualifiesAsAnchor reports whether anchor is a drawn task of the same payer,
 // session, model, profile version and Worker as the order being admitted. One
-// session has one payer.
+// session has one payer. A task whose rows are being removed is no anchor.
 func (k Keeper) qualifiesAsAnchor(ctx context.Context, anchor []byte, admission dispatchOrderAdmission, worker string) (bool, error) {
 	if len(anchor) != types.Hash32Len {
 		return false, nil
@@ -111,6 +111,9 @@ func (k Keeper) qualifiesAsAnchor(ctx context.Context, anchor []byte, admission 
 		return false, nil
 	}
 	if err != nil {
+		return false, err
+	}
+	if cleaning, err := k.TaskCleanupCursor.Has(ctx, key); err != nil || cleaning {
 		return false, err
 	}
 	core, err := k.TaskCore.Get(ctx, key)

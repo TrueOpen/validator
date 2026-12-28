@@ -14,9 +14,10 @@ type econStores struct {
 	// at admission and removed with the task.
 	DispatchBasis collections.Map[types.TaskKey, types.TaskDispatchBasisState]
 	// RenewalGroups counts each drawn task and its renewals; see econ_renewal.go.
-	// A group is removed with its anchor. ImmediatePaid belongs to
-	// econ_immediate.go.
+	// A group is removed with its anchor. Renewals holds (anchor, renewal) of every basis
+	// that names an anchor. ImmediatePaid belongs to econ_immediate.go.
 	RenewalGroups collections.Map[types.TaskKey, types.RenewalGroupState]
+	Renewals      collections.KeySet[collections.Pair[types.TaskKey, types.TaskKey]]
 	ImmediatePaid collections.Map[collections.Pair[types.AddrKey, uint64], types.ImmediatePaidState]
 	// GatewayOpenOrders and OpenOrderGateway are derived from the tasks; see
 	// econ_gateway_orders.go. OpenOrderGateway holds the gateway followed by the
@@ -47,6 +48,7 @@ func newEconStores(sb *collections.SchemaBuilder, cdc codec.Codec) econStores {
 	return econStores{
 		DispatchBasis:      collections.NewMap(sb, types.EconDispatchBasisKey, "econ_dispatch_basis", types.Hash32KeyCodec, codec.CollValue[types.TaskDispatchBasisState](cdc)),
 		RenewalGroups:      collections.NewMap(sb, types.EconRenewalGroupKey, "econ_renewal_group", types.Hash32KeyCodec, codec.CollValue[types.RenewalGroupState](cdc)),
+		Renewals:           collections.NewKeySet(sb, types.EconRenewalsKey, "econ_renewals", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec)),
 		ImmediatePaid:      collections.NewMap(sb, types.EconImmediatePaidKey, "econ_immediate_paid", collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key), codec.CollValue[types.ImmediatePaidState](cdc)),
 		GatewayOpenOrders:  collections.NewKeySet(sb, types.EconGatewayOpenOrderKey, "econ_gateway_open_order", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
 		OpenOrderGateway:   collections.NewMap(sb, types.EconOpenOrderGatewayKey, "econ_open_order_gateway", types.Hash32KeyCodec, collections.BytesValue),
