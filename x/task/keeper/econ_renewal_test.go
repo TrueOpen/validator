@@ -278,7 +278,15 @@ func TestAnAnchorIsCleanedAfterItsRenewals(t *testing.T) {
 	}
 	f.settle(f.setAnchor(1), 0)
 
-	height := uint64(sdk.UnwrapSDKContext(f.ctx).BlockHeight()) + 1_000_000
+	// The Worker answers none of them in time, and their batch is paid.
+	assignment, err := f.keeper.ReadTaskAssignment(f.ctx, renewals[1].TaskId)
+	require.NoError(t, err)
+	height := assignment.InferDeadlineHeight + 1
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(height)))
+	visited, err := f.keeper.processExpiredInferDeadlines(f.ctx, height, 4)
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), visited)
+	height += 1_000_000
 	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(height)))
 	cleaned := func(id []byte) bool {
 		t.Helper()
@@ -313,40 +321,19 @@ func TestAnAnchorIsCleanedAfterItsRenewals(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, before, after, "after an import")
 	}
-	final := func(id []byte) {
-		t.Helper()
-		key, zero := types.NewTaskKey(id), shared.NewAmount(0)
-		core, err := f.keeper.TaskCore.Get(f.ctx, key)
-		require.NoError(t, err)
-		core.FinalityStatus = shared.TaskFinalityStatusV1_TASK_FINALITY_STATUS_V1_FINAL
-		core.XTaskFinalityHeight = &types.TaskCoreState_TaskFinalityHeight{TaskFinalityHeight: 123}
-		require.NoError(t, f.keeper.TaskCore.Set(f.ctx, key, core))
-		require.NoError(t, f.keeper.WriteTaskSettlement(f.ctx, id, types.TaskSettlementState{
-			TaskId: id, TaskFinalityHeight: 123, WorkerGross: zero, WorkerMaintenance: zero, WorkerNet: zero, VerifierSlotGross: zero,
-			MaintenanceFee: zero, RefundAmount: zero, OriginalReservedAmount: zero, GasReimbursedTotal: zero,
-		}))
-		require.NoError(t, f.keeper.TaskRoundSummary.Set(f.ctx, key, types.TaskRoundSummaryState{
-			TaskId: id, XRoundsClosedHeight: &types.TaskRoundSummaryState_RoundsClosedHeight{RoundsClosedHeight: 123},
-			XSettlementFactsCutoffHeight: &types.TaskRoundSummaryState_SettlementFactsCutoffHeight{SettlementFactsCutoffHeight: 123},
-		}))
-	}
-
 	_, batch, batchKey, found, err := f.keeper.workerBatchOfTask(f.ctx, anchor)
 	require.NoError(t, err)
 	require.True(t, found)
 	batch.Status = batchSettled
 	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, batchKey, batch))
-	final(f.anchor)
-	require.False(t, cleaned(f.anchor), "both renewals are open")
-	// The first renewal settles after that, and the day ledger refuses it.
+	require.False(t, cleaned(f.anchor), "it has two renewals")
+	// The day ledger refuses the first renewal.
 	first, second := renewals[0], renewals[1]
-	final(first.TaskId)
 	f.keeper.queueUnreported(f.ctx, first.TaskId, 10, limit, nil)
 	require.False(t, cleaned(first.TaskId), "it waits")
 	require.False(t, cleaned(f.anchor))
 	valid()
 	require.Equal(t, uint64(limit), f.settle(second, limit))
-	final(second.TaskId)
 	require.True(t, cleaned(second.TaskId))
 	require.False(t, cleaned(f.anchor))
 	valid()
