@@ -43,7 +43,36 @@ func (q queryServer) ServiceBond(ctx context.Context, req *types.QueryServiceBon
 	if err != nil || bond.OperatorAddress != operatorAddress || bond.Validate() != nil {
 		return nil, status.Error(codes.Internal, "invalid service bond state")
 	}
-	return &types.QueryServiceBondResponse{Bond: bond}, nil
+	admission, err := q.k.serviceBondAdmission(ctx, operatorAddress)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryServiceBondResponse{Bond: bond, Admission: admission}, nil
+}
+
+// serviceBondAdmission reports what dispatch admission counts for the operator. It
+// reads the snapshot that admission itself reads, so the two cannot differ. The value
+// of the order decides only the liability to reserve, which is not reported.
+func (k Keeper) serviceBondAdmission(ctx context.Context, operatorAddress string) (*types.ServiceBondAdmissionV1, error) {
+	raw, _, err := k.requireCanonicalAddress("operator_address", operatorAddress)
+	if err != nil {
+		return nil, err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	bond, found := k.GetServiceBond(sdkCtx, raw, 1, false)
+	if !found {
+		return nil, errors.New("the bond that admission counts is unavailable")
+	}
+	admission := &types.ServiceBondAdmissionV1{
+		EffectiveBond: shared.NewAmount(bond.EffectiveActiveBond), AvailableBond: shared.NewAmount(bond.AvailableBond),
+	}
+	terms := k.GetHubParams(sdkCtx).WorkerQuota
+	for _, row := range terms.BondFloorByTier {
+		if floor := bond.BondFloorFor(terms, row.ResourceTier); floor != 0 {
+			admission.BondFloorByTier = append(admission.BondFloorByTier, types.WorkerBondFloorV1{ResourceTier: row.ResourceTier, MinBond: shared.NewAmount(floor)})
+		}
+	}
+	return admission, nil
 }
 
 func (q queryServer) ServiceUnbondings(ctx context.Context, req *types.QueryServiceUnbondingsRequest) (*types.QueryServiceUnbondingsResponse, error) {

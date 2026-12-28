@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Service bond query reports the amounts dispatch admission uses.**
+  `Query/ServiceBond` returns `admission`: the effective bond, the available bond
+  and the bond floor by resource tier of the operator, from the same functions
+  dispatch admission calls. Query only; no change to state, parameters or
+  consensus.
 - **Parameters for the submission of audit material.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,
