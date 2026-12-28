@@ -807,6 +807,22 @@ func TestRecheckOfAnOrderWithoutSeats(t *testing.T) {
 	require.Empty(t, eventsOf(sdk.UnwrapSDKContext(f.ctx), "task.v1.EventRecheckNotStarted"), "it did start")
 }
 
+// The event about a recheck that did not start names too few reports as the reason,
+// so it is not sent when there are enough of them.
+func TestRecheckNotStartedEventNeedsTooFewReports(t *testing.T) {
+	f := newUnseatedFixture(t, 3, nil)
+	f.mustReport(t, f.last, pbUnavailable, c3Addr(0xe1), c3Addr(0xe2), c3Addr(0xe3))
+	meta := f.meta(t)
+	meta.Conclusion = types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE
+	for required, events := range map[uint32]int{3: 0, 4: 1} {
+		params := f.v1Params
+		params.Verification.RecheckUnseatedReferenceReports = required
+		ctx := sdk.UnwrapSDKContext(f.at(int64(f.last))).WithEventManager(sdk.NewEventManager())
+		require.NoError(t, f.keeper.v1RecheckNotStarted(ctx, meta, params))
+		require.Len(t, eventsOf(ctx, "task.v1.EventRecheckNotStarted"), events, "%d are required", required)
+	}
+}
+
 // As many reports of reference Verifiers start nothing when the panel has a seat.
 func TestRecheckOfAnOrderWithSeatsNeedsASeat(t *testing.T) {
 	f := newRCFixture(t, 3, nil)
