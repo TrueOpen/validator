@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **GPU nodes without a bond, as a parameter.** New Hub parameter group `no_bond`
+  (schema version 4). While `waived_bond` is set the chain credits every registered GPU
+  node with it: registration, membership, support, weight, liability and tier floors
+  count it like a bond. It belongs to nobody, so no slash base, no voting power and no
+  seat on a verification panel counts it. It is set in a genesis or by an upgrade
+  handler only, excludes `dispatch_weight.stakeless_admission`, and is refused by the
+  check of a mainnet genesis. While it is set, an omission claim needs a member that is
+  still in service. A node without a bond that has unfinished tasks cannot leave where
+  `service.unbond_requires_no_open_tasks` is on. The admission check fields and
+  `previous_key_revoked` of a genesis are refused: this version does not have those
+  rules. Consensus-breaking; a chain without the group keeps its parameter hash.
+  Pinned wire 0e00282a.
+
 - **The version of a Builder set is kept with the task.** The terminal summary
   takes it from the task instead of the Hub. New store row
   `task_builder_set_version`, removed with the task. Consensus-breaking; not in

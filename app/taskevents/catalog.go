@@ -256,6 +256,8 @@ func classifyTypedEvent(payload proto.Message) (chainEvent, bool) {
 		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_JAIL_MIGRATED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
 	case *hubtypes.EventServiceAutoExited:
 		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_SERVICE_AUTO_EXITED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
+	case *hubtypes.EventAdmissionCheckChanged:
+		return protocolEvent(event, shared.ProtocolEventCodeV1_PROTOCOL_EVENT_CODE_V1_ADMISSION_CHECK_CHANGED, eventTargets(shared.EventRole_EVENT_ROLE_OPERATOR, event.GetOperator())...)
 
 	// ---- Shield-owned payloads (ShieldEvent envelope, codes 200-207) ----
 	case *shieldtypes.EventShieldParamsUpdated:
@@ -558,6 +560,8 @@ func setProtocolEventPayload(envelope *hubtypes.ProtocolEvent, payload proto.Mes
 		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_JailMigrated{JailMigrated: event}
 	case *hubtypes.EventServiceAutoExited:
 		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_ServiceAutoExited{ServiceAutoExited: event}
+	case *hubtypes.EventAdmissionCheckChanged:
+		typed.TypedEvent = &hubtypes.ProtocolEventPayloadV1_AdmissionCheckChanged{AdmissionCheckChanged: event}
 	default:
 		return false
 	}

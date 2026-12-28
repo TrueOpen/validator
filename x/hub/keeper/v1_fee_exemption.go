@@ -63,7 +63,7 @@ func (k Keeper) cortexServiceBond(ctx context.Context, serviceAddress string) (t
 // operator's live service bond holds. ok is false when the signer is no current
 // Cortex service address, its key is not active, or the operator has no live
 // bond (status REGISTERED or ACTIVE with a positive active bond, or with
-// bootstrap funds behind it: such a node does the same work).
+// bootstrap funds or the waived bond behind it: such a node does the same work).
 //
 // It reads, in order, the service-address index, the operator's current
 // service key and its service bond, and the bootstrap funds of a zero bond;
@@ -74,7 +74,7 @@ func (k Keeper) V1FeeExemptCortexRole(ctx context.Context, serviceAddress string
 		return 0, false
 	}
 	if bond.ActiveBond == 0 {
-		if bootstrap, err := k.bootstrapBehind(ctx, bond.OperatorAddress); err != nil || bootstrap == 0 {
+		if credit, err := k.bondCredit(ctx, bond.OperatorAddress, false); err != nil || credit == 0 {
 			return 0, false
 		}
 	}
