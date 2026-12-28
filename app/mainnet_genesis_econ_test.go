@@ -49,6 +49,7 @@ func newMainnetGenesis() mainnetGenesis {
 		auth: authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
 	}
 	g.hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
+	g.hub.Params = g.hub.Params.WithV1C3Recommended()
 	params := &g.hub.Params
 	params.Beacon.VrfRequiredFromHeight = 1
 	params.Phase0.BusinessDenom, params.Phase0.NativeTokenEnabled = shared.NativeDenom, true
