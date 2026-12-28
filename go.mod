@@ -28,7 +28,7 @@ require (
 	cosmossdk.io/x/feegrant v0.2.0
 	cosmossdk.io/x/tx v0.14.0
 	cosmossdk.io/x/upgrade v0.2.0
-	github.com/TrueOpen/wire v0.7.1-0.20261228050828-877b9c9bfa01
+	github.com/TrueOpen/wire v0.7.1-0.20261228053430-931e0b859e77
 	github.com/bcp-innovations/hyperlane-cosmos v1.1.0
 	github.com/bufbuild/buf v1.71.0
 	github.com/cometbft/cometbft v0.38.27

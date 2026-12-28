@@ -1003,6 +1003,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "minted_day_clawback_from_day": {
+          "description": "First UTC day whose minted rewards can be taken back as a debt of their payee,\nup to what the day earned. An older day is left as it was before the rule. Zero\nturns the rule off. A value set later has to be a day that has not begun.",
+          "format": "uint64",
+          "type": "string"
+        },
         "operator_daily_reward_bps_of_bond": {
           "description": "Largest INFERENCE and CHECKER reward of one operator on a day, over all models,\nas a part of its whole bond in basis points. What is above it stays in the\nbucket; the pay for orders is not affected. Zero sets no limit. At most 10000.",
           "format": "int64",
@@ -2886,6 +2891,10 @@
         "model_registration_deposit": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Refundable deposit of a model registration. It is separate from\nmodel_profile_registration_fee, which may be zero."
+        },
+        "overcharge_refund_daily_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most the treasury refunds per UTC day for fees charged above a channel quota that\ncould not be read. It counts neither as a MsgTreasurySpend nor against\ntreasury_annual_spend_cap; what is over it waits for the next day. Zero refunds\nnothing. Framed in the params hash only when set."
         },
         "role_fault_retention_seconds": {
           "description": "Least time a role fault receipt is kept, in seconds, next to\nServiceParamsV1.record_retention_blocks: a receipt is pruned only when both\nhave passed. It must be at least service_unbonding_seconds, so a bond cannot\nleave after the receipt a slash needs is gone.",
@@ -5895,14 +5904,15 @@
     },
     "shared.v1.DispatchChallengeKindV1": {
       "default": "DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED",
-      "description": "DispatchChallengeKindV1 is the closed DispatchChallengeKindV1 registry.\n\n - DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_CHALLENGE_KIND_V1_OMISSION: OMISSION is the omission value.\n - DISPATCH_CHALLENGE_KIND_V1_DRAW: DRAW is the draw value.\n - DISPATCH_CHALLENGE_KIND_V1_SKIP: SKIP is the skip value.\n - DISPATCH_CHALLENGE_KIND_V1_ROSTER_UNAVAILABLE: ROSTER_UNAVAILABLE is the roster unavailable value.\n - DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH: DOUBLE_DISPATCH is the double dispatch value.",
+      "description": "DispatchChallengeKindV1 is the closed DispatchChallengeKindV1 registry.\n\n - DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_CHALLENGE_KIND_V1_OMISSION: OMISSION is the omission value.\n - DISPATCH_CHALLENGE_KIND_V1_DRAW: DRAW is the draw value.\n - DISPATCH_CHALLENGE_KIND_V1_SKIP: SKIP is the skip value.\n - DISPATCH_CHALLENGE_KIND_V1_ROSTER_UNAVAILABLE: ROSTER_UNAVAILABLE is the roster unavailable value.\n - DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH: DOUBLE_DISPATCH is the double dispatch value.\n - DISPATCH_CHALLENGE_KIND_V1_INPUT_MISMATCH: INPUT_MISMATCH: a signed ticket names another input hash than its order.",
       "enum": [
         "DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED",
         "DISPATCH_CHALLENGE_KIND_V1_OMISSION",
         "DISPATCH_CHALLENGE_KIND_V1_DRAW",
         "DISPATCH_CHALLENGE_KIND_V1_SKIP",
         "DISPATCH_CHALLENGE_KIND_V1_ROSTER_UNAVAILABLE",
-        "DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH"
+        "DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH",
+        "DISPATCH_CHALLENGE_KIND_V1_INPUT_MISMATCH"
       ],
       "type": "string"
     },
@@ -6972,6 +6982,117 @@
       },
       "type": "object"
     },
+    "stakebook.v1.GatewayPenaltyState": {
+      "description": "GatewayPenaltyState is the penalty record of one gateway (key gateway_address).",
+      "properties": {
+        "awaits_resume": {
+          "description": "The gateway dispatches again only after its operator sends\nMsgResumeGatewayDispatch, at resume_from_height or later.",
+          "type": "boolean"
+        },
+        "distribute_by_height": {
+          "description": "The faults executed by this height share undistributed, whatever is still\npending; zero while there is nothing to pay out.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "executed_count": {
+          "description": "Penalties executed, for good.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_address": {
+          "type": "string"
+        },
+        "pending_faults": {
+          "description": "Rows of GatewayPendingFault.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "resume_from_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "resumed_height": {
+          "description": "Height of the last resumption. Only an order with an earliest_submit_height\nabove it plus one can lead to another penalty.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "stopped_since_height": {
+          "description": "Height the gateway was stopped at; zero while it may dispatch. An order whose\nearliest_submit_height is at most 10 blocks above it is still recorded.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "tombstoned": {
+          "type": "boolean"
+        },
+        "undistributed": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Coins of the running penalty that are not paid out yet. They wait until each of\nits faults was executed or cancelled, or until distribute_by_height."
+        }
+      },
+      "type": "object"
+    },
+    "stakebook.v1.GatewayPendingFault": {
+      "description": "GatewayPendingFault is one proven fault that is not executed yet (key\n(gateway_address, fault_id)). Their number has no limit, so a gateway cannot\ncrowd out the proof of a fault with others.",
+      "properties": {
+        "confirmed_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "execute_at_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "execution_failed": {
+          "type": "boolean"
+        },
+        "extended": {
+          "type": "boolean"
+        },
+        "fault_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "gateway_address": {
+          "type": "string"
+        },
+        "held": {
+          "type": "boolean"
+        },
+        "held_by_address": {
+          "type": "string"
+        },
+        "held_since_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "hold_used": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/shared.v1.DispatchChallengeKindV1"
+        },
+        "merged": {
+          "description": "Another fault of the same penalty took the stake, or the order is from before\nthe last resumption. The emission of the order is still taken back.",
+          "type": "boolean"
+        },
+        "order_height": {
+          "description": "Signed earliest_submit_height of the order.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "stakebook.v1.GatewayStake": {
       "description": "GatewayStake is the stake of one gateway. Gateways take no delegation. A matured\nentry is paid only once the gateway has no order that is not final.",
       "properties": {
@@ -7260,11 +7381,40 @@
       },
       "type": "object"
     },
+    "stakebook.v1.QueryGatewayPendingFaultsResponse": {
+      "description": "QueryGatewayPendingFaultsResponse lists the faults, ascending by id.",
+      "properties": {
+        "faults": {
+          "items": {
+            "$ref": "#/definitions/stakebook.v1.GatewayPendingFault",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "next is the start_after of the following page; empty at the end.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "stakebook.v1.QueryGatewayStakeResponse": {
       "description": "QueryGatewayStakeResponse returns the gateway's stake and threshold.",
       "properties": {
+        "may_dispatch": {
+          "description": "Whether the gateway may dispatch now, the penalties included.",
+          "type": "boolean"
+        },
         "meets_threshold": {
           "type": "boolean"
+        },
+        "penalty": {
+          "$ref": "#/definitions/stakebook.v1.GatewayPenaltyState",
+          "description": "Unset for a gateway without one."
         },
         "stake": {
           "$ref": "#/definitions/stakebook.v1.GatewayStake"
@@ -7572,6 +7722,44 @@
           "description": "Whether bootstrap funds a slash froze leave their role's cap. False: they\nkeep taking a part of it, so slashed funds cannot be allocated again.",
           "type": "boolean"
         },
+        "gateway_fault_delay_blocks": {
+          "description": "Blocks from the proof to the penalty. The gateway dispatches nothing meanwhile.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_fault_double_dispatch_height": {
+          "description": "Graded gateway penalties, one height per kind of proven fault. An order counts\nwhen its signed earliest_submit_height is at or above the height of the kind;\nzero turns the kind off. Outside genesis a height is set or moved with at least\n28800 blocks of notice, and can be cleared at any time.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_fault_draw_height": {
+          "description": "Not below DispatchParamsV1.full_walk_height, and zero while that is.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_fault_hold_max_blocks": {
+          "description": "Longest time a hold on a gateway penalty lasts before the penalty is withdrawn.\nZero: no limit.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_fault_input_mismatch_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "gateway_fault_pay_multiple_bps": {
+          "description": "What a GPU node is paid for unpaid work, in basis points of its inference fee.\nAll of these payments together never exceed the coins the penalty took.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_fault_slash_tier1_bps": {
+          "description": "Part of the gateway's stake, unbonding stake and bootstrap funds taken for its\nfirst penalty and for every later one. Fields 32-35 are positive while one of\n29-31 is; the second part is 10000.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "gateway_fault_slash_tier2_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
         "gateway_unbond_days": {
           "description": "At least 14; 21 is the intended value, the same as for validators.",
           "format": "int64",
@@ -7622,6 +7810,10 @@
         "stake_voting_activation_total": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Total real stake at which voting moves from equal validator votes to real\nstake, once it has been there for stake_voting_activation_days. The change\nhappens once and is not reversed. While the total is lower again, a proposal also\nneeds a yes from more than half of the validators."
+        },
+        "validator_slash_own_stake_only": {
+          "description": "Whether a validator slash is a part of the validator's own stake, unbonding\nstake and bootstrap funds only. False: of the delegated stake as well.",
+          "type": "boolean"
         },
         "validator_unbond_days": {
           "format": "int64",
@@ -9135,6 +9327,11 @@
     "task.v1.DispatchCompensationClaimState": {
       "description": "DispatchCompensationClaimState is keyed by (session_id, order_sequence).\nA derived ticket index serves replay, rebuttal and Query. Replacing a\nDISMISSED claim atomically removes the old ticket and prune indexes.",
       "properties": {
+        "accept_height": {
+          "description": "accept_height of the Worker's signed acceptance; zero when it had none.\nWritten only while objective_fault_ladder_kinds has DISPATCH_CONTRADICTION.",
+          "format": "uint64",
+          "type": "string"
+        },
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -9876,12 +10073,14 @@
     },
     "task.v1.GatewayLapseReasonV1": {
       "default": "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
-      "description": "GatewayLapseReasonV1 is why a gateway lost its standing. When several apply\nat once the lowest number is recorded.\n\n - GATEWAY_LAPSE_REASON_V1_UNSPECIFIED: Never written.\n - GATEWAY_LAPSE_REASON_V1_NOT_IN_SET: It is not in the BuilderSet in force, or its admission was revoked.\n - GATEWAY_LAPSE_REASON_V1_SERVICE_KEY: Its service key is not active.\n - GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE: Its compensation account is below builder_compensation_account_min_balance.",
+      "description": "GatewayLapseReasonV1 is why a gateway lost its standing. When several apply\nat once the lowest number is recorded.\n\n - GATEWAY_LAPSE_REASON_V1_UNSPECIFIED: Never written.\n - GATEWAY_LAPSE_REASON_V1_NOT_IN_SET: It is not in the BuilderSet in force, or its admission was revoked.\n - GATEWAY_LAPSE_REASON_V1_SERVICE_KEY: Its service key is not active.\n - GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE: Its compensation account is below builder_compensation_account_min_balance.\n - GATEWAY_LAPSE_REASON_V1_STAKE: Its stake does not allow it to dispatch.\n - GATEWAY_LAPSE_REASON_V1_PENALTY: A penalty stopped it.",
       "enum": [
         "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
         "GATEWAY_LAPSE_REASON_V1_NOT_IN_SET",
         "GATEWAY_LAPSE_REASON_V1_SERVICE_KEY",
-        "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE"
+        "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE",
+        "GATEWAY_LAPSE_REASON_V1_STAKE",
+        "GATEWAY_LAPSE_REASON_V1_PENALTY"
       ],
       "type": "string"
     },
@@ -10462,6 +10661,19 @@
       ],
       "type": "string"
     },
+    "task.v1.PenaltyHoldCountState": {
+      "description": "PenaltyHoldCountState counts the holds an account set that nobody decided in\ntime (key authority_address).",
+      "properties": {
+        "authority_address": {
+          "type": "string"
+        },
+        "expired_total": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.PendingSessionKeyChangeV1": {
       "description": "PendingSessionKeyChangeV1 defines the canonical PendingSessionKeyChangeV1 fields.",
       "properties": {
@@ -10844,6 +11056,24 @@
       "properties": {
         "sequence": {
           "$ref": "#/definitions/task.v1.OrderSequenceState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryPenaltyHoldCountResponse": {
+      "description": "QueryPenaltyHoldCountResponse has a zero count for an account without a row.",
+      "properties": {
+        "count": {
+          "$ref": "#/definitions/task.v1.PenaltyHoldCountState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryQuotaOverchargeResponse": {
+      "description": "QueryQuotaOverchargeResponse returns the row of the task.",
+      "properties": {
+        "overcharge": {
+          "$ref": "#/definitions/task.v1.QuotaOverchargeState"
         }
       },
       "type": "object"
@@ -11468,6 +11698,69 @@
         }
       },
       "type": "object"
+    },
+    "task.v1.QuotaOverchargeState": {
+      "description": "QuotaOverchargeState is one task whose channel quota could not be read when it\nwas admitted (key task_id). It is refunded at most once.",
+      "properties": {
+        "channel_address": {
+          "type": "string"
+        },
+        "channel_quota": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "channel_used": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "evidence_read": {
+          "description": "What was readable when the row became MANUAL, for governance to decide on.\nThe quota rows of a day are kept for two days only. evidence_read is false\nwhen nothing could be read.",
+          "type": "boolean"
+        },
+        "max_refund_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "next_attempt_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "over_quota_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Net compute amount charged above the quota, and the most that can be\nrefunded for it at the rates the order froze; zero until it settles."
+        },
+        "payer_address": {
+          "type": "string"
+        },
+        "quota_day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "refund_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.QuotaOverchargeStatusV1"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QuotaOverchargeStatusV1": {
+      "default": "QUOTA_OVERCHARGE_STATUS_V1_UNSPECIFIED",
+      "description": "QuotaOverchargeStatusV1 is where the refund of an over-quota fee stands.\n\n - QUOTA_OVERCHARGE_STATUS_V1_UNSPECIFIED: Never written.\n - QUOTA_OVERCHARGE_STATUS_V1_RETRYING: The quota is asked for again while the day of the order lasts.\n - QUOTA_OVERCHARGE_STATUS_V1_DUE: refund_amount is due and waits for the daily cap or the treasury balance.\n - QUOTA_OVERCHARGE_STATUS_V1_MANUAL: The day ended before the quota could be read. Governance decides; there is\nno time limit.\n - QUOTA_OVERCHARGE_STATUS_V1_REFUNDED: refund_amount was paid.\n - QUOTA_OVERCHARGE_STATUS_V1_NOT_DUE: The payer had no channel, or its quota was used up.",
+      "enum": [
+        "QUOTA_OVERCHARGE_STATUS_V1_UNSPECIFIED",
+        "QUOTA_OVERCHARGE_STATUS_V1_RETRYING",
+        "QUOTA_OVERCHARGE_STATUS_V1_DUE",
+        "QUOTA_OVERCHARGE_STATUS_V1_MANUAL",
+        "QUOTA_OVERCHARGE_STATUS_V1_REFUNDED",
+        "QUOTA_OVERCHARGE_STATUS_V1_NOT_DUE"
+      ],
+      "type": "string"
     },
     "task.v1.ReceiptConfirmationV1": {
       "default": "RECEIPT_CONFIRMATION_V1_UNSPECIFIED",
@@ -12579,6 +12872,10 @@
           "format": "uint64",
           "type": "string"
         },
+        "quota_read_failed": {
+          "description": "The channel quota could not be read at admission. channel_address and\nquota_reserved are empty then without telling whether the payer has a channel.",
+          "type": "boolean"
+        },
         "quota_reserved": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -13103,6 +13400,11 @@
           "description": "Share of the inference charge, in basis points (at most 10000), paid on top\nof the order to the address that registered the model. Fee rule 3 only;\nzero in a version 2 body.",
           "format": "int64",
           "type": "integer"
+        },
+        "quota_retry_interval_blocks": {
+          "description": "Blocks between two attempts to read a channel quota that could not be read\nwhen an order was admitted, on the day of the order. 0: no further attempt\nand no refund. Framed in the params hash only when set.",
+          "format": "uint64",
+          "type": "string"
         },
         "renewal_max_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -14738,6 +15040,19 @@
           "format": "int64",
           "type": "integer"
         },
+        "infer_timeout_pause_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "infer_timeout_pause_free": {
+          "description": "Accepted orders without a result, from at least two gateways, that a GPU node\nmay have within the window before it is paused. 233-235 are all zero (no\npause) or 234 and 235 are positive.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "infer_timeout_pause_window_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
         "inline_input_max_bytes": {
           "description": "Largest input (bytes) pushed inline with the dispatch instead of through\npresigned storage. Read by Nexus and Cortex; the chain only checks its range.",
           "format": "uint64",
@@ -14866,6 +15181,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "objective_fault_ladder_kinds": {
+          "description": "Penalties and pending withdrawals. Fields 232-237 are framed in the params\nhash only when at least one of them is set.\nObjective faults that go on the Worker's cheat ladder with its confirmed\ncheats, as bits: 1 two signed outputs of one task, 2 a ticket both accepted\nand rejected, 4 an accepted order without a result. A fault whose bit is not\nset keeps its earlier rule. Bit 4 is rejected until gateways prove what they\ndelivered.",
+          "format": "int64",
+          "type": "integer"
+        },
         "outage_extension_max_blocks": {
           "description": "Cap on the outage extension one task may use, shared by C1, C2 and C3.",
           "format": "uint64",
@@ -14873,6 +15193,11 @@
         },
         "pause_propagation_grace_blocks": {
           "description": "Propagation grace of a dispatch pause, against the order's\nearliest_submit_height.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "penalty_lock_max_blocks": {
+          "description": "Longest time a penalty of the whole bond holds it. Positive exactly when 236 is.",
           "format": "uint64",
           "type": "string"
         },
@@ -15033,6 +15358,11 @@
         },
         "verify_window_blocks": {
           "description": "Whole verification window after the material is locked.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "withdraw_hold_max_blocks": {
+          "description": "Longest time a penalty that nobody decides on holds a withdrawal. A manual\nhold then ends with the penalty withdrawn; one that a brake froze or that\nfailed to execute then holds only its own amount. 0: no limit, and the slash\nis computed at execution as before.",
           "format": "uint64",
           "type": "string"
         },
@@ -19086,6 +19416,56 @@
         ]
       }
     },
+    "/TrueOpen/stakebook/v1/gateway_pending_faults/{gateway_address}": {
+      "get": {
+        "operationId": "Query_GatewayPendingFaults",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "start_after resumes above this fault (exclusive); empty starts at the first.",
+            "format": "trueopen-hash32",
+            "in": "query",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "start_after",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50; a value above 200 means 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/stakebook.v1.QueryGatewayPendingFaultsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "GatewayPendingFaults pages over the pending faults of one gateway.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/stakebook/v1/gateway_stake/{gateway_address}": {
       "get": {
         "operationId": "Query_GatewayStake",
@@ -19944,6 +20324,72 @@
           }
         },
         "summary": "Params returns Task parameters.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/penalty_hold_count/{authority_address}": {
+      "get": {
+        "operationId": "Query_PenaltyHoldCount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "authority_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryPenaltyHoldCountResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PenaltyHoldCount returns how many holds of an account ran out undecided.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/quota_overcharge/{task_id}": {
+      "get": {
+        "operationId": "Query_QuotaOvercharge",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryQuotaOverchargeResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "QuotaOvercharge returns the refund state of one task whose channel quota could\nnot be read.",
         "tags": [
           "Query"
         ]
