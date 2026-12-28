@@ -57,8 +57,11 @@ type Keeper struct {
 	SessionParamsVersion collections.Map[types.SessionStoreKey, uint64]
 	// TaskInputTokenStatement and TaskInputTokenRefusal belong to the
 	// input-token rule; both are empty while input_token_tolerance is zero.
+	// TaskReceiptRefused marks a task whose Worker's receipt was refused and
+	// recorded (max_refused_receipt_records_per_period), until the task ends.
 	TaskInputTokenStatement    collections.Map[types.TaskKey, uint64]
 	TaskInputTokenRefusal      collections.KeySet[types.TaskKey]
+	TaskReceiptRefused         collections.KeySet[types.TaskKey]
 	ParamsVersionRefCount      collections.Map[uint64, uint64]
 	ParamsHistoryByHeightIndex collections.KeySet[collections.Pair[uint64, uint64]]
 	ParamsHistoryPruneIndex    collections.KeySet[collections.Pair[uint64, uint64]]
@@ -339,6 +342,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		TaskParamsVersion:             collections.NewMap(sb, types.TaskParamsVersionKey, "task_params_version", types.Hash32KeyCodec, collections.Uint64Value),
 		TaskInputTokenStatement:       collections.NewMap(sb, types.TaskInputTokenStatementKey, "task_input_token_statement", types.Hash32KeyCodec, collections.Uint64Value),
 		TaskInputTokenRefusal:         collections.NewKeySet(sb, types.TaskInputTokenRefusalKey, "task_input_token_refusal", types.Hash32KeyCodec),
+		TaskReceiptRefused:            collections.NewKeySet(sb, types.TaskReceiptRefusedKey, "task_receipt_refused", types.Hash32KeyCodec),
 		SessionParamsVersion:          collections.NewMap(sb, types.SessionParamsVersionKey, "session_params_version", types.Hash32KeyCodec, collections.Uint64Value),
 
 		SessionNonce:                     collections.NewMap(sb, types.SessionNonceKey, "session_nonce", types.AddrKeyCodec, codec.CollValue[internaltypes.SessionNonceStoreState](cdc)),

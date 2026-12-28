@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
@@ -237,6 +238,23 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		// V1 protocol: the audit decision is drawn after the receipt, by the
 		// audit draw; no Verifier window and no sampling height is scheduled.
 		if v1Meta, err = m.k.v1ReceiptAdmission(ctx, taskKey, worker, attest, params, height); err != nil {
+			if !errors.Is(err, types.ErrSlowChannelQuotaExceeded) {
+				return nil, err
+			}
+			// A refusal that is recorded needs a transaction that succeeds.
+			recorded, recordErr := m.k.recordRefusedReceipt(ctx, taskKey, receipt.TaskId, v1Meta, params)
+			if recordErr != nil {
+				return nil, recordErr
+			}
+			if !recorded {
+				return nil, err
+			}
+			return &types.MsgSubmitInferReceiptResponse{
+				TaskId: receipt.TaskId, InferReceiptHash: signingDigest[:],
+				Status: shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED,
+			}, nil
+		}
+		if _, err := m.k.closeRefusedReceipt(ctx, taskKey, receipt.TaskId, true); err != nil {
 			return nil, err
 		}
 		if byWorker && afterBuilderWindow {

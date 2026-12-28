@@ -124,6 +124,9 @@ var (
 	// refused under the input-token rule.
 	TaskInputTokenStatementKey = MustVersionedStorePrefix("task_input_token_statement", CurrentStoreSchemaVersion)
 	TaskInputTokenRefusalKey   = MustVersionedStorePrefix("task_input_token_refusal", CurrentStoreSchemaVersion)
+	// TaskReceiptRefusedKey marks a task whose Worker's receipt was refused and
+	// recorded.
+	TaskReceiptRefusedKey = MustVersionedStorePrefix("task_receipt_refused", CurrentStoreSchemaVersion)
 
 	// ---- Session / Order ----
 	SessionNonceKey                     = MustVersionedStorePrefix("session_nonce", CurrentStoreSchemaVersion)
