@@ -102,20 +102,48 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 	}
 }
 
-// The other tests of a mainnet genesis are about the chain that may start.
-var materialLockShipped = materialLockReady
-
-func init() { materialLockReady = true }
-
-func TestNoMainnetStartsBeforeTheRecheckOfUnpaidOrders(t *testing.T) {
-	require.False(t, materialLockShipped, "set it only together with the recheck")
+// A mainnet starts with the rule for material the Worker commits to and with the rechecks
+// it needs. Without the rechecks it does not.
+func TestMainnetNeedsTheRecheckOfUnpaidOrders(t *testing.T) {
 	cdc := newTestApp(t).appCodec
-	raw, err := json.Marshal(newMainnetGenesis().sections(cdc))
+	check := func(change func(*tasktypes.VerificationParamsV1)) error {
+		g := newMainnetGenesis()
+		change(&g.task.Params.Verification)
+		raw, err := json.Marshal(g.sections(cdc))
+		require.NoError(t, err)
+		return CheckMainnetGenesis(cdc, "trueopen-1", 1, raw)
+	}
+	require.NoError(t, check(func(*tasktypes.VerificationParamsV1) {}))
+	require.ErrorContains(t, check(func(v *tasktypes.VerificationParamsV1) { v.RecheckUnpaidOrders = 0 }), "recheck_unpaid_orders")
+	require.ErrorContains(t, check(func(v *tasktypes.VerificationParamsV1) { v.MustAuditOrders = 0 }), "must_audit_orders")
+	require.ErrorContains(t, check(func(v *tasktypes.VerificationParamsV1) { v.MaterialLockRule = tasktypes.MaterialLockRuleBuilder }), "material_lock_rule")
+}
+
+func TestMainnetGenesisNodesKeepTheMaterialOfUnsampledOrders(t *testing.T) {
+	node := func(participant shared.ParticipantType, kind hubtypes.ServiceEndpointKind, version string) hubtypes.GenesisState {
+		return hubtypes.GenesisState{ServiceDescriptors: []hubtypes.ServiceDescriptorState{{
+			ParticipantType: participant, OperatorAddress: "node-1",
+			Endpoints: []hubtypes.ServiceEndpointV1{{EndpointKind: kind, ProtocolVersion: version}},
+		}}}
+	}
+	const (
+		gpu      = shared.ParticipantType_PARTICIPANT_TYPE_CORTEX
+		material = hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL
+		health   = hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_HEALTH_HTTPS
+	)
+	require.NoError(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{}))
+	require.NoError(t, checkMainnetMaterialEndpoints(node(gpu, material, "v2")))
+	require.NoError(t, checkMainnetMaterialEndpoints(node(gpu, health, "v1")), "a node without the endpoint")
+	require.NoError(t, checkMainnetMaterialEndpoints(node(shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, health, "v1")))
+	require.ErrorContains(t, checkMainnetMaterialEndpoints(node(gpu, material, "v1")), "node-1 must have protocol_version v2, got v1")
+
+	cdc := newTestApp(t).appCodec
+	g := newMainnetGenesis()
+	hub := node(gpu, material, "v1")
+	g.hub.ServiceDescriptors = hub.ServiceDescriptors
+	raw, err := json.Marshal(g.sections(cdc))
 	require.NoError(t, err)
-	require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw))
-	materialLockReady = false
-	t.Cleanup(func() { materialLockReady = true })
-	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "until this program has the parameters for the recheck of unpaid orders")
+	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "must have protocol_version v2", "the check is part of the genesis check")
 }
 
 func TestCheckMainnetGenesisOfTheModules(t *testing.T) {

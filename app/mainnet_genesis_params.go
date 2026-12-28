@@ -66,11 +66,6 @@ var (
 	MainnetMinDoubleSignSlash = sdkmath.LegacyMustNewDecFromStr("0.20")
 )
 
-// materialLockReady says whether a chain with real value may start with
-// tasktypes.MaterialLockRuleWorker, the only rule it may have. The rule needs the recheck
-// of unpaid orders first, so until then no such chain starts. Only tests set it.
-var materialLockReady = false
-
 // checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the parameters of
 // the modules and about who may move money or decide penalties.
 func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules map[string]json.RawMessage, hub hubtypes.GenesisState) error {
@@ -101,6 +96,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		{tasktypes.ModuleName, &task, func() error { return checkMainnetTaskParams(task.Params) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetTxPolicy(hub) }},
+		{hubtypes.ModuleName, nil, func() error { return checkMainnetMaterialEndpoints(hub) }},
 		{banktypes.ModuleName, &bank, func() error { return checkMainnetSupply(bank) }},
 		{authtypes.ModuleName, &auth, func() error { return checkMainnetNodeSigners(auth, hub) }},
 		{custodytypes.ModuleName, &custody, func() error {
@@ -130,10 +126,6 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		if err := section.check(); err != nil {
 			return fmt.Errorf("%s genesis of chain %q: %w", section.name, chainID, err)
 		}
-	}
-	// Last, so that whoever gets this answer knows that nothing else is wrong.
-	if !materialLockReady {
-		return fmt.Errorf("verification.material_lock_rule %d is not ready: no mainnet can start until this program has the parameters for the recheck of unpaid orders", tasktypes.MaterialLockRuleWorker)
 	}
 	return nil
 }
@@ -325,6 +317,30 @@ func checkMainnetNoWarpTokens(modules map[string]json.RawMessage, cdc codec.JSON
 	}
 	if len(warp.Tokens)+len(warp.RemoteRouters) != 0 {
 		return fmt.Errorf("warp genesis must have no tokens and no remote routers: this chain has no bridge")
+	}
+	return nil
+}
+
+// mainnetMaterialProtocolVersion is the version of the material endpoint of a GPU node
+// that keeps the material of the orders that were not sampled, until they are paid.
+const mainnetMaterialProtocolVersion = "v2"
+
+// checkMainnetMaterialEndpoints refuses a GPU node whose material endpoint says that it
+// does not keep the material of the orders that were not sampled. A recheck of such orders,
+// which a mainnet always has, would refund them all. A node without the endpoint is let
+// through: it may be a Verifier only, and as a Worker it takes no orders before it has one.
+func checkMainnetMaterialEndpoints(hub hubtypes.GenesisState) error {
+	for _, descriptor := range hub.ServiceDescriptors {
+		if descriptor.ParticipantType != shared.ParticipantType_PARTICIPANT_TYPE_CORTEX {
+			continue
+		}
+		for _, endpoint := range descriptor.Endpoints {
+			if endpoint.EndpointKind == hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL &&
+				endpoint.ProtocolVersion != mainnetMaterialProtocolVersion {
+				return fmt.Errorf("the material endpoint of GPU node %s must have protocol_version %s, got %s",
+					descriptor.OperatorAddress, mainnetMaterialProtocolVersion, endpoint.ProtocolVersion)
+			}
+		}
 	}
 	return nil
 }
