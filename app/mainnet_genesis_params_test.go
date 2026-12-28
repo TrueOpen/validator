@@ -183,11 +183,14 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"slash_fraction_double_sign": func(g *mainnetGenesis) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
-		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"tx_policy.params.rule_version":        func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
 		"min_distinct_vrf_proposers must be 2": func(g *mainnetGenesis) { g.task.Params.Verification.MinDistinctVrfProposers = 1 },
 		"nobody checks an image":               func(g *mainnetGenesis) { g.task.Params.Verification.AnchorAuditMode = 1 },
-		"shield_paused must be true":    func(g *mainnetGenesis) { g.shield.Params.ShieldPaused = false },
-		"business_denom must be uusdc":  func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
+		"shield_paused must be true":           func(g *mainnetGenesis) { g.shield.Params.ShieldPaused = false },
+		"business_denom must be uusdc":         func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
+		"the gas price must be 1/200, got 21/4": func(g *mainnetGenesis) {
+			g.hub.TxPolicy.Params.MinGasPriceNumerator, g.hub.TxPolicy.Params.MinGasPriceDenominator = 21, 4
+		},
 		"bridge must be left as in a default genesis": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},

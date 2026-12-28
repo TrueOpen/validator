@@ -11,6 +11,8 @@
   A seeded model can carry its audit configuration and needs no registration fee, so a
   chain can start with models and without a coin. The shielded pool starts paused; a
   mainnet genesis that leaves it open is refused.
+  The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
+  with another price is refused.
 
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
