@@ -115,6 +115,9 @@ func TestOptionalVerificationGroupsStayApart(t *testing.T) {
 		func(v *VerificationParamsV1) { v.ReceiptWorkerWindowBlocks = 1 },
 		func(v *VerificationParamsV1) { v.ReceiptPendingBlocks = 1 },
 		func(v *VerificationParamsV1) { v.RecheckUnseatedReferenceReports = 1 },
+		func(v *VerificationParamsV1) { v.ObjectiveFaultLadderKinds = 1 },
+		func(v *VerificationParamsV1) { v.TimeoutFaultRule = 1 },
+		func(v *VerificationParamsV1) { v.MaxRefusedReceiptRecordsPerPeriod = 1 },
 	}
 	seen := map[string]int{}
 	for choice := 0; choice < 1<<len(groups); choice++ {
@@ -125,7 +128,8 @@ func TestOptionalVerificationGroupsStayApart(t *testing.T) {
 			}
 		}
 		key := ""
-		for _, fields := range [][]shared.CanonicalFieldV1{lateUnsubmittedCanonicalFields(v), materialLockCanonicalFields(v), receiptWindowCanonicalFields(v), recheckCanonicalFields(v)} {
+		for _, fields := range [][]shared.CanonicalFieldV1{lateUnsubmittedCanonicalFields(v), materialLockCanonicalFields(v), receiptWindowCanonicalFields(v),
+			penaltyCanonicalFields(v), receiptPendingCanonicalFields(v), recheckCanonicalFields(v), timeoutFaultCanonicalFields(v), refusedReceiptCanonicalFields(v)} {
 			for _, field := range fields {
 				key += fmt.Sprintf("%v|", field)
 			}
