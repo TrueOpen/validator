@@ -40,7 +40,7 @@ func dispatchEntryIdentity(chainID string, entry *types.DispatchEntryV1) ([32]by
 	return dispatch.DispatchEntryDigest(chainID, id, hash, record, accept), nil
 }
 
-func validateDispatchRecordStructure(record *types.DispatchRecordV1, ticket *types.DispatchTicketV1, ticketHash [32]byte, maxSkips uint32) error {
+func validateDispatchRecordStructure(record *types.DispatchRecordV1, ticket *types.DispatchTicketV1, ticketHash [32]byte, maxSkips, walkRule uint32) error {
 	if record == nil || ticket == nil || record.BuilderAddress != ticket.BuilderAddress || record.ReferenceHeight != ticket.ReferenceHeight ||
 		!bytes.Equal(record.TaskId, ticket.TaskId) || !bytes.Equal(record.TaskHash, ticket.TaskHash) || !bytes.Equal(record.SessionId, ticket.SessionId) || record.OrderSequence != ticket.OrderSequence ||
 		!bytes.Equal(record.CandidatePoolSnapshotId, ticket.CandidatePoolSnapshotId) || record.VrfEpoch != ticket.VrfEpoch || !bytes.Equal(record.VrfOutput, ticket.VrfOutput) || !bytes.Equal(record.VrfProof, ticket.VrfProof) ||
@@ -84,6 +84,9 @@ func validateDispatchRecordStructure(record *types.DispatchRecordV1, ticket *typ
 				if last {
 					return invalidDispatchTicket("record does not end in an accepted attempt")
 				}
+				if walkRule == dispatchWalkFromStart {
+					skips++
+				}
 			default:
 				return invalidDispatchTicket("dispatch attempt outcome is invalid")
 			}
@@ -98,7 +101,10 @@ func validateDispatchRecordStructure(record *types.DispatchRecordV1, ticket *typ
 			}
 		}
 	}
-	if err := validateDispatchRanks(record); err != nil {
+	if err := validateDispatchWalk(record, walkRule); err != nil {
+		return invalidDispatchTicket(err.Error())
+	}
+	if err := validateDispatchRanks(record, walkRule); err != nil {
 		return invalidDispatchTicket(err.Error())
 	}
 	if skips > uint64(maxSkips) {
@@ -117,10 +123,10 @@ const (
 
 // validateDispatchRanks checks how ranks advance through a record. Either
 // every round leaves its pass at zero and ranks increase strictly across the
-// record, or every round names pass 1, 2 or 3, passes never decrease, ranks
-// increase strictly within a pass and no rank repeats in the record. Rounds and
-// attempts must already be non-nil.
-func validateDispatchRanks(record *types.DispatchRecordV1) error {
+// record (under dispatchWalkFromStart: within a round), or every round names
+// pass 1, 2 or 3, passes never decrease, ranks increase strictly within a pass
+// and no rank repeats in the record. Rounds and attempts must already be non-nil.
+func validateDispatchRanks(record *types.DispatchRecordV1, walkRule uint32) error {
 	if len(record.Rounds) == 0 {
 		return nil
 	}
@@ -132,7 +138,7 @@ func validateDispatchRanks(record *types.DispatchRecordV1) error {
 		if (round.Pass != 0) != passes || round.Pass > dispatchPassUnbonded || round.Pass < pass {
 			return fmt.Errorf("dispatch round passes are invalid")
 		}
-		if round.Pass != pass {
+		if round.Pass != pass || walkRule == dispatchWalkFromStart && round.Pass == 0 {
 			pass, started = round.Pass, false
 		}
 		for _, attempt := range round.Attempts {
