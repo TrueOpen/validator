@@ -183,11 +183,18 @@ func (k Keeper) removeFlowRows(ctx context.Context, day uint64) error {
 			return err
 		}
 	}
-	limiting, err := optional(ctx, k.ConcentrationCursor)
-	if err != nil || limiting == nil || limiting.K1() != day {
+	// What the day took of the limits of its record days is theirs again.
+	if err := removeRows(ctx, k.RecordDayFlows, collections.NewPrefixedTripleRange[uint64, string, uint64](day)); err != nil {
 		return err
 	}
-	return k.ConcentrationCursor.Remove(ctx)
+	if err := removeRows(ctx, k.DayCheckFees, collections.NewPrefixedQuadRange[uint64, ModelKey, string, string](day)); err != nil {
+		return err
+	}
+	limited, started, err := k.limitedDay(ctx)
+	if err != nil || !started || limited != day {
+		return err
+	}
+	return k.restartLimits(ctx)
 }
 
 func dayKeys[K, V any](ctx context.Context, rows collections.Map[K, V], of collections.Ranger[K]) ([]K, error) {

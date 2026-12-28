@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"context"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -181,4 +182,41 @@ func TestVoidDayWhoseReserveWentBackInPart(t *testing.T) {
 			require.False(t, left)
 		})
 	}
+}
+
+// A day that was given up takes nothing of the limits of its record days, and leaves
+// nothing of a step that was under way.
+func TestVoidDayFreesTheLimitsOfItsRecordDays(t *testing.T) {
+	broken := true
+	f, bad := setAsideRecordLedger(t, &broken)
+	first := bad - 1
+	f.blocks(bad+1, 2*closeAttempts)
+	require.Equal(t, types.DayStatus_DAY_STATUS_SET_ASIDE, f.record(bad).Status)
+	// As a settlement leaves it whose sum over the payees fails.
+	row := f.recordDayRow(bad, 20, first)
+	row.CountedAmount, row.Reward = shared.NewAmount(15_000*to1), 3_000*to1
+	require.NoError(t, f.k.RecordDayFlows.Set(f.last, recordDayRowKey(row), row))
+	fee := collections.Join4(bad, modelKey(testModel(1), 1), who(20).String(), who(21).String())
+	require.NoError(t, f.k.CheckFeeCursor.Set(f.last, fee))
+	require.NoError(t, f.k.CapSummed.Set(f.last, collections.Join(bad, uint64(7))))
+
+	require.NoError(t, f.k.VoidDay(f.last, bad))
+	require.Empty(t, f.recordDayRows())
+	for name, has := range map[string]func(context.Context) (bool, error){
+		"fee":      func(ctx context.Context) (bool, error) { return f.k.DayCheckFees.Has(ctx, fee) },
+		"fees":     f.k.CheckFeeCursor.Has,
+		"the sums": f.k.CapSummed.Has,
+	} {
+		left, err := has(f.last)
+		require.NoError(t, err)
+		require.False(t, left, name)
+	}
+
+	f.sendRecorded(first, f.order(1, 10, 20, 9_000*to1))
+	f.blocks(bad+2, 2)
+	require.NotZero(t, f.record(bad+1).ClosedHeight)
+	after := f.recordDayRow(bad+1, 20, first)
+	require.Equal(t, 9_000*to1, units(t, after.CountedAmount))
+	require.NotZero(t, after.Reward)
+	f.checkBooks()
 }
