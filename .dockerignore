@@ -26,9 +26,9 @@ coverage.html
 .env
 .env.*
 
-# Bulky docs / attachments the builder does not need
+# Bulky docs / attachments the builder does not need. docs/static is embedded
+# into noded by docs/docs.go, so it has to stay in the context.
 docs/*.pdf
-docs/static/openapi.json
 
 # Editor / OS noise
 *.swp

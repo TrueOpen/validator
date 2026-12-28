@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -146,6 +147,7 @@ func AppConfig() depinject.Config {
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
 		depinject.Provide(ProvideEvidenceStakingKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
+		depinject.Provide(ProvideGovernedGovMessageRouter),
 		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
 		depinject.Provide(ProvideGovernanceContentRuntime),
@@ -158,6 +160,7 @@ func AppConfig() depinject.Config {
 		EvidenceStakingKeeperBinding,
 		GovernanceBankKeeperBinding,
 		MintGuardBinding,
+		GovernanceMessageRouterBinding,
 		depinject.Supply(
 			// supply custom module basics
 			map[string]module.AppModuleBasic{
@@ -468,10 +471,13 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err := app.TaskKeeper.EnsureCurrentStoreSchema(ctx); err != nil {
 		return fmt.Errorf("refusing to load incompatible task store; delete/reset the node database and initialize from fresh genesis: %w", err)
 	}
-	if err := app.EnsureCrossModuleReferences(ctx); err != nil {
-		return fmt.Errorf("refusing to load inconsistent TrueOpen cross-module state: %w", err)
-	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	state := loadedState{app: app, ctx: sdkCtx}
+	if err := state.ensureConsistent("TrueOpen cross-module state", func(ctx sdk.Context) error {
+		return app.EnsureCrossModuleReferences(ctx)
+	}); err != nil {
+		return err
+	}
 	if err := app.validateScheduledUpgradeState(sdkCtx); err != nil {
 		return fmt.Errorf("invalid %s configuration: %w", ScheduleUpgradeEnv, err)
 	}
@@ -481,8 +487,8 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if duePlan, due, err := app.upgradeDueAtNextBlock(sdkCtx); err != nil {
 		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
 	} else if !due {
-		if err := app.ensurePendingStageDutyCounts(sdkCtx); err != nil {
-			return fmt.Errorf("refusing to load inconsistent TrueOpen stage duties: %w", err)
+		if err := state.ensureConsistent("TrueOpen stage duties", app.ensurePendingStageDutyCounts); err != nil {
+			return err
 		}
 	} else if (duePlan.Name == ShieldedPoolV2UpgradeName || duePlan.Name == UnifiedDevnetV0611UpgradeName) &&
 		(IsMainnetChainID(chainID) || len(app.shieldV2UpgradeVK) > 0) {
@@ -498,9 +504,72 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err != nil {
 		return fmt.Errorf("read the pending shield store upgrade for startup checks: %w", err)
 	}
-	if err := app.trueopenInvariants.runChecksWithOptions(sdkCtx, invariantStartupChecks, taskParamsCheck, pendingShieldUpgrade); err != nil {
-		return fmt.Errorf("refusing to load inconsistent TrueOpen state: %w", err)
+	// One route at a time: a route that holds on the state as it is must not be
+	// judged without the held records, because its index still counts them.
+	for _, route := range app.trueopenInvariants.routes {
+		single := runtimeInvariantRegistry{routes: []runtimeInvariantRoute{route}}
+		if err := state.ensureConsistent("TrueOpen state", func(ctx sdk.Context) error {
+			return single.runChecksWithOptions(ctx, invariantStartupChecks, taskParamsCheck, pendingShieldUpgrade)
+		}); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// AcceptInconsistentStateEnv names the environment variable that, set to 1,
+// lets a node start although a consistency check of its loaded state fails.
+// Blocks do not depend on it. Use it only when every validator reports the same
+// error; a node that reports it alone has to be restored from a snapshot.
+const AcceptInconsistentStateEnv = "TRUEOPEN_ACCEPT_INCONSISTENT_STATE"
+
+// loadedState is the state a node starts on.
+type loadedState struct {
+	app *App
+	ctx sdk.Context
+	// view is ctx without the held records. The first check that fails builds it.
+	view      sdk.Context
+	viewBuilt bool
+	held      []string
+	heldErr   error
+}
+
+func (s *loadedState) withoutHeldRecords() (sdk.Context, []string, error) {
+	if !s.viewBuilt {
+		s.view, _ = s.ctx.CacheContext()
+		s.held, s.heldErr = s.app.TaskKeeper.SetHeldRecordsAside(s.view)
+		s.viewBuilt = true
+	}
+	return s.view, s.held, s.heldErr
+}
+
+// ensureConsistent runs one check of the loaded state. Records the chain itself
+// holds are the same on every node and do not stop a start: when the check
+// fails, it runs again without them. Anything else is refused, unless the
+// operator accepts it.
+func (s *loadedState) ensureConsistent(what string, check func(sdk.Context) error) error {
+	cause := check(s.ctx)
+	if cause == nil {
+		return nil
+	}
+	view, held, err := s.withoutHeldRecords()
+	if err != nil {
+		cause = fmt.Errorf("%w (held records: %w)", cause, err)
+	} else if len(held) != 0 {
+		err := check(view)
+		if err == nil {
+			const maxNamed = 20
+			s.app.Logger().Error("the loaded state has records that are held; starting, because the rest of it is consistent",
+				"check", what, "held_records", len(held), "first", held[:min(len(held), maxNamed)], "error", cause.Error())
+			return nil
+		}
+		cause = fmt.Errorf("%w (without %d held records: %w)", cause, len(held), err)
+	}
+	if os.Getenv(AcceptInconsistentStateEnv) != "1" {
+		return fmt.Errorf("refusing to load inconsistent %s: %w (if every validator reports this, see %s)", what, cause, AcceptInconsistentStateEnv)
+	}
+	s.app.Logger().Error("the loaded state is inconsistent; starting because the operator accepted it",
+		"check", what, "env", AcceptInconsistentStateEnv, "error", cause.Error())
 	return nil
 }
 
