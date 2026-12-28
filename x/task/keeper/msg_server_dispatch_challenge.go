@@ -301,6 +301,9 @@ func (m msgServer) ChallengeDispatchOmission(ctx context.Context, req *types.Msg
 		if err := m.k.verifyOmissionRoot(ctx, record, round, req.HandraiseRoot, req.GetBoundHandraiseRoot()); err != nil {
 			return row, 0, invalidDispatchChallengeProof(err.Error())
 		}
+		if err := omissionRootOfRound(record, round, req.GetBoundHandraiseRoot(), req.HandraiseRoot); err != nil {
+			return row, 0, invalidDispatchChallengeProof(err.Error())
+		}
 		handraise, err := m.k.omissionVictim(ctx, record, req.HandraiseRoot, req.InclusionProof, core)
 		if err != nil {
 			return row, 0, invalidDispatchChallengeProof(err.Error())
