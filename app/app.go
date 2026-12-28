@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -428,10 +429,12 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err := app.TaskKeeper.EnsureCurrentStoreSchema(ctx); err != nil {
 		return fmt.Errorf("refusing to load incompatible task store; delete/reset the node database and initialize from fresh genesis: %w", err)
 	}
-	if err := app.EnsureCrossModuleReferences(ctx); err != nil {
-		return fmt.Errorf("refusing to load inconsistent TrueOpen cross-module state: %w", err)
-	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if err := app.ensureConsistent(sdkCtx, "TrueOpen cross-module state", func(ctx sdk.Context) error {
+		return app.EnsureCrossModuleReferences(ctx)
+	}); err != nil {
+		return err
+	}
 	if err := app.validateScheduledUpgradeState(sdkCtx); err != nil {
 		return fmt.Errorf("invalid %s configuration: %w", ScheduleUpgradeEnv, err)
 	}
@@ -441,8 +444,8 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if duePlan, due, err := app.upgradeDueAtNextBlock(sdkCtx); err != nil {
 		return fmt.Errorf("read the pending upgrade for startup checks: %w", err)
 	} else if !due {
-		if err := app.ensurePendingStageDutyCounts(sdkCtx); err != nil {
-			return fmt.Errorf("refusing to load inconsistent TrueOpen stage duties: %w", err)
+		if err := app.ensureConsistent(sdkCtx, "TrueOpen stage duties", app.ensurePendingStageDutyCounts); err != nil {
+			return err
 		}
 	} else if (duePlan.Name == ShieldedPoolV2UpgradeName || duePlan.Name == UnifiedDevnetV0611UpgradeName) &&
 		(IsMainnetChainID(chainID) || len(app.shieldV2UpgradeVK) > 0) {
@@ -458,9 +461,53 @@ func (app *App) EnsureLoadedStoreSchemas() error {
 	if err != nil {
 		return fmt.Errorf("read the pending shield store upgrade for startup checks: %w", err)
 	}
-	if err := app.trueopenInvariants.runChecksWithOptions(sdkCtx, invariantStartupChecks, taskParamsCheck, pendingShieldUpgrade); err != nil {
-		return fmt.Errorf("refusing to load inconsistent TrueOpen state: %w", err)
+	// One route at a time: a route that holds on the state as it is must not be
+	// judged without the held records, because its index still counts them.
+	for _, route := range app.trueopenInvariants.routes {
+		single := runtimeInvariantRegistry{routes: []runtimeInvariantRoute{route}}
+		if err := app.ensureConsistent(sdkCtx, "TrueOpen state", func(ctx sdk.Context) error {
+			return single.runChecksWithOptions(ctx, invariantStartupChecks, taskParamsCheck, pendingShieldUpgrade)
+		}); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// AcceptInconsistentStateEnv names the environment variable that, set to 1,
+// lets a node start although a consistency check of its loaded state fails.
+// Blocks do not depend on it. Use it only when every validator reports the same
+// error; a node that reports it alone has to be restored from a snapshot.
+const AcceptInconsistentStateEnv = "TRUEOPEN_ACCEPT_INCONSISTENT_STATE"
+
+// ensureConsistent runs one check of the loaded state. Records the chain itself
+// holds are the same on every node and do not stop a start: when the check
+// fails, it runs again without them. Anything else is refused, unless the
+// operator accepts it.
+func (app *App) ensureConsistent(ctx sdk.Context, what string, check func(sdk.Context) error) error {
+	cause := check(ctx)
+	if cause == nil {
+		return nil
+	}
+	view, _ := ctx.CacheContext()
+	held, err := app.TaskKeeper.SetHeldRecordsAside(view)
+	if err != nil {
+		cause = fmt.Errorf("%w (held records: %w)", cause, err)
+	} else if len(held) != 0 {
+		if err := check(view); err == nil {
+			const maxNamed = 20
+			app.Logger().Error("the loaded state has records that are held; starting, because the rest of it is consistent",
+				"check", what, "held_records", len(held), "first", held[:min(len(held), maxNamed)], "error", cause.Error())
+			return nil
+		} else {
+			cause = fmt.Errorf("%w (without %d held records: %w)", cause, len(held), err)
+		}
+	}
+	if os.Getenv(AcceptInconsistentStateEnv) != "1" {
+		return fmt.Errorf("refusing to load inconsistent %s: %w (if every validator reports this, see %s)", what, cause, AcceptInconsistentStateEnv)
+	}
+	app.Logger().Error("the loaded state is inconsistent; starting because the operator accepted it",
+		"check", what, "env", AcceptInconsistentStateEnv, "error", cause.Error())
 	return nil
 }
 

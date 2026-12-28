@@ -240,6 +240,40 @@ is itself the harm. Abandoning an emergency migration requires a second
 emergency proposal that moves the state somewhere else; a snapshot rollback is
 not an option because it would replay the incident.
 
+### A start refused by a consistency check
+
+At start `noded` checks that the records of the modules agree with each other,
+and refuses with `refusing to load inconsistent ...` when they do not. Records
+that the chain holds (`noded query held-rows`) are passed over: every node has
+the same list, and the node logs `the loaded state has records that are held`.
+
+`TRUEOPEN_ACCEPT_INCONSISTENT_STATE=1` lets a node start on any other
+inconsistency. Decide in this order, and do not set it on one node to see
+whether it helps:
+
+1. Leave the node stopped. Save the full error line, the last committed height
+   and the sha256 of the binary.
+2. Ask the operator of every validator for the same check. Validators that are
+   still running stay up; they are compared through step 3.
+3. Compare the app hash of the last common height on every node
+   (`noded query block --type=height <height>` on running nodes, the last
+   `committed state` log line on stopped ones).
+4. **One node, or only some, reports the error, or the texts or the app hashes
+   differ:** the data of that node is damaged. Do not set the switch. Restore
+   the node from a snapshot of a healthy one and keep its current
+   `priv_validator_state.json`. With the switch the node would start, but it
+   could not follow the chain.
+5. **Every validator that was stopped at the same height reports the same error
+   with the same binary, and the app hashes are equal:** the state of the chain
+   itself has the inconsistency. Two people confirm this from the saved lines.
+   Then every operator sets the switch, and the nodes start together.
+6. Remove the switch as soon as nodes start without it. Until then each start
+   logs `starting because the operator accepted it`; report that line, because
+   the cause still needs a fix.
+
+The switch does not change how blocks are computed. It has no effect on the
+checks of the chain-id, the store version or a scheduled upgrade.
+
 ## Common checks
 
 Before any path:

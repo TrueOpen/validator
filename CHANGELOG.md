@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Start-up passes over held records.** The consistency checks at start no
+  longer refuse a state for records the chain itself holds
+  (`noded query held-rows`); the node logs them. For any other inconsistency
+  the start is still refused, and `TRUEOPEN_ACCEPT_INCONSISTENT_STATE=1` lets
+  the operator accept it; the upgrade runbook says when. Blocks are computed as
+  before, so nodes can switch one at a time.
 - **Configurable write buffer for application.db.** The new `app.toml` setting
   `write-buffer-mb` in `[application-db]` sets the goleveldb write buffer of
   the state database in MiB (at most 256). The default 0 keeps the database's
