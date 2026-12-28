@@ -190,6 +190,7 @@ func (k Keeper) GetHubParams(ctx sdk.Context) types.HubParamsSnapshot {
 			BondFloorByTier:        params.Service.WorkerBondFloorByTier,
 			BondOrderValueMultiple: params.Service.WorkerBondOrderValueMultiple,
 		},
+		WorkerLimitHistoryStartHeight: params.WorkerLimitHistoryStartHeight,
 	}
 }
 

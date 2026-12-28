@@ -68,6 +68,9 @@ func (m msgServer) UpdateHubParams(ctx context.Context, req *types.MsgUpdateHubP
 	if err := m.validateCrossModuleSafetyWindows(ctx, req.Params); err != nil {
 		return nil, err
 	}
+	if err := types.ValidateWorkerLimitTransition(current, req.Params, sdkContextHeight(sdk.UnwrapSDKContext(ctx))); err != nil {
+		return nil, err
+	}
 	newVersion, err := checkedAdd(meta.ParamsVersion, 1)
 	if err != nil {
 		return nil, errorsmod.Wrap(types.ErrInvariantBroken, "params_version overflow")
@@ -93,6 +96,9 @@ func (m msgServer) UpdateHubParams(ctx context.Context, req *types.MsgUpdateHubP
 		return nil, err
 	}
 	if err := m.k.ParamsMeta.Set(cache, nextMeta); err != nil {
+		return nil, err
+	}
+	if err := m.k.noteWorkerLimitTerms(cache, current, req.Params, nextMeta.UpdatedHeight); err != nil {
 		return nil, err
 	}
 	if err := m.k.applyDispatchWeightTransition(cache, current.DispatchWeight, req.Params.DispatchWeight, sdkContextHeight(sdkCtx)); err != nil {

@@ -161,7 +161,7 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 		}
 	}
 	for _, backlog := range in.Backlogs {
-		if err := k.v1SetBacklog(ctx, backlog); err != nil {
+		if err := k.V1C3.Backlog.Set(ctx, v1BacklogKey(backlog.ModelId, backlog.EnvClassId), backlog); err != nil {
 			return err
 		}
 	}

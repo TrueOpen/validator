@@ -251,6 +251,10 @@ type Keeper struct {
 	V1C3 v1C3Stores
 	// V1C5 holds the probe refusal ledger and the probe root holds (C5).
 	V1C5 v1C5Stores
+	// DispatchLimitTerms and ModelEnvPauses hold the recent dispatch limits. See
+	// dispatch_limit.go.
+	DispatchLimitTerms collections.Map[uint64, types.DispatchLimitTermsState]
+	ModelEnvPauses     collections.Map[collections.Pair[types.Hash32Key, types.Hash32Key], types.ModelEnvPauseHistoryState]
 	// Econ holds the stores of fee rule 5; econHookSlot is the other economic
 	// modules, shared by every Keeper copy.
 	Econ         econStores
@@ -485,6 +489,8 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 	k.V1C3 = newV1C3Stores(sb, cdc)
 	k.V1C5 = newV1C5Stores(sb, cdc)
 	k.V1PB = newV1PBStores(sb, cdc)
+	k.DispatchLimitTerms = collections.NewMap(sb, types.DispatchLimitTermsKey, "dispatch_limit_terms", collections.Uint64Key, codec.CollValue[types.DispatchLimitTermsState](cdc))
+	k.ModelEnvPauses = collections.NewMap(sb, types.ModelEnvPauseHistoryKey, "model_env_pause_history", collections.PairKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec), codec.CollValue[types.ModelEnvPauseHistoryState](cdc))
 	k.Econ = newEconStores(sb, cdc)
 	k.econHookSlot = &econHookSlot{}
 

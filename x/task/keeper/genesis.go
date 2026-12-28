@@ -105,6 +105,9 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.initFeeRule5Genesis(cache, genesis); err != nil {
 		return err
 	}
+	if err := k.initDispatchLimits(cache, genesis); err != nil {
+		return err
+	}
 	if err := k.RebuildGatewayOrders(cache); err != nil {
 		return err
 	}
@@ -1274,6 +1277,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if err := k.exportV1Genesis(ctx, genesis); err != nil {
+		return nil, err
+	}
+	if err := k.exportDispatchLimits(ctx, genesis); err != nil {
 		return nil, err
 	}
 	if err := k.exportFeeRule5Genesis(ctx, genesis); err != nil {

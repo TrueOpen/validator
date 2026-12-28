@@ -73,6 +73,10 @@ type Keeper struct {
 	// WorkerQuota holds, per operator and settlement period, the order value
 	// reserved by tasks that are not final and the value of the final ones.
 	WorkerQuota                         collections.Map[types.WorkerQuotaKeyPair, internaltypes.WorkerQuotaUsage]
+	// WorkerLimitHistory and WorkerLimitTerms are empty unless
+	// worker_limit_history_start_height was set. See worker_limit.go.
+	WorkerLimitHistory                  collections.Map[string, types.WorkerLimitHistoryState]
+	WorkerLimitTerms                    collections.Map[uint64, types.WorkerLimitTermsState]
 	ServiceDescriptor                   collections.Map[types.ParticipantKeyPair, internaltypes.ServiceDescriptorStoreState]
 	CurrentServiceAddressIndex          collections.Map[types.CurrentServiceAddressIndexKeyPair, internaltypes.CurrentServiceAddressIndexStoreState]
 	TaskLiabilityReservation            collections.Map[types.TaskLiabilityReservationKeyTriple, internaltypes.TaskLiabilityStoreState]
@@ -440,6 +444,8 @@ func NewKeeper(
 		UnbondingReceipt:                    collections.NewMap(sb, types.UnbondingReceiptKey, "unbonding_receipt", shared.Hash32KeyCodec, codec.CollValue[internaltypes.UnbondingReceiptStoreState](cdc)),
 		UnbondingReceiptPruneIndex:          collections.NewKeySet(sb, types.UnbondingReceiptPruneIndexKey, "unbonding_receipt_prune", collections.PairKeyCodec(collections.Uint64Key, shared.Hash32KeyCodec)),
 		WorkerQuota:                         collections.NewMap(sb, types.WorkerQuotaKey, "worker_quota", collections.PairKeyCodec(addressStringKeyCodec, collections.Uint64Key), codec.CollValue[internaltypes.WorkerQuotaUsage](cdc)),
+		WorkerLimitHistory:                  collections.NewMap(sb, types.WorkerLimitHistoryKey, "worker_limit_history", addressStringKeyCodec, codec.CollValue[types.WorkerLimitHistoryState](cdc)),
+		WorkerLimitTerms:                    collections.NewMap(sb, types.WorkerLimitTermsKey, "worker_limit_terms", collections.Uint64Key, codec.CollValue[types.WorkerLimitTermsState](cdc)),
 		ServiceDescriptor:                   collections.NewMap(sb, types.ServiceDescriptorKey, "service_descriptor", participantKeyCodec, codec.CollValue[internaltypes.ServiceDescriptorStoreState](cdc)),
 		CurrentServiceAddressIndex:          collections.NewMap(sb, types.CurrentServiceAddressIndexKey, "current_service_address", participantKeyCodec, codec.CollValue[internaltypes.CurrentServiceAddressIndexStoreState](cdc)),
 		TaskLiabilityReservation:            collections.NewMap(sb, types.TaskLiabilityReservationKey, "task_liability", liabilityKeyCodec, codec.CollValue[internaltypes.TaskLiabilityStoreState](cdc)),

@@ -22,6 +22,7 @@ type economicsHooks struct {
 	bootstrap  types.BootstrapFunds
 	bonds      types.ServiceBondObserver
 	genesisDay types.GenesisDayReader
+	periods    types.SettlementPeriodReader
 }
 
 // SetEconomicsHooks is called once while the app is built.
@@ -33,6 +34,9 @@ func (k Keeper) SetEconomicsHooks(bootstrap types.BootstrapFunds, bonds types.Se
 func (k Keeper) CheckEconomicsWiring() error {
 	if k.economics.bootstrap == nil || k.economics.bonds == nil || k.economics.genesisDay == nil {
 		return fmt.Errorf("hub: SetEconomicsHooks was not called with every dependency")
+	}
+	if k.economics.periods == nil {
+		return fmt.Errorf("hub: SetSettlementPeriods was not called")
 	}
 	return nil
 }
@@ -312,6 +316,9 @@ func (k Keeper) OnBootstrapChanged(ctx context.Context, operator sdk.AccAddress)
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, write := sdkCtx.CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
+	if err := k.noteBootstrapRenewed(cache, address); err != nil {
+		return err
+	}
 	// A node whose bootstrap funds were all it had leaves with them, as one whose
 	// bond was slashed away does.
 	mayLive, err := k.zeroBondMayLive(cache, bond)

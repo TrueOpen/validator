@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Recent dispatch limits of a Worker.** Hub parameter
+  `worker_limit_history_start_height`; 0, the value of every existing parameter
+  body, keeps nothing and leaves every parameter hash, app state and gas amount as
+  it is. No migration and no module version change. From the height on, which must
+  be a height to come, the chain keeps for the latest blocks the lowest bond in
+  force and the lowest order quota left of each Worker in ranges of 100 blocks (8
+  ranges), its dispatch pauses, the parameters that turn a bond into limits, and
+  the pauses of a model and environment class. Rows are bounded, are part of the
+  genesis and cost no gas. The parameters they depend on can change at most 15
+  times in the window; a further change is refused until the window moved on. The
+  history needs Hub `schema_version` 4 and admission by bond. Nothing reads it yet.
 - **Parameters for the submission of audit material.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,

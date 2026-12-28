@@ -137,11 +137,13 @@ func (k Keeper) WriteServiceBondValue(ctx context.Context, key string, state typ
 	if err := k.recordBondFloors(ctx, &state); err != nil {
 		return err
 	}
-	previous, err := k.writeServiceBondRow(ctx, key, state)
-	if err != nil {
-		return err
-	}
-	return k.notifyServiceBondChanged(ctx, key, previous, state.ActiveBond)
+	return k.withWorkerLimits(ctx, key, func() error {
+		previous, err := k.writeServiceBondRow(ctx, key, state)
+		if err != nil {
+			return err
+		}
+		return k.notifyServiceBondChanged(ctx, key, previous, state.ActiveBond)
+	})
 }
 
 func (k Keeper) importServiceBondValue(ctx context.Context, key string, state types.ServiceBondState) error {

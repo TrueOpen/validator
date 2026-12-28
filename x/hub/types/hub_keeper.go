@@ -51,6 +51,8 @@ type HubParamsSnapshot struct {
 	MinValidatorSeparation bool
 	// WorkerQuota carries the Worker bond rules a dispatch record applies.
 	WorkerQuota WorkerQuotaTerms
+	// WorkerLimitHistoryStartHeight is the height the limit history begins at.
+	WorkerLimitHistoryStartHeight uint64
 }
 
 type EndBlockBudgetSnapshot struct {

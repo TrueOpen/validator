@@ -181,7 +181,8 @@ func (f paramsFixture) produced() []paramsVector {
 // whole of DomainRegistryV1[...].Fields: params is one of them, not 116.
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	// One vector per params domain, plus the economics body of the Hub domain and
+	// One vector per params domain, plus the economics and worker limit history
+	// bodies of the Hub domain and
 	// the fee rule 2, isolated-session, fee rule 5, accept window and full walk bodies
 	// of the Task domain.
 	names := make([]string, 0, len(fixture.Vectors))
@@ -189,12 +190,12 @@ func TestParamsFixtureGoldenVectors(t *testing.T) {
 		names = append(names, vector.Name)
 	}
 	require.Equal(t, []string{
-		"hub_params_v2", "hub_params_v2_economics", "task_params_v1", "task_params_v1_fee_rule_2",
+		"hub_params_v2", "hub_params_v2_economics", "hub_params_v2_worker_limit_history", "task_params_v1", "task_params_v1_fee_rule_2",
 		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_accept_window", "task_params_v1_full_walk", "shield_params_v1",
 	}, names)
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[2]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[3]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[4]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[3]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[4]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[5]))
 
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {
@@ -520,9 +521,20 @@ func paramsFieldsFromMessage(t *testing.T, descriptor protoreflect.MessageDescri
 			rendered = append(rendered, paramsField{Name: name, Type: "frame", Fields: elements})
 			continue
 		}
+		if paramsFieldNumbered(descriptor, field) {
+			number, value := uint64(field.Number()), paramsScalarOrMessageField(t, field, message.Get(field), "value")
+			rendered = append(rendered, paramsField{Name: name, Type: "frame", Fields: []paramsField{{Name: "field_number", Type: "uint32", Value: &number}, value}})
+			continue
+		}
 		rendered = append(rendered, paramsScalarOrMessageField(t, field, message.Get(field), name))
 	}
 	return rendered
+}
+
+// paramsFieldNumbered reports a field that is framed only when it is set, together
+// with its number.
+func paramsFieldNumbered(descriptor protoreflect.MessageDescriptor, field protoreflect.FieldDescriptor) bool {
+	return descriptor.FullName() == "hub.v1.HubParamsV2" && field.Name() == "worker_limit_history_start_height"
 }
 
 func paramsFieldOmittedByVersion(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {
@@ -625,6 +637,15 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 			}
 			continue
 		}
+		if paramsFieldNumbered(descriptor, field) {
+			require.Equal(t, "frame", published.Type, "%s is framed with its number", child)
+			require.Len(t, published.Fields, 2, "%s", child)
+			require.Equal(t, "field_number", published.Fields[0].Name, "%s", child)
+			require.NotNil(t, published.Fields[0].Value, "%s", child)
+			require.Equal(t, uint64(field.Number()), *published.Fields[0].Value, "%s", child)
+			published = published.Fields[1]
+			require.Equal(t, "value", published.Name, "%s", child)
+		}
 		message.Set(field, paramsValueFromField(t, field, published, nil, child))
 	}
 	framed := paramsFramedFieldCount(descriptor, message)
@@ -647,9 +668,13 @@ func paramsDynamicFromFields(t *testing.T, descriptor protoreflect.MessageDescri
 	return message
 }
 
-// paramsDispatchFieldUnset reports a DispatchParamsV1 field that is framed only
-// when it is set: fields 24 and 25 when one of them is, field 31 on its own.
+// paramsDispatchFieldUnset reports a field that is framed only when it is set: of
+// DispatchParamsV1 fields 24 and 25 when one of them is, field 31 on its own, and of
+// HubParamsV2 field 20.
 func paramsDispatchFieldUnset(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {
+	if paramsFieldNumbered(descriptor, field) {
+		return message.Get(field).Uint() == 0
+	}
 	if descriptor.FullName() != "task.v1.DispatchParamsV1" {
 		return false
 	}
