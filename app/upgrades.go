@@ -180,6 +180,14 @@ func (app *App) plannedUpgrades() []upgrade {
 		{name: RecordIsolationUpgradeName, afterMigrations: func(ctx sdk.Context) error {
 			return app.TaskKeeper.QueueUnrefundedTasks(ctx)
 		}},
+		// v0.6.20: parameters for the submission of audit material. No
+		// migration, store, module version or parameter change:
+		// late_unsubmitted_rule stays 0, the rule in force before, until
+		// governance changes it.
+		//
+		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): an
+		// old binary refuses a parameter update that carries the new fields.
+		{name: TaskLifecycleUpgradeName},
 	}
 }
 
@@ -187,6 +195,11 @@ func (app *App) plannedUpgrades() []upgrade {
 // binary whose block steps isolate a failing record and which retries the
 // refund of a task that was closed in quarantine without one.
 const RecordIsolationUpgradeName = "v0.6.19-record-isolation"
+
+// TaskLifecycleUpgradeName is the governance plan name of the
+// upgrade to the binary with the parameters for the submission of audit
+// material. It runs no migration of its own.
+const TaskLifecycleUpgradeName = "v0.6.20-task-lifecycle"
 
 // ServiceVerdictShieldGuardUpgradeName is the governance plan name of the
 // upgrade to the binary that accepts reference verdicts signed by a service

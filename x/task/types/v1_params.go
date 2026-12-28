@@ -393,7 +393,9 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	// C2: fields 170 and 171, after 152.
 	fields = append(fields, v1C2VerificationTailCanonicalFields(v)...)
 	// C3: fields 190-192, after 171.
-	return append(fields, v1C3VerificationTailCanonicalFields(v)...)
+	fields = append(fields, v1C3VerificationTailCanonicalFields(v)...)
+	// Fields 193-198, only when one of them is set.
+	return append(fields, lateUnsubmittedCanonicalFields(v)...)
 }
 
 func v1CleanupCanonicalFields(p TaskCleanupParamsV1) []shared.CanonicalFieldV1 {

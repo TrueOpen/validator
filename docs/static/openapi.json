@@ -11280,8 +11280,37 @@
           "format": "uint64",
           "type": "string"
         },
+        "late_submission_slash_bps": {
+          "description": "Rule 1: slash of a material submitted in the late window, beyond the free\nperiods, in place of anchor_timeout_slash_bps. 0 charges nothing and books\nno late period.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_forfeit_batch": {
+          "description": "The Worker's settlement batch of the task's period is forfeited.",
+          "type": "boolean"
+        },
+        "late_unsubmitted_jail_blocks": {
+          "description": "Stop of new dispatch, counted from the height the material expired; 0 adds\nnone. While a penalty waits for its execution the Worker is stopped in any\ncase.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "late_unsubmitted_rule": {
+          "description": "V1 protocol, C2: rule for audit material that is submitted late or not at\nall. Fields 193-198 are framed in the params hash only when at least one of\nthem is set.\n0: the rule of v0.7.0; fields 194-198 must be unset.\n1: late_unsubmitted_slash_tier1_bps and fields 194-198 apply; each may be\nzero. The late window itself is the same under both rules.",
+          "format": "int64",
+          "type": "integer"
+        },
         "late_unsubmitted_slash_tier1_bps": {
           "description": "Slash of the first undelivered material inside the 30-day window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_slash_tier2_bps": {
+          "description": "Slash from the second time in the window on; 0..10000, not below tier 1.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "late_unsubmitted_tombstone_count": {
+          "description": "Count in the window from which the Worker is tombstoned; 0 never does,\notherwise 2..64.",
           "format": "int64",
           "type": "integer"
         },
