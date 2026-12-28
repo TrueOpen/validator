@@ -129,6 +129,10 @@ func TestNodeWithoutABondLeaves(t *testing.T) {
 	params.Service.UnbondRequiresNoOpenTasks = true
 	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 	operator := econNode(t, f, 0x55, 0)
+	registerTestModelProfile(t, f, "left", 1, testServiceBondMinInitial, 1)
+	modelID := testModelID(sdk.UnwrapSDKContext(f.ctx).ChainID(), hubAddress(t, 250), "left")
+	_, err = f.keeper.DeclareModelSupport(f.ctx, operator, modelID, true, true, false, 1)
+	require.NoError(t, err)
 	leave := func(open bool) error {
 		view := f.keeper.WithWorkerSettlementView(settlementViewStub{periodBlocks: 100, open: map[string]bool{operator: open}})
 		_, err := keeper.NewMsgServerImpl(view).BeginServiceUnstake(f.ctx, &types.MsgBeginServiceUnstake{OperatorAddress: operator, Amount: shared.NewAmount(0)})
@@ -142,6 +146,10 @@ func TestNodeWithoutABondLeaves(t *testing.T) {
 	bond, err = f.keeper.GetServiceBondState(f.ctx, operator)
 	require.NoError(t, err)
 	require.Equal(t, types.ServiceBondStatusExited, bond.Status)
+	support, err := f.keeper.GetModelSupportState(f.ctx, operator, modelID)
+	require.NoError(t, err)
+	require.False(t, support.DeclaredSupport || support.SupportActive)
+	requireGenesisRoundTrip(t, f)
 }
 
 // Taking out the whole bond is leaving, here as elsewhere. The node may come back
