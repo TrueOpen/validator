@@ -489,6 +489,29 @@ func closeLargeDay(b *testing.B, recordDays uint64) {
 	}
 }
 
+// A revoked order also takes back what a close that is not finished set for its record
+// day, so that the state can be exported at any time.
+func TestRevokeResetsWhatAnUnfinishedCloseCounted(t *testing.T) {
+	day := testGenesisDay
+	f := newRecordLedger(t, 500)
+	f.block(day)
+	order := f.order(1, 10, 20, 100*to1)
+	f.send(order)
+	f.send(f.order(1, 10, 20, 50*to1))
+	row := f.recordDayRow(day, 20, day)
+	row.CountedAmount, row.Reward = row.Amount, 7
+	require.NoError(t, f.k.RecordDayFlows.Set(f.last, collections.Join3(day, who(20).String(), day), row))
+	f.last = f.at(day+1, 5)
+	require.NoError(t, f.k.RevokeOrderFlow(f.last, order, who(10)))
+	row = f.recordDayRow(day, 20, day)
+	require.Equal(t, 50*to1, units(t, row.Amount))
+	require.Zero(t, units(t, row.CountedAmount))
+	require.Zero(t, row.Reward)
+	gs, err := f.k.ExportGenesis(f.last)
+	require.NoError(t, err)
+	require.NoError(t, gs.Validate())
+}
+
 // setAsideRecordLedger cannot settle its second day while *broken is set. That day has
 // flow above the limit, with check fees, of the record day before it.
 func setAsideRecordLedger(t *testing.T, broken *bool) (*ledgerFixture, uint64) {
@@ -592,6 +615,10 @@ func TestLargeDaySetAsideIsSettled(t *testing.T) {
 			}
 			f.blocks(bad+1, 2*closeAttempts+10)
 			require.Equal(t, types.DayStatus_DAY_STATUS_SET_ASIDE, f.record(bad).Status)
+			attempts := f.record(bad).FailedAttempts
+			f.retryNow(bad + 1)
+			f.blocks(bad+1, 20)
+			require.Equal(t, attempts+1, f.record(bad).FailedAttempts, "a retry that fails waits for the next one")
 			broken = false
 			f.retryNow(bad + 1)
 			require.Zero(t, f.record(bad).ClosedHeight, "it takes several blocks")
