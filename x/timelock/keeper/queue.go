@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	upgradetypes "cosmossdk.io/x/upgrade/types"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -105,6 +106,29 @@ func (k Keeper) onlyReplacesCanceller(ctx context.Context, messages []sdk.Msg, c
 	return next.Equal(&current), nil
 }
 
+// refuseKnownUpgrade refuses an upgrade this binary already has or the chain already
+// did. x/upgrade stops the chain when a plan waits for a handler that is there. The
+// handlers are a part of the binary and not of the chain, so only queueing may ask for
+// them: by the time the operation is due, some nodes may run the next one.
+func (k Keeper) refuseKnownUpgrade(ctx context.Context, messages []sdk.Msg) (uint32, error) {
+	upgrades := k.late.emergency.Upgrades
+	for i, msg := range messages {
+		upgrade, ok := msg.(*upgradetypes.MsgSoftwareUpgrade)
+		if !ok {
+			continue
+		}
+		if upgrades.HasHandler(upgrade.Plan.Name) {
+			return uint32(i), fmt.Errorf("this binary already has the upgrade %q", upgrade.Plan.Name)
+		}
+		if done, err := upgrades.GetDoneHeight(ctx, upgrade.Plan.Name); err != nil {
+			return uint32(i), err
+		} else if done != 0 {
+			return uint32(i), fmt.Errorf("the upgrade %q was done at %d", upgrade.Plan.Name, done)
+		}
+	}
+	return 0, nil
+}
+
 // queueOperation stores the messages of a passed proposal until the delay is
 // over. The delay is the one in force now; a later change does not move it.
 func (k Keeper) queueOperation(ctx context.Context, packed []*codectypes.Any) (types.QueuedOperation, error) {
@@ -121,6 +145,9 @@ func (k Keeper) queueOperation(ctx context.Context, packed []*codectypes.Any) (t
 		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
 	}
 	if index, err = k.refuseUnimplemented(ctx, messages, params.MaxOperationGas); err != nil {
+		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
+	}
+	if index, err = k.refuseKnownUpgrade(ctx, messages); err != nil {
 		return none, types.ErrInvalidOperation.Wrapf("message %d: %s", index, err)
 	}
 	protected, err := k.onlyReplacesCanceller(ctx, messages, params)
