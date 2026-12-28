@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The version of a Builder set is kept with the task.** The terminal summary
+  takes it from the task instead of the Hub. New store row
+  `task_builder_set_version`, removed with the task. Consensus-breaking; not in
+  the genesis file, which is unchanged.
+
 - **A chain can start with the native token.** `noded genesis apply-seed` takes an
   `economics` section: it turns on the native token, the economic model and fee rule 5
   with the values of a mainnet, prices every amount in `uto1`, and issues the genesis
