@@ -254,11 +254,20 @@ func TestAdmissionCheckThroughAJail(t *testing.T) {
 	require.False(t, jail(late))
 	require.Equal(t, types.ServiceBondStatusJailed, status(jailed))
 	require.Equal(t, passed, f.row(t, jailed).Status)
-	require.NoError(t, f.request(late, late))
+	key, err := f.keeper.GetCurrentServiceKey(f.ctx, shared.ParticipantTypeCortexNode, late)
+	require.NoError(t, err)
+	require.NoError(t, f.request(key.ServiceAddress, late), "the node asks by itself")
 	require.Equal(t, pending, f.row(t, late).Status)
+	_, exempt := f.keeper.V1FeeExemptCortexRole(f.ctx, key.ServiceAddress)
+	require.True(t, exempt, "with no fee")
+	holder, ok := f.keeper.ChallengeQuotaHolder(f.ctx, key.ServiceAddress)
+	require.True(t, ok, "from its allowance")
+	require.Equal(t, late, holder)
+	_, _, ok = f.keeper.ResolveActiveCortexServiceOperator(f.ctx, key.ServiceAddress)
+	require.False(t, ok)
 	requireGenesisRoundTrip(t, f.fixture)
 
-	_, err := f.keeper.ProcessDirtyCandidatePools(f.ctx, 1, 8)
+	_, err = f.keeper.ProcessDirtyCandidatePools(f.ctx, 1, 8)
 	require.NoError(t, err)
 	f.at(2, econStart+1)
 	_, err = f.keeper.ProcessCandidatePoolExpiries(f.ctx, 2, 1)
@@ -291,12 +300,18 @@ func TestAdmissionCheckThroughAJail(t *testing.T) {
 	require.Equal(t, passed, f.row(t, jailed).Status)
 
 	// ---- the last jail ends the service, and the checks with it ----
+	key, err = f.keeper.GetCurrentServiceKey(f.ctx, shared.ParticipantTypeCortexNode, free)
+	require.NoError(t, err)
 	for !jail(free) {
 		require.Equal(t, passed, f.row(t, free).Status)
 	}
 	require.Equal(t, types.ServiceBondStatusTombstoned, status(free))
 	require.Equal(t, types.AdmissionCheckState{}, f.row(t, free))
 	require.ErrorContains(t, f.request(free, free), "not in service")
+	_, exempt = f.keeper.V1FeeExemptCortexRole(f.ctx, key.ServiceAddress)
+	require.False(t, exempt)
+	_, ok = f.keeper.ChallengeQuotaHolder(f.ctx, key.ServiceAddress)
+	require.False(t, ok)
 }
 
 func TestAdmissionCheckGenesis(t *testing.T) {

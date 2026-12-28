@@ -10,9 +10,13 @@
   handler only, excludes `dispatch_weight.stakeless_admission`, and is refused by the
   check of a mainnet genesis. While it is set, an omission claim needs a member that is
   still in service. A node without a bond that has unfinished tasks cannot leave where
-  `service.unbond_requires_no_open_tasks` is on. The admission check fields and
-  `previous_key_revoked` of a genesis are refused: this version does not have those
-  rules. Consensus-breaking; a chain without the group keeps its parameter hash.
+  `service.unbond_requires_no_open_tasks` is on. With `no_bond.admission_check_rule` 1 a
+  Worker gets orders of a model only after a check order of it was verified
+  (`MsgRequestAdmissionCheck`, queries `AdmissionCheck` and `AdmissionChecks`); a check
+  order brings no penalty. A jailed node keeps its checks and may ask for one with its
+  service address, whose protocol messages now carry no fee during a jail either.
+  `previous_key_revoked` of a genesis is refused: this version does not have that rule.
+  Consensus-breaking; a chain without the group keeps its parameter hash.
   Pinned wire 0e00282a.
 
 - **The version of a Builder set is kept with the task.** The terminal summary
