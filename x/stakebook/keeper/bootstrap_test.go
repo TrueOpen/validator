@@ -181,9 +181,17 @@ func (f *bootstrapFixture) atDay(day uint64) {
 	f.ctx = f.ctx.WithBlockTime(time.Unix(int64(day*bootstrapDaySeconds), 0)).WithBlockHeight(f.ctx.BlockHeight() + 1)
 }
 
+// oneCard is what the operator verified of a GPU node, and zero in the other roles.
+func oneCard(role uint32) uint32 {
+	if role == roleGPU {
+		return 1
+	}
+	return 0
+}
+
 func (f *bootstrapFixture) lend(t *testing.T, holder sdk.AccAddress, role uint32, amount, expiry uint64) {
 	t.Helper()
-	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, expiry, 0))
+	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, expiry, oneCard(role)))
 }
 
 func (f *bootstrapFixture) held(t *testing.T, holder sdk.AccAddress, role uint32) uint64 {
@@ -330,6 +338,11 @@ func TestSeveralCardsOfOneGPUAddress(t *testing.T) {
 	require.ErrorIs(t, lend(roleValidator, 1, 2), types.ErrBootstrapInput, "only a GPU node has cards")
 	require.NoError(t, lend(roleValidator, one, 0))
 	require.ErrorIs(t, lend(roleValidator, 1, 0), types.ErrBootstrapCap)
+
+	require.ErrorContains(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, node, roleGPU, 0, day+1, 0), "extended only with its verified_cards")
+	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, node, roleGPU, 0, day+1, 4))
+	require.Equal(t, uint32(4), slot().VerifiedCards)
+	require.NoError(t, f.k.AllocateBootstrapFor(f.ctx, f.operator, node, roleValidator, 0, day+1, 0), "the others have no cards")
 
 	// Without the cluster cap, cards change nothing.
 	params, err := f.k.Params.Get(f.ctx)
@@ -1122,7 +1135,7 @@ func TestRandomBook(t *testing.T) {
 			before := f.held(t, holder, role)
 			switch random.Intn(9) {
 			case 0, 1, 2:
-				if err := f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, day+uint64(random.Intn(6)), 0); err == nil {
+				if err := f.k.AllocateBootstrapFor(f.ctx, f.operator, holder, role, amount, day+uint64(random.Intn(6)), oneCard(role)); err == nil {
 					require.Equal(t, before+amount, f.held(t, holder, role))
 				}
 			case 3:

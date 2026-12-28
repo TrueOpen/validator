@@ -295,7 +295,7 @@ func (k Keeper) AllocateBootstrapFor(ctx context.Context, operator, holder sdk.A
 // which may never come earlier than it was. The allocation id stays the same
 // for as long as the slot holds anything. verifiedCards is how many cards of a GPU
 // node the operator verified; it scales what the address may hold, and zero leaves it
-// as it is.
+// as it is, unless the loan of a GPU node is extended: that needs a new verification.
 func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64, verifiedCards uint32) (types.BootstrapSlot, error) {
 	none := types.BootstrapSlot{}
 	if !k.Enabled(ctx) {
@@ -326,6 +326,8 @@ func (k Keeper) allocateBootstrap(ctx context.Context, operator, holder sdk.AccA
 		return none, types.ErrBootstrapInput.Wrap("there is no slot to extend")
 	case verifiedCards != 0 && old.Role != types.StakeRole_STAKE_ROLE_GPU:
 		return none, types.ErrBootstrapInput.Wrap("only a GPU node has verified_cards")
+	case verifiedCards == 0 && old.Role == types.StakeRole_STAKE_ROLE_GPU && held != 0 && expiryDay > old.ExpiryDay:
+		return none, types.ErrBootstrapInput.Wrap("the loan of a GPU node is extended only with its verified_cards")
 	case amount == 0 && expiryDay == old.ExpiryDay && (verifiedCards == 0 || verifiedCards == old.VerifiedCards):
 		return none, types.ErrBootstrapInput.Wrap("the request changes nothing")
 	}
