@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
@@ -221,63 +222,83 @@ func (k Keeper) payFeeRule5Pools(ctx context.Context, plan types.SettlementPlanV
 
 // reportOrderFinal tells the day ledger about a final task and returns what the
 // settlement row records: the amount that counts for emission, why the rest does
-// not, and the day it was reported on (zero when the ledger was not told). If any lookup or the ledger itself fails the task earns no emission,
-// the reason stays unset and the event of runEconHook says why. Payment is not
-// affected.
+// not, and the day it was reported on (zero when the ledger was not told). If any lookup
+// or the ledger itself fails, the row records no emission, the reason stays unset, the
+// event of runEconHook says why, and EndBlock tries again; see econ_unreported.go.
+// Payment is not affected.
 func (k Keeper) reportOrderFinal(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee) (shared.Amount, types.EmissionExclusionReasonV1, uint64) {
 	var counted, day uint64
 	var reason types.EmissionExclusionReasonV1
-	err := k.runEconHook(ctx, "order_final", core.TaskId, func(ctx context.Context) error {
-		basis, err := k.Econ.DispatchBasis.Get(ctx, types.NewTaskKey(core.TaskId))
+	noBasis := false
+	err := k.runEconHook(ctx, "order_final", core.TaskId, func(ctx context.Context) (err error) {
+		gatewayUnpaid, err := k.gatewayShareToSecurityFund(ctx, core.TaskId)
 		if err != nil {
 			return err
 		}
-		hooks := k.econHooks()
-		if err := hooks.requireWired(); err != nil {
-			return err
-		}
-		stream, err := k.ReadStream(ctx, core.SessionId)
-		if err != nil {
-			return err
-		}
-		flow, err := k.orderFlow(core, budget, econPayer(stream, core.UserAddress), worker, econDay(ctx), basis.Kind)
-		if err != nil {
-			return err
-		}
-		if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
-			return err
-		}
-		if flow.GatewayUnpaid, err = k.gatewayShareToSecurityFund(ctx, core.TaskId); err != nil {
-			return err
-		}
-		if err := setFlowAmount(&flow, budget, counted); err != nil {
-			return err
-		}
-		if earns, err := k.checkerFeesEarn(ctx, basis, compute, counted); err != nil {
-			return err
-		} else if !earns {
-			fees = nil
-		}
-		for _, fee := range fees {
-			if fee.Gross == 0 {
-				continue
-			}
-			checker, _, err := k.canonicalAddress("checker", fee.Verifier)
-			if err != nil {
-				return err
-			}
-			flow.CheckerFees = append(flow.CheckerFees, types.OrderCheckerFee{Checker: checker, Amount: fee.Gross})
-		}
-		if compute == 0 && len(flow.CheckerFees) == 0 {
-			return nil
-		}
-		day = flow.Day
-		return hooks.Ledger.OnOrderFinal(ctx, flow)
+		counted, reason, day, err = k.writeFlow(ctx, core, budget, worker, units, compute, fees, gatewayUnpaid)
+		noBasis = errors.Is(err, errNoDispatchBasis)
+		return err
 	})
 	if err != nil {
+		if !noBasis {
+			k.queueUnreported(ctx, core.TaskId, units, compute, fees)
+		}
 		return shared.NewAmount(0), types.EmissionExclusionReasonV1_EMISSION_EXCLUSION_REASON_V1_UNSPECIFIED, 0
 	}
 	return shared.NewAmount(counted), reason, day
+}
+
+// errNoDispatchBasis is for a task that no attempt can report: nothing tells how it got
+// its Worker.
+var errNoDispatchBasis = errors.New("the task has no dispatch basis")
+
+// writeFlow applies the emission rules to an order and writes it to the day ledger.
+func (k Keeper) writeFlow(ctx context.Context, core types.TaskCoreState, budget types.TaskBudgetState, worker string, units, compute uint64, fees []V1VerifierFee, gatewayUnpaid bool) (counted uint64, reason types.EmissionExclusionReasonV1, day uint64, err error) {
+	basis, err := k.Econ.DispatchBasis.Get(ctx, types.NewTaskKey(core.TaskId))
+	if errIsNotFound(err) {
+		return 0, 0, 0, errNoDispatchBasis
+	}
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	hooks := k.econHooks()
+	if err := hooks.requireWired(); err != nil {
+		return 0, 0, 0, err
+	}
+	stream, err := k.ReadStream(ctx, core.SessionId)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	flow, err := k.orderFlow(core, budget, econPayer(stream, core.UserAddress), worker, econDay(ctx), basis.Kind)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if counted, reason, err = k.emissionAmount(ctx, hooks, flow, basis, budget, units, compute); err != nil {
+		return 0, 0, 0, err
+	}
+	flow.GatewayUnpaid = gatewayUnpaid
+	if err := setFlowAmount(&flow, budget, counted); err != nil {
+		return 0, 0, 0, err
+	}
+	if earns, err := k.checkerFeesEarn(ctx, basis, compute, counted); err != nil {
+		return 0, 0, 0, err
+	} else if !earns {
+		fees = nil
+	}
+	for _, fee := range fees {
+		if fee.Gross == 0 {
+			continue
+		}
+		checker, _, err := k.canonicalAddress("checker", fee.Verifier)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		flow.CheckerFees = append(flow.CheckerFees, types.OrderCheckerFee{Checker: checker, Amount: fee.Gross})
+	}
+	if compute == 0 && len(flow.CheckerFees) == 0 {
+		return counted, reason, 0, nil
+	}
+	return counted, reason, flow.Day, hooks.Ledger.OnOrderFinal(ctx, flow)
 }
 
 // checkerFeesEarn reports whether the check fees of an order count for emission. They
