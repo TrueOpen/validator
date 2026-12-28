@@ -112,9 +112,9 @@ func newMainnetGenesis() mainnetGenesis {
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
 		},
 		2: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY},
-		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY},
-		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
-		5: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED},
+		3: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY},
+		4: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE},
+		5: {custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE},
 	}
 	g.stakebook.Params.BootstrapOperatorAddress = custodytypes.CustodyAddress(3).String()
 	g.task.Params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(3).String()
@@ -314,7 +314,13 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES": func(g *mainnetGenesis) {
 			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 		},
-		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED":     func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:1] },
+		"must be allowed to CUSTODY_ACTION_KIND_CLAIM_VESTED": func(g *mainnetGenesis) { custodyOf(g, 4).AllowedActions = custodyOf(g, 4).AllowedActions[:1] },
+		"must be allowed to CUSTODY_ACTION_KIND_BENEFICIARY": func(g *mainnetGenesis) {
+			disallow(g, 5, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY)
+		},
+		"must be allowed to CUSTODY_ACTION_KIND_BUILDER_PAYEE": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE)
+		},
 		"vesting_grants[1].beneficiary_address must be a custody": func(g *mainnetGenesis) { g.emission.VestingGrants[1].BeneficiaryAddress = oneKey },
 		"no change of beneficiary under way":                      func(g *mainnetGenesis) { g.emission.VestingGrants[0].PendingBeneficiaryAddress = oneKey },
 		"FOUNDATION must be a custody":                            func(g *mainnetGenesis) { g.emission.BuilderPayees[0].PayeeAddress = oneKey },

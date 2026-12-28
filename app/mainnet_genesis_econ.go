@@ -588,7 +588,9 @@ func checkMainnetCustody(chainID string, custody custodytypes.GenesisState, bank
 
 // checkMainnetSeats requires a custody account, which acts only when several members
 // agree, wherever one address holds a power over other people's money: a single key
-// must not. The chain has no multisig keys, so nothing else can stand for several.
+// must not. The chain has no multisig keys, so nothing else can stand for several. The
+// account must also be able to give its place to another one, since what an account may
+// do is fixed at genesis.
 func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes.GenesisState, task tasktypes.GenesisState, stakebook stakebooktypes.GenesisState, emission emissiontypes.GenesisState) error {
 	type kind = custodytypes.CustodyActionKind
 	type seat struct {
@@ -623,6 +625,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 			needs: []kind{
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
 				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY,
 			},
 		})
 	}
@@ -633,7 +636,10 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		seats = append(seats, seat{
 			name: fmt.Sprintf("the builder payee of %s", payee.Category), address: payee.PayeeAddress,
 			private: payee.Category != emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION,
-			needs:   []kind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER},
+			needs: []kind{
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
+				custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE,
+			},
 		})
 	}
 	accounts := map[string]custodytypes.Custody{}
