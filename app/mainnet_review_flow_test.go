@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -23,10 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
-	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
-	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
@@ -36,13 +33,6 @@ const mainnetTestChainID = "trueopen-1"
 // value whose custody accounts belong to members. It is in the state right after
 // InitChain: a block of such a chain needs a VRF proof.
 func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
-	t.Helper()
-	app, err := startMainnetTestApp(t, members, time.Unix(1_800_000_000, 0))
-	require.NoError(t, err)
-	return app
-}
-
-func startMainnetTestApp(t *testing.T, members []feeExemptKey, genesisTime time.Time) (*App, error) {
 	t.Helper()
 	db := dbm.NewMemDB()
 	t.Cleanup(func() { _ = db.Close() })
@@ -77,20 +67,8 @@ func startMainnetTestApp(t *testing.T, members []feeExemptKey, genesisTime time.
 		account := &genesis.custody.Custodies[i]
 		account.Name, account.MemberAddresses, account.MemberVersion = "account", addresses, 1
 		account.Limits.DelaySeconds, account.Limits.ProposalLifetimeSeconds = 172_800, 604_800
+		account.Limits.DailyLimit, account.Limits.HotDailyLimit = shared.NewAmount(0), shared.NewAmount(0)
 	}
-	for i := range genesis.emission.VestingGrants {
-		genesis.emission.VestingGrants[i].Id, genesis.emission.VestingGrants[i].StartTime = uint64(i+1), 1_800_000_000
-	}
-	genesis.emission.BuilderPayees = nil
-	for i, id := range []uint64{5, 4, 3} {
-		genesis.emission.BuilderPayees = append(genesis.emission.BuilderPayees, emissiontypes.BuilderPayee{
-			Category: emissiontypes.BuilderCategory_BUILDER_CATEGORY_TEAM + emissiontypes.BuilderCategory(i), PayeeAddress: custodytypes.CustodyAddress(id).String(),
-		})
-	}
-	zeroUnsetAmounts(reflect.ValueOf(genesis.custody))
-	zeroUnsetAmounts(reflect.ValueOf(genesis.emission))
-	zeroUnsetAmounts(reflect.ValueOf(genesis.stakebook))
-
 	var auth authtypes.GenesisState
 	cdc.MustUnmarshalJSON(state[authtypes.ModuleName], &auth)
 	existing, err := authtypes.UnpackAccounts(auth.Accounts)
@@ -107,13 +85,6 @@ func startMainnetTestApp(t *testing.T, members []feeExemptKey, genesisTime time.
 	for _, balance := range balances {
 		addBankSupply(t, app, state, balance.Coins[0], balance.Address)
 	}
-	bootstrap, err := shared.ParseAmount(genesis.stakebook.BootstrapPool.Available)
-	require.NoError(t, err)
-	for module, amount := range map[string]uint64{
-		stakebooktypes.BootstrapPoolModuleName: bootstrap, emissiontypes.VestingModuleName: mainnetGenesisTeam + mainnetGenesisInvestors,
-	} {
-		addBankSupply(t, app, state, sdk.NewCoin(shared.NativeDenom, sdkmath.NewIntFromUint64(amount)), authtypes.NewModuleAddress(module).String())
-	}
 	consensus := *simtestutil.DefaultConsensusParams
 	evidence := *consensus.Evidence
 	evidence.MaxAgeDuration, evidence.MaxAgeNumBlocks = 24*time.Hour, 86_400
@@ -122,27 +93,11 @@ func startMainnetTestApp(t *testing.T, members []feeExemptKey, genesisTime time.
 	raw, err := json.Marshal(state)
 	require.NoError(t, err)
 	_, err = app.InitChain(&abci.RequestInitChain{
-		ChainId: mainnetTestChainID, InitialHeight: 1, Time: genesisTime,
+		ChainId: mainnetTestChainID, InitialHeight: 1, Time: time.Unix(1_800_000_000, 0),
 		ConsensusParams: &consensus, AppStateBytes: raw,
 	})
-	return app, err
-}
-
-// The first day of a new mainnet is the day it starts on.
-func TestAMainnetStartsOnItsGenesisDay(t *testing.T) {
-	var members []feeExemptKey
-	for seed := range byte(5) {
-		members = append(members, newFeeExemptKey(0x61+seed))
-	}
-	const midnight = 20_833 * 86_400
-	for at, starts := range map[int64]bool{midnight - 1: false, midnight: true, midnight + 86_399: true, midnight + 86_400: false} {
-		_, err := startMainnetTestApp(t, members, time.Unix(at, 0))
-		if starts {
-			require.NoError(t, err, at)
-		} else {
-			require.ErrorContains(t, err, "the emission bucket has genesis_day 20833, but genesis_time is on day", at)
-		}
-	}
+	require.NoError(t, err)
+	return app
 }
 
 // On a chain with real value, whose nodes ask for a fee, three of the five members
@@ -155,7 +110,7 @@ func TestThreeOfFiveReviewPenaltiesOnAMainnet(t *testing.T) {
 	app := newMainnetTestApp(t, members)
 	at := func(height int64) sdk.Context {
 		return app.NewContextLegacy(false, cmtproto.Header{Height: height, ChainID: mainnetTestChainID, Time: time.Unix(1_800_000_000+height, 0)}).
-			WithMinGasPrices(sdk.NewDecCoins(sdk.NewDecCoinFromDec(shared.NativeDenom, sdkmath.LegacyMustNewDecFromStr("0.005"))))
+			WithMinGasPrices(sdk.NewDecCoins(sdk.NewDecCoinFromDec(hubtypes.DefaultBusinessDenom, sdkmath.LegacyMustNewDecFromStr("0.005"))))
 	}
 	ctx := at(1)
 	params, err := app.TaskKeeper.Params.Get(ctx)
@@ -213,7 +168,7 @@ func TestStoppingAHotKeyFitsTheExemptGas(t *testing.T) {
 	}
 	app := newMainnetTestApp(t, members)
 	ctx := app.NewContextLegacy(false, cmtproto.Header{Height: 2, ChainID: mainnetTestChainID, Time: time.Unix(1_800_000_000, 0)}).
-		WithMinGasPrices(sdk.NewDecCoins(sdk.NewDecCoinFromDec(shared.NativeDenom, sdkmath.LegacyMustNewDecFromStr("0.005"))))
+		WithMinGasPrices(sdk.NewDecCoins(sdk.NewDecCoinFromDec(hubtypes.DefaultBusinessDenom, sdkmath.LegacyMustNewDecFromStr("0.005"))))
 
 	const id = uint64(2)
 	custody, err := app.CustodyKeeper.Custodies.Get(ctx, id)
@@ -243,7 +198,7 @@ func TestStoppingAHotKeyFitsTheExemptGas(t *testing.T) {
 	for _, member := range custody.MemberAddresses {
 		for range custodytypes.MaxOpenProposalsPerMember {
 			if open++; open < custodytypes.MaxMembers*custodytypes.MaxOpenProposalsPerMember {
-				deliver(ctx, limits(member, other(0xf1), custody.Limits.DailyLimit))
+				deliver(ctx, limits(member, "", shared.NewAmount(1)))
 			}
 		}
 	}

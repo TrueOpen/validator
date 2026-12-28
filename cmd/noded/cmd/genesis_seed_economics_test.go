@@ -20,34 +20,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	nodeapp "github.com/TrueOpen/node/app"
-	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
-	emissiontypes "github.com/TrueOpen/node/x/emission/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
-	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 func newAddress() string { return sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String() }
 
 func newEconomicsSeed() genesisSeed {
-	economics := &genesisSeedEconomics{
-		LiquidityTO1: 250_000_000, ExchangeTO1: 210_000_000, BootstrapPoolTO1: 300_000_000,
-		MaxOrderAmount: 50_000_000_000, VotingPeriodSeconds: 7 * 24 * 60 * 60, MinDeposit: 1_000_000,
-		Whitelist: []genesisSeedWhitelistEntry{{
-			Provider: "HUGGINGFACE", RepoID: "test/model", ProposerAddress: newAddress(), ProfileVersion: 1,
-			StandardSpecHash: "0x1111111111111111111111111111111111111111111111111111111111111111",
-			MinPoolStakeTO1:  1_000_000, MinEntities: 3, CapMultiplierBps: 10_000,
-			ReferenceUnitPrice: 1_000_000, ReferenceQuantity: 10_000_000,
-		}},
-	}
-	for id := uint64(1); id <= 5; id++ {
+	economics := &genesisSeedEconomics{VotingPeriodSeconds: 7 * 24 * 60 * 60, MinDeposit: 1_000_000}
+	for id := uint64(1); id <= 3; id++ {
 		custody := genesisSeedCustody{ID: id, Threshold: 3}
-		size := 5
-		if id > 3 {
-			size, custody.Threshold = 3, 2
-		}
-		for range size {
+		for range 5 {
 			custody.MemberAddresses = append(custody.MemberAddresses, newAddress())
 		}
 		economics.Custodies = append(economics.Custodies, custody)
@@ -84,27 +69,25 @@ func newSeedApp(t *testing.T, chainID string) *nodeapp.App {
 	return nodeapp.New(log.NewNopLogger(), database, nil, true, simtestutil.AppOptionsMap{flags.FlagHome: t.TempDir()}, baseapp.SetChainID(chainID))
 }
 
-// A seed with the economics section starts a chain whose supply is the genesis issue,
-// whatever the seed gives to others.
-func TestGenesisSeedStartsAChainWithTheNativeToken(t *testing.T) {
+// A seed with the economics section starts a chain with the values of a mainnet, whose
+// custody members can sign without holding a coin.
+func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 	const chainID = "trueopen-testnet-2"
 	start := time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC)
 	application := newSeedApp(t, chainID)
 	document, validator := economicsDocument(t, application, chainID, start)
 	seed := newEconomicsSeed()
-	const given = uint64(7_000_000_000_000)
-	seed.FaucetAccounts = []genesisSeedFaucetAccount{{Address: newAddress(), Balance: given}}
-	seed.HubParams = json.RawMessage(`{"reward":{"order_value_bucket_boundaries":[{"atomic_units":"1050000000"}]}}`)
 	seed.VrfKeys = []genesisSeedVrfKey{{
 		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
 	}}
-	seed.TaskParams = json.RawMessage(`{"session":{"session_min_prefund":{"atomic_units":"1050000000"}}}`)
+	seed.HubParams = json.RawMessage(`{"reward":{"min_claim_amount":{"atomic_units":"77"}}}`)
+	seed.TaskParams = json.RawMessage(`{"session":{"session_min_prefund":{"atomic_units":"1050"}}}`)
 	seed.Economics.TimelockParams = json.RawMessage(`{"delay_seconds":"3600"}`)
 	seeded, err := applyGenesisSeed(application.AppCodec(), document, seed)
 	require.NoError(t, err)
 
 	_, err = applyGenesisSeed(application.AppCodec(), seeded, seed)
-	require.ErrorContains(t, err, "has the native token already")
+	require.ErrorContains(t, err, "has these values already")
 
 	var decoded struct {
 		AppState json.RawMessage `json:"app_state"`
@@ -115,101 +98,43 @@ func TestGenesisSeedStartsAChainWithTheNativeToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 	ctx := application.GetContextForFinalizeBlock(nil)
-	require.Equal(t, "3780000000000000", application.BankKeeper.GetSupply(ctx, shared.NativeDenom).Amount.String())
-	held := func(address sdk.AccAddress) uint64 {
-		return application.BankKeeper.GetBalance(ctx, address, shared.NativeDenom).Amount.Uint64()
-	}
-	require.Equal(t, uint64(250_000_000_000_000), held(custodytypes.CustodyAddress(1)))
-	require.Equal(t, uint64(500_000_000_000_000)-given, held(custodytypes.CustodyAddress(3)), "the foundation pays for the faucet")
-	require.Equal(t, uint64(300_000_000_000_000), held(authtypes.NewModuleAddress(stakebooktypes.BootstrapPoolModuleName)))
+	require.True(t, application.BankKeeper.GetSupply(ctx, shared.NativeDenom).IsZero())
 	task, err := application.TaskKeeper.Params.Get(ctx)
 	require.NoError(t, err)
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV5, task.Fee.FeeRuleVersion)
+	require.Less(t, task.Fee.FeeRuleVersion, tasktypes.TaskFeeRuleVersionV5)
 	require.True(t, task.Verification.V1ProtocolEnabled)
-	require.Equal(t, "1050000000", task.Session.SessionMinPrefund.AtomicUnits)
-	require.Zero(t, task.Verification.MaterialLockRule)
+	require.Equal(t, custodytypes.CustodyAddress(3).String(), task.Verification.CheatReviewAuthority)
+	require.Equal(t, "1050", task.Session.SessionMinPrefund.AtomicUnits)
 	hub, err := application.HubKeeper.Params.Get(ctx)
 	require.NoError(t, err)
-	require.Equal(t, "1050000000", hub.Reward.OrderValueBucketBoundaries[0].AtomicUnits, "the seed's own values are in uto1")
-	day, err := application.EmissionKeeper.GenesisDay(ctx)
+	require.Equal(t, hubtypes.HubParamsSchemaVersionV4, hub.SchemaVersion)
+	require.False(t, hub.Phase0.NativeTokenEnabled)
+	require.Equal(t, hubtypes.DefaultBusinessDenom, hub.Phase0.BusinessDenom)
+	require.Equal(t, "77", hub.Reward.MinClaimAmount.AtomicUnits, "the seed's own values count")
+	timelock, err := application.TimelockKeeper.Params.Get(ctx)
 	require.NoError(t, err)
-	require.Equal(t, uint64(start.Unix()/86_400), day)
-	requireCustodyHandsOver(t, application, ctx)
-}
-
-// requireCustodyHandsOver moves the grant of the investors and the payments of the
-// foundation to custody 5, by the members of the accounts.
-func requireCustodyHandsOver(t *testing.T, application *nodeapp.App, ctx sdk.Context) {
-	server := custodykeeper.NewMsgServerImpl(application.CustodyKeeper)
-	act := func(id uint64, send func(member string) (uint64, error)) {
+	require.Equal(t, uint64(3_600), timelock.DelaySeconds)
+	require.Equal(t, custodytypes.CustodyAddress(1).String(), timelock.CancellerAddress)
+	for id := uint64(1); id <= 3; id++ {
 		custody, err := application.CustodyKeeper.Custodies.Get(ctx, id)
 		require.NoError(t, err)
-		proposed, err := send(custody.MemberAddresses[0])
-		require.NoError(t, err)
-		proposal, err := application.CustodyKeeper.Proposals.Get(ctx, proposed)
-		require.NoError(t, err)
-		for _, member := range custody.MemberAddresses[1:custody.Threshold] {
-			_, err = server.CustodyApprove(ctx, &custodytypes.MsgCustodyApprove{MemberAddress: member, ProposalId: proposed, CustodyId: id, ActionHash: proposal.ActionHash})
-			require.NoError(t, err)
+		require.Equal(t, uint32(3), custody.Threshold)
+		for _, member := range custody.MemberAddresses {
+			address := sdk.MustAccAddressFromBech32(member)
+			require.NotNil(t, application.AuthKeeper.GetAccount(ctx, address))
+			require.True(t, application.BankKeeper.GetAllBalances(ctx, address).IsZero())
 		}
 	}
-	const (
-		propose = custodytypes.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_PROPOSE
-		accept  = custodytypes.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT
-		grant   = uint64(2)
-	)
-	beneficiary := func(id uint64, step custodytypes.CustodyBeneficiaryStep, next string) {
-		act(id, func(member string) (uint64, error) {
-			response, err := server.CustodyBeneficiary(ctx, &custodytypes.MsgCustodyBeneficiary{MemberAddress: member, CustodyId: id, GrantId: grant, Step: step, NewBeneficiaryAddress: next})
-			if err != nil {
-				return 0, err
-			}
-			return response.ProposalId, nil
-		})
-	}
-	payee := func(id uint64, step custodytypes.CustodyBeneficiaryStep, next string) {
-		act(id, func(member string) (uint64, error) {
-			response, err := server.CustodyBuilderPayee(ctx, &custodytypes.MsgCustodyBuilderPayee{
-				MemberAddress: member, CustodyId: id, Category: custodytypes.CustodyBuilderCategory_CUSTODY_BUILDER_CATEGORY_FOUNDATION, Step: step, NewPayeeAddress: next,
-			})
-			if err != nil {
-				return 0, err
-			}
-			return response.ProposalId, nil
-		})
-	}
-	next := custodytypes.CustodyAddress(5).String()
-	beneficiary(4, propose, next)
-	payee(3, propose, next)
-	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(time.Duration(custodytypes.MinDelaySeconds) * time.Second))
-	require.NoError(t, application.CustodyKeeper.EndBlocker(ctx))
-	ctx = ctx.WithBlockTime(ctx.BlockTime().Add(time.Duration(emissiontypes.PresetBeneficiaryChangeDelay) * time.Second))
-	beneficiary(5, accept, "")
-	payee(5, accept, "")
-
-	moved, err := application.EmissionKeeper.VestingGrants.Get(ctx, grant)
-	require.NoError(t, err)
-	require.Equal(t, next, moved.BeneficiaryAddress)
-	paid, err := application.EmissionKeeper.BuilderPayees.Get(ctx, uint32(emissiontypes.BuilderCategory_BUILDER_CATEGORY_FOUNDATION))
-	require.NoError(t, err)
-	require.Equal(t, next, paid.PayeeAddress)
 }
 
 // The same seed under a mainnet name is checked as that of a mainnet, which cannot start
-// yet with fee rule 5, nor with either rule for locked material.
+// yet with either rule for locked material.
 func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	const chainID = "trueopen-1"
 	application := newSeedApp(t, chainID)
 	document, _ := economicsDocument(t, application, chainID, time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC))
-	for override, want := range map[string]string{
-		`{}`: "fee rule 5 is not ready",
-		`{"fee":{"fee_rule_version":"3","gateway_fee_bps":0,"validator_fee_bps":0,"renewal_window_seconds":"0","immediate_exposure_bps":0,"renewal_max_amount":{"atomic_units":""}}}`: "verification.material_lock_rule must be 1",
-	} {
-		seed := newEconomicsSeed()
-		seed.TaskParams = json.RawMessage(override)
-		_, err := applyGenesisSeed(application.AppCodec(), document, seed)
-		require.ErrorContains(t, err, want)
-	}
+	_, err := applyGenesisSeed(application.AppCodec(), document, newEconomicsSeed())
+	require.ErrorContains(t, err, "verification.material_lock_rule must be 1")
 }
 
 func TestGenesisSeedEconomicsRefusals(t *testing.T) {
@@ -217,15 +142,11 @@ func TestGenesisSeedEconomicsRefusals(t *testing.T) {
 	application := newSeedApp(t, chainID)
 	document, _ := economicsDocument(t, application, chainID, time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC))
 	for want, change := range map[string]func(*genesisSeedEconomics){
-		"foundation's part":                 func(e *genesisSeedEconomics) { e.LiquidityTO1 = 1_260_000_001 },
-		"more than there can be":            func(e *genesisSeedEconomics) { e.ExchangeTO1 = 1 << 63 },
 		"custody 2 is listed twice":         func(e *genesisSeedEconomics) { e.Custodies[0].ID = 2 },
-		"need members":                      func(e *genesisSeedEconomics) { e.Custodies = e.Custodies[:4] },
-		"custody 5 has no members":          func(e *genesisSeedEconomics) { e.Custodies[4].ID = 6 },
+		"need members":                      func(e *genesisSeedEconomics) { e.Custodies = e.Custodies[:2] },
+		"custody 3 has no members":          func(e *genesisSeedEconomics) { e.Custodies[2].ID = 4 },
 		"voting_period_seconds":             func(e *genesisSeedEconomics) { e.VotingPeriodSeconds = 0 },
 		"min_deposit positive":              func(e *genesisSeedEconomics) { e.MinDeposit = 0 },
-		"whitelist[0]":                      func(e *genesisSeedEconomics) { e.Whitelist[0].MinEntities = 0 },
-		"an order of the reference price":   func(e *genesisSeedEconomics) { e.Whitelist[0].ReferenceUnitPrice = 1 },
 		"decode timelock_params":            func(e *genesisSeedEconomics) { e.TimelockParams = json.RawMessage(`{"nothing":1}`) },
 		"validate timelock genesis: params": func(e *genesisSeedEconomics) { e.TimelockParams = json.RawMessage(`{"delay_seconds":"0"}`) },
 	} {

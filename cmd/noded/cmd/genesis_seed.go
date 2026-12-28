@@ -67,7 +67,7 @@ type genesisSeed struct {
 	VrfKeys []genesisSeedVrfKey `json:"vrf_keys,omitempty"`
 	// SlashingParams sets what a Validator loses for misbehaving.
 	SlashingParams genesisSeedSlashingParams `json:"slashing_params"`
-	// Economics, when set, starts the chain with the native token.
+	// Economics, when set, starts the chain at the values of a mainnet.
 	Economics *genesisSeedEconomics `json:"economics,omitempty"`
 }
 
@@ -889,7 +889,7 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 		return nil, fmt.Errorf("validate seeded hub genesis: %w", err)
 	}
 	if seed.Economics != nil {
-		if err := seed.Economics.issue(cdc, document, appState, chainID, &auth, &bank); err != nil {
+		if err := seed.Economics.addCustody(cdc, appState, businessDenom, &auth, &bank); err != nil {
 			return nil, fmt.Errorf("economics: %w", err)
 		}
 	}

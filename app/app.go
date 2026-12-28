@@ -49,11 +49,9 @@ import (
 	"github.com/TrueOpen/node/app/taskevents"
 	"github.com/TrueOpen/node/docs"
 	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
-	emissionkeeper "github.com/TrueOpen/node/x/emission/keeper"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
-	stakebookkeeper "github.com/TrueOpen/node/x/stakebook/keeper"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	timelockkeeper "github.com/TrueOpen/node/x/timelock/keeper"
 
@@ -102,8 +100,6 @@ type App struct {
 	HubKeeper          hubkeeper.Keeper
 	TaskKeeper         taskkeeper.Keeper
 	ShieldKeeper       shieldkeeper.Keeper
-	EmissionKeeper     emissionkeeper.Keeper
-	StakebookKeeper    stakebookkeeper.Keeper
 	TimelockKeeper     timelockkeeper.Keeper
 	CustodyKeeper      custodykeeper.Keeper
 	shieldV2UpgradeVK  []byte
@@ -146,11 +142,9 @@ func AppConfig() depinject.Config {
 		// The Hyperlane modules receive the guarded bank keeper rather than the
 		// raw one; see app/bridge.GuardedBankKeeper.
 		depinject.Provide(ProvideGuardedBankKeeper),
-		depinject.Provide(ProvideMintGuardedBankKeeper, ProvideNativeTokenIssuer),
-		depinject.Provide(ProvideStakebookHub),
-		depinject.Configs(StakebookHubBindings...),
+		depinject.Provide(ProvideMintGuardedBankKeeper),
 		depinject.Provide(ProvideGovernedStakingBankKeeper),
-		depinject.Provide(ProvideEvidenceStakingKeeper, ProvideEvidenceSlashingKeeper),
+		depinject.Provide(ProvideEvidenceStakingKeeper),
 		depinject.Provide(ProvideGovernedGovBankKeeper),
 		depinject.Provide(ProvideBridgeUpstream),
 		depinject.Provide(ProvideGovernanceActionReplayChecker),
@@ -158,13 +152,12 @@ func AppConfig() depinject.Config {
 		depinject.Provide(ProvideDistributionWithdrawAddrChecker),
 		depinject.Provide(ProvideVrfPoPVerifier),
 		// x/gov's default tally is not replaced here. wireEconModules puts the
-		// switch to stake voting in front of it; see app/gov_stake_tally.go.
+		// rule of the validator majority behind it; see app/gov_majority.go.
 		depinject.Configs(HyperlaneBankKeeperBindings...),
 		StakingBankKeeperBinding,
 		EvidenceStakingKeeperBinding,
-		EvidenceSlashingKeeperBinding,
 		GovernanceBankKeeperBinding,
-		depinject.Configs(EconBankKeeperBindings...),
+		MintGuardBinding,
 		depinject.Supply(
 			// supply custom module basics
 			map[string]module.AppModuleBasic{
@@ -217,7 +210,6 @@ func New(
 	app.shieldV2UpgradeVK = shieldUpgradeVK
 
 	var appModules map[string]appmodule.AppModule
-	var stakebookHub StakebookHub
 	if err := depinject.Inject(appConfig,
 		&appBuilder,
 		&appModules,
@@ -236,9 +228,6 @@ func New(
 		&app.HubKeeper,
 		&app.TaskKeeper,
 		&app.ShieldKeeper,
-		&app.EmissionKeeper,
-		&app.StakebookKeeper,
-		&stakebookHub,
 		&app.TimelockKeeper,
 		&app.CustodyKeeper,
 		&bridgeCore,
@@ -247,7 +236,7 @@ func New(
 		panic(err)
 	}
 	app.TaskKeeper.SetShieldRefundHook(app.ShieldKeeper)
-	if err := app.wireEconModules(stakebookHub); err != nil {
+	if err := app.wireEconModules(); err != nil {
 		panic(err)
 	}
 	RegisterEthereumAccountEncoding(app.legacyAmino, app.interfaceRegistry)
@@ -275,7 +264,7 @@ func New(
 	// breaker is consulted by the router for every message before its handler
 	// runs, so a closed message has no reachable route even though the upstream
 	// modules are mounted whole for their state, Genesis and Query services.
-	app.MsgServiceRouter().SetCircuit(appbridge.NewMsgClosedSet(distributionWithdrawClosedCircuit{}))
+	app.MsgServiceRouter().SetCircuit(appbridge.NewMsgClosedSet(closedCustodyMessages{distributionWithdrawClosedCircuit{}}))
 	if err := app.installBridgeAnteHandler(); err != nil {
 		panic(err)
 	}
@@ -309,7 +298,7 @@ func New(
 	}
 	app.scheduledUpgrade = scheduledUpgrade
 
-	if err := app.registerUpgrades(append(app.plannedUpgrades(), app.econModulesUpgrade())); err != nil {
+	if err := app.registerUpgrades(append(app.plannedUpgrades(), app.usdcModulesUpgrade())); err != nil {
 		panic(err)
 	}
 	if err := app.waitForEmergencyPlans(); err != nil {
@@ -346,24 +335,11 @@ func New(
 		if err := app.reconcileShieldReservedPartialWithdrawSlots(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen shield partial withdraw slots: %w", err)
 		}
-		if err := app.restoreStakeVotes(ctx); err != nil {
-			return nil, fmt.Errorf("invalid TrueOpen genesis votes: %w", err)
-		}
 		if err := app.EnsureCrossModuleReferences(ctx); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen cross-module genesis: %w", err)
 		}
-		if err := app.ensureNativeTokenState(ctx); err != nil {
-			return nil, fmt.Errorf("invalid native token genesis: %w", err)
-		}
-		if req.InitialHeight <= 1 {
-			if err := app.ensureFreshNativeSupply(ctx); err != nil {
-				return nil, fmt.Errorf("invalid native token genesis: %w", err)
-			}
-			if shieldtypes.RequiresMainnetSafeguards(req.ChainId) {
-				if err := app.ensureEmissionStartsToday(ctx); err != nil {
-					return nil, fmt.Errorf("invalid emission genesis: %w", err)
-				}
-			}
+		if err := app.ensureNoNativeToken(ctx); err != nil {
+			return nil, err
 		}
 		if err := app.trueopenInvariants.runChecks(ctx, invariantDiagnosticChecks); err != nil {
 			return nil, fmt.Errorf("invalid TrueOpen genesis invariants: %w", err)

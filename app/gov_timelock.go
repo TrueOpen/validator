@@ -35,7 +35,7 @@ import (
 
 // timelockedMsgTypeURLs lists the messages a proposal may only carry inside
 // MsgQueueTimelocked: every governed economic parameter set, every payment from a
-// protocol fund, the subsidy lists, and the gateway list. MsgUpdateTimelockParams
+// protocol fund, and the gateway list. MsgUpdateTimelockParams
 // is one of them, because a proposal could otherwise shorten the delay at once.
 //
 // The software and the voting rules are on the list since 2026-12-27 (item 12 of the
@@ -43,18 +43,11 @@ import (
 // and let the next one replace the program at once. x/staking's max_validators says
 // who can vote, x/slashing who stays a validator, and x/consensus and x/auth which
 // transactions the chain takes. All of these stay as they are while an operation waits.
-// The canceller's custody account can let a queued upgrade, and nothing else, run
-// without the rest of the wait. Withdrawing an upgrade does not wait.
+// Withdrawing an upgrade does not wait.
 //
 // TestEveryGovernanceMessageIsClassified fails when a governance message is
 // added without deciding whether it belongs here.
 var timelockedMsgTypeURLs = map[string]bool{
-	"/emission.v1.MsgUpdateEmissionParams":       true,
-	"/emission.v1.MsgSetWhitelistEntry":          true,
-	"/emission.v1.MsgSetSubsidyPayer":            true,
-	"/emission.v1.MsgSpendOverflowVault":         true,
-	"/stakebook.v1.MsgUpdateStakebookParams":     true,
-	"/stakebook.v1.MsgRemoveBlacklistEntry":      true,
 	"/timelock.v1.MsgUpdateTimelockParams":       true,
 	"/hub.v1.MsgUpdateHubParams":                 true,
 	"/hub.v1.MsgTreasurySpend":                   true,
