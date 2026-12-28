@@ -165,6 +165,12 @@ func TestMainnetGenesisNodesKeepTheMaterialOfUnsampledOrders(t *testing.T) {
 	require.NoError(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{ServiceDescriptors: []hubtypes.ServiceDescriptorState{{
 		ParticipantType: shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, OperatorAddress: "gateway",
 	}}}))
+	// The endpoint of a gateway does not stand in for that of a GPU node with the same address.
+	var both hubtypes.GenesisState
+	add(&both, "node", worker, "")
+	add(&both, "node", worker, "v2")
+	both.ServiceDescriptors[1].ParticipantType = shared.ParticipantType_PARTICIPANT_TYPE_BUILDER
+	require.ErrorContains(t, checkMainnetMaterialEndpoints(both), "GPU node node needs a material endpoint")
 
 	// The check is part of that of the whole genesis.
 	cdc := newTestApp(t).appCodec
