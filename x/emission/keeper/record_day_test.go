@@ -489,6 +489,26 @@ func closeLargeDay(b *testing.B, recordDays uint64) {
 	}
 }
 
+// The reward of a Checker is charged to the record days by the check fees of each.
+func TestCheckerRewardIsDividedOverItsRecordDays(t *testing.T) {
+	first := testGenesisDay
+	final := first + 1
+	f := newRecordLedger(t, 500)
+	f.run(first, final)
+	for _, day := range []uint64{first, final} {
+		f.bond(day, 20, 40_000_000)
+		f.bond(day, 21, 40_000_000)
+	}
+	f.sendRecorded(first, f.order(1, 10, 20, 1_000*to1, types.CheckerFee{Checker: who(21), Amount: 90 * to1}))
+	f.sendRecorded(final, f.order(1, 10, 20, 1_000*to1, types.CheckerFee{Checker: who(21), Amount: 30 * to1}))
+	f.closeDay(final)
+	early, late := f.recordDayRow(final, 21, first).Reward, f.recordDayRow(final, 21, final).Reward
+	require.NotZero(t, late)
+	require.InDelta(t, float64(3*late), float64(early), 5)
+	require.InDelta(t, float64(f.reward(final, 21, checkerRole)), float64(early+late), 5)
+	f.checkBooks()
+}
+
 // A revoked order also takes back what a close that is not finished set for its record
 // day, so that the state can be exported at any time.
 func TestRevokeResetsWhatAnUnfinishedCloseCounted(t *testing.T) {
