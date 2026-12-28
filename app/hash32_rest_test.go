@@ -177,6 +177,62 @@ func TestEncodeRESTJSONCanonicalizesEmptyNextPageToken(t *testing.T) {
 	require.Equal(t, "", page["next_page_token"])
 }
 
+// The messages of a queued operation keep their type, and their hashes are written like
+// everywhere else.
+func TestEncodeRESTJSONKeepsTheMessagesOfAQueuedOperation(t *testing.T) {
+	response, err := resolverMessage(gogoproto.HybridResolver, "timelock.v1.QueryOperationsResponse")
+	require.NoError(t, err)
+	hash := bytes.Repeat([]byte{0x33}, hash32Bytes)
+	upgrade := `{"@type":"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade","authority":"gov","plan":{"name":"next","time":"0001-01-01T00:00:00Z","height":"9","info":"","upgraded_client_state":null}}`
+	encoded, err := encodeRESTJSON([]byte(`{"operations":[{"id":"1","messages":[`+upgrade+`,{"@type":"/hub.v1.MsgDelistModel","proposer_address":"owner","model_id":"`+
+		base64.StdEncoding.EncodeToString(hash)+`"}]}],"next":"0"}`), response)
+	require.NoError(t, err)
+	var output struct {
+		Operations []struct{ Messages []json.RawMessage }
+	}
+	require.NoError(t, json.Unmarshal(encoded, &output))
+	require.Len(t, output.Operations, 1)
+	require.Len(t, output.Operations[0].Messages, 2)
+	require.JSONEq(t, upgrade, string(output.Operations[0].Messages[0]))
+	require.JSONEq(t, `{"@type":"/hub.v1.MsgDelistModel","proposer_address":"owner","model_id":"0x`+strings.Repeat("33", hash32Bytes)+`"}`, string(output.Operations[0].Messages[1]))
+}
+
+// Every message of our own that an operation can carry says how its bytes are written.
+func TestRESTBytesClosureCoversEveryMessageAnOperationCanCarry(t *testing.T) {
+	seen, checked := map[protoreflect.FullName]bool{}, 0
+	var walk func(message protoreflect.MessageDescriptor)
+	walk = func(message protoreflect.MessageDescriptor) {
+		if seen[message.FullName()] || !shared.IsContractProtoName(string(message.FullName())) {
+			return
+		}
+		seen[message.FullName()] = true
+		for i := range message.Fields().Len() {
+			switch field := message.Fields().Get(i); field.Kind() {
+			case protoreflect.BytesKind:
+				_, present, err := shared.RESTBytesEncodingOption(field)
+				require.NoError(t, err)
+				require.True(t, present, "%s has no rest_bytes_encoding", field.FullName())
+				checked++
+			case protoreflect.MessageKind:
+				walk(field.Message())
+			}
+		}
+	}
+	wireTestFiles(t).RangeFiles(func(file protoreflect.FileDescriptor) bool {
+		for i := range file.Services().Len() {
+			service := file.Services().Get(i)
+			if service.Name() != "Msg" || !shared.IsContractProtoName(string(service.FullName())) {
+				continue
+			}
+			for j := range service.Methods().Len() {
+				walk(service.Methods().Get(j).Input())
+			}
+		}
+		return true
+	})
+	require.NotZero(t, checked)
+}
+
 func TestRESTBytesDescriptorIdentityKeepsSameNameFieldsDistinct(t *testing.T) {
 	files := wireTestFiles(t)
 	// canonical_evidence_digest is the pair to check because the two carriers sit
