@@ -80,5 +80,6 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 	})
 	k.v1C2EndBlock(ctx, height, params)
 	k.v1C3EndBlock(ctx, height)
+	k.v1RecheckEndBlock(ctx, height, params)
 	return nil
 }

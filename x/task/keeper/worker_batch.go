@@ -82,7 +82,8 @@ func (k Keeper) WriteWorkerBatch(ctx context.Context, key collections.Pair[types
 // member task is final and no withheld forfeiture marks it.
 func workerBatchPayable(batch types.WorkerBatchState) bool {
 	// pending_cheat_hold_count is zero on every batch outside the V1 protocol.
-	return batch.OpenTaskCount == 0 && len(batch.ForfeitingTaskId) == 0 && batch.PendingCheatHoldCount == 0
+	// recheck_selecting_count is zero while no recheck picks orders of it.
+	return batch.OpenTaskCount == 0 && len(batch.ForfeitingTaskId) == 0 && batch.PendingCheatHoldCount == 0 && batch.RecheckSelectingCount == 0
 }
 
 // resolveWithheldForfeiture ends the wait of a batch whose forfeiture the
@@ -117,6 +118,9 @@ func (k Keeper) resolveWithheldForfeiture(ctx context.Context, taskKey types.Tas
 		batch.Status = batchForfeitedCheat
 		batch.WorkerDue = shared.NewAmount(0)
 		batch.ForfeitedAmount = shared.NewAmount(forfeited + due)
+		if _, err := k.v1RecheckForfeitHeld(ctx, &batch); err != nil {
+			return err
+		}
 		if err := emitTypedEvent(ctx, &types.EventWorkerBatchForfeited{
 			OperatorAddress: batch.OperatorAddress, Period: batch.Period, Status: batchForfeitedCheat,
 			ForfeitingTaskId: append([]byte(nil), taskKey...),
@@ -432,6 +436,11 @@ func (k Keeper) closeWorkerBatchTask(
 	}
 	batch.WorkerDue = shared.NewAmount(due)
 	batch.ForfeitedAmount = shared.NewAmount(forfeited)
+	if workerBatchForfeited(batch.Status) {
+		if _, err := k.v1RecheckForfeitHeld(ctx, &batch); err != nil {
+			return err
+		}
+	}
 	return k.WriteWorkerBatch(ctx, key, batch)
 }
 

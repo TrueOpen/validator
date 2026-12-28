@@ -399,7 +399,8 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	// Fields 199, 200, 214 and 215, only when one of them is set.
 	fields = append(fields, materialLockCanonicalFields(v)...)
 	// Fields 230, 231 and 238, only when they are set.
-	return append(fields, receiptWindowCanonicalFields(v)...)
+	fields = append(fields, receiptWindowCanonicalFields(v)...)
+	return append(fields, recheckCanonicalFields(v)...)
 }
 
 func v1CleanupCanonicalFields(p TaskCleanupParamsV1) []shared.CanonicalFieldV1 {

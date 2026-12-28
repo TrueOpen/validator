@@ -145,6 +145,17 @@ func (m msgServer) reportV1DataUnavailable(ctx context.Context, req *types.MsgRe
 	if err := m.k.V1PB.DataUnavailable.Set(cache, key, report); err != nil {
 		return nil, err
 	}
+	if taskParams.Verification.RecheckOn() && report.ResolvedHeight == 0 {
+		reports, err := m.k.v1CountRecheckReports(cache, taskKey)
+		if err != nil {
+			return nil, err
+		}
+		if reports.unreachable(taskParams.Verification) {
+			if err := m.k.v1RecheckTrigger(cache, taskKey, rcReasonUnreachable, height); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if req.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID &&
 		reporter.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL {
 		if err := panel.OnWorkerEvidenceInvalid(cache, taskKey, reporter.Operator); err != nil {

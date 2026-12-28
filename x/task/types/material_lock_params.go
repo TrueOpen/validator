@@ -34,8 +34,8 @@ const (
 )
 
 // WithRecommendedMaterialLock switches the parameters to MaterialLockRuleWorker
-// at the recommended values, with the late-unsubmitted rule it requires. It is
-// not part of WithV1Recommended.
+// at the recommended values, with the late-unsubmitted, forced audit and recheck
+// rules it requires. It is not part of WithV1Recommended.
 func (p TaskParamsV1) WithRecommendedMaterialLock() TaskParamsV1 {
 	p = p.WithRecommendedLateUnsubmitted()
 	v := &p.Verification
@@ -43,7 +43,7 @@ func (p TaskParamsV1) WithRecommendedMaterialLock() TaskParamsV1 {
 	v.MaterialNoProgressBlocks = RecommendedMaterialNoProgressBlocks
 	v.EscalationExtensionsMax = RecommendedEscalationExtensionsMax
 	v.MaterialFaultMinReferences = RecommendedMaterialFaultMinReferences
-	return p
+	return p.WithRecommendedRecheck()
 }
 
 // MaterialLockedByWorker reports whether MaterialLockRuleWorker applies.

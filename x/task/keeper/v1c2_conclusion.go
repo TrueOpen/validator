@@ -38,6 +38,17 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 	if !v1TaskEnabled(params) {
 		return nil
 	}
+	if params.Verification.RecheckOn() {
+		// Before the material reports of the task are removed.
+		if err := k.v1RecheckOriginConcluded(ctx, meta, params, height); err != nil {
+			return err
+		}
+	}
+	if meta.TriggerKind != types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RECHECK {
+		if err := k.v1NoteMustAuditDelivery(ctx, meta, params); err != nil {
+			return err
+		}
+	}
 	worker, err := k.v1WorkerKey(meta.Worker)
 	if err != nil {
 		return err
