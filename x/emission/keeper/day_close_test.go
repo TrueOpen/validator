@@ -789,6 +789,7 @@ DayRecords[].LastFailureReason
 DayRecords[].Overflow
 DayRecords[].OverflowBuilderAmount
 DayRecords[].Params.MaxOrderAmount
+DayRecords[].Params.MintedDayClawbackFromDay
 DayRecords[].SetAside
 NextParams
 NextParamsMeta
@@ -797,6 +798,7 @@ OverflowVault.SpendYear
 OverflowVault.SpentInYear
 OverflowVault.SpentTotal
 Params.MaxOrderAmount
+Params.MintedDayClawbackFromDay
 ParamsMeta.EffectiveDay
 ParamsMeta.UpdatedHeight
 PendingWhitelist
