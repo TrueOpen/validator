@@ -120,30 +120,59 @@ func TestMainnetNeedsTheRecheckOfUnpaidOrders(t *testing.T) {
 }
 
 func TestMainnetGenesisNodesKeepTheMaterialOfUnsampledOrders(t *testing.T) {
-	node := func(participant shared.ParticipantType, kind hubtypes.ServiceEndpointKind, version string) hubtypes.GenesisState {
-		return hubtypes.GenesisState{ServiceDescriptors: []hubtypes.ServiceDescriptorState{{
-			ParticipantType: participant, OperatorAddress: "node-1",
-			Endpoints: []hubtypes.ServiceEndpointV1{{EndpointKind: kind, ProtocolVersion: version}},
-		}}}
-	}
 	const (
-		gpu      = shared.ParticipantType_PARTICIPANT_TYPE_CORTEX
-		material = hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL
-		health   = hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_HEALTH_HTTPS
+		none     = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_UNSPECIFIED
+		worker   = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
+		verifier = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
 	)
+	add := func(hub *hubtypes.GenesisState, operator string, role hubtypes.ServiceRoleLockV1, material string) {
+		// Every node has another endpoint first, whose version does not count.
+		endpoints := []hubtypes.ServiceEndpointV1{{EndpointKind: hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_HEALTH_HTTPS, ProtocolVersion: "v1"}}
+		if material != "" {
+			endpoints = append(endpoints, hubtypes.ServiceEndpointV1{EndpointKind: hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL, ProtocolVersion: material})
+		}
+		hub.CortexNodes = append(hub.CortexNodes, hubtypes.CortexNodeState{OperatorAddress: operator})
+		hub.ServiceBonds = append(hub.ServiceBonds, hubtypes.ServiceBondState{OperatorAddress: operator, RoleLock: role})
+		hub.ServiceDescriptors = append(hub.ServiceDescriptors, hubtypes.ServiceDescriptorState{
+			ParticipantType: shared.ParticipantType_PARTICIPANT_TYPE_CORTEX, OperatorAddress: operator, Endpoints: endpoints,
+		})
+	}
 	require.NoError(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{}))
-	require.NoError(t, checkMainnetMaterialEndpoints(node(gpu, material, "v2")))
-	require.NoError(t, checkMainnetMaterialEndpoints(node(gpu, health, "v1")), "a node without the endpoint")
-	require.NoError(t, checkMainnetMaterialEndpoints(node(shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, health, "v1")))
-	require.ErrorContains(t, checkMainnetMaterialEndpoints(node(gpu, material, "v1")), "node-1 must have protocol_version v2, got v1")
+	for _, c := range []struct {
+		role     hubtypes.ServiceRoleLockV1
+		material string
+		ok       bool
+	}{
+		{worker, "v2", true}, {worker, "v1", false}, {worker, "", false},
+		{verifier, "v2", true}, {verifier, "v1", true}, {verifier, "", true},
+		{none, "v2", true}, {none, "v1", false}, {none, "", true},
+	} {
+		var hub hubtypes.GenesisState
+		add(&hub, "good", worker, "v2")
+		add(&hub, "node", c.role, c.material)
+		err := checkMainnetMaterialEndpoints(hub)
+		if c.ok {
+			require.NoError(t, err, "%s %q", c.role, c.material)
+		} else {
+			require.ErrorContains(t, err, "GPU node node needs a material endpoint with protocol_version v2", "%s %q", c.role, c.material)
+		}
+	}
+	// A Worker without any descriptor, and a gateway, whose endpoints do not matter here.
+	require.ErrorContains(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{
+		CortexNodes:  []hubtypes.CortexNodeState{{OperatorAddress: "node"}},
+		ServiceBonds: []hubtypes.ServiceBondState{{OperatorAddress: "node", RoleLock: worker}},
+	}), "GPU node node needs a material endpoint")
+	require.NoError(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{ServiceDescriptors: []hubtypes.ServiceDescriptorState{{
+		ParticipantType: shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, OperatorAddress: "gateway",
+	}}}))
 
+	// The check is part of that of the whole genesis.
 	cdc := newTestApp(t).appCodec
 	g := newMainnetGenesis()
-	hub := node(gpu, material, "v1")
-	g.hub.ServiceDescriptors = hub.ServiceDescriptors
+	add(g.hub, "node", none, "v1")
 	raw, err := json.Marshal(g.sections(cdc))
 	require.NoError(t, err)
-	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "must have protocol_version v2", "the check is part of the genesis check")
+	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "GPU node node needs a material endpoint")
 }
 
 func TestCheckMainnetGenesisOfTheModules(t *testing.T) {

@@ -325,21 +325,40 @@ func checkMainnetNoWarpTokens(modules map[string]json.RawMessage, cdc codec.JSON
 // that keeps the material of the orders that were not sampled, until they are paid.
 const mainnetMaterialProtocolVersion = "v2"
 
-// checkMainnetMaterialEndpoints refuses a GPU node whose material endpoint says that it
-// does not keep the material of the orders that were not sampled. A recheck of such orders,
-// which a mainnet always has, would refund them all. A node without the endpoint is let
-// through: it may be a Verifier only, and as a Worker it takes no orders before it has one.
+// checkMainnetMaterialEndpoints requires that the GPU nodes of the genesis which take orders
+// keep the material of the orders that were not sampled. A recheck of such orders, which a
+// mainnet always has, refunds those whose material is gone. Nodes that register after the
+// start do not pass here.
 func checkMainnetMaterialEndpoints(hub hubtypes.GenesisState) error {
+	versions := map[string]string{}
 	for _, descriptor := range hub.ServiceDescriptors {
 		if descriptor.ParticipantType != shared.ParticipantType_PARTICIPANT_TYPE_CORTEX {
 			continue
 		}
 		for _, endpoint := range descriptor.Endpoints {
-			if endpoint.EndpointKind == hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL &&
-				endpoint.ProtocolVersion != mainnetMaterialProtocolVersion {
-				return fmt.Errorf("the material endpoint of GPU node %s must have protocol_version %s, got %s",
-					descriptor.OperatorAddress, mainnetMaterialProtocolVersion, endpoint.ProtocolVersion)
+			if endpoint.EndpointKind == hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL {
+				versions[descriptor.OperatorAddress] = endpoint.ProtocolVersion
 			}
+		}
+	}
+	roles := make(map[string]hubtypes.ServiceRoleLockV1, len(hub.ServiceBonds))
+	for _, bond := range hub.ServiceBonds {
+		roles[bond.OperatorAddress] = bond.RoleLock
+	}
+	for _, node := range hub.CortexNodes {
+		role := roles[node.OperatorAddress]
+		if role == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
+			continue
+		}
+		version, published := versions[node.OperatorAddress]
+		if !published && role != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER {
+			// Let through on purpose: a node without a role may be going to verify only,
+			// and a node takes no orders under this rule before it has the endpoint.
+			continue
+		}
+		if version != mainnetMaterialProtocolVersion {
+			return fmt.Errorf("GPU node %s needs a material endpoint with protocol_version %s, got %q",
+				node.OperatorAddress, mainnetMaterialProtocolVersion, version)
 		}
 	}
 	return nil
