@@ -183,23 +183,28 @@ func (k Keeper) retrySetAside(ctx context.Context, gate modelGateFunc) error {
 }
 
 // returnReserve puts what a day did not need of its reserve into the bucket, as far
-// as there is room. The rest is overflow of the day. It returns the bucket.
+// as there is room. The rest is overflow of the day. It returns the bucket. A day whose
+// amounts are computed keeps no more than those of its reserve: the rest went back then.
 func (k Keeper) returnReserve(ctx context.Context, record *types.DayRecord, result *types.DayResult) (types.BucketState, error) {
 	bucket, err := k.Bucket.Get(ctx)
 	if err != nil {
 		return bucket, err
 	}
-	var reserved, overflow, waterAfter, water, quota uint64
+	var reserved, pay, topUp, before, overflow, waterAfter, water, quota uint64
 	for _, field := range []struct {
 		amount shared.Amount
 		out    *uint64
 	}{
-		{record.SetAside.Reserved, &reserved}, {record.Overflow, &overflow}, {record.WaterAfter, &waterAfter},
+		{record.SetAside.Reserved, &reserved}, {record.Pay, &pay}, {record.ValidatorTopUp, &topUp},
+		{record.SetAside.Returned, &before}, {record.Overflow, &overflow}, {record.WaterAfter, &waterAfter},
 		{bucket.Water, &water}, {bucket.SupplySideStandard, &quota},
 	} {
 		if *field.out, err = shared.ParseAmount(field.amount); err != nil {
 			return bucket, err
 		}
+	}
+	if !awaitsSettlement(*record) {
+		reserved = pay + topUp
 	}
 	used := result.Paid + result.ValidatorTopUp
 	if used > reserved {
@@ -212,7 +217,7 @@ func (k Keeper) returnReserve(ctx context.Context, record *types.DayRecord, resu
 	result.OverflowBuilder, result.WaterAfter = params.OverflowBuilderPart(result.Overflow), waterAfter
 	bucket.Water = shared.NewAmount(water + returned)
 	aside := *record.SetAside
-	aside.Returned = shared.NewAmount(returned)
+	aside.Returned = shared.NewAmount(before + returned)
 	record.SetAside = &aside
 	return bucket, nil
 }
