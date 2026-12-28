@@ -38,7 +38,7 @@ func OutputStorageConfirmationDigest(chainID, builder string, sessionID []byte, 
 		}
 		hashes = append(hashes, hash)
 	}
-	object := shared.CanonicalFrameBytes(
+	object, err := shared.FlatCanonicalFrameV1(
 		hashes[0], hashes[1], hashes[2],
 		shared.EnumBE(taskDataObjectKindOutput),
 		hashes[3],
@@ -46,7 +46,10 @@ func OutputStorageConfirmationDigest(chainID, builder string, sessionID []byte, 
 		shared.Uint32BE(0), // verify_round
 		[]byte{0},          // producer_operator is absent
 		shared.EnumBE(0),   // evidence_kind
-	)
+	).Bytes()
+	if err != nil {
+		return [32]byte{}, err
+	}
 	return canonicalTaskDigestV1(
 		shared.DomainBuilderStorageConfirmationV2,
 		shared.Uint32BE(storageConfirmationSchemaVersionV1),
