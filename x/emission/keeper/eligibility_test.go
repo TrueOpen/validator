@@ -654,6 +654,68 @@ func TestOrderLimitFollowsTheWindow(t *testing.T) {
 	require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000))
 }
 
+// max_order_amount cuts what is left after the limits of the model. The samples keep
+// the size of the order, and an amount of zero sets no limit.
+func TestOrderAmountCap(t *testing.T) {
+	f := newOutlierLedger(t)
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.MaxOrderAmount = shared.NewAmount(700)
+	require.NoError(t, params.Validate())
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	f.block(testGenesisDay)
+	require.Equal(t, uint64(700), f.limit(1, 100, 1_000, 701))
+	require.Equal(t, uint64(700), f.limit(1, 100, 1_000, 700))
+	require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000), "the price limit comes first")
+	require.Equal(t, uint64(700), f.limit(1, 200, 1_000, 1_800), "both apply")
+
+	for _, none := range []shared.Amount{{}, shared.NewAmount(0)} {
+		params.MaxOrderAmount = none
+		require.NoError(t, params.Validate())
+		amount, err := params.LimitOrderAmount(1 << 63)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1<<63), amount)
+	}
+	params.MaxOrderAmount.AtomicUnits = "-1"
+	require.ErrorContains(t, params.Validate(), "max_order_amount")
+}
+
+// On a chain with real value an update leaves a limit on one order in place. Another
+// limit goes through, and so does an update of a chain that has none.
+func TestOrderAmountCapStaysWhereThereIsRealValue(t *testing.T) {
+	for _, tc := range []struct {
+		chainID  string
+		now      uint64
+		next     shared.Amount
+		accepted bool
+	}{
+		{"trueopen-1", 700, shared.NewAmount(0), false},
+		{"trueopen-1", 700, shared.Amount{}, false},
+		{"trueopen-1", 700, shared.NewAmount(1), true},
+		{"trueopen-1", 0, shared.NewAmount(0), true},
+		{"trueopen-testnet-1", 700, shared.NewAmount(0), true},
+	} {
+		f := newOutlierLedger(t)
+		params, err := f.k.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.RewardDelayDays, params.ClaimExpiryDays = minRewardDelayDays, minClaimExpiryDays
+		params.MaxOrderAmount = shared.NewAmount(tc.now)
+		require.NoError(t, f.k.Params.Set(f.ctx, params))
+		ctx := f.block(testGenesisDay).WithChainID(tc.chainID)
+		params.MaxOrderAmount = tc.next
+		_, err = NewMsgServerImpl(f.k).UpdateEmissionParams(ctx, &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params})
+		waiting, hasErr := f.k.NextParams.Has(ctx)
+		require.NoError(t, hasErr)
+		require.Equal(t, tc.accepted, waiting)
+		if tc.accepted {
+			require.NoError(t, err)
+			continue
+		}
+		require.ErrorIs(t, err, types.ErrInvalidParams)
+		require.ErrorContains(t, err, "max_order_amount stays positive")
+	}
+}
+
 // One payer counts for a bounded number of samples, and the limit is never under
 // the reference values.
 func TestOrderLimitResistsSamples(t *testing.T) {

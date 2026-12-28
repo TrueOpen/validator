@@ -37,6 +37,7 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
@@ -55,7 +56,6 @@ var directGovernanceMsgTypeURLs = []string{
 	"/hub.v1.MsgSetModelStatus",
 	"/hub.v1.MsgSetProfileStatus",
 	"/hub.v1.MsgUpdateTimeoutBucket",
-	"/shield.v1.MsgUpdateShieldCircuitStatus",
 	"/shield.v1.MsgUpdateShieldParams",
 	"/task.v1.MsgReleaseAnchorBrake",
 	"/task.v1.MsgResolvePendingCheatEffect",
@@ -145,6 +145,9 @@ func TestProposalTimelockDecorator(t *testing.T) {
 		"unwrapped block limits":     {submission(t, &consensustypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
 		"unwrapped account rules":    {submission(t, &authtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
 		"unwrapped jailing rules":    {submission(t, &slashingtypes.MsgUpdateParams{}), "must be wrapped", "must be wrapped"},
+		"unwrapped circuit status":   {submission(t, &shieldtypes.MsgUpdateShieldCircuitStatus{}), "must be wrapped", "must be wrapped"},
+		"wrapped circuit status":     {submission(t, queue(&shieldtypes.MsgUpdateShieldCircuitStatus{})), "", ""},
+		"pausing the pool":           {submission(t, &shieldtypes.MsgUpdateShieldParams{}), "", ""},
 		"wrapped upgrade":            {submission(t, queue(&upgradetypes.MsgSoftwareUpgrade{}, &govv1.MsgUpdateParams{})), "", ""},
 		"withdrawn upgrade":          {submission(t, &upgradetypes.MsgCancelUpgrade{}), "", ""},
 		"nested queue":               {submission(t, queue(queue(hub))), "cannot queue another one", "cannot queue another one"},

@@ -12,6 +12,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -77,6 +78,10 @@ func TestBootstrapFundsInTheApplication(t *testing.T) {
 	operator := sdk.MustAccAddressFromBech32(gs.Params.BootstrapOperatorAddress)
 	validator := sdk.MustAccAddressFromBech32(gs.BootstrapSlots[0].Address)
 	role := uint32(stakebooktypes.StakeRole_STAKE_ROLE_VALIDATOR)
+	require.ErrorIs(t, k.AllocateBootstrapFor(ctx, operator, validator, role, 100, 20_800), stakebooktypes.ErrNotRegistered)
+	require.NoError(t, app.StakingKeeper.SetValidator(ctx, stakingtypes.Validator{
+		OperatorAddress: sdk.ValAddress(validator).String(), Tokens: sdkmath.ZeroInt(), DelegatorShares: sdkmath.LegacyZeroDec(), MinSelfDelegation: sdkmath.OneInt(),
+	}))
 	require.NoError(t, k.AllocateBootstrapFor(ctx, operator, validator, role, 100, 20_800))
 	taken, err := k.SlashBootstrap(ctx, validator, role, 50, true)
 	require.NoError(t, err)

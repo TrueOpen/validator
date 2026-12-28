@@ -60,6 +60,7 @@ var (
 	ErrModelNotDelistable        = errors.Register(ModuleName, 1161, "model cannot be delisted by its proposer")
 	ErrInvalidTreasurySpend      = errors.Register(ModuleName, 1162, "invalid treasury spend")
 	ErrTreasurySpendLimit        = errors.Register(ModuleName, 1163, "treasury spend limit exceeded")
+	ErrBelowRaisedBondFloor      = errors.Register(ModuleName, 1164, "the bond is below a raised floor; add to it or take out all of it")
 	// Transaction policy.
 	ErrInvalidTxPolicy = errors.Register(ModuleName, 1180, "invalid transaction policy")
 	ErrTxPolicyStep    = errors.Register(ModuleName, 1181, "the transaction policy changes too much at once")

@@ -352,8 +352,10 @@ func operatorThreshold(params types.StakebookParamsV1) (uint64, error) {
 	return shared.SaturatingMulUint64(average, uint64(params.OperatorThresholdMultiple)), nil
 }
 
-func delegationCap(params types.StakebookParamsV1, self uint64) uint64 {
-	return shared.SaturatingMulUint64(self, uint64(params.DelegationCapMultiple))
+// delegationCap is the most a validator may hold for others. Only its real stake
+// counts: bootstrap funds belong to the pool and carry no loss of its own.
+func (b *validatorBook) delegationCap(params types.StakebookParamsV1) uint64 {
+	return shared.SaturatingMulUint64(b.real, uint64(params.DelegationCapMultiple))
 }
 
 // commissionAt is the commission in force at a time, inside the governed range.

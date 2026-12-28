@@ -82,6 +82,12 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 	if _, err := k.verifyDispatchMaterial(ctx, dispatchAcceptMessageName, accept, &order.EarliestSubmitHeight, &ticket.BoundChangeHeight); err != nil {
 		return row, invalidDispatchTicket(err.Error())
 	}
+	// params are still the current ones here. An accept the chain does not record
+	// under the order's mode is no ground for a claim either.
+	attestation, _ := params.Dispatch.InputAttestationRowFor(order.EarliestSubmitHeight, ticket.BoundChangeHeight)
+	if err := validateInputAttestation(attestation.Mode, ticket, accept); err != nil {
+		return row, err
+	}
 	stream, err := k.ReadStream(ctx, order.SessionId)
 	if errors.Is(err, collections.ErrNotFound) {
 		return row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE, fmt.Errorf("claim Session is absent or compacted"))

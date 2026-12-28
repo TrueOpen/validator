@@ -46,7 +46,7 @@ func (k Keeper) authorizeTaskBuilder(ctx context.Context, selection types.TaskBu
 	}
 	for _, builder := range selection.SelectedTaskBuilders {
 		if err := k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeBuilder, builder, submitter); err == nil {
-			return builder, nil
+			return builder, k.requireTaskBuilderDuty(ctx, selection.TaskId, builder)
 		}
 	}
 	return "", fmt.Errorf("submitter is not a selected Task Builder current service")
