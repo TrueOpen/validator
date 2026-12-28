@@ -73,7 +73,7 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 		if err != nil {
 			return still, err
 		}
-		if err := k.deps.Stakebook.AllocateBootstrapFor(ctx, self, holder, uint32(content.Role), amount, content.ExpiryDay); err != nil || amount == 0 {
+		if err := k.deps.Stakebook.AllocateBootstrapFor(ctx, self, holder, uint32(content.Role), amount, content.ExpiryDay, content.VerifiedCards); err != nil || amount == 0 {
 			return still, err
 		}
 		return movement{amount, moduleAddress(stakebooktypes.BootstrapPoolModuleName), content.Address}, nil

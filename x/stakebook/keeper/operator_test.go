@@ -208,7 +208,7 @@ func (f *operatorFixture) lendAs(role types.StakeRole, n int, amount uint64) {
 	pool.Available = shared.NewAmount(available + amount)
 	require.NoError(f, f.k.BootstrapPool.Set(f.ctx, pool))
 	f.host.money[f.host.GetModuleAddress(types.BootstrapPoolModuleName).String()] += amount
-	require.NoError(f, f.k.AllocateBootstrapFor(f.ctx, opAddr(250), opAddr(n), uint32(role), amount, f.today()+30))
+	require.NoError(f, f.k.AllocateBootstrapFor(f.ctx, opAddr(250), opAddr(n), uint32(role), amount, f.today()+30, 0))
 }
 
 // recorded is the newest voting power row of one source.

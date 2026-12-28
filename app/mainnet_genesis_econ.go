@@ -479,6 +479,14 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 	if days := params.StakeVotingActivationDays; days < mainnetMinStakeVotingDays {
 		return fmt.Errorf("stake_voting_activation_days must be at least %d, got %d", mainnetMinStakeVotingDays, days)
 	}
+	for _, entry := range params.BootstrapRoleCaps {
+		if entry.Role != stakebooktypes.StakeRole_STAKE_ROLE_GPU {
+			continue
+		}
+		if most, err := entry.ClusterCap(); err != nil || most != mainnetBootstrapPerCluster {
+			return fmt.Errorf("bootstrap_role_caps: per_cluster_cap of a GPU node must be %d%s, got %s", mainnetBootstrapPerCluster, shared.NativeDenom, entry.PerClusterCap.AtomicUnits)
+		}
+	}
 	// The defaults are the decided values, except these.
 	decided := stakebooktypes.DefaultParams()
 	decided.ValidatorVotesNeedMajority = true
@@ -486,9 +494,16 @@ func checkMainnetStakebook(stakebook stakebooktypes.GenesisState) error {
 	decided.BootstrapOperatorAddress = params.BootstrapOperatorAddress // see checkMainnetSeats
 	for i, entry := range decided.BootstrapRoleCaps {
 		decided.BootstrapRoleCaps[i].PerAddressCap = shared.NewAmount(mainnetBootstrapPerAddress[entry.Role])
+		if entry.Role == stakebooktypes.StakeRole_STAKE_ROLE_GPU {
+			decided.BootstrapRoleCaps[i].PerClusterCap = shared.NewAmount(mainnetBootstrapPerCluster)
+		}
 	}
 	return requireDecided(params, decided)
 }
+
+// mainnetBootstrapPerCluster is the most one GPU address may be lent with several
+// verified cards. Zero would count every address as one card.
+const mainnetBootstrapPerCluster = uint64(10_000_000_000_000)
 
 // mainnetBootstrapPerAddress is the most one address may be lent in each role. A GPU
 // node gets the bond of one card.

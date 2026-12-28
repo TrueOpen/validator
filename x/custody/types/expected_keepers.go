@@ -38,7 +38,7 @@ type EmissionKeeper interface {
 // StakebookKeeper lets a custody account act as the bootstrap operator. role
 // is a stakebook StakeRole.
 type StakebookKeeper interface {
-	AllocateBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64) error
+	AllocateBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount, expiryDay uint64, verifiedCards uint32) error
 	RecallBootstrapFor(ctx context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error
 }
 

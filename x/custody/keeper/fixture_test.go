@@ -113,8 +113,8 @@ func (h *host) call(format string, args ...any) error {
 	return h.refuse
 }
 
-func (h *host) AllocateBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount, day uint64) error {
-	return h.call("allocate %s %s %d %d %d", operator, holder, role, amount, day)
+func (h *host) AllocateBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount, day uint64, cards uint32) error {
+	return h.call("allocate %s %s %d %d %d %d", operator, holder, role, amount, day, cards)
 }
 
 func (h *host) RecallBootstrapFor(_ context.Context, operator, holder sdk.AccAddress, role uint32, amount uint64) error {
