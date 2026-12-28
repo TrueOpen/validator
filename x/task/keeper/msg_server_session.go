@@ -50,6 +50,10 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 		!req.Params.Verification.V1ProtocolEnabled && keepsV1On(sdk.UnwrapSDKContext(ctx).ChainID()) {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, "verification.v1_protocol_enabled stays true on this chain; only a software upgrade can change that")
 	}
+	if allows, rule := m.k.econHooks().AllowsMaterialLockRule, req.Params.Verification.MaterialLockRule; allows != nil &&
+		rule != current.Verification.MaterialLockRule && !allows(sdk.UnwrapSDKContext(ctx).ChainID(), rule) {
+		return nil, errorsmod.Wrapf(types.ErrTaskParamsRuntimeImmutable, "verification.material_lock_rule cannot become %d on this chain with this program", rule)
+	}
 	if field, changed := types.GenesisOnlyTaskParamsChanged(current, req.Params); changed {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsGenesisOnly, field)
 	}

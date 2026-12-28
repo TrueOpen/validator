@@ -141,6 +141,19 @@ func TestTaskEconHooksKeepV1OnWhereThereIsRealValue(t *testing.T) {
 	}
 }
 
+func TestTaskEconHooksKeepTheMaterialRuleWhereThereIsRealValue(t *testing.T) {
+	allows := newTestApp(t).taskEconHooks().AllowsMaterialLockRule
+	materialLockReady = false
+	t.Cleanup(func() { materialLockReady = true })
+	for ready, onMainnet := range map[bool]map[uint32]bool{false: {0: false, 1: false}, true: {0: false, 1: true}} {
+		materialLockReady = ready
+		for rule, allowed := range onMainnet {
+			require.Equal(t, allowed, allows("trueopen-1", rule), "rule %d, ready %t", rule, ready)
+			require.True(t, allows("trueopen-testnet-2", rule))
+		}
+	}
+}
+
 // Every field is set to a value of its own, so a field the conversion forgets or
 // swaps shows up.
 // The penalties of x/task reach the rewards of x/emission.

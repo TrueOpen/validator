@@ -285,6 +285,7 @@ func TestMissingEconHookFailsAtStart(t *testing.T) {
 		"Quota": func(h *EconHooks) { h.Quota = nil }, "Ledger": func(h *EconHooks) { h.Ledger = nil },
 		"Policy": func(h *EconHooks) { h.Policy = nil }, "Gateway": func(h *EconHooks) { h.Gateway = nil },
 		"Review": func(h *EconHooks) { h.Review = nil }, "KeepsV1On": func(h *EconHooks) { h.KeepsV1On = nil },
+		"AllowsMaterialLockRule": func(h *EconHooks) { h.AllowsMaterialLockRule = nil },
 	} {
 		hooks := stub.hooks()
 		remove(&hooks)

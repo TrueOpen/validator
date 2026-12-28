@@ -37,8 +37,14 @@ func (app *App) taskEconHooks() taskkeeper.EconHooks {
 		Gateway: app.StakebookKeeper,
 		Review:  reviewAuthority{app.CustodyKeeper},
 
-		KeepsV1On: shieldtypes.RequiresMainnetSafeguards,
+		KeepsV1On:              shieldtypes.RequiresMainnetSafeguards,
+		AllowsMaterialLockRule: allowsMaterialLockRule,
 	}
+}
+
+// allowsMaterialLockRule applies the rule of a mainnet genesis to later changes too.
+func allowsMaterialLockRule(chainID string, rule uint32) bool {
+	return !shieldtypes.RequiresMainnetSafeguards(chainID) || materialLockReady && rule == tasktypes.MaterialLockRuleWorker
 }
 
 // reviewAuthority keeps the review of penalties with several people on a chain with

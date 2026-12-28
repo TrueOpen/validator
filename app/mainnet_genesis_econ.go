@@ -114,7 +114,7 @@ var (
 // See docs/UPGRADING_economic_model.md for what has to be done first.
 const feeRule5Ready = false
 
-// materialLockReady says whether a chain with real value may start with
+// materialLockReady says whether a chain with real value may start with, or change to,
 // tasktypes.MaterialLockRuleWorker, the only rule it may have. The rule needs the recheck
 // of unpaid orders first, so until then no such chain starts. Only tests set it.
 var materialLockReady = false

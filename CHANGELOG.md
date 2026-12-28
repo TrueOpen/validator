@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On a mainnet, governance can change the Task parameter
+  `verification.material_lock_rule` only to rule 1, and not before the program
+  has the recheck of unpaid orders. Other chains are not affected.
 - **A chain can start with the native token.** `noded genesis apply-seed` takes an
   `economics` section: it turns on the native token, the economic model and fee rule 5
   with the values of a mainnet, prices every amount in `uto1`, and issues the genesis

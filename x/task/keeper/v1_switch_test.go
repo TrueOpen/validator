@@ -112,6 +112,26 @@ func TestV1StaysOnWhereThereIsRealValue(t *testing.T) {
 	}
 }
 
+// The rule for locked material changes only to one the chain allows; other changes go
+// through under any rule.
+func TestTheMaterialRuleChangesOnlyWhereAllowed(t *testing.T) {
+	f := newV1Fixture(t, false)
+	f.ctx = sdk.UnwrapSDKContext(f.ctx).WithChainID("real")
+	allowed := false
+	f.keeper.SetEconHooks(EconHooks{AllowsMaterialLockRule: func(name string, rule uint32) bool {
+		require.Equal(t, "real", name)
+		require.Equal(t, types.MaterialLockRuleWorker, rule)
+		return allowed
+	}})
+	next := f.v1Params
+	next.Verification.MaxDrawsPerBlock = 1_024
+	require.NoError(t, f.updateParams(next))
+	next = next.WithRecommendedMaterialLock()
+	require.ErrorContains(t, f.updateParams(next), "material_lock_rule cannot become 1")
+	allowed = true
+	require.NoError(t, f.updateParams(next))
+}
+
 // A Hub keeper without the V1 capabilities cannot switch the protocol on.
 func TestV1SwitchNeedsAHubThatSupportsTheDraw(t *testing.T) {
 	f := initInternalFixture(t)
