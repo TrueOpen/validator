@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	sdkmath "cosmossdk.io/math"
 	"github.com/cosmos/cosmos-sdk/client"
@@ -181,6 +182,9 @@ type genesisSeedModelSupport struct {
 type genesisSeedModel struct {
 	ProposerAddress string `json:"proposer_address"`
 	Profile         genesisSeedProfile
+	// AuditConfig is the hub.v1 ModelAuditConfigState of the model without its model_id.
+	// Without it a model is not audited until governance sets one.
+	AuditConfig json.RawMessage `json:"audit_config,omitempty"`
 }
 
 type genesisSeedProfile struct {
@@ -478,7 +482,7 @@ func validateGenesisSeed(seed genesisSeed) error {
 		if projection.MinStake.Amount.Uint64() < serviceBondMinInitial {
 			return fmt.Errorf("profile %s/%d min_stake must be at least %d", modelRef, profile.ProfileVersion, serviceBondMinInitial)
 		}
-		if seed.AccountBalance <= projection.RegistrationFee.Amount.Uint64() {
+		if fee := projection.RegistrationFee.Amount.Uint64(); fee > 0 && seed.AccountBalance <= fee {
 			return fmt.Errorf(
 				"account_balance must be greater than profile %s/%d registration fee %d",
 				modelRef, profile.ProfileVersion, projection.RegistrationFee.Amount.Uint64(),
@@ -853,6 +857,9 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	if err := appendMissingModels(&hub, &bank, seed.Models, chainID, seedHeight); err != nil {
 		return nil, err
 	}
+	if err := appendModelAuditConfigs(cdc, &hub, seed.Models, chainID); err != nil {
+		return nil, err
+	}
 	affectedModels, err := appendMissingSupports(&hub, seed, chainID, seedHeight)
 	if err != nil {
 		return nil, err
@@ -880,6 +887,11 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 			VrfAuthorizationNonce: 1,
 			RegisteredHeight:      seedHeight,
 		})
+	}
+	if hub.Params.EconomicsEnabled() {
+		if err := setModelStatusTimes(document, &hub); err != nil {
+			return nil, err
+		}
 	}
 	hub, err = hubtypes.PrepareCandidateSlotGenesis(hub)
 	if err != nil {
@@ -1321,6 +1333,61 @@ func appendMissingModels(hub *hubtypes.GenesisState, bank *banktypes.GenesisStat
 	return nil
 }
 
+// appendModelAuditConfigs adds the audit configurations of the seeded models, which a
+// genesis lists by model id. A model that has one already keeps it.
+func appendModelAuditConfigs(cdc codec.Codec, hub *hubtypes.GenesisState, models []genesisSeedModel, chainID string) error {
+	exists := make(map[string]bool, len(hub.ModelAuditConfigs))
+	for _, config := range hub.ModelAuditConfigs {
+		exists[string(config.ModelId)] = true
+	}
+	for i, model := range models {
+		if len(model.AuditConfig) == 0 {
+			continue
+		}
+		modelID, err := genesisSeedModelID(chainID, model)
+		if err != nil {
+			return err
+		}
+		if exists[string(modelID)] {
+			continue
+		}
+		var config hubtypes.ModelAuditConfigState
+		if err := cdc.UnmarshalJSON(model.AuditConfig, &config); err != nil {
+			return fmt.Errorf("models[%d].audit_config: %w", i, err)
+		}
+		if len(config.ModelId) != 0 {
+			return fmt.Errorf("models[%d].audit_config: leave model_id out, it follows from the model", i)
+		}
+		config.ModelId = modelID
+		if err := config.Validate(); err != nil {
+			return fmt.Errorf("models[%d].audit_config: %w", i, err)
+		}
+		if err := config.ValidateForV1(); err != nil {
+			return fmt.Errorf("models[%d].audit_config: %w", i, err)
+		}
+		exists[string(modelID)] = true
+		hub.ModelAuditConfigs = append(hub.ModelAuditConfigs, config)
+	}
+	sort.Slice(hub.ModelAuditConfigs, func(i, j int) bool {
+		return bytes.Compare(hub.ModelAuditConfigs[i].ModelId, hub.ModelAuditConfigs[j].ModelId) < 0
+	})
+	return nil
+}
+
+// setModelStatusTimes gives the models the start of the chain as the time of their status.
+func setModelStatusTimes(document map[string]json.RawMessage, hub *hubtypes.GenesisState) error {
+	var start time.Time
+	if err := json.Unmarshal(document["genesis_time"], &start); err != nil {
+		return fmt.Errorf("decode genesis_time: %w", err)
+	}
+	for i := range hub.Models {
+		if hub.Models[i].StatusSinceTime == 0 {
+			hub.Models[i].StatusSinceTime = uint64(start.Unix())
+		}
+	}
+	return nil
+}
+
 // recordGenesisRegistrationFee moves the profile registration fee into the
 // treasury module account and credits the treasury singleton.
 //
@@ -1338,6 +1405,9 @@ func recordGenesisRegistrationFee(
 	proposer string,
 	amount, _ uint64,
 ) error {
+	if amount == 0 {
+		return nil // a chain that starts without a coin
+	}
 	if err := moveGenesisFunds(bank, proposer, hubtypes.TreasuryModuleName, hub.Params.Phase0.BusinessDenom, amount); err != nil {
 		return err
 	}

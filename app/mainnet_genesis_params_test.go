@@ -23,6 +23,7 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
@@ -37,14 +38,16 @@ type mainnetGenesis struct {
 	bank     *banktypes.GenesisState
 	slashing *slashingtypes.GenesisState
 	gov      *govv1.GenesisState
+	shield   *shieldtypes.GenesisState
 }
 
 func newMainnetGenesis() mainnetGenesis {
 	g := mainnetGenesis{
 		hub: hubtypes.DefaultGenesis(), task: tasktypes.DefaultGenesis(), timelock: timelocktypes.DefaultGenesis(),
 		custody: custodytypes.DefaultGenesis(),
-		auth:    authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
+		auth:    authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(), shield: shieldtypes.DefaultGenesis(),
 	}
+	g.shield.Params.ShieldPaused = true
 	g.hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
 	g.hub.Params = g.hub.Params.WithV1C3Recommended()
 	params := &g.hub.Params
@@ -98,7 +101,7 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		hubtypes.ModuleName: cdc.MustMarshalJSON(g.hub), tasktypes.ModuleName: cdc.MustMarshalJSON(g.task),
 		timelocktypes.ModuleName: cdc.MustMarshalJSON(g.timelock), custodytypes.ModuleName: cdc.MustMarshalJSON(g.custody),
 		authtypes.ModuleName: cdc.MustMarshalJSON(g.auth), banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
-		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
+		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov), shieldtypes.ModuleName: cdc.MustMarshalJSON(g.shield),
 	}
 }
 
@@ -179,6 +182,7 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
 		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"shield_paused must be true":    func(g *mainnetGenesis) { g.shield.Params.ShieldPaused = false },
 		"business_denom must be uusdc":  func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"bridge must be left as in a default genesis": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED

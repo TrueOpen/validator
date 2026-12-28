@@ -22,6 +22,7 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
@@ -82,6 +83,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		bank     banktypes.GenesisState
 		gov      govv1.GenesisState
 		slashing slashingtypes.GenesisState
+		shield   shieldtypes.GenesisState
 	)
 	// Genesis import would skip a section without a module and say nothing.
 	for _, name := range modulesLeftOut {
@@ -114,6 +116,12 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		}},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
+		{shieldtypes.ModuleName, &shield, func() error {
+			if !shield.Params.ShieldPaused {
+				return fmt.Errorf("shield_paused must be true: governance opens the shielded pool")
+			}
+			return nil
+		}},
 	} {
 		if section.state != nil {
 			raw, ok := modules[section.name]
