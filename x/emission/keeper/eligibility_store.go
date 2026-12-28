@@ -80,7 +80,8 @@ func (s EligibilityStore) addWorkerDayFlow(ctx context.Context, day uint64, work
 
 // pruneEligibility removes the rows no later day reads.
 func (k Keeper) pruneEligibility(ctx context.Context) error {
-	bucket, err := k.Bucket.Get(ctx)
+	// The next day to settle is the last one of its ShareWindowDays days.
+	next, err := k.oldestUnsettledDay(ctx)
 	if err != nil {
 		return err
 	}
@@ -92,8 +93,6 @@ func (k Keeper) pruneEligibility(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The next day to close is the last one of its ShareWindowDays days.
-	next := bucket.Day + 1
 	if err := pruneDays(ctx, k.WorkerDayFlows, func(key collections.Pair[uint64, string]) bool { return key.K1() < next }); err != nil {
 		return err
 	}

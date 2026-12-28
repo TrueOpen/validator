@@ -61,19 +61,20 @@ func applyModelGate(ctx context.Context, gate modelGate, row *types.DayModelFlow
 
 // closeNextDay settles the oldest open day that has ended, one per block. When
 // it fails the day keeps its state, the failure is recorded, and the next block
-// tries again; later days wait, so the decay never skips one.
+// tries again. After closeAttempts failures the day is set aside, so that later
+// days do not wait for it; the decay never skips one (day_set_aside.go).
 func (k Keeper) closeNextDay(ctx context.Context, today uint64, gate modelGateFunc) error {
 	bucket, err := k.Bucket.Get(ctx)
 	if err != nil {
 		return err
 	}
-	day := bucket.Day + 1
-	if day >= today {
-		return nil
-	}
 	// The next pool takes the remainder of the day before.
 	if summing, err := k.RemainderCursor.Has(ctx); err != nil || summing {
 		return err
+	}
+	day := bucket.Day + 1
+	if day >= today {
+		return k.retrySetAside(ctx, gate)
 	}
 	record, err := k.DayRecords.Get(ctx, day)
 	if errors.Is(err, collections.ErrNotFound) {
@@ -89,6 +90,7 @@ func (k Keeper) closeNextDay(ctx context.Context, today uint64, gate modelGateFu
 		return k.settleDay(ctx, record, bucket, gate)
 	}); failure != nil {
 		k.countFailure(ctx, ledgerFailure{day: day, step: stepClose}, failure)
+		k.setAsideAfterFailures(ctx, day, bucket)
 	}
 	return nil
 }
@@ -159,9 +161,11 @@ func (k Keeper) dayModels(ctx context.Context, day uint64) (rows []types.DayMode
 
 // settleDay computes the day and divides its pools over the models, and the
 // validators' over the validators. Nothing is minted. Inside a model the
-// payees' parts follow from the stored weights and are not written.
+// payees' parts follow from the stored weights and are not written. bucket is the
+// one the day found, also for a day that was set aside.
 func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket types.BucketState, gate modelGateFunc) error {
-	if record.Status != types.DayStatus_DAY_STATUS_OPEN {
+	late := awaitsSettlement(record)
+	if record.Status != types.DayStatus_DAY_STATUS_OPEN && !late {
 		return fmt.Errorf("day %d is %s", record.Day, record.Status)
 	}
 	models, err := k.dayModels(ctx, record.Day)
@@ -234,7 +238,17 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 		return err
 	}
 
-	record.Status = types.DayStatus_DAY_STATUS_PUBLISHED
+	if late {
+		// PUBLISHED follows when its remainder is summed.
+		if bucket, err = k.returnReserve(ctx, &record, &result); err != nil {
+			return err
+		}
+	} else {
+		record.Status = types.DayStatus_DAY_STATUS_PUBLISHED
+		bucket.Water, bucket.SupplySideStandard = shared.NewAmount(next.Water), shared.NewAmount(next.SupplyQuota)
+		bucket.BuilderSideStandard, bucket.ValidatorFloor = shared.NewAmount(next.BuilderQuota), shared.NewAmount(next.ValidatorFloor)
+		bucket.Day = record.Day
+	}
 	record.ClosedHeight = uint64(sdk.UnwrapSDKContext(ctx).BlockHeight())
 	record.ValidatorTotalWeight, record.ValidatorTotalStakeWeight = validators.total, validators.totalStake.String()
 	for _, field := range []struct {
@@ -249,12 +263,9 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 		{&record.TeamAmount, result.Team}, {&record.InvestorAmount, result.Investor}, {&record.FoundationAmount, result.Foundation},
 		{&record.Overflow, result.Overflow}, {&record.OverflowBuilderAmount, result.OverflowBuilder},
 		{&record.WaterAfter, result.WaterAfter},
-		{&bucket.Water, next.Water}, {&bucket.SupplySideStandard, next.SupplyQuota},
-		{&bucket.BuilderSideStandard, next.BuilderQuota}, {&bucket.ValidatorFloor, next.ValidatorFloor},
 	} {
 		*field.out = shared.NewAmount(field.value)
 	}
-	bucket.Day = record.Day
 	if err := k.Bucket.Set(ctx, bucket); err != nil {
 		return err
 	}
@@ -264,16 +275,36 @@ func (k Keeper) settleDay(ctx context.Context, record types.DayRecord, bucket ty
 	if err := k.RemainderCursor.Set(ctx, types.DayPayeeWeight{Day: record.Day}); err != nil {
 		return err
 	}
+	if late {
+		return nil
+	}
+	return announceClosed(ctx, record)
+}
+
+func announceClosed(ctx context.Context, record types.DayRecord) error {
+	validators, builders := record.ValidatorAmount, record.TeamAmount
+	for _, part := range []struct {
+		sum    *shared.Amount
+		amount shared.Amount
+	}{{&validators, record.ValidatorTopUp}, {&builders, record.InvestorAmount}, {&builders, record.FoundationAmount}} {
+		amount, err := shared.ParseAmount(part.amount)
+		if err != nil {
+			return err
+		}
+		if err := addToAmount(part.sum, amount); err != nil {
+			return err
+		}
+	}
 	return sdk.UnwrapSDKContext(ctx).EventManager().EmitTypedEvent(&types.EventDayClosed{
 		Day: record.Day, Status: record.Status, QualifiedFlow: record.QualifiedFlow, Pay: record.Pay, GpuAmount: record.GpuAmount,
-		ValidatorAmount: shared.NewAmount(result.ValidatorShare + result.ValidatorTopUp), GatewayAmount: record.GatewayAmount,
-		BuilderAmount: shared.NewAmount(result.Team + result.Investor + result.Foundation),
-		Overflow:      record.Overflow, WaterAfter: record.WaterAfter,
+		ValidatorAmount: validators, GatewayAmount: record.GatewayAmount, BuilderAmount: builders,
+		Overflow: record.Overflow, WaterAfter: record.WaterAfter,
 	})
 }
 
 // withCarriedRemainder adds the rounding remainder of the day before to the GPU
-// node pool. Those coins are minted with the day they come from.
+// node pool. Those coins are minted with the day they come from. A day that was set
+// aside may be minted after this one, so its remainder goes to the vault instead.
 func (k Keeper) withCarriedRemainder(ctx context.Context, day, pool uint64) (uint64, error) {
 	previous, err := k.DayRecords.Get(ctx, day-1)
 	if errors.Is(err, collections.ErrNotFound) {
@@ -281,6 +312,9 @@ func (k Keeper) withCarriedRemainder(ctx context.Context, day, pool uint64) (uin
 	}
 	if err != nil {
 		return 0, err
+	}
+	if previous.SetAside != nil {
+		return pool, nil
 	}
 	carried, err := shared.ParseAmount(previous.RemainderCarried)
 	if err != nil {
@@ -421,6 +455,17 @@ func (k Keeper) sumRemainder(ctx context.Context) error {
 		return fmt.Errorf("day %d gives out %d of %d", record.Day, earned, assigned)
 	}
 	record.RemainderCarried = shared.NewAmount(assigned - earned)
+	if record.Status == types.DayStatus_DAY_STATUS_SET_ASIDE {
+		if err := k.publishLateDay(ctx, &record); err != nil {
+			return err
+		}
+		// The event of a day whose amounts were computed in time is out already.
+		if record.SetAside.Bucket != nil {
+			if err := announceClosed(ctx, record); err != nil {
+				return err
+			}
+		}
+	}
 	if err := k.DayRecords.Set(ctx, record.Day, record); err != nil {
 		return err
 	}

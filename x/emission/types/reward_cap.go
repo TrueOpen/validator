@@ -7,6 +7,9 @@ const (
 	// limit on a day, and what stayed in the bucket for it.
 	EventTypeDailyRewardCapped = "daily_reward_capped"
 	AttributeKeyOperators      = "operators"
+	// EventTypeDaySetAside reports a day later days no longer wait for, and the
+	// amount reserved for it.
+	EventTypeDaySetAside = "day_set_aside"
 
 	// RewardFlowBpsOfBond applies while EmissionParamsV1.reward_flow_bps_of_bond is
 	// zero.

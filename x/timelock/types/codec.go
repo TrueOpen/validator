@@ -15,6 +15,7 @@ var msgRegistrations = []struct {
 }{
 	{&MsgQueueTimelocked{}, "trueopen/x/timelock/MsgQueueTimelocked"},
 	{&MsgCancelTimelocked{}, "trueopen/x/timelock/MsgCancelTimelocked"},
+	{&MsgAcceptTimelockCanceller{}, "trueopen/x/timelock/MsgAcceptTimelockCanceller"},
 	{&MsgUpdateTimelockParams{}, "trueopen/x/timelock/MsgUpdateTimelockParams"},
 }
 
