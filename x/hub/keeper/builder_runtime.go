@@ -45,6 +45,19 @@ func (k Keeper) GetBuilder(ctx context.Context, address string) (types.BuilderSt
 	return state, nil
 }
 
+// IsGPUNode reports whether an address is registered as a GPU node and has not left.
+func (k Keeper) IsGPUNode(ctx context.Context, address sdk.AccAddress) (bool, error) {
+	_, live, err := k.loadCortexNode(ctx, address.String())
+	return live, err
+}
+
+// IsGateway reports whether an address is registered as a gateway, in the builder set
+// or not.
+func (k Keeper) IsGateway(ctx context.Context, address sdk.AccAddress) (bool, error) {
+	_, found, err := k.loadBuilder(ctx, address.String())
+	return found, err
+}
+
 func (k Keeper) loadBuilder(ctx context.Context, address string) (types.BuilderState, bool, error) {
 	canonical, err := k.normalizeBuilderAddress(address)
 	if err != nil {

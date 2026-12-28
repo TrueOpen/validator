@@ -21,7 +21,7 @@ import (
 //
 //	UNSELECTED_PASS, PASS, UNVERIFIED_TIMEOUT        -> round PASS: the Worker is paid
 //	GRAY, HARD_REJECT, WORKER_MATERIAL_EXPIRED,
-//	MATERIAL_UNAVAILABLE                             -> round NO_CONSENSUS: the user is refunded
+//	MATERIAL_UNAVAILABLE, RECEIPT_UNCONFIRMED        -> round NO_CONSENSUS: the user is refunded
 //
 // The settlement then moves the task's funds once, in the block of the
 // conclusion. What a conclusion means for the Worker beyond this one task
@@ -140,6 +140,8 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		if len(outcome.Fees) != 0 || outcome.UnavailableReason == types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED {
 			return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "MATERIAL_UNAVAILABLE carries a reason and pays no Verifier")
 		}
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED:
+		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "RECEIPT_UNCONFIRMED ends a wait before the draw (v1RefundWaitingReceipt)")
 	default:
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "conclusion is not registered")
 	}
@@ -360,11 +362,12 @@ func (k Keeper) v1CloseRoundOne(ctx context.Context, taskKey types.TaskKey, meta
 	zero := make([]byte, types.Hash32Len)
 	beacon := meta.DrawSeed
 	if len(beacon) != types.Hash32Len {
-		if meta.ForceClosedHeight == 0 {
+		if meta.ForceClosedHeight == 0 && meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED {
 			return 0, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no draw seed")
 		}
-		// A task closed in quarantine before its draw has no seed; the round
-		// it is refunded through selects nobody.
+		// A task closed in quarantine before its draw, or refunded because its
+		// receipt was not confirmed, has no seed; the round it is refunded
+		// through selects nobody.
 		beacon = zero
 	}
 	commitDeadline, overflowCommit := checkedHeightAdd(height, 1)

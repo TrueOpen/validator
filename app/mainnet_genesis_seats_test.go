@@ -121,7 +121,7 @@ func TestMainnetGenesisMayListTheFirstSeats(t *testing.T) {
 		"the sum of the seats": func(g *mainnetGenesis) {
 			g.stakebook.BootstrapPool.Allocated = shared.NewAmount(7*mainnetSeatAmount - 1)
 		},
-		"needs its genesis_day":                         func(g *mainnetGenesis) { g.emission.Bucket.GenesisDay = 0 },
+		"genesis_day set and day one below it":          func(g *mainnetGenesis) { g.emission.Bucket.GenesisDay = 0 },
 		"only a gateway or a validator may have a seat": func(g *mainnetGenesis) { slot(g, 0).Role = stakebooktypes.StakeRole_STAKE_ROLE_GPU },
 		"a seat has exactly 30000000000000uto1":         func(g *mainnetGenesis) { slot(g, 6).Amount = shared.NewAmount(mainnetSeatAmount + 1) },
 		"has a seat already":                            func(g *mainnetGenesis) { slot(g, 1).Address = slot(g, 0).Address },
@@ -130,7 +130,7 @@ func TestMainnetGenesisMayListTheFirstSeats(t *testing.T) {
 		"must be within 180 days after genesis_day":     func(g *mainnetGenesis) { slot(g, 2).ExpiryDay++ },
 		"got 20700":                   func(g *mainnetGenesis) { slot(g, 2).ExpiryDay = day },
 		"operator_floors needs a row": func(g *mainnetGenesis) { g.stakebook.OperatorFloors = g.stakebook.OperatorFloors[1:] },
-		"has no row of STAKE_ROLE_VALIDATOR": func(g *mainnetGenesis) {
+		"bootstrap_role_caps must be": func(g *mainnetGenesis) {
 			caps := g.stakebook.Params.BootstrapRoleCaps
 			g.stakebook.Params.BootstrapRoleCaps = []stakebooktypes.RoleCap{caps[0], caps[2], caps[3]}
 		},

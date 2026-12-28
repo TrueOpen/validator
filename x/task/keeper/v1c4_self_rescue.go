@@ -131,6 +131,9 @@ func (k Keeper) v1VerifyMaterialReceiptSignature(ctx context.Context, taskKey ty
 	if !selected {
 		return status.Error(codes.PermissionDenied, "builder_operator_address is not a Task Builder of the task")
 	}
+	if err := k.requireTaskBuilderDuty(ctx, receipt.TaskId, builder); err != nil {
+		return err
+	}
 	if receipt.ServiceAuthorizationNonce == 0 {
 		return status.Error(codes.InvalidArgument, "service_authorization_nonce must be positive")
 	}
@@ -201,6 +204,8 @@ func v1ConclusionPaysWorker(conclusion types.AuditConclusionV1) bool {
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
 		return true
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED:
+		return false
 	default:
 		return false
 	}

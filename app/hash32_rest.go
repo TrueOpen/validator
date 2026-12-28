@@ -484,6 +484,9 @@ func transformRESTMessage(message protoreflect.MessageDescriptor, value any, pat
 	if !ok {
 		return nil, fmt.Errorf("%s must be a JSON object, got %T", path, value)
 	}
+	if message.FullName() == anyMessageName {
+		return transformRESTAny(object, path)
+	}
 	seen := make(map[protoreflect.FieldNumber]bool)
 	for name, child := range object {
 		field := message.Fields().ByJSONName(name)
@@ -507,6 +510,28 @@ func transformRESTMessage(message protoreflect.MessageDescriptor, value any, pat
 			object[name] = transformed
 		}
 	}
+	return object, nil
+}
+
+const anyMessageName = protoreflect.FullName("google.protobuf.Any")
+
+// transformRESTAny converts the message inside an Any, which the gateway writes with its
+// fields next to "@type". A message of another project stays as the gateway wrote it.
+func transformRESTAny(object map[string]any, path string) (any, error) {
+	typeURL, _ := object["@type"].(string)
+	name := typeURL[strings.LastIndexByte(typeURL, '/')+1:]
+	if !shared.IsContractProtoName(name) {
+		return object, nil
+	}
+	message, err := resolverMessage(gogoproto.HybridResolver, protoreflect.FullName(name))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	delete(object, "@type")
+	if _, err := transformRESTMessage(message, object, path); err != nil {
+		return nil, err
+	}
+	object["@type"] = typeURL
 	return object, nil
 }
 

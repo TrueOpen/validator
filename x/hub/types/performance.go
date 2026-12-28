@@ -196,6 +196,15 @@ func (c *PerformanceCounterState) RevokeReject(day uint64) {
 	}
 }
 
+// RevokeDispatch undoes one counted dispatch of day that was not rejected, if
+// its slot still holds day.
+func (c *PerformanceCounterState) RevokeDispatch(day uint64) {
+	slot := &c.Days[day%PerformanceWindowDays]
+	if slot.Day == day && slot.Dispatched > slot.Rejected {
+		slot.Dispatched--
+	}
+}
+
 // AddWindow counts a Verifier window membership and whether it hand-raised.
 func (c *PerformanceCounterState) AddWindow(day uint64, handraised bool) {
 	slot := c.daySlot(day)

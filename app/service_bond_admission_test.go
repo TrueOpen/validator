@@ -24,7 +24,7 @@ func TestServiceBondQueryNamesTheEndOfBootstrapFunds(t *testing.T) {
 	const (
 		unit = uint64(1) // the pool of the fixture is small
 		day  = int64(86_400)
-		end  = int64(20_800) * day
+		end  = int64(20_700) * day
 	)
 	app := newTestApp(t)
 	state, _ := bootstrapGenesis(t, app)
@@ -54,7 +54,7 @@ func TestServiceBondQueryNamesTheEndOfBootstrapFunds(t *testing.T) {
 			}))
 			if c.lent > 0 {
 				require.NoError(t, app.StakebookKeeper.AllocateBootstrapFor(ctx, sdk.MustAccAddressFromBech32(stakebook.BootstrapOperatorAddress), node,
-					uint32(stakebooktypes.StakeRole_STAKE_ROLE_GPU), c.lent, uint64(end/day)))
+					uint32(stakebooktypes.StakeRole_STAKE_ROLE_GPU), c.lent, uint64(end/day), 1))
 			}
 			require.NoError(t, app.HubKeeper.WriteServiceBondValue(ctx, hubtypes.NewServiceBondKey(operator), hubtypes.ServiceBondState{
 				OperatorAddress: operator, ActiveBond: c.own, BondVersion: 1, Status: hubtypes.ServiceBondStatusActive,

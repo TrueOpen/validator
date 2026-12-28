@@ -28,7 +28,7 @@ func (k Keeper) propose(ctx context.Context, member string, custodyID uint64, ac
 	if err := k.checkAction(ctx, custody, action); err != nil {
 		return none, err
 	}
-	if err := k.checkOpenProposals(ctx, custodyID, member); err != nil {
+	if err := k.checkOpenProposals(ctx, custodyID, member, action); err != nil {
 		return none, err
 	}
 	now, err := unixTime(ctx)
@@ -111,9 +111,20 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if next := action.GetBuilderPayee().NewPayeeAddress; next != "" {
 			return payable(next)
 		}
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
+		return types.ErrActionRetired.Wrap(action.Kind().String())
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, types.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY, types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
 		if k.deps.Timelock == nil {
 			return types.ErrNotImplemented.Wrap("the timelock")
+		}
+		// Refused now, before others approve something that has no effect.
+		if withdraw := action.GetWithdrawEmergency(); withdraw != nil {
+			return k.deps.Timelock.CheckEmergencyOpen(ctx, withdraw.EmergencyId)
+		}
+		if veto := action.GetVetoEmergency(); veto != nil {
+			return k.deps.Timelock.CheckEmergencyOpen(ctx, veto.EmergencyId)
 		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		if k.late.penalties == nil {
@@ -152,34 +163,41 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 }
 
 // checkOpenProposals refuses one more proposal of a member who has too many open.
-// Those that a tightening of the limits closed do not count and are cleared away.
-func (k Keeper) checkOpenProposals(ctx context.Context, custodyID uint64, member string) error {
+// Those that a tightening of the limits closed do not count and are cleared away. The
+// refusal of an emergency upgrade has a place of its own, one per member and upgrade,
+// so that nothing else can take it.
+func (k Keeper) checkOpenProposals(ctx context.Context, custodyID uint64, member string, action types.CustodyAction) error {
 	var open []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewSuperPrefixedTripleRange[uint64, string, uint64](custodyID, member),
 		func(key activeKey) (bool, error) {
 			open = append(open, key.K3())
-			return len(open) >= types.MaxOpenProposalsPerMember, nil
+			return false, nil
 		}); err != nil {
 		return err
 	}
-	if len(open) < types.MaxOpenProposalsPerMember {
+	veto := action.GetVetoEmergency()
+	if veto == nil && len(open) < types.MaxOpenProposalsPerMember {
 		return nil
 	}
-	cleared := false
+	count := 0
 	for _, id := range open {
 		p, err := k.proposal(ctx, id)
 		if err != nil {
 			return err
 		}
-		if p.Active() {
-			continue
+		other := p.Action.GetVetoEmergency()
+		switch {
+		case !p.Active():
+			if err := k.closeSuperseded(ctx, p); err != nil {
+				return err
+			}
+		case other == nil:
+			count++
+		case veto != nil && other.EmergencyId == veto.EmergencyId:
+			return types.ErrTooManyProposals.Wrapf("proposal %d refuses emergency upgrade %d already", p.Id, veto.EmergencyId)
 		}
-		if err := k.closeSuperseded(ctx, p); err != nil {
-			return err
-		}
-		cleared = true
 	}
-	if !cleared {
+	if veto == nil && count >= types.MaxOpenProposalsPerMember {
 		return types.ErrTooManyProposals.Wrapf("at most %d", types.MaxOpenProposalsPerMember)
 	}
 	return nil
@@ -236,7 +254,10 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return 0, nil
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:

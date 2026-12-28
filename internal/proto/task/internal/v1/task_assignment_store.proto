@@ -30,4 +30,7 @@ message TaskAssignmentStoreState {
   uint64 record_height = 24;
   bytes dispatch_record_hash = 25;
   bytes dispatch_ticket_hash = 26;
+  bool input_attested = 27;
+  uint64 ticket_issue_height = 28;
+  uint64 attestation_rule_height = 29;
 }

@@ -132,6 +132,15 @@ func TestTaskEconHooksReachTheModules(t *testing.T) {
 	require.Equal(t, sampled+1, samples())
 }
 
+func TestTaskEconHooksKeepV1OnWhereThereIsRealValue(t *testing.T) {
+	keepsV1On := newTestApp(t).taskEconHooks().KeepsV1On
+	for chainID, keeps := range map[string]bool{
+		"trueopen-1": true, "trueopen-rehearsal-1": true, "trueopen-testnet-1": false, "trueopen-localnet-1": false, "trueopen-test-1": false,
+	} {
+		require.Equal(t, keeps, keepsV1On(chainID), chainID)
+	}
+}
+
 // Every field is set to a value of its own, so a field the conversion forgets or
 // swaps shows up.
 // The penalties of x/task reach the rewards of x/emission.
@@ -182,7 +191,7 @@ func TestTaskPenaltiesReachTheDayLedger(t *testing.T) {
 
 func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
 	flow := tasktypes.OrderFlow{
-		TaskID: []byte{9}, Day: 1, ModelID: bytes.Repeat([]byte{2}, 32), ProfileVersion: 3,
+		TaskID: []byte{9}, Day: 5, RecordDay: 4, ModelID: bytes.Repeat([]byte{2}, 32), ProfileVersion: 3,
 		Payer: sdk.AccAddress{4}, Gateway: sdk.AccAddress{5}, Worker: sdk.AccAddress{6}, ComputeAmount: 8, InferenceFee: 7,
 		CheckerFees: []tasktypes.OrderCheckerFee{{Checker: sdk.AccAddress{10}, Amount: 11}, {Checker: sdk.AccAddress{12}, Amount: 13}},
 	}
@@ -193,7 +202,7 @@ func TestEmissionOrderFlowKeepsEveryField(t *testing.T) {
 	} {
 		flow.Basis = kind
 		want := emissiontypes.OrderFlow{
-			Day: 1, ModelID: flow.ModelID, ProfileVersion: 3, Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
+			Day: 5, RecordDay: 4, ModelID: flow.ModelID, ProfileVersion: 3, Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
 			ComputeAmount: 8, InferenceFee: 7, Basis: basis,
 			CheckerFees: []emissiontypes.CheckerFee{{Checker: sdk.AccAddress{10}, Amount: 11}, {Checker: sdk.AccAddress{12}, Amount: 13}},
 		}

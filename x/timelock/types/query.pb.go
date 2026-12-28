@@ -6,6 +6,7 @@ package types
 import (
 	context "context"
 	fmt "fmt"
+	_ "github.com/cosmos/cosmos-proto"
 	_ "github.com/cosmos/cosmos-sdk/types/tx/amino"
 	_ "github.com/cosmos/gogoproto/gogoproto"
 	grpc1 "github.com/cosmos/gogoproto/grpc"
@@ -30,6 +31,201 @@ var _ = math.Inf
 // proto package needs to be updated.
 const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 
+// QueryEmergencyUpgradeRequest is the request for Query/EmergencyUpgrade.
+type QueryEmergencyUpgradeRequest struct {
+}
+
+func (m *QueryEmergencyUpgradeRequest) Reset()         { *m = QueryEmergencyUpgradeRequest{} }
+func (m *QueryEmergencyUpgradeRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryEmergencyUpgradeRequest) ProtoMessage()    {}
+func (*QueryEmergencyUpgradeRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_b2173f0b60120d26, []int{0}
+}
+func (m *QueryEmergencyUpgradeRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryEmergencyUpgradeRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryEmergencyUpgradeRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryEmergencyUpgradeRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryEmergencyUpgradeRequest.Merge(m, src)
+}
+func (m *QueryEmergencyUpgradeRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryEmergencyUpgradeRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryEmergencyUpgradeRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryEmergencyUpgradeRequest proto.InternalMessageInfo
+
+// QueryEmergencyUpgradeResponse returns the state of the emergency lane.
+type QueryEmergencyUpgradeResponse struct {
+	Enabled bool               `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	State   EmergencyLaneState `protobuf:"bytes,2,opt,name=state,proto3" json:"state"`
+	// The count of the latest proposal as it is now; empty when it is not open.
+	Tally *EmergencyTally `protobuf:"bytes,3,opt,name=tally,proto3" json:"tally,omitempty"`
+}
+
+func (m *QueryEmergencyUpgradeResponse) Reset()         { *m = QueryEmergencyUpgradeResponse{} }
+func (m *QueryEmergencyUpgradeResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryEmergencyUpgradeResponse) ProtoMessage()    {}
+func (*QueryEmergencyUpgradeResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_b2173f0b60120d26, []int{1}
+}
+func (m *QueryEmergencyUpgradeResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryEmergencyUpgradeResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryEmergencyUpgradeResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryEmergencyUpgradeResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryEmergencyUpgradeResponse.Merge(m, src)
+}
+func (m *QueryEmergencyUpgradeResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryEmergencyUpgradeResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryEmergencyUpgradeResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryEmergencyUpgradeResponse proto.InternalMessageInfo
+
+func (m *QueryEmergencyUpgradeResponse) GetEnabled() bool {
+	if m != nil {
+		return m.Enabled
+	}
+	return false
+}
+
+func (m *QueryEmergencyUpgradeResponse) GetState() EmergencyLaneState {
+	if m != nil {
+		return m.State
+	}
+	return EmergencyLaneState{}
+}
+
+func (m *QueryEmergencyUpgradeResponse) GetTally() *EmergencyTally {
+	if m != nil {
+		return m.Tally
+	}
+	return nil
+}
+
+// EmergencyTally counts the validators that agree to an emergency upgrade.
+type EmergencyTally struct {
+	// Of those that agreed, the ones that still count.
+	Agreed uint32 `protobuf:"varint,1,opt,name=agreed,proto3" json:"agreed,omitempty"`
+	// How many have to.
+	Needed      uint32 `protobuf:"varint,2,opt,name=needed,proto3" json:"needed,omitempty"`
+	AgreedPower uint64 `protobuf:"varint,3,opt,name=agreed_power,json=agreedPower,proto3" json:"agreed_power,omitempty"`
+	TotalPower  uint64 `protobuf:"varint,4,opt,name=total_power,json=totalPower,proto3" json:"total_power,omitempty"`
+	Enough      bool   `protobuf:"varint,5,opt,name=enough,proto3" json:"enough,omitempty"`
+	// When the plan may be written at the earliest; zero while too few agree.
+	EarliestPlanTime   uint64 `protobuf:"varint,6,opt,name=earliest_plan_time,json=earliestPlanTime,proto3" json:"earliest_plan_time,omitempty"`
+	EarliestPlanHeight uint64 `protobuf:"varint,7,opt,name=earliest_plan_height,json=earliestPlanHeight,proto3" json:"earliest_plan_height,omitempty"`
+}
+
+func (m *EmergencyTally) Reset()         { *m = EmergencyTally{} }
+func (m *EmergencyTally) String() string { return proto.CompactTextString(m) }
+func (*EmergencyTally) ProtoMessage()    {}
+func (*EmergencyTally) Descriptor() ([]byte, []int) {
+	return fileDescriptor_b2173f0b60120d26, []int{2}
+}
+func (m *EmergencyTally) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *EmergencyTally) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_EmergencyTally.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *EmergencyTally) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_EmergencyTally.Merge(m, src)
+}
+func (m *EmergencyTally) XXX_Size() int {
+	return m.Size()
+}
+func (m *EmergencyTally) XXX_DiscardUnknown() {
+	xxx_messageInfo_EmergencyTally.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_EmergencyTally proto.InternalMessageInfo
+
+func (m *EmergencyTally) GetAgreed() uint32 {
+	if m != nil {
+		return m.Agreed
+	}
+	return 0
+}
+
+func (m *EmergencyTally) GetNeeded() uint32 {
+	if m != nil {
+		return m.Needed
+	}
+	return 0
+}
+
+func (m *EmergencyTally) GetAgreedPower() uint64 {
+	if m != nil {
+		return m.AgreedPower
+	}
+	return 0
+}
+
+func (m *EmergencyTally) GetTotalPower() uint64 {
+	if m != nil {
+		return m.TotalPower
+	}
+	return 0
+}
+
+func (m *EmergencyTally) GetEnough() bool {
+	if m != nil {
+		return m.Enough
+	}
+	return false
+}
+
+func (m *EmergencyTally) GetEarliestPlanTime() uint64 {
+	if m != nil {
+		return m.EarliestPlanTime
+	}
+	return 0
+}
+
+func (m *EmergencyTally) GetEarliestPlanHeight() uint64 {
+	if m != nil {
+		return m.EarliestPlanHeight
+	}
+	return 0
+}
+
 // QueryParamsRequest is the request for Query/Params.
 type QueryParamsRequest struct {
 }
@@ -38,7 +234,7 @@ func (m *QueryParamsRequest) Reset()         { *m = QueryParamsRequest{} }
 func (m *QueryParamsRequest) String() string { return proto.CompactTextString(m) }
 func (*QueryParamsRequest) ProtoMessage()    {}
 func (*QueryParamsRequest) Descriptor() ([]byte, []int) {
-	return fileDescriptor_b2173f0b60120d26, []int{0}
+	return fileDescriptor_b2173f0b60120d26, []int{3}
 }
 func (m *QueryParamsRequest) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -71,13 +267,15 @@ var xxx_messageInfo_QueryParamsRequest proto.InternalMessageInfo
 type QueryParamsResponse struct {
 	Params TimelockParamsV1        `protobuf:"bytes,1,opt,name=params,proto3" json:"params"`
 	Meta   TimelockParamsMetaState `protobuf:"bytes,2,opt,name=meta,proto3" json:"meta"`
+	// See GenesisState.pending_canceller_address.
+	PendingCancellerAddress string `protobuf:"bytes,3,opt,name=pending_canceller_address,json=pendingCancellerAddress,proto3" json:"pending_canceller_address,omitempty"`
 }
 
 func (m *QueryParamsResponse) Reset()         { *m = QueryParamsResponse{} }
 func (m *QueryParamsResponse) String() string { return proto.CompactTextString(m) }
 func (*QueryParamsResponse) ProtoMessage()    {}
 func (*QueryParamsResponse) Descriptor() ([]byte, []int) {
-	return fileDescriptor_b2173f0b60120d26, []int{1}
+	return fileDescriptor_b2173f0b60120d26, []int{4}
 }
 func (m *QueryParamsResponse) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -120,6 +318,13 @@ func (m *QueryParamsResponse) GetMeta() TimelockParamsMetaState {
 	return TimelockParamsMetaState{}
 }
 
+func (m *QueryParamsResponse) GetPendingCancellerAddress() string {
+	if m != nil {
+		return m.PendingCancellerAddress
+	}
+	return ""
+}
+
 // QueryOperationRequest names one operation.
 type QueryOperationRequest struct {
 	OperationId uint64 `protobuf:"varint,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
@@ -129,7 +334,7 @@ func (m *QueryOperationRequest) Reset()         { *m = QueryOperationRequest{} }
 func (m *QueryOperationRequest) String() string { return proto.CompactTextString(m) }
 func (*QueryOperationRequest) ProtoMessage()    {}
 func (*QueryOperationRequest) Descriptor() ([]byte, []int) {
-	return fileDescriptor_b2173f0b60120d26, []int{2}
+	return fileDescriptor_b2173f0b60120d26, []int{5}
 }
 func (m *QueryOperationRequest) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -174,7 +379,7 @@ func (m *QueryOperationResponse) Reset()         { *m = QueryOperationResponse{}
 func (m *QueryOperationResponse) String() string { return proto.CompactTextString(m) }
 func (*QueryOperationResponse) ProtoMessage()    {}
 func (*QueryOperationResponse) Descriptor() ([]byte, []int) {
-	return fileDescriptor_b2173f0b60120d26, []int{3}
+	return fileDescriptor_b2173f0b60120d26, []int{6}
 }
 func (m *QueryOperationResponse) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -224,7 +429,7 @@ func (m *QueryOperationsRequest) Reset()         { *m = QueryOperationsRequest{}
 func (m *QueryOperationsRequest) String() string { return proto.CompactTextString(m) }
 func (*QueryOperationsRequest) ProtoMessage()    {}
 func (*QueryOperationsRequest) Descriptor() ([]byte, []int) {
-	return fileDescriptor_b2173f0b60120d26, []int{4}
+	return fileDescriptor_b2173f0b60120d26, []int{7}
 }
 func (m *QueryOperationsRequest) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -285,7 +490,7 @@ func (m *QueryOperationsResponse) Reset()         { *m = QueryOperationsResponse
 func (m *QueryOperationsResponse) String() string { return proto.CompactTextString(m) }
 func (*QueryOperationsResponse) ProtoMessage()    {}
 func (*QueryOperationsResponse) Descriptor() ([]byte, []int) {
-	return fileDescriptor_b2173f0b60120d26, []int{5}
+	return fileDescriptor_b2173f0b60120d26, []int{8}
 }
 func (m *QueryOperationsResponse) XXX_Unmarshal(b []byte) error {
 	return m.Unmarshal(b)
@@ -329,6 +534,9 @@ func (m *QueryOperationsResponse) GetNext() uint64 {
 }
 
 func init() {
+	proto.RegisterType((*QueryEmergencyUpgradeRequest)(nil), "timelock.v1.QueryEmergencyUpgradeRequest")
+	proto.RegisterType((*QueryEmergencyUpgradeResponse)(nil), "timelock.v1.QueryEmergencyUpgradeResponse")
+	proto.RegisterType((*EmergencyTally)(nil), "timelock.v1.EmergencyTally")
 	proto.RegisterType((*QueryParamsRequest)(nil), "timelock.v1.QueryParamsRequest")
 	proto.RegisterType((*QueryParamsResponse)(nil), "timelock.v1.QueryParamsResponse")
 	proto.RegisterType((*QueryOperationRequest)(nil), "timelock.v1.QueryOperationRequest")
@@ -340,42 +548,61 @@ func init() {
 func init() { proto.RegisterFile("timelock/v1/query.proto", fileDescriptor_b2173f0b60120d26) }
 
 var fileDescriptor_b2173f0b60120d26 = []byte{
-	// 548 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x8c, 0x94, 0x31, 0x6f, 0xd3, 0x40,
-	0x14, 0xc7, 0x73, 0x4d, 0x1a, 0x29, 0x17, 0x40, 0xe2, 0x08, 0x34, 0xb2, 0x82, 0x1b, 0x4c, 0x86,
-	0xc0, 0xe0, 0x23, 0x05, 0x31, 0x30, 0x20, 0x64, 0x26, 0x06, 0x54, 0xea, 0x56, 0x0c, 0x5d, 0xaa,
-	0x4b, 0xf3, 0x30, 0x16, 0xb1, 0xcf, 0xb1, 0xcf, 0x55, 0x2b, 0xc4, 0x00, 0x0b, 0x0b, 0x48, 0x48,
-	0x0c, 0x7c, 0x05, 0x46, 0x3e, 0x46, 0xc7, 0x4a, 0x2c, 0x4c, 0x08, 0x25, 0x48, 0x7c, 0x0d, 0xe4,
-	0xf3, 0xe5, 0xe2, 0xba, 0x10, 0x58, 0xa2, 0xcb, 0x7b, 0xef, 0xff, 0x7f, 0xbf, 0xf7, 0xf2, 0x14,
-	0xbc, 0x26, 0xfc, 0x00, 0xc6, 0x7c, 0xff, 0x05, 0x3d, 0x18, 0xd0, 0x49, 0x0a, 0xf1, 0x91, 0x1d,
-	0xc5, 0x5c, 0x70, 0xd2, 0x9c, 0x27, 0xec, 0x83, 0x81, 0x71, 0x91, 0x05, 0x7e, 0xc8, 0xa9, 0xfc,
-	0xcc, 0xf3, 0x46, 0xcb, 0xe3, 0x1e, 0x97, 0x4f, 0x9a, 0xbd, 0x54, 0xb4, 0xe3, 0x71, 0xee, 0x8d,
-	0x81, 0xb2, 0xc8, 0xa7, 0x2c, 0x0c, 0xb9, 0x60, 0xc2, 0xe7, 0x61, 0xa2, 0xb2, 0x46, 0xb1, 0x99,
-	0xf6, 0x97, 0x39, 0xab, 0x85, 0xc9, 0x56, 0xd6, 0xfe, 0x09, 0x8b, 0x59, 0x90, 0xb8, 0x30, 0x49,
-	0x21, 0x11, 0xd6, 0x27, 0x84, 0x2f, 0x9d, 0x0a, 0x27, 0x11, 0x0f, 0x13, 0x20, 0x0f, 0x70, 0x3d,
-	0x92, 0x91, 0x36, 0xea, 0xa2, 0x7e, 0x73, 0xe3, 0xaa, 0x5d, 0xc0, 0xb5, 0x77, 0xd4, 0x3b, 0x17,
-	0x3d, 0x1d, 0x38, 0x8d, 0xe3, 0xef, 0xeb, 0x95, 0xcf, 0xbf, 0xbe, 0xdc, 0x44, 0xae, 0xd2, 0x91,
-	0xfb, 0xb8, 0x16, 0x80, 0x60, 0xed, 0x15, 0xa9, 0xef, 0x2d, 0xd1, 0x3f, 0x06, 0xc1, 0xb6, 0x05,
-	0x13, 0xe0, 0xd4, 0x32, 0x1b, 0x57, 0xea, 0xac, 0x7b, 0xf8, 0xb2, 0x04, 0xdb, 0x8c, 0x20, 0x96,
-	0x43, 0x2a, 0x64, 0x72, 0x0d, 0x9f, 0xe3, 0xf3, 0xd8, 0x9e, 0x3f, 0x92, 0x80, 0x35, 0xb7, 0xa9,
-	0x63, 0x8f, 0x46, 0xd6, 0x2e, 0xbe, 0x52, 0xd6, 0xea, 0xb9, 0x1a, 0xba, 0x50, 0x8d, 0xd6, 0x39,
-	0x85, 0xb6, 0x95, 0x42, 0x0a, 0x23, 0x2d, 0x54, 0x48, 0x0b, 0x91, 0xf5, 0x16, 0x95, 0xcd, 0xe7,
-	0xcb, 0x24, 0x77, 0x70, 0x3d, 0x11, 0x4c, 0xa4, 0xf9, 0xd2, 0x2e, 0x94, 0x9c, 0x75, 0xfd, 0xb6,
-	0xac, 0x71, 0x55, 0x6d, 0x36, 0x4f, 0x22, 0x58, 0x2c, 0xf6, 0x86, 0xf0, 0x8c, 0xc7, 0x20, 0x17,
-	0x56, 0x73, 0x9b, 0x32, 0xe6, 0xc8, 0x10, 0x69, 0xe1, 0xd5, 0xb1, 0x1f, 0xf8, 0xa2, 0x5d, 0xed,
-	0xa2, 0xfe, 0x79, 0x37, 0xff, 0x62, 0x4d, 0xf0, 0xda, 0x19, 0x10, 0x35, 0xa6, 0x83, 0xb1, 0x26,
-	0xce, 0x68, 0xaa, 0xff, 0x39, 0x67, 0x41, 0x45, 0x08, 0xae, 0x85, 0x70, 0x28, 0x14, 0x8f, 0x7c,
-	0x6f, 0xbc, 0xaf, 0xe2, 0x55, 0xd9, 0x93, 0x4c, 0x70, 0x3d, 0xff, 0xf5, 0xc8, 0x7a, 0xd9, 0xb7,
-	0x74, 0x63, 0x46, 0xf7, 0xef, 0x05, 0x39, 0xae, 0xd5, 0x7b, 0xf3, 0xf5, 0xe7, 0xc7, 0x15, 0x93,
-	0x74, 0xe8, 0x4e, 0x9c, 0xc2, 0x66, 0x04, 0x21, 0x2d, 0x5e, 0xb2, 0xba, 0xa8, 0x77, 0x08, 0x37,
-	0x34, 0x30, 0xb1, 0xce, 0xba, 0x96, 0x4f, 0xc5, 0xb8, 0xbe, 0xb4, 0x46, 0x35, 0xbf, 0x2b, 0x9b,
-	0xdf, 0x22, 0xf6, 0x9f, 0x9b, 0xeb, 0x8d, 0xd0, 0x97, 0xc5, 0xb3, 0x7b, 0x45, 0x5e, 0x23, 0x8c,
-	0x17, 0xab, 0x27, 0xcb, 0x7a, 0xe9, 0x55, 0xf4, 0x96, 0x17, 0x29, 0xa2, 0xbe, 0x24, 0xb2, 0x48,
-	0xf7, 0x1f, 0x44, 0x89, 0xf3, 0xf0, 0x78, 0x6a, 0xa2, 0x93, 0xa9, 0x89, 0x7e, 0x4c, 0x4d, 0xf4,
-	0x61, 0x66, 0x56, 0x4e, 0x66, 0x66, 0xe5, 0xdb, 0xcc, 0xac, 0xec, 0xde, 0xf0, 0x7c, 0xf1, 0x3c,
-	0x1d, 0xda, 0xfb, 0x3c, 0x58, 0xb8, 0x84, 0x7c, 0x04, 0xf4, 0x70, 0x61, 0x26, 0x8e, 0x22, 0x48,
-	0x86, 0x75, 0xf9, 0x07, 0x71, 0xfb, 0x77, 0x00, 0x00, 0x00, 0xff, 0xff, 0x94, 0x96, 0x16, 0x03,
-	0xab, 0x04, 0x00, 0x00,
+	// 853 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x8c, 0x55, 0x4f, 0x6f, 0xdc, 0x44,
+	0x14, 0x8f, 0x5b, 0xef, 0x96, 0xbc, 0x25, 0x55, 0x19, 0x96, 0xc4, 0xdd, 0xa6, 0xde, 0xd4, 0x44,
+	0x22, 0xad, 0x60, 0xdd, 0x04, 0xc4, 0x01, 0x24, 0x04, 0x5b, 0x21, 0x81, 0x04, 0x6a, 0xea, 0x2c,
+	0x1c, 0x7a, 0xb1, 0x26, 0xeb, 0x87, 0xd7, 0xc2, 0x9e, 0xf1, 0xda, 0xe3, 0xd2, 0x08, 0x71, 0x80,
+	0x0b, 0x17, 0x0e, 0x08, 0xbe, 0x01, 0x27, 0xb8, 0x71, 0xe0, 0x43, 0xf4, 0x58, 0xc1, 0x85, 0x13,
+	0x42, 0x09, 0x12, 0x27, 0xbe, 0x01, 0x07, 0xe4, 0x99, 0xb1, 0xd7, 0xbb, 0x49, 0x96, 0x5c, 0x56,
+	0x7e, 0xef, 0xfd, 0x7e, 0xef, 0xfd, 0xde, 0x1f, 0xaf, 0x61, 0x43, 0x44, 0x09, 0xc6, 0x7c, 0xfc,
+	0xa9, 0xfb, 0x68, 0xd7, 0x9d, 0x16, 0x98, 0x1d, 0x0d, 0xd2, 0x8c, 0x0b, 0x4e, 0x3a, 0x55, 0x60,
+	0xf0, 0x68, 0xb7, 0xf7, 0x1c, 0x4d, 0x22, 0xc6, 0x5d, 0xf9, 0xab, 0xe2, 0xbd, 0xeb, 0x63, 0x9e,
+	0x27, 0x3c, 0xf7, 0xa5, 0xe5, 0x2a, 0x43, 0x87, 0xba, 0x21, 0x0f, 0xb9, 0xf2, 0x97, 0x4f, 0xda,
+	0xbb, 0x19, 0x72, 0x1e, 0xc6, 0xe8, 0xd2, 0x34, 0x72, 0x29, 0x63, 0x5c, 0x50, 0x11, 0x71, 0x56,
+	0x71, 0x6e, 0x34, 0x75, 0x60, 0x82, 0x59, 0x88, 0x6c, 0xac, 0xb5, 0xf4, 0x7a, 0xcd, 0x60, 0xad,
+	0x4b, 0xc6, 0x1c, 0x1b, 0x36, 0x1f, 0x94, 0xb2, 0xdf, 0xad, 0x38, 0x1f, 0xa5, 0x61, 0x46, 0x03,
+	0xf4, 0x70, 0x5a, 0x60, 0x2e, 0x9c, 0x9f, 0x0c, 0xb8, 0x79, 0x0e, 0x20, 0x4f, 0x39, 0xcb, 0x91,
+	0x58, 0x70, 0x05, 0x19, 0x3d, 0x8c, 0x31, 0xb0, 0x8c, 0x2d, 0x63, 0xe7, 0x19, 0xaf, 0x32, 0xc9,
+	0x9b, 0xd0, 0xca, 0x05, 0x15, 0x68, 0x5d, 0xda, 0x32, 0x76, 0x3a, 0x7b, 0xfd, 0x41, 0x63, 0x26,
+	0x83, 0x3a, 0xdf, 0x07, 0x94, 0xe1, 0x41, 0x09, 0x1b, 0x9a, 0x4f, 0xfe, 0xe8, 0xaf, 0x78, 0x8a,
+	0x43, 0x76, 0xa1, 0x25, 0x68, 0x1c, 0x1f, 0x59, 0x97, 0x25, 0xf9, 0xc6, 0xd9, 0xe4, 0x51, 0x09,
+	0xf1, 0x14, 0xd2, 0xf9, 0xd7, 0x80, 0xab, 0xf3, 0x11, 0xb2, 0x0e, 0x6d, 0x1a, 0x66, 0xa8, 0xb5,
+	0xad, 0x79, 0xda, 0x2a, 0xfd, 0x0c, 0x31, 0xc0, 0x40, 0x6a, 0x5b, 0xf3, 0xb4, 0x45, 0x6e, 0xc1,
+	0xb3, 0x0a, 0xe1, 0xa7, 0xfc, 0x33, 0xcc, 0x64, 0x71, 0xd3, 0xeb, 0x28, 0xdf, 0x7e, 0xe9, 0x22,
+	0x7d, 0xe8, 0x08, 0x2e, 0x68, 0xac, 0x11, 0xa6, 0x44, 0x80, 0x74, 0x29, 0xc0, 0x3a, 0xb4, 0x91,
+	0xf1, 0x22, 0x9c, 0x58, 0x2d, 0x39, 0x0f, 0x6d, 0x91, 0x97, 0x81, 0x20, 0xcd, 0xe2, 0x08, 0x73,
+	0xe1, 0xa7, 0x31, 0x65, 0x7e, 0xd9, 0x91, 0xd5, 0x96, 0xfc, 0x6b, 0x55, 0x64, 0x3f, 0xa6, 0x6c,
+	0x14, 0x25, 0x48, 0xee, 0x42, 0x77, 0x1e, 0x3d, 0xc1, 0x28, 0x9c, 0x08, 0xeb, 0x8a, 0xc4, 0x93,
+	0x26, 0xfe, 0x3d, 0x19, 0x71, 0xba, 0x40, 0xe4, 0xa6, 0xf6, 0x69, 0x46, 0x93, 0xbc, 0x5a, 0xe0,
+	0x3f, 0x06, 0x3c, 0x3f, 0xe7, 0xd6, 0x6b, 0x7b, 0x1b, 0xda, 0xa9, 0xf4, 0xc8, 0xc9, 0x74, 0xf6,
+	0x6e, 0xce, 0x0d, 0x78, 0xa4, 0x9f, 0x15, 0xe9, 0xe3, 0xdd, 0xe1, 0x6a, 0xb9, 0x9b, 0x1f, 0xff,
+	0xfe, 0xf9, 0x8e, 0xe1, 0x69, 0x1e, 0x79, 0x0b, 0xcc, 0x04, 0x05, 0xd5, 0xdb, 0xdd, 0x5e, 0xc2,
+	0xff, 0x10, 0x05, 0x6d, 0xae, 0x58, 0xf2, 0xc8, 0x08, 0xae, 0xa7, 0xc8, 0x82, 0x88, 0x85, 0xfe,
+	0x98, 0xb2, 0x31, 0xc6, 0x31, 0x66, 0x3e, 0x0d, 0x82, 0x0c, 0xf3, 0x5c, 0x0e, 0x7e, 0x75, 0x68,
+	0xfd, 0xfa, 0xcb, 0x2b, 0x5d, 0xfd, 0x72, 0xbc, 0xa3, 0x22, 0x07, 0x22, 0x8b, 0x58, 0xe8, 0x6d,
+	0x68, 0xea, 0xbd, 0x8a, 0xa9, 0xc3, 0xce, 0x1b, 0xf0, 0x82, 0x6c, 0xf7, 0x7e, 0x8a, 0x99, 0x7c,
+	0x45, 0xf4, 0x20, 0xca, 0xd5, 0xf2, 0xca, 0xe7, 0x47, 0xea, 0x20, 0x4c, 0xaf, 0x53, 0xfb, 0xde,
+	0x0f, 0x9c, 0x87, 0xb0, 0xbe, 0xc8, 0xad, 0xa7, 0xb5, 0x5a, 0x03, 0xf5, 0xc0, 0x36, 0xe7, 0x1a,
+	0x7e, 0x50, 0x60, 0x81, 0x41, 0x4d, 0xd4, 0x8d, 0xce, 0x48, 0xce, 0xd7, 0xc6, 0x62, 0xf2, 0x6a,
+	0x45, 0xe4, 0x35, 0x68, 0x97, 0x37, 0x5f, 0xa8, 0x55, 0x5c, 0x5d, 0xc8, 0x5c, 0xe3, 0x0f, 0x24,
+	0xc6, 0xd3, 0xd8, 0xb2, 0x9f, 0x5c, 0xd0, 0x4c, 0xf8, 0x87, 0xf8, 0x09, 0xcf, 0xd4, 0x4b, 0x66,
+	0x7a, 0x1d, 0xe9, 0x1b, 0x4a, 0x17, 0xe9, 0x42, 0x2b, 0x8e, 0x92, 0x48, 0xc8, 0x69, 0xae, 0x79,
+	0xca, 0x70, 0xa6, 0xb0, 0x71, 0x4a, 0x88, 0x6e, 0x73, 0x08, 0x50, 0x2b, 0x2e, 0xd5, 0x5c, 0xbe,
+	0x60, 0x9f, 0x0d, 0x16, 0x21, 0x60, 0x32, 0x7c, 0x2c, 0xb4, 0x1e, 0xf9, 0xbc, 0xf7, 0x83, 0x09,
+	0x2d, 0x59, 0x93, 0x4c, 0xa1, 0xad, 0x6e, 0x82, 0xf4, 0x17, 0xf3, 0x2e, 0x5c, 0x6e, 0x6f, 0xeb,
+	0x7c, 0x80, 0x92, 0xeb, 0x6c, 0x7f, 0xf5, 0xdb, 0x5f, 0xdf, 0x5f, 0xb2, 0xc9, 0xa6, 0x3b, 0xca,
+	0x0a, 0xbc, 0x9f, 0x22, 0x73, 0x9b, 0x7f, 0x75, 0xfa, 0x4e, 0xbf, 0x31, 0x60, 0xb5, 0x16, 0x4c,
+	0x9c, 0xd3, 0x59, 0x17, 0x4f, 0xa5, 0xf7, 0xe2, 0x52, 0x8c, 0x2e, 0xfe, 0xba, 0x2c, 0x7e, 0x97,
+	0x0c, 0xce, 0x2e, 0x5e, 0x4f, 0xc4, 0xfd, 0xbc, 0x79, 0x76, 0x5f, 0x90, 0x2f, 0x0d, 0x80, 0xd9,
+	0xe8, 0xc9, 0xb2, 0x5a, 0xf5, 0x28, 0xb6, 0x97, 0x83, 0xb4, 0xa2, 0x1d, 0xa9, 0xc8, 0x21, 0x5b,
+	0xff, 0xa3, 0x28, 0x27, 0xdf, 0x19, 0x70, 0x6d, 0xf1, 0x0f, 0x9d, 0xdc, 0x3e, 0x5d, 0xe4, 0x9c,
+	0xaf, 0x42, 0xef, 0xce, 0x45, 0xa0, 0x5a, 0xd5, 0x4b, 0x52, 0xd5, 0x2d, 0xd2, 0x3f, 0x5b, 0x55,
+	0xfd, 0xb1, 0x1a, 0xde, 0x7b, 0x72, 0x6c, 0x1b, 0x4f, 0x8f, 0x6d, 0xe3, 0xcf, 0x63, 0xdb, 0xf8,
+	0xf6, 0xc4, 0x5e, 0x79, 0x7a, 0x62, 0xaf, 0xfc, 0x7e, 0x62, 0xaf, 0x3c, 0xbc, 0x1d, 0x46, 0x62,
+	0x52, 0x1c, 0x0e, 0xc6, 0x3c, 0x99, 0x25, 0x61, 0x3c, 0x40, 0xf7, 0xf1, 0x2c, 0x97, 0x38, 0x4a,
+	0x31, 0x3f, 0x6c, 0xcb, 0xcf, 0xda, 0xab, 0xff, 0x05, 0x00, 0x00, 0xff, 0xff, 0xf1, 0xe5, 0x54,
+	0x2c, 0x99, 0x07, 0x00, 0x00,
 }
 
 // Reference imports to suppress errors if they are not otherwise used.
@@ -396,6 +623,8 @@ type QueryClient interface {
 	Operation(ctx context.Context, in *QueryOperationRequest, opts ...grpc.CallOption) (*QueryOperationResponse, error)
 	// Operations pages over the operations, newest first.
 	Operations(ctx context.Context, in *QueryOperationsRequest, opts ...grpc.CallOption) (*QueryOperationsResponse, error)
+	// EmergencyUpgrade returns the latest emergency upgrade and what the lane remembers.
+	EmergencyUpgrade(ctx context.Context, in *QueryEmergencyUpgradeRequest, opts ...grpc.CallOption) (*QueryEmergencyUpgradeResponse, error)
 }
 
 type queryClient struct {
@@ -433,6 +662,15 @@ func (c *queryClient) Operations(ctx context.Context, in *QueryOperationsRequest
 	return out, nil
 }
 
+func (c *queryClient) EmergencyUpgrade(ctx context.Context, in *QueryEmergencyUpgradeRequest, opts ...grpc.CallOption) (*QueryEmergencyUpgradeResponse, error) {
+	out := new(QueryEmergencyUpgradeResponse)
+	err := c.cc.Invoke(ctx, "/timelock.v1.Query/EmergencyUpgrade", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // QueryServer is the server API for Query service.
 type QueryServer interface {
 	// Params returns the current parameters.
@@ -441,6 +679,8 @@ type QueryServer interface {
 	Operation(context.Context, *QueryOperationRequest) (*QueryOperationResponse, error)
 	// Operations pages over the operations, newest first.
 	Operations(context.Context, *QueryOperationsRequest) (*QueryOperationsResponse, error)
+	// EmergencyUpgrade returns the latest emergency upgrade and what the lane remembers.
+	EmergencyUpgrade(context.Context, *QueryEmergencyUpgradeRequest) (*QueryEmergencyUpgradeResponse, error)
 }
 
 // UnimplementedQueryServer can be embedded to have forward compatible implementations.
@@ -455,6 +695,9 @@ func (*UnimplementedQueryServer) Operation(ctx context.Context, req *QueryOperat
 }
 func (*UnimplementedQueryServer) Operations(ctx context.Context, req *QueryOperationsRequest) (*QueryOperationsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Operations not implemented")
+}
+func (*UnimplementedQueryServer) EmergencyUpgrade(ctx context.Context, req *QueryEmergencyUpgradeRequest) (*QueryEmergencyUpgradeResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method EmergencyUpgrade not implemented")
 }
 
 func RegisterQueryServer(s grpc1.Server, srv QueryServer) {
@@ -515,6 +758,24 @@ func _Query_Operations_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Query_EmergencyUpgrade_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryEmergencyUpgradeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).EmergencyUpgrade(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/timelock.v1.Query/EmergencyUpgrade",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).EmergencyUpgrade(ctx, req.(*QueryEmergencyUpgradeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 var Query_serviceDesc = _Query_serviceDesc
 var _Query_serviceDesc = grpc.ServiceDesc{
 	ServiceName: "timelock.v1.Query",
@@ -532,9 +793,154 @@ var _Query_serviceDesc = grpc.ServiceDesc{
 			MethodName: "Operations",
 			Handler:    _Query_Operations_Handler,
 		},
+		{
+			MethodName: "EmergencyUpgrade",
+			Handler:    _Query_EmergencyUpgrade_Handler,
+		},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "timelock/v1/query.proto",
+}
+
+func (m *QueryEmergencyUpgradeRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryEmergencyUpgradeRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryEmergencyUpgradeRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryEmergencyUpgradeResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryEmergencyUpgradeResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryEmergencyUpgradeResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Tally != nil {
+		{
+			size, err := m.Tally.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintQuery(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x1a
+	}
+	{
+		size, err := m.State.MarshalToSizedBuffer(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = encodeVarintQuery(dAtA, i, uint64(size))
+	}
+	i--
+	dAtA[i] = 0x12
+	if m.Enabled {
+		i--
+		if m.Enabled {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *EmergencyTally) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *EmergencyTally) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *EmergencyTally) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.EarliestPlanHeight != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.EarliestPlanHeight))
+		i--
+		dAtA[i] = 0x38
+	}
+	if m.EarliestPlanTime != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.EarliestPlanTime))
+		i--
+		dAtA[i] = 0x30
+	}
+	if m.Enough {
+		i--
+		if m.Enough {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x28
+	}
+	if m.TotalPower != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.TotalPower))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.AgreedPower != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.AgreedPower))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.Needed != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.Needed))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Agreed != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.Agreed))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
 }
 
 func (m *QueryParamsRequest) Marshal() (dAtA []byte, err error) {
@@ -580,6 +986,13 @@ func (m *QueryParamsResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if len(m.PendingCancellerAddress) > 0 {
+		i -= len(m.PendingCancellerAddress)
+		copy(dAtA[i:], m.PendingCancellerAddress)
+		i = encodeVarintQuery(dAtA, i, uint64(len(m.PendingCancellerAddress)))
+		i--
+		dAtA[i] = 0x1a
+	}
 	{
 		size, err := m.Meta.MarshalToSizedBuffer(dAtA[:i])
 		if err != nil {
@@ -755,6 +1168,63 @@ func encodeVarintQuery(dAtA []byte, offset int, v uint64) int {
 	dAtA[offset] = uint8(v)
 	return base
 }
+func (m *QueryEmergencyUpgradeRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	return n
+}
+
+func (m *QueryEmergencyUpgradeResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Enabled {
+		n += 2
+	}
+	l = m.State.Size()
+	n += 1 + l + sovQuery(uint64(l))
+	if m.Tally != nil {
+		l = m.Tally.Size()
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	return n
+}
+
+func (m *EmergencyTally) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Agreed != 0 {
+		n += 1 + sovQuery(uint64(m.Agreed))
+	}
+	if m.Needed != 0 {
+		n += 1 + sovQuery(uint64(m.Needed))
+	}
+	if m.AgreedPower != 0 {
+		n += 1 + sovQuery(uint64(m.AgreedPower))
+	}
+	if m.TotalPower != 0 {
+		n += 1 + sovQuery(uint64(m.TotalPower))
+	}
+	if m.Enough {
+		n += 2
+	}
+	if m.EarliestPlanTime != 0 {
+		n += 1 + sovQuery(uint64(m.EarliestPlanTime))
+	}
+	if m.EarliestPlanHeight != 0 {
+		n += 1 + sovQuery(uint64(m.EarliestPlanHeight))
+	}
+	return n
+}
+
 func (m *QueryParamsRequest) Size() (n int) {
 	if m == nil {
 		return 0
@@ -774,6 +1244,10 @@ func (m *QueryParamsResponse) Size() (n int) {
 	n += 1 + l + sovQuery(uint64(l))
 	l = m.Meta.Size()
 	n += 1 + l + sovQuery(uint64(l))
+	l = len(m.PendingCancellerAddress)
+	if l > 0 {
+		n += 1 + l + sovQuery(uint64(l))
+	}
 	return n
 }
 
@@ -841,6 +1315,379 @@ func sovQuery(x uint64) (n int) {
 }
 func sozQuery(x uint64) (n int) {
 	return sovQuery(uint64((x << 1) ^ uint64((int64(x) >> 63))))
+}
+func (m *QueryEmergencyUpgradeRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryEmergencyUpgradeRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryEmergencyUpgradeRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryEmergencyUpgradeResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryEmergencyUpgradeResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryEmergencyUpgradeResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Enabled", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Enabled = bool(v != 0)
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field State", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := m.State.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Tally", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Tally == nil {
+				m.Tally = &EmergencyTally{}
+			}
+			if err := m.Tally.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *EmergencyTally) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: EmergencyTally: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: EmergencyTally: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Agreed", wireType)
+			}
+			m.Agreed = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Agreed |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Needed", wireType)
+			}
+			m.Needed = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Needed |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AgreedPower", wireType)
+			}
+			m.AgreedPower = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.AgreedPower |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field TotalPower", wireType)
+			}
+			m.TotalPower = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.TotalPower |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Enough", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Enough = bool(v != 0)
+		case 6:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EarliestPlanTime", wireType)
+			}
+			m.EarliestPlanTime = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EarliestPlanTime |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EarliestPlanHeight", wireType)
+			}
+			m.EarliestPlanHeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.EarliestPlanHeight |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
 }
 func (m *QueryParamsRequest) Unmarshal(dAtA []byte) error {
 	l := len(dAtA)
@@ -986,6 +1833,38 @@ func (m *QueryParamsResponse) Unmarshal(dAtA []byte) error {
 			if err := m.Meta.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PendingCancellerAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PendingCancellerAddress = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

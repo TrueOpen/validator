@@ -38,6 +38,10 @@ func (internalStubHubKeeper) RecordInferTimeoutReject(context.Context, string, [
 	return nil
 }
 
+func (internalStubHubKeeper) RevokeWorkerDispatch(context.Context, string, []byte, uint64) error {
+	return nil
+}
+
 func (internalStubHubKeeper) RecordVerifierWindow(context.Context, hubtypes.VerifierWindowFact) error {
 	return nil
 }

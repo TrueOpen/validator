@@ -1,6 +1,10 @@
 package types
 
-import "fmt"
+import (
+	"fmt"
+
+	shared "github.com/TrueOpen/node/x/shared/types"
+)
 
 // DefaultGenesis is an empty queue.
 func DefaultGenesis() *GenesisState {
@@ -21,6 +25,17 @@ func (gs GenesisState) Validate() error {
 	}
 	if gs.NextOperationId == 0 {
 		return fmt.Errorf("next_operation_id must be positive")
+	}
+	if pending := gs.PendingCancellerAddress; pending != "" {
+		if _, err := shared.CanonicalBech32Address("pending_canceller_address", pending); err != nil {
+			return err
+		}
+		if pending == gs.Params.CancellerAddress {
+			return fmt.Errorf("pending_canceller_address is the canceller already")
+		}
+	}
+	if err := gs.Emergency.Validate(); err != nil {
+		return fmt.Errorf("emergency: %w", err)
 	}
 	seen := make(map[uint64]struct{}, len(gs.Operations))
 	for i, operation := range gs.Operations {

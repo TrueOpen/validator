@@ -82,6 +82,9 @@ func (k Keeper) recordFlow(ctx context.Context, flow types.OrderFlow) error {
 			return err
 		}
 	}
+	if err := k.addRecordDay(ctx, flow); err != nil {
+		return err
+	}
 	return k.DayModelFlows.Set(ctx, collections.Join(record.Day, key), model)
 }
 

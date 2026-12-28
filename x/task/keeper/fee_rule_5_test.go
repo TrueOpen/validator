@@ -129,7 +129,7 @@ func (s *econStub) GatewayMayDispatch(context.Context, sdk.AccAddress) (bool, er
 func newEconStub() *econStub { return &econStub{in: 600, over: 2_100, fail: map[string]string{}} }
 
 func (s *econStub) hooks() EconHooks {
-	return EconHooks{Quota: s, Ledger: s, Policy: s, Gateway: s, Review: s}
+	return EconHooks{Quota: s, Ledger: s, Policy: s, Gateway: s, Review: s, KeepsV1On: func(string) bool { return false }}
 }
 
 func (s *econStub) CheckReviewAuthority(_ context.Context, address string) error {
@@ -253,6 +253,7 @@ func TestFeeRule5SettlesTheDocumentExamples(t *testing.T) {
 			require.Equal(t, 100*unit, flow.ComputeAmount)
 			require.Equal(t, 98*unit, flow.InferenceFee)
 			require.Equal(t, econTestDay, flow.Day)
+			require.Equal(t, econTestDay, flow.RecordDay)
 			require.Equal(t, shared.NewAmount(100*unit), settlement.EmissionAmount)
 
 			response, err := (&queryServer{k: f.keeper}).Settlement(f.ctx, &types.QuerySettlementRequest{TaskId: f.taskID})

@@ -29,23 +29,27 @@ const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 func init() { proto.RegisterFile("timelock/v1/tx.proto", fileDescriptor_9a08d658fe39c5cd) }
 
 var fileDescriptor_9a08d658fe39c5cd = []byte{
-	// 253 bytes of a gzipped FileDescriptorProto
+	// 313 bytes of a gzipped FileDescriptorProto
 	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xe2, 0x12, 0x29, 0xc9, 0xcc, 0x4d,
 	0xcd, 0xc9, 0x4f, 0xce, 0xd6, 0x2f, 0x33, 0xd4, 0x2f, 0xa9, 0xd0, 0x2b, 0x28, 0xca, 0x2f, 0xc9,
 	0x17, 0xe2, 0x86, 0x89, 0xea, 0x95, 0x19, 0x4a, 0x89, 0x27, 0xe7, 0x17, 0xe7, 0xe6, 0x17, 0xeb,
 	0xe7, 0x16, 0xa7, 0x83, 0x14, 0xe5, 0x16, 0xa7, 0x43, 0x54, 0x49, 0x89, 0x22, 0xeb, 0x85, 0x0b,
-	0x1b, 0x6d, 0x65, 0xe2, 0x62, 0xf6, 0x2d, 0x4e, 0x17, 0x8a, 0xe6, 0xe2, 0x0f, 0x2c, 0x4d, 0x2d,
+	0x1b, 0x4d, 0x63, 0xe1, 0x62, 0xf6, 0x2d, 0x4e, 0x17, 0x8a, 0xe6, 0xe2, 0x0f, 0x2c, 0x4d, 0x2d,
 	0x4d, 0x0d, 0x81, 0xaa, 0x4a, 0x4d, 0x11, 0x92, 0xd7, 0x43, 0x32, 0x58, 0xcf, 0xb7, 0x38, 0x1d,
 	0x4d, 0x81, 0x94, 0x3a, 0x01, 0x05, 0x41, 0xa9, 0xc5, 0x05, 0xf9, 0x79, 0xc5, 0xa9, 0x42, 0x71,
 	0x5c, 0x02, 0xce, 0x89, 0x79, 0xc9, 0xa9, 0x39, 0x48, 0xa6, 0x2b, 0xa0, 0x6b, 0x46, 0x57, 0x21,
-	0xa5, 0x41, 0x48, 0x05, 0xdc, 0xfc, 0x2c, 0x2e, 0x91, 0xd0, 0x82, 0x94, 0xc4, 0x12, 0xb8, 0xdd,
-	0x01, 0x89, 0x45, 0x89, 0xb9, 0xc5, 0x42, 0x2a, 0xe8, 0x26, 0x60, 0x53, 0x25, 0xa5, 0x43, 0x8c,
-	0x2a, 0x98, 0x5d, 0x52, 0xac, 0x0d, 0xcf, 0x37, 0x68, 0x31, 0x3a, 0x39, 0x9f, 0x78, 0x24, 0xc7,
-	0x78, 0xe1, 0x91, 0x1c, 0xe3, 0x83, 0x47, 0x72, 0x8c, 0x13, 0x1e, 0xcb, 0x31, 0x5c, 0x78, 0x2c,
-	0xc7, 0x70, 0xe3, 0xb1, 0x1c, 0x43, 0x94, 0x66, 0x7a, 0x66, 0x49, 0x46, 0x69, 0x92, 0x5e, 0x72,
-	0x7e, 0xae, 0x7e, 0x48, 0x51, 0x69, 0xaa, 0x7f, 0x41, 0x6a, 0x9e, 0x7e, 0x5e, 0x7e, 0x4a, 0xaa,
-	0x7e, 0x85, 0x3e, 0x3c, 0x0e, 0x4a, 0x2a, 0x0b, 0x52, 0x8b, 0x93, 0xd8, 0xc0, 0x71, 0x60, 0x0c,
-	0x08, 0x00, 0x00, 0xff, 0xff, 0xaf, 0x54, 0x41, 0x06, 0xd8, 0x01, 0x00, 0x00,
+	0xa5, 0x41, 0x48, 0x05, 0xdc, 0xfc, 0x62, 0x2e, 0x71, 0xc7, 0xe4, 0xe4, 0xd4, 0x82, 0x12, 0x98,
+	0x1c, 0x44, 0x65, 0x4e, 0x6a, 0x91, 0x10, 0x86, 0x1b, 0x71, 0x28, 0x94, 0xd2, 0x27, 0x52, 0x21,
+	0xdc, 0xd2, 0x2c, 0x2e, 0x91, 0xe0, 0xcc, 0xf4, 0x3c, 0xd7, 0xdc, 0xd4, 0xa2, 0xf4, 0xd4, 0xbc,
+	0xe4, 0xca, 0xd0, 0x82, 0xf4, 0xa2, 0xc4, 0x94, 0x54, 0x21, 0x15, 0x74, 0x83, 0xb0, 0xa9, 0x92,
+	0xd2, 0x21, 0x46, 0x15, 0xb2, 0x5d, 0xa1, 0x05, 0x29, 0x89, 0x25, 0xf0, 0xc0, 0x0d, 0x48, 0x2c,
+	0x4a, 0xcc, 0x2d, 0xc6, 0xb4, 0x0b, 0x9b, 0x2a, 0x4c, 0xbb, 0xb0, 0xa9, 0x82, 0xd9, 0x25, 0xc5,
+	0xda, 0xf0, 0x7c, 0x83, 0x16, 0xa3, 0x93, 0xf3, 0x89, 0x47, 0x72, 0x8c, 0x17, 0x1e, 0xc9, 0x31,
+	0x3e, 0x78, 0x24, 0xc7, 0x38, 0xe1, 0xb1, 0x1c, 0xc3, 0x85, 0xc7, 0x72, 0x0c, 0x37, 0x1e, 0xcb,
+	0x31, 0x44, 0x69, 0xa6, 0x67, 0x96, 0x64, 0x94, 0x26, 0xe9, 0x25, 0xe7, 0xe7, 0xea, 0x87, 0x14,
+	0x95, 0xa6, 0xfa, 0x17, 0xa4, 0xe6, 0xe9, 0xe7, 0xe5, 0xa7, 0xa4, 0xea, 0x57, 0xe8, 0xc3, 0x13,
+	0x59, 0x49, 0x65, 0x41, 0x6a, 0x71, 0x12, 0x1b, 0x38, 0x91, 0x19, 0x03, 0x02, 0x00, 0x00, 0xff,
+	0xff, 0xab, 0x99, 0x0a, 0xbc, 0xb9, 0x02, 0x00, 0x00,
 }
 
 // Reference imports to suppress errors if they are not otherwise used.
@@ -64,6 +68,10 @@ type MsgClient interface {
 	QueueTimelocked(ctx context.Context, in *MsgQueueTimelocked, opts ...grpc.CallOption) (*MsgQueueTimelockedResponse, error)
 	// CancelTimelocked cancels one queued operation; signed by the canceller.
 	CancelTimelocked(ctx context.Context, in *MsgCancelTimelocked, opts ...grpc.CallOption) (*MsgCancelTimelockedResponse, error)
+	// AcceptTimelockCanceller makes the signer the canceller governance named.
+	AcceptTimelockCanceller(ctx context.Context, in *MsgAcceptTimelockCanceller, opts ...grpc.CallOption) (*MsgAcceptTimelockCancellerResponse, error)
+	// SignEmergencyUpgrade gives or takes back the consent of one validator.
+	SignEmergencyUpgrade(ctx context.Context, in *MsgSignEmergencyUpgrade, opts ...grpc.CallOption) (*MsgSignEmergencyUpgradeResponse, error)
 	// UpdateTimelockParams applies one governed parameter version.
 	UpdateTimelockParams(ctx context.Context, in *MsgUpdateTimelockParams, opts ...grpc.CallOption) (*MsgUpdateTimelockParamsResponse, error)
 }
@@ -94,6 +102,24 @@ func (c *msgClient) CancelTimelocked(ctx context.Context, in *MsgCancelTimelocke
 	return out, nil
 }
 
+func (c *msgClient) AcceptTimelockCanceller(ctx context.Context, in *MsgAcceptTimelockCanceller, opts ...grpc.CallOption) (*MsgAcceptTimelockCancellerResponse, error) {
+	out := new(MsgAcceptTimelockCancellerResponse)
+	err := c.cc.Invoke(ctx, "/timelock.v1.Msg/AcceptTimelockCanceller", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *msgClient) SignEmergencyUpgrade(ctx context.Context, in *MsgSignEmergencyUpgrade, opts ...grpc.CallOption) (*MsgSignEmergencyUpgradeResponse, error) {
+	out := new(MsgSignEmergencyUpgradeResponse)
+	err := c.cc.Invoke(ctx, "/timelock.v1.Msg/SignEmergencyUpgrade", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *msgClient) UpdateTimelockParams(ctx context.Context, in *MsgUpdateTimelockParams, opts ...grpc.CallOption) (*MsgUpdateTimelockParamsResponse, error) {
 	out := new(MsgUpdateTimelockParamsResponse)
 	err := c.cc.Invoke(ctx, "/timelock.v1.Msg/UpdateTimelockParams", in, out, opts...)
@@ -109,6 +135,10 @@ type MsgServer interface {
 	QueueTimelocked(context.Context, *MsgQueueTimelocked) (*MsgQueueTimelockedResponse, error)
 	// CancelTimelocked cancels one queued operation; signed by the canceller.
 	CancelTimelocked(context.Context, *MsgCancelTimelocked) (*MsgCancelTimelockedResponse, error)
+	// AcceptTimelockCanceller makes the signer the canceller governance named.
+	AcceptTimelockCanceller(context.Context, *MsgAcceptTimelockCanceller) (*MsgAcceptTimelockCancellerResponse, error)
+	// SignEmergencyUpgrade gives or takes back the consent of one validator.
+	SignEmergencyUpgrade(context.Context, *MsgSignEmergencyUpgrade) (*MsgSignEmergencyUpgradeResponse, error)
 	// UpdateTimelockParams applies one governed parameter version.
 	UpdateTimelockParams(context.Context, *MsgUpdateTimelockParams) (*MsgUpdateTimelockParamsResponse, error)
 }
@@ -122,6 +152,12 @@ func (*UnimplementedMsgServer) QueueTimelocked(ctx context.Context, req *MsgQueu
 }
 func (*UnimplementedMsgServer) CancelTimelocked(ctx context.Context, req *MsgCancelTimelocked) (*MsgCancelTimelockedResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelTimelocked not implemented")
+}
+func (*UnimplementedMsgServer) AcceptTimelockCanceller(ctx context.Context, req *MsgAcceptTimelockCanceller) (*MsgAcceptTimelockCancellerResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AcceptTimelockCanceller not implemented")
+}
+func (*UnimplementedMsgServer) SignEmergencyUpgrade(ctx context.Context, req *MsgSignEmergencyUpgrade) (*MsgSignEmergencyUpgradeResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SignEmergencyUpgrade not implemented")
 }
 func (*UnimplementedMsgServer) UpdateTimelockParams(ctx context.Context, req *MsgUpdateTimelockParams) (*MsgUpdateTimelockParamsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateTimelockParams not implemented")
@@ -167,6 +203,42 @@ func _Msg_CancelTimelocked_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Msg_AcceptTimelockCanceller_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MsgAcceptTimelockCanceller)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MsgServer).AcceptTimelockCanceller(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/timelock.v1.Msg/AcceptTimelockCanceller",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MsgServer).AcceptTimelockCanceller(ctx, req.(*MsgAcceptTimelockCanceller))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Msg_SignEmergencyUpgrade_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MsgSignEmergencyUpgrade)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MsgServer).SignEmergencyUpgrade(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/timelock.v1.Msg/SignEmergencyUpgrade",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MsgServer).SignEmergencyUpgrade(ctx, req.(*MsgSignEmergencyUpgrade))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Msg_UpdateTimelockParams_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(MsgUpdateTimelockParams)
 	if err := dec(in); err != nil {
@@ -197,6 +269,14 @@ var _Msg_serviceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelTimelocked",
 			Handler:    _Msg_CancelTimelocked_Handler,
+		},
+		{
+			MethodName: "AcceptTimelockCanceller",
+			Handler:    _Msg_AcceptTimelockCanceller_Handler,
+		},
+		{
+			MethodName: "SignEmergencyUpgrade",
+			Handler:    _Msg_SignEmergencyUpgrade_Handler,
 		},
 		{
 			MethodName: "UpdateTimelockParams",

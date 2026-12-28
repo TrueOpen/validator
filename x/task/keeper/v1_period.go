@@ -281,9 +281,10 @@ func v1IsBuilderPruneActor(actor types.AddrKey) bool {
 
 // v1PruneWorkerPeriods removes due period counters: at most limit tree nodes
 // (and rows) per block. A Worker period is removed only once its batch has
-// ended, so no task of the period is still waiting for its draw; until then
-// the row is pushed back. The tree goes first; the period's counters go in the
-// block the last node does.
+// ended, so no task of the period is still waiting for its draw, except one
+// whose receipt waited for its Task Builder: that one finds no counters and is
+// always audited. Until then the row is pushed back. The tree goes first; the
+// period's counters go in the block the last node does.
 func (k Keeper) v1PruneWorkerPeriods(ctx context.Context, height uint64, limit uint32, periodBlocks uint64) error {
 	budget := limit
 	for budget > 0 {
@@ -306,6 +307,9 @@ func (k Keeper) v1PruneWorkerPeriods(ctx context.Context, height uint64, limit u
 		actor, period := append(types.AddrKey(nil), due.K2()...), due.K3()
 		if v1IsBuilderPruneActor(actor) {
 			if err := k.V1.BuilderOpsCnt.Remove(ctx, v1ActorPeriodKey(actor[1:], period)); err != nil {
+				return err
+			}
+			if err := k.V1.GatewayReceipts.Remove(ctx, v1ActorPeriodKey(actor[1:], period)); err != nil {
 				return err
 			}
 			if err := k.V1.PruneDue.Remove(ctx, due); err != nil {

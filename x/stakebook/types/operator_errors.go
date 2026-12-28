@@ -14,4 +14,5 @@ var (
 	ErrCommission           = errorsmod.Register(ModuleName, 37, "commission out of range")
 	ErrSlashPending         = errorsmod.Register(ModuleName, 38, "an earlier slash of the validator is still being applied")
 	ErrOperatorBook         = errorsmod.Register(ModuleName, 39, "operator stake book does not add up")
+	ErrNotRegistered        = errorsmod.Register(ModuleName, 40, "register in the role first")
 )
