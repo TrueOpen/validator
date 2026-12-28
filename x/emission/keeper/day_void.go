@@ -15,7 +15,7 @@ import (
 
 // VoidDay ends the wait of a day that was set aside and that nobody can repair. The day
 // mints no reward: its GPU nodes, gateways, validators and builders get nothing for it.
-// What was reserved for it goes back into the bucket as far as there is room, and the
+// What is still reserved for it goes back into the bucket as far as there is room, and the
 // rest to the overflow vault with the overflow the day had. Order payments and the
 // fees of the validators are not touched.
 //
@@ -43,6 +43,9 @@ func (k Keeper) voidDay(ctx context.Context, day uint64) error {
 		return fmt.Errorf("the validator rows of day %d need a repair first: %w", day, err)
 	}
 	if _, err := k.splitValidatorPool(ctx, 0, record.Params.ValidatorEqualShareBps, validators); err != nil {
+		return err
+	}
+	if err := k.clearMinted(ctx, day); err != nil {
 		return err
 	}
 	if err := k.removeFlowRows(ctx, day); err != nil {
@@ -78,6 +81,22 @@ func (k Keeper) voidDay(ctx context.Context, day uint64) error {
 	sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(types.EventTypeDayVoided,
 		sdk.NewAttribute(types.AttributeKeyDay, strconv.FormatUint(day, 10)),
 		sdk.NewAttribute(sdk.AttributeKeyAmount, record.SetAside.Returned.AtomicUnits)))
+	return nil
+}
+
+// clearMinted takes the minted reward from every validator row of a day, also from one the
+// division leaves out: such a row may have been fine when the day was settled.
+func (k Keeper) clearMinted(ctx context.Context, day uint64) error {
+	rows, err := k.validatorDayRows(ctx, day)
+	if err != nil {
+		return fmt.Errorf("the validator rows of day %d need a repair first: %w", day, err)
+	}
+	for _, row := range rows {
+		row.MintedAmount, row.MintedEqualAmount, row.DelegatorMinted = zeroAmount, zeroAmount, zeroAmount
+		if err := k.ValidatorDayRewards.Set(ctx, collections.Join(day, row.ValidatorAddress), row); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -123,6 +142,16 @@ func (k Keeper) removeFlowRows(ctx context.Context, day uint64) error {
 			return err
 		}
 		if err := k.DayPayees.Remove(ctx, collections.Join3(day, payee, role)); err != nil {
+			return err
+		}
+	}
+	// Before a day matures such a row only holds what revoked orders had earned.
+	revoked, err := dayKeys(ctx, k.RewardBalances, collections.NewPrefixedTripleRange[uint64, string, uint32](day))
+	if err != nil {
+		return err
+	}
+	for _, key := range revoked {
+		if err := k.RewardBalances.Remove(ctx, key); err != nil {
 			return err
 		}
 	}
