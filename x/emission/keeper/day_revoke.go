@@ -251,14 +251,15 @@ func (k Keeper) oweReward(ctx context.Context, model types.DayModelFlow, payee s
 	if err != nil || earned == 0 {
 		return err
 	}
-	counted, err := k.countsClawback(ctx, model.Day, address, role)
+	debt, err := k.rewardDebt(ctx, address)
 	if err != nil {
 		return err
 	}
-	if counted {
-		return k.oweDayReward(ctx, model.Day, address, role, earned)
+	total, overflow := shared.CheckedAddUint64(debt, earned)
+	if overflow {
+		return fmt.Errorf("the debt of %s overflows", address)
 	}
-	return k.addDebt(ctx, model.Day, address, earned)
+	return k.setDebt(ctx, model.Day, address, earned, 0, total)
 }
 
 func (k Keeper) rewardDebt(ctx context.Context, payee string) (uint64, error) {

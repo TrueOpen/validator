@@ -74,9 +74,9 @@ type operatorBootstrap interface {
 	freezeBootstrap(ctx context.Context, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error)
 	// UsableBootstrapOf leaves out expired funds that wait to be taken back.
 	UsableBootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
-	// barAfterSlash blacklists the address and its key for good and takes back
+	// barFromBootstrap blacklists the address and its key for good and takes back
 	// what is left in its slots of every role.
-	barAfterSlash(ctx context.Context, holder sdk.AccAddress, address, reason string)
+	barFromBootstrap(ctx context.Context, holder sdk.AccAddress, reason string) error
 }
 
 // realStakeRecorder keeps the voting power snapshots.

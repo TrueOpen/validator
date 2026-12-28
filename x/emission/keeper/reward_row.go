@@ -14,14 +14,11 @@ import (
 	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
 
-// ForfeitDayReward takes the reward of one day from a payee that is proven to
-// have cheated. Before the day matures the part goes to the vault with it and is
-// not shared among the others. After that the payee owes what it earned, and its
-// next rewards, in any role, pay for it; a day from before
-// minted_day_clawback_from_day is refused instead. A validator owes its own part only, never
-// that of its delegators. role is INFERENCE, CHECKER, GATEWAY or VALIDATOR; it
-// reports whether the payee had such a row. The caller is the code that decided the
-// penalty; nothing in this module calls it.
+// ForfeitDayReward takes the reward of one closed or running day from a payee
+// that is proven to have cheated. The part goes to the vault when the day
+// matures and is not shared among the others. role is INFERENCE, CHECKER,
+// GATEWAY or VALIDATOR; it reports whether the payee had such a row. The caller
+// is the code that decided the penalty; nothing in this module calls it.
 func (k Keeper) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccAddress, role types.RewardRole) (bool, error) {
 	if !k.Enabled(ctx) {
 		return false, types.ErrDisabled
@@ -37,27 +34,12 @@ func (k Keeper) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccA
 	if err != nil {
 		return false, err
 	}
-	matured := record.Status == types.DayStatus_DAY_STATUS_MATURED
-	if matured {
-		clawed, err := k.clawsBack(ctx, day)
-		if err != nil {
-			return false, err
-		}
-		if !clawed {
-			return false, types.ErrDayMatured.Wrapf("day %d", day)
-		}
+	if record.Status == types.DayStatus_DAY_STATUS_MATURED {
+		return false, types.ErrDayMatured.Wrapf("day %d", day)
 	}
 	keys, err := k.payeeRowKeys(ctx, day, address, role)
 	if err != nil {
 		return false, err
-	}
-	if matured {
-		if len(keys) == 0 { // nothing earned, or expired
-			return false, nil
-		}
-		return true, blockstep.Run(ctx, func(ctx context.Context) error {
-			return k.oweDayReward(ctx, day, address, role, ^uint64(0))
-		})
 	}
 	for _, key := range keys {
 		row, err := k.DayPayeeWeights.Get(ctx, key)
@@ -254,9 +236,6 @@ func (k Keeper) touchReward(ctx context.Context, record types.DayRecord, payee s
 		}
 	}
 	revoked = min(revoked, sum.amount) // a forfeited reward has nothing left to revoke
-	if err := k.noteRevokedBeforeMint(ctx, record.Day, payee, role, sum.amount, revoked); err != nil {
-		return row, 0, err
-	}
 	if err := k.forfeitToVault(ctx, record.Day, payee, role, revoked); err != nil {
 		return row, 0, err
 	}

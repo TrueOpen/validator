@@ -82,6 +82,9 @@ func (p EmissionParamsV1) Validate() error {
 	if err := p.DailyParams().Validate(); err != nil {
 		return err
 	}
+	if p.MintedDayClawbackFromDay != 0 {
+		return fmt.Errorf("minted_day_clawback_from_day is not supported")
+	}
 	for _, days := range []struct {
 		name  string
 		value uint32

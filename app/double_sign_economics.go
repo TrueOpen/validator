@@ -73,8 +73,7 @@ func (k EvidenceSlashingKeeper) SlashWithInfractionReason(ctx context.Context, c
 	})
 	isolate("day_reward", func(ctx context.Context, operator sdk.AccAddress) error {
 		_, err := k.emission.ForfeitDayReward(ctx, signedAt/86_400, operator, emissiontypes.RewardRole_REWARD_ROLE_VALIDATOR)
-		// The reward of an older day is minted already. Without the rule for such days
-		// it cannot be taken.
+		// The reward of an older day is minted already and cannot be taken.
 		if errors.Is(err, emissiontypes.ErrDayMatured) || errors.Is(err, emissiontypes.ErrDayNotFound) {
 			return nil
 		}

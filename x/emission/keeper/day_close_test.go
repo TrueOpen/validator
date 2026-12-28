@@ -726,7 +726,6 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 	params.ClaimExpiryDays, params.MaxRewardRowsPerBlock = 5, 4
 	params.OperatorDailyRewardBpsOfBond = 1
 	params.ForfeitDelegatorRewards = true
-	params.MintedDayClawbackFromDay = 1
 	params.ConcentrationExemptBondBps, params.RewardFlowBpsOfBond = 100, 1_000
 	params.OutlierMinSamples, params.OutlierPriceCapMultipleBps, params.OutlierQuantityMultipleBps = 5, 20_000, 20_000
 	require.NoError(t, params.Validate())
@@ -755,6 +754,8 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 	fillFields(reflect.ValueOf(gs).Elem(), "", set)
 	gs.NextParams = &next
 	gs.NextParamsMeta.ParamsVersion = gs.ParamsMeta.ParamsVersion + 1
+	gs.DayClawbacks = nil // refused, and so is its parameter
+	gs.Params.MintedDayClawbackFromDay, next.MintedDayClawbackFromDay = 0, 0
 	gs.VestingGrants = []types.VestingGrant{} // no part of the ledger, and it needs a bank with a vesting account
 	require.NoError(t, gs.Validate())
 	want, err := json.MarshalIndent(gs, "", " ")
@@ -774,7 +775,7 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 // leave empty. Other tests cover what writes them.
 const fieldsWithoutADay = `
 BuilderPayees[].PendingPayeeAddress
-DayClawbacks[].Owed
+DayClawbacks
 DayModelFlows[].CapMultiplierBps
 DayModelFlows[].LowestEntityCount
 DayModelFlows[].LowestPoolStake

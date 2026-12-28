@@ -25,8 +25,6 @@ type DayStore struct {
 	DayPayerSamples  collections.Map[collections.Triple[uint64, ModelKey, string], types.DayPayerSamples]
 	// RewardDebts is what a payee owes for revoked orders that were paid for.
 	RewardDebts collections.Map[string, types.RewardDebt]
-	// DayClawbacks bounds what a payee can owe for one day in one role.
-	DayClawbacks collections.Map[collections.Triple[uint64, string, uint32], types.DayClawback]
 
 	// The rows below are derived and not exported. The indexes hold one key for
 	// every payee and role of DayPayeeWeights, and PayeeModels one per row.
@@ -54,7 +52,6 @@ var (
 	lastBlockTimeKey    = collections.NewPrefix(35)
 	payeeModelsPrefix   = collections.NewPrefix(36)
 	rewardDebtsPrefix   = collections.NewPrefix(37)
-	dayClawbacksPrefix  = collections.NewPrefix(79)
 	lateDaysPrefix      = collections.NewPrefix(38)
 )
 
@@ -82,9 +79,7 @@ func newDayStore(sb *collections.SchemaBuilder, cdc codec.Codec, addressCodec ad
 			collections.TripleKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key)),
 		PayeeModels: collections.NewKeySet(sb, payeeModelsPrefix, "payee_models",
 			collections.QuadKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key, modelKeyCodec)),
-		RewardDebts: collections.NewMap(sb, rewardDebtsPrefix, "reward_debts", addressKey, codec.CollValue[types.RewardDebt](cdc)),
-		DayClawbacks: collections.NewMap(sb, dayClawbacksPrefix, "day_clawbacks",
-			collections.TripleKeyCodec(collections.Uint64Key, addressKey, collections.Uint32Key), codec.CollValue[types.DayClawback](cdc)),
+		RewardDebts:      collections.NewMap(sb, rewardDebtsPrefix, "reward_debts", addressKey, codec.CollValue[types.RewardDebt](cdc)),
 		LastBlockTime:    collections.NewItem(sb, lastBlockTimeKey, "last_block_time", collections.Uint64Value),
 		ValidatorRowsDue: collections.NewItem(sb, validatorRowsDueKey, "validator_rows_due", collections.Uint64Value),
 		RemainderCursor:  collections.NewItem(sb, remainderCursorKey, "remainder_cursor", codec.CollValue[types.DayPayeeWeight](cdc)),
@@ -117,12 +112,6 @@ func (s DayStore) importDays(ctx context.Context, gs types.GenesisState) error {
 	}
 	if err := modulekit.ImportRows(ctx, "reward_debts", s.RewardDebts, gs.RewardDebts,
 		func(v types.RewardDebt) string { return v.PayeeAddress }); err != nil {
-		return err
-	}
-	if err := modulekit.ImportRows(ctx, "day_clawbacks", s.DayClawbacks, gs.DayClawbacks,
-		func(v types.DayClawback) collections.Triple[uint64, string, uint32] {
-			return collections.Join3(v.Day, v.PayeeAddress, uint32(v.Role))
-		}); err != nil {
 		return err
 	}
 	if err := s.rebuildDerived(ctx, gs); err != nil {
@@ -199,9 +188,6 @@ func (s DayStore) exportDays(ctx context.Context, gs *types.GenesisState) (err e
 		return err
 	}
 	if gs.RewardDebts, err = modulekit.ExportRows(ctx, "reward_debts", s.RewardDebts); err != nil {
-		return err
-	}
-	if gs.DayClawbacks, err = modulekit.ExportRows(ctx, "day_clawbacks", s.DayClawbacks); err != nil {
 		return err
 	}
 	gs.DayPayerSamples, err = modulekit.ExportRows(ctx, "day_payer_samples", s.DayPayerSamples)

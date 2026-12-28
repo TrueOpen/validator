@@ -497,7 +497,6 @@ func TestParamsUpdateAppliesFromTheNextDay(t *testing.T) {
 	server := NewMsgServerImpl(f.k)
 	params := types.DefaultParams()
 	params.EmissionRatePpm = 100_000
-	params.MintedDayClawbackFromDay = testGenesisDay + 30
 	floor := shared.NewAmount(50_000 * to1)
 	message := func() *types.MsgUpdateEmissionParams {
 		return &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params, ValidatorFloor: &floor}
@@ -518,7 +517,6 @@ func TestParamsUpdateAppliesFromTheNextDay(t *testing.T) {
 			m.ValidatorFloor = &huge
 		}, types.ErrInvalidParams},
 		"delay":        {func(m *types.MsgUpdateEmissionParams) { m.Params.RewardDelayDays = 6 }, types.ErrInvalidParams},
-		"clawback day": {func(m *types.MsgUpdateEmissionParams) { m.Params.MintedDayClawbackFromDay = testGenesisDay + 29 }, types.ErrInvalidParams},
 		"claim period": {func(m *types.MsgUpdateEmissionParams) { m.Params.ClaimExpiryDays = 29 }, types.ErrInvalidParams},
 	} {
 		request := message()

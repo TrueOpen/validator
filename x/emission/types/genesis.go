@@ -66,7 +66,7 @@ func (gs GenesisState) Issued() bool {
 		len(gs.BuilderPayees)+len(gs.RewardBalances)+len(gs.RewardSweeps)+len(gs.ValidatorDayRewards)+
 			len(gs.RewardClaimCursors)+len(gs.ValidatorCashBalances)+len(gs.PendingWhitelist)+
 			len(gs.VestingGrants)+len(gs.DayRecords)+len(gs.DayModelFlows)+len(gs.DayPayeeWeights)+
-			len(gs.DayDispatchFlows)+len(gs.DayModelSamples)+len(gs.DayPayerSamples)+len(gs.DayClawbacks)+
+			len(gs.DayDispatchFlows)+len(gs.DayModelSamples)+len(gs.DayPayerSamples)+
 			len(gs.Whitelist)+len(gs.SubsidyPayers) != 0
 }
 
@@ -136,10 +136,8 @@ func (gs GenesisState) Validate() error {
 			return err
 		}
 	}
-	for i, row := range gs.DayClawbacks {
-		if err := row.Validate(); err != nil {
-			return fmt.Errorf("day_clawbacks[%d]: %w", i, err)
-		}
+	if len(gs.DayClawbacks) != 0 {
+		return fmt.Errorf("day_clawbacks is not supported")
 	}
 	for i, record := range gs.DayRecords {
 		aside := record.Status == DayStatus_DAY_STATUS_SET_ASIDE

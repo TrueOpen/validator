@@ -863,28 +863,6 @@ func (k Keeper) barFromBootstrap(ctx context.Context, holder sdk.AccAddress, rea
 	return nil
 }
 
-// barAfterSlash is barFromBootstrap for a slash that the hub does not make itself: the
-// hub has to follow a GPU slot that went with it. Neither step may stop the slash.
-func (k Keeper) barAfterSlash(ctx context.Context, holder sdk.AccAddress, address, reason string) {
-	recalled := false
-	eachRow(ctx, "blacklist from bootstrap funds", []string{address}, func(ctx context.Context, _ string) error {
-		_, held, err := k.slotOf(ctx, holder, uint32(types.StakeRole_STAKE_ROLE_GPU))
-		if err != nil {
-			return err
-		}
-		if err := k.barFromBootstrap(ctx, holder, reason); err != nil {
-			return err
-		}
-		recalled = held != 0
-		return nil
-	})
-	if recalled {
-		eachRow(ctx, "tell the hub of recalled bootstrap funds", []string{address}, func(ctx context.Context, _ string) error {
-			return k.tellHub(ctx, holder, types.StakeRole_STAKE_ROLE_GPU)
-		})
-	}
-}
-
 // slotsOf returns the slots of one address, at most one per role, by role.
 func (k Keeper) slotsOf(ctx context.Context, address string) ([]types.BootstrapSlot, error) {
 	iter, err := k.BootstrapSlots.Iterate(ctx, collections.NewPrefixedPairRange[string, uint32](address))

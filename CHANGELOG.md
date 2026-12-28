@@ -20,21 +20,12 @@
     nobody decides on is withdrawn after the first, once extended by governance.
     A penalty that is frozen or could not be executed then locks its own amount
     only, and nothing after the second. Both apply to Workers and Verifiers.
-  - `stakebook.validator_slash_own_stake_only`: a double-sign slash is a part of
-    the validator's own stake, its unbonding stake and bootstrap funds included.
-    Delegators are not charged.
-  - `economics.overcharge_refund_daily_cap` and
-    `fee.quota_retry_interval_blocks` have to stay 0: no rule reads them yet.
+  - `economics.overcharge_refund_daily_cap`, `fee.quota_retry_interval_blocks`,
+    `emission.minted_day_clawback_from_day` and
+    `stakebook.validator_slash_own_stake_only` have to stay unset: no rule reads
+    them.
   - An offence takes from the bond once, whichever of its faults is confirmed or
     executed first.
-  - `emission.minted_day_clawback_from_day`: from this day on a forfeited day whose
-    reward was minted already becomes a debt of the address. `DayClawback` keeps the
-    sum of all that is taken back for a day at or below what was earned on it. The
-    reward of delegators is not part of it. A value set later has to be a day that
-    has not begun; older days are left as they are.
-- **Consensus-breaking: a slash that takes bootstrap funds back tells the hub.** Same
-  plan, no parameter: the hub's view of a GPU slot follows the funds. Nodes with and
-  without it must not run at the same height.
 - **Consensus-breaking: every round of an order can start at the first rank of
   the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
   module version change. All validators have to change versions at the upgrade

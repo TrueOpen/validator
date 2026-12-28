@@ -96,7 +96,8 @@ func (l taskLedger) ForfeitDayReward(ctx context.Context, day uint64, payee sdk.
 		role = emissiontypes.RewardRole_REWARD_ROLE_CHECKER
 	}
 	_, err := l.emission.ForfeitDayReward(ctx, day, payee, role)
-	if errors.Is(err, emissiontypes.ErrDayMatured) {
+	// A minted day is left alone, and a chain without the native token has no rewards.
+	if errors.Is(err, emissiontypes.ErrDayMatured) || errors.Is(err, emissiontypes.ErrDisabled) {
 		return nil
 	}
 	return err

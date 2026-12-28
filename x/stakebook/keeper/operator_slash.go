@@ -64,9 +64,7 @@ func (k Keeper) anySlashJob(ctx context.Context) (bool, error) {
 // validator's own stake with its bootstrap funds, its own unbonding stake that
 // has not matured, the delegated total, and what delegators moved away after
 // faultTime and has not matured. It is taken from the validator first, in the
-// order real stake, unbonding stake, bootstrap funds. With
-// validator_slash_own_stake_only it is fractionBps of the validator's own part
-// alone, and no delegator, present or gone, is charged. A validator whose bootstrap
+// order real stake, unbonding stake, bootstrap funds. A validator whose bootstrap
 // funds are hit is blacklisted from them for good. Only what these do not
 // cover is taken from the delegators, all at the same rate. A share keeps its
 // number and loses value, so those who stayed are charged in one row.
@@ -114,18 +112,13 @@ func (k Keeper) slashValidator(ctx context.Context, validator sdk.AccAddress, fr
 	if err != nil {
 		return 0, err
 	}
-	params, err := k.Params.Get(ctx)
+	departed, err := k.departedSince(ctx, address, faultTime, now)
 	if err != nil {
 		return 0, err
 	}
-	departed, pool := uint64(0), uint64(0)
-	if !params.ValidatorSlashOwnStakeOnly {
-		if departed, err = k.departedSince(ctx, address, faultTime, now); err != nil {
-			return 0, err
-		}
-		if pool, err = sumUnits(book.delegated, departed); err != nil {
-			return 0, err
-		}
+	pool, err := sumUnits(book.delegated, departed)
+	if err != nil {
+		return 0, err
 	}
 	base, err := sumUnits(book.real, ownUnbonding, book.bootstrap, pool)
 	if err != nil {
@@ -178,8 +171,10 @@ func (k Keeper) slashValidator(ctx context.Context, validator sdk.AccAddress, fr
 		} else if frozen != fromBootstrap {
 			return 0, types.ErrOperatorBook.Wrapf("the bootstrap slot gave %d of %d", frozen, fromBootstrap)
 		}
-		// It also takes back the slots of the other roles.
-		bootstrap.barAfterSlash(ctx, validator, address, blacklistReasonDoubleSign)
+		// It also touches the slots of other roles, which must not stop the slash.
+		eachRow(ctx, "blacklist from bootstrap funds", []string{address}, func(ctx context.Context, _ string) error {
+			return bootstrap.barFromBootstrap(ctx, validator, blacklistReasonDoubleSign)
+		})
 	}
 	if err := k.paySecurityFund(ctx, fromReal+fromUnbonding+fromDelegated); err != nil {
 		return 0, err
