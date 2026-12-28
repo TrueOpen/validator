@@ -11,7 +11,8 @@ import (
 )
 
 // While receipt_worker_window_blocks is 0, a receipt over the quota of unchecked
-// slow receipts is refused. Up to max_refused_receipt_records_per_period of a
+// slow receipts is refused, and so is every receipt of an image or video order that
+// the Worker submits itself, because nobody has checked the file. Up to max_refused_receipt_records_per_period of a
 // Worker's refusals are recorded per settlement period. The Worker of such a task
 // had a valid receipt before the inference deadline, so when nobody submits it the
 // user is refunded and the deadline is not the Worker's fault. Nothing shows that

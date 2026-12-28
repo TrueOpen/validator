@@ -294,10 +294,21 @@ func (k Keeper) inferReceiptDue(ctx context.Context, m *types.MsgSubmitInferRece
 		return true
 	}
 	// Such a receipt is the Worker's to submit only after the Task Builders'
-	// window; before that the message would fail.
+	// window, or without that window as long as its refusal can be recorded;
+	// otherwise the message would fail.
 	params, err := k.ParamsForTask(ctx, taskKey)
-	return err == nil && v1TaskEnabled(params) &&
-		height > params.Verification.BuilderReceiptWindowEnd(assignment.RecordHeight, assignment.InferDeadlineHeight)
+	if err != nil || !v1TaskEnabled(params) {
+		return false
+	}
+	if params.Verification.RecordsRefusedFileReceipts() {
+		meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+		if err != nil {
+			return false
+		}
+		_, _, room, err := k.refusedReceiptRoom(ctx, taskKey, meta, params)
+		return err == nil && room
+	}
+	return height > params.Verification.BuilderReceiptWindowEnd(assignment.RecordHeight, assignment.InferDeadlineHeight)
 }
 
 func (k Keeper) challengeAnswerDue(ctx context.Context, m *types.MsgRespondDispatchChallenge, height uint64) bool {
