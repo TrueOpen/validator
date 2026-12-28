@@ -191,6 +191,12 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if err := checkFeeRuleReady(params); err != nil {
 		return err
 	}
+	if params.SchemaVersion < tasktypes.TaskParamsSchemaVersionV3 {
+		return fmt.Errorf("task schema_version must be at least %d, got %d", tasktypes.TaskParamsSchemaVersionV3, params.SchemaVersion)
+	}
+	if !params.Verification.V1ProtocolEnabled {
+		return fmt.Errorf("verification.v1_protocol_enabled must be true")
+	}
 	dispatch := params.Dispatch
 	if dispatch.DispatchChallengeWindowBlocks < tasktypes.RecommendedDispatchChallengeWindowBlocks ||
 		dispatch.DispatchChallengeResponseBlocks < tasktypes.RecommendedDispatchChallengeResponseBlocks {

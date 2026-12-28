@@ -57,7 +57,6 @@ func startMainnetTestApp(t *testing.T, members []feeExemptKey, genesisTime time.
 	genesis.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
 	genesis.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
 	genesis.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
-	genesis.task.Params.Verification.V1ProtocolEnabled = false
 	genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks = reviewer, period
 	var staking stakingtypes.GenesisState
 	cdc.MustUnmarshalJSON(state[stakingtypes.ModuleName], &staking)
