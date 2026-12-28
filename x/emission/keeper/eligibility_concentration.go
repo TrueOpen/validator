@@ -17,7 +17,7 @@ import (
 // maxConcentrationRowsPerBlock bounds the DayDispatchFlow rows limited per block.
 // The rows of one gateway and model are never divided, so a block may go over it
 // by the size of one pool.
-const maxConcentrationRowsPerBlock = 4_096
+const maxConcentrationRowsPerBlock = 1_024
 
 // workerWeight is the weight dispatch draws a node with.
 type workerWeight struct {

@@ -23,7 +23,7 @@ import (
 // became final on.
 
 // maxCheckFeeRowsPerBlock bounds the DayCheckFee rows limited per block.
-const maxCheckFeeRowsPerBlock = 1_024
+const maxCheckFeeRowsPerBlock = 512
 
 type (
 	recordDayKey = collections.Triple[uint64, string, uint64]

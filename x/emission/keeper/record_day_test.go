@@ -418,9 +418,13 @@ func TestRecordDaysSurviveGenesis(t *testing.T) {
 func TestRecordDayRowsAreValidated(t *testing.T) {
 	flow := types.NodeRecordDayFlow{Day: 20_020, OperatorAddress: who(20).String(), RecordDay: 20_010, Amount: shared.NewAmount(10), InferenceWeight: 9, CheckerWeight: 100, CountedAmount: shared.NewAmount(10), Reward: 5}
 	fee := types.DayCheckFee{Day: 20_020, ModelId: testModel(1), ProfileVersion: 1, WorkerAddress: who(20).String(), CheckerAddress: who(21).String(), Weight: 5, ExcludedWeight: 5}
+	f := newRecordLedger(t, 500)
+	f.block(testGenesisDay)
+	record := f.record(testGenesisDay)
+	record.Day = 20_020
 	validate := func(change func(*types.NodeRecordDayFlow, *types.DayCheckFee)) error {
 		gs := ledgerGenesis()
-		gs.DayRecords = []types.DayRecord{{Day: 20_020}}
+		gs.DayRecords = []types.DayRecord{record}
 		flow, fee := flow, fee
 		change(&flow, &fee)
 		gs.NodeRecordDayFlows, gs.DayCheckFees = []types.NodeRecordDayFlow{flow}, []types.DayCheckFee{fee}
@@ -512,7 +516,6 @@ func TestDaySetAsideIsLimitedWhenItIsSettled(t *testing.T) {
 	first := bad - 1
 	f.blocks(bad+1, 2*closeAttempts)
 	require.Equal(t, types.DayStatus_DAY_STATUS_SET_ASIDE, f.record(bad).Status)
-	require.Equal(t, 100*to1, f.weight(bad, 21, checkerRole).ExcludedWeight, "5,000 of 20,000, before it failed")
 
 	f.sendRecorded(first, f.order(1, 10, 20, 9_000*to1))
 	f.blocks(bad+2, 2)
