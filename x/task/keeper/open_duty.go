@@ -275,7 +275,29 @@ func (k Keeper) inferReceiptDue(ctx context.Context, m *types.MsgSubmitInferRece
 		return false
 	}
 	assignment, err := k.ReadTaskAssignment(ctx, taskKey)
-	return err == nil && assignment.WinnerWorker != "" && height <= assignment.InferDeadlineHeight && k.isServiceOf(ctx, assignment.WinnerWorker, m.SubmitterAddress)
+	if err != nil || assignment.WinnerWorker == "" || !k.isServiceOf(ctx, assignment.WinnerWorker, m.SubmitterAddress) {
+		return false
+	}
+	sdkCtx := sdkContextFrom(ctx)
+	if sdkCtx.IsCheckTx() {
+		// The state is that of the last block; the message runs in a later one.
+		height++
+	}
+	if height > assignment.InferDeadlineHeight {
+		return false
+	}
+	profile, found := k.hubKeeper.GetProfileState(sdkCtx, core.ModelId, core.ProfileVersion)
+	if !found {
+		return false
+	}
+	if _, diffusion := shared.DiffusionAnchorRequirement(profile.ExecutionSnapshot.VerificationProfile.EvidenceSchema); !diffusion {
+		return true
+	}
+	// Such a receipt is the Worker's to submit only after the Task Builders'
+	// window; before that the message would fail.
+	params, err := k.ParamsForTask(ctx, taskKey)
+	return err == nil && v1TaskEnabled(params) &&
+		height > params.Verification.BuilderReceiptWindowEnd(assignment.RecordHeight, assignment.InferDeadlineHeight)
 }
 
 func (k Keeper) challengeAnswerDue(ctx context.Context, m *types.MsgRespondDispatchChallenge, height uint64) bool {

@@ -105,7 +105,8 @@ func emissionOrderFlow(flow tasktypes.OrderFlow) emissiontypes.OrderFlow {
 		Payer: flow.Payer, Gateway: flow.Gateway, Worker: flow.Worker,
 		ComputeAmount: flow.ComputeAmount, InferenceFee: flow.InferenceFee,
 		// Both sides number the kinds alike; x/emission refuses an unknown one.
-		Basis: emissiontypes.DispatchBasis(flow.Basis),
+		Basis:         emissiontypes.DispatchBasis(flow.Basis),
+		GatewayUnpaid: flow.GatewayUnpaid,
 	}
 	for _, fee := range flow.CheckerFees {
 		converted.CheckerFees = append(converted.CheckerFees, emissiontypes.CheckerFee{Checker: fee.Checker, Amount: fee.Amount})

@@ -89,7 +89,7 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 		weight uint64
 	}{
 		{flow.Worker, types.RewardRole_REWARD_ROLE_INFERENCE, flow.InferenceFee},
-		{flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.ComputeAmount},
+		{flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.GatewayWeight()},
 	} {
 		if part.weight == 0 {
 			continue
@@ -177,11 +177,11 @@ func (k Keeper) subtractDispatchFlow(ctx context.Context, flow types.OrderFlow) 
 	if err != nil {
 		return err
 	}
-	fillGatewayAmount(&row)
-	if err := subtractAmount(&row.Amount, flow.ComputeAmount); err != nil {
+	row.GatewayAmount = gatewayAmount(row)
+	if err := subtractAmount(&row.GatewayAmount, flow.GatewayWeight()); err != nil {
 		return err
 	}
-	if err := subtractAmount(&row.GatewayAmount, flow.ComputeAmount); err != nil {
+	if err := subtractAmount(&row.Amount, flow.ComputeAmount); err != nil {
 		return err
 	}
 	if err := subtractAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
