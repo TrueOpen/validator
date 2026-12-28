@@ -190,10 +190,8 @@ func (k Keeper) removeFlowRows(ctx context.Context, day uint64) error {
 	if err := removeRows(ctx, k.DayCheckFees, collections.NewPrefixedQuadRange[uint64, ModelKey, string, string](day)); err != nil {
 		return err
 	}
-	limited, started, err := k.limitedDay(ctx)
-	if err != nil || !started || limited != day {
-		return err
-	}
+	// The limits of another day may be under way, and part of its rows has seen what the
+	// voided day used.
 	return k.restartLimits(ctx)
 }
 
