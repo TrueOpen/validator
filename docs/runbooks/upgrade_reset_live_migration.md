@@ -261,10 +261,13 @@ start.** Decide in this order:
 
 1. Leave the node stopped. Save the full error line, the last committed height
    and the sha256 of the binary. Validators that are still running stay up and
-   are not restarted.
+   are not restarted. When every validator is stopped and reports an error, as at
+   an upgrade height, there is no healthy node: go on with step 4.
 2. Treat it as damaged data on this node first: restore a snapshot of a healthy
-   node and keep the current `priv_validator_state.json`. If the node starts,
-   the case is closed.
+   node and keep the current `priv_validator_state.json`. If the node starts
+   and the snapshot was not older than the height of the error, the case is
+   closed. With an older snapshot, let the node catch up and restart it once
+   more: it has to start again.
 3. If it reports the same error, restore a snapshot of a second, independent
    node. If that one starts, the first snapshot was damaged. Only when both
    give the same error is the state of the chain itself in question. Escalate.
@@ -273,8 +276,9 @@ start.** Decide in this order:
    and start the same binary on that copy in isolation: no network, and none of
    the validator's keys.
 5. The switch may be set only when **every** validator, or its copy, gives the
-   same error with the same binary at the same height. Two people confirm this
-   from the saved lines. Nodes that are running do not need it until they
+   same error with the same binary. Stopped validators are at the same height;
+   a copy of a running one is not below the height of the error. Two people
+   confirm this from the saved lines. Nodes that are running do not need it until they
    restart. If a single result differs, go back to step 2 for that node.
 6. Remove the switch as soon as nodes start without it. Until then each start
    logs `starting because the operator accepted it`; report that line, because
