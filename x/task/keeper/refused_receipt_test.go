@@ -157,3 +157,61 @@ func TestRefusedReceiptGenesis(t *testing.T) {
 		require.Error(t, types.ValidateV1Genesis(bad), name)
 	}
 }
+
+func fileReceiptFixture(t *testing.T, limit uint32) *v1Fixture {
+	t.Helper()
+	f := newV1FixtureOn(t, newAnchorOnlyFixtureWithSchema(t, 1_000_000, true, shared.WorkerAnchorCommitmentSchemaVersionV3))
+	f.recordRefusals(t, limit)
+	f.dispatch(t, 5)
+	return f
+}
+
+// The Worker of an image order may not have its receipt accepted, but having sent it
+// in time it did not miss the deadline.
+func TestRefusedReceiptOfAFileIsNotAnInferenceTimeout(t *testing.T) {
+	f := fileReceiptFixture(t, 1)
+	msg := &types.MsgSubmitInferReceipt{SubmitterAddress: f.worker, Receipt: types.InferReceiptV3{TaskId: f.taskID}}
+	require.True(t, dutyOpen(f.at(8), f.keeper, msg))
+	response, err := f.workerReceipt(t, 10)
+	require.NoError(t, err)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, response.Status)
+	require.Zero(t, f.meta(t).ReceiptHeight)
+	require.Equal(t, f.refusalCount(1, 0), f.refusals(t))
+	require.False(t, dutyOpen(f.at(11), f.keeper, msg), "the refusal is recorded once")
+	_, err = f.workerReceipt(t, 11)
+	require.ErrorIs(t, err, types.ErrSlowChannelQuotaExceeded)
+
+	result := f.timeOutInference(t)
+	require.Empty(t, *f.faults)
+	require.Equal(t, shared.NewAmount(f.reserved), result.RefundAmount)
+	require.Equal(t, []uint64{5}, f.st.revoked)
+	require.Equal(t, f.refusalCount(1, 1), f.refusals(t))
+}
+
+func TestRefusedReceiptOfAFileOverTheLimitIsAnInferenceTimeout(t *testing.T) {
+	f := fileReceiptFixture(t, 1)
+	require.NoError(t, f.keeper.V1.WorkerRefused.Set(f.ctx, v1ActorPeriodKey(f.workerKey(t), 0), f.refusalCount(1, 0)[0]))
+	require.False(t, dutyOpen(f.at(8), f.keeper, &types.MsgSubmitInferReceipt{SubmitterAddress: f.worker, Receipt: types.InferReceiptV3{TaskId: f.taskID}}))
+	_, err := f.workerReceipt(t, 10)
+	require.ErrorIs(t, err, types.ErrSlowChannelQuotaExceeded)
+	require.False(t, f.refusalRecorded(t))
+	f.timeOutInference(t)
+	require.Len(t, *f.faults, 1)
+}
+
+func TestRefusedReceiptOfAFileIsAcceptedFromATaskBuilder(t *testing.T) {
+	f := fileReceiptFixture(t, 1)
+	_, err := f.workerReceipt(t, 10)
+	require.NoError(t, err)
+	receipt := f.receiptMsg(t).Receipt
+	response, err := f.server.BatchSubmitInferReceipts(f.at(11), &types.MsgBatchSubmitInferReceipts{
+		SubmitterAddress: f.builders[0], Entries: []types.BatchReceiptEntryV1{{
+			Receipt: receipt, BillingStatus: types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_VERIFIED,
+			AttestedBillingUnits: receipt.GeneratedTokenCount,
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, applied, response.Results[0].Status)
+	require.Equal(t, uint64(11), f.meta(t).ReceiptHeight)
+	require.Equal(t, f.refusalCount(0, 0), f.refusals(t))
+}

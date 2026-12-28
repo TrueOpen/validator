@@ -22,6 +22,12 @@ func (p TaskParamsV1) WithRecommendedRefusedReceiptRecords() TaskParamsV1 {
 	return p
 }
 
+// RecordsRefusedFileReceipts reports whether the receipt of an image or video order
+// is recorded when the chain refuses it from the Worker.
+func (v VerificationParamsV1) RecordsRefusedFileReceipts() bool {
+	return v.MaxRefusedReceiptRecordsPerPeriod != 0 && !v.ReceiptWindowOn()
+}
+
 func (v VerificationParamsV1) validateRefusedReceiptRecords() error {
 	limit := v.MaxRefusedReceiptRecordsPerPeriod
 	if limit > maxRefusedReceiptRecordsPerPeriod {

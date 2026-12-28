@@ -186,6 +186,9 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	_, fileReceipt := shared.DiffusionAnchorRequirement(profile.ExecutionSnapshot.VerificationProfile.EvidenceSchema)
+	// Without the Worker's window such a receipt is refused, and recorded below
+	// once it is known to be the receipt of this order.
+	refusedFile := fileReceipt && v1 && attest == nil && byWorker && params.Verification.RecordsRefusedFileReceipts()
 	if fileReceipt {
 		// A version-3 receipt (image or video generation) is admitted only from
 		// a Task Builder, which checked the delivered file against it before
@@ -194,7 +197,7 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 		// Under receipt_worker_window_blocks the Worker may submit it as well
 		// once the Task Builders' window has passed. Nobody has then checked
 		// the file: the receipt waits for the recording Task Builder.
-		if !v1 || attest != nil || !afterBuilderWindow || !byWorker {
+		if !refusedFile && (!v1 || attest != nil || !afterBuilderWindow || !byWorker) {
 			if err := m.k.requireTaskBuilderSubmitter(ctx, taskKey, receipt.TaskId, req.SubmitterAddress); err != nil {
 				return nil, errorsmod.Wrap(types.ErrInvalidSignature, err.Error())
 			}
@@ -237,7 +240,11 @@ func (m msgServer) submitInferReceipt(ctx context.Context, req *types.MsgSubmitI
 	if v1 {
 		// V1 protocol: the audit decision is drawn after the receipt, by the
 		// audit draw; no Verifier window and no sampling height is scheduled.
-		if v1Meta, err = m.k.v1ReceiptAdmission(ctx, taskKey, worker, attest, params, height); err != nil {
+		v1Meta, err = m.k.v1ReceiptAdmission(ctx, taskKey, worker, attest, params, height)
+		if refusedFile && (err == nil || errors.Is(err, types.ErrSlowChannelQuotaExceeded)) {
+			err = errorsmod.Wrap(types.ErrSlowChannelQuotaExceeded, "a receipt of anchor commitment schema version 3 is submitted through MsgBatchSubmitInferReceipts")
+		}
+		if err != nil {
 			if !errors.Is(err, types.ErrSlowChannelQuotaExceeded) {
 				return nil, err
 			}

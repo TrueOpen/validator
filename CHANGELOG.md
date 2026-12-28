@@ -33,6 +33,9 @@
   counts as missed, as before. The counts are per Worker and settlement period, in the
   exported genesis and in the query `WorkerRefusedReceipts`; events
   `EventWorkerReceiptRefused` and `EventWorkerRefusedReceiptExpired`.
+  - The receipt of an image or video order that the Worker submits itself is recorded
+    in the same way and under the same limit. Over the limit it is refused with
+    `ERR_SLOW_CHANNEL_QUOTA_EXCEEDED`. Without the parameter it is refused as before.
 - **A receipt the Worker submits itself waits for the Task Builder.** Upgrade
   plan `v0.6.20-task-lifecycle`. Task parameter `verification.receipt_pending_blocks`, set together with
   `receipt_worker_window_blocks`; 0, the value of every existing parameter body,
