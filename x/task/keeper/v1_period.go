@@ -148,6 +148,9 @@ func (k Keeper) v1OnDispatchRecorded(ctx context.Context, taskKey types.TaskKey,
 	}); err != nil {
 		return err
 	}
+	if err := k.v1NoteRecheckOrder(ctx, workerKey, period, seq, taskKey, params); err != nil {
+		return err
+	}
 	// C2: the audit is open until its conclusion.
 	if err := k.v1NoteOpenAudit(ctx, worker, taskKey); err != nil {
 		return err

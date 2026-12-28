@@ -693,6 +693,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	shared.DomainV1HeightSeedDualV1:       "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedForcedV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedSingleV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1RecheckSeedV1:          "chain-internal V1 recheck seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestRecheckSeedFieldOrder in x/task/keeper",
 	shared.DomainV1TaskDrawSeedV1:         "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainBillingAttestV2:          "V1 canonical content billing attestation digest (C6, N-11); the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestBillingAttestDigestV2GoldenVector in x/task/types",
 	shared.DomainBeaconVRFInputV1:         "no released cross-language input vector",
@@ -715,7 +716,6 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	"TRUEOPEN_INLINE_MEDIA_DELIVERY_V1":       "D5 off-chain inline media delivery digest; no Node producer, no released testdata vector",
 	"TRUEOPEN_SDK_BODY_FETCH_INLINE_MEDIA_V1": "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",
 	"TRUEOPEN_SDK_BODY_GET_BILLING_USAGE_V1":  "D5 SDK request body digest owned by Nexus; no Node producer, no released testdata vector",
-	"TRUEOPEN_V1_RECHECK_SEED_V1":             "chain-internal V1 recheck seed of the pinned wire; this version has no producer, no released testdata vector",
 	"TRUEOPEN_WORKER_BILLING_META_V1":         "D5 Worker billing metadata signature digest (Cortex to Nexus); no Node producer, no released testdata vector",
 }
 
