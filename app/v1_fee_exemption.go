@@ -70,6 +70,7 @@ const (
 // never exempt through this path.
 var v1FeeExemptRoles = map[string]v1FeeRole{
 	// Worker
+	"/hub.v1.MsgRequestAdmissionCheck":       v1FeeRoleWorker,
 	"/task.v1.MsgSubmitSignedMaterialReceipt": v1FeeRoleWorker,
 	"/task.v1.MsgRegisterAuditMaterial":       v1FeeRoleWorker,
 	"/task.v1.MsgSubmitInferReceipt":          v1FeeRoleWorker | v1FeeRoleBuilder,

@@ -215,9 +215,6 @@ func TestBuilderCompensatesANodeWithoutABond(t *testing.T) {
 
 func TestGenesisRefusesRowsOfMissingRules(t *testing.T) {
 	genesis := types.DefaultGenesis()
-	genesis.AdmissionChecks = []types.AdmissionCheckState{{}}
-	require.ErrorContains(t, genesis.Validate(), "admission_checks are not supported")
-	genesis = types.DefaultGenesis()
 	genesis.CortexNodes = []types.CortexNodeState{{PreviousKeyRevoked: true}}
 	require.ErrorContains(t, genesis.Validate(), "previous_key_revoked is not supported")
 	genesis = types.DefaultGenesis()

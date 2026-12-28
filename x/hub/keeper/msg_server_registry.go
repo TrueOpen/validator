@@ -180,6 +180,9 @@ func (m msgServer) StakeService(ctx context.Context, req *types.MsgStakeService)
 		return nil, err
 	}
 	if registering {
+		if err := m.k.ensureServiceAccount(cache, result.Node.CurrentServiceAddress); err != nil {
+			return nil, err
+		}
 		// Registration starts the inactivity clock of a node without a bond.
 		if err := m.k.touchOperatorActivity(cache, operator, height); err != nil {
 			return nil, err

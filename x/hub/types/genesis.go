@@ -53,8 +53,8 @@ func (gs GenesisState) Validate() error {
 	if gs.OverchargeRefundYear != nil {
 		return fmt.Errorf("overcharge_refund_year is not supported by this version")
 	}
-	if len(gs.AdmissionChecks) != 0 {
-		return fmt.Errorf("admission_checks are not supported by this version")
+	if err := validateAdmissionCheckGenesis(gs); err != nil {
+		return err
 	}
 	for _, node := range gs.CortexNodes {
 		if node.PreviousKeyRevoked {

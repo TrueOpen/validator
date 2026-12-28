@@ -189,6 +189,11 @@ func (k Keeper) writeServiceBondRow(ctx context.Context, key string, state types
 	if err := k.syncUnstakedIdleIndex(ctx, params, state); err != nil {
 		return 0, err
 	}
+	if params.AdmissionCheckRuleOn() && !types.IsLiveServiceBondStatus(state.Status) {
+		if _, err := k.dropAdmissionChecks(ctx, state.OperatorAddress, types.AdmissionCheckReason_ADMISSION_CHECK_REASON_SERVICE_ENDED); err != nil {
+			return 0, err
+		}
+	}
 	return prevActiveBond, k.refreshCandidateWeightInputs(ctx, state.OperatorAddress)
 }
 

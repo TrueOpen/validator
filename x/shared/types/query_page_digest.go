@@ -17,6 +17,7 @@ import (
 // bytes, so a changed capital letter or a dropped leading slash is a different
 // page-token scope, not a cosmetic edit.
 const (
+	QueryRPCHubAdmissionChecksV1       = "/hub.v1.Query/AdmissionChecks"
 	QueryRPCHubBuildersV1              = "/hub.v1.Query/Builders"
 	QueryRPCHubCandidateSlotWaitlistV1 = "/hub.v1.Query/CandidateSlotWaitlist"
 	QueryRPCHubPerformanceScoresV1     = "/hub.v1.Query/PerformanceScores"
