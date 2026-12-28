@@ -91,7 +91,8 @@ func v1ReceiptGross(units uint64, budget types.TaskBudgetState) (uint64, error) 
 // v1ReceiptAdmission loads the audit record of a V1 task whose receipt is
 // about to be accepted and applies the slow-channel quota (v1SlowQuotaFull).
 // With receipt_worker_window_blocks a receipt over the quota is not refused: it
-// waits for the recording Task Builder (v1StartReceiptWait).
+// waits for the recording Task Builder (v1StartReceiptWait). Without it the caller
+// records the refusal (recordRefusedReceipt).
 func (k Keeper) v1ReceiptAdmission(ctx context.Context, taskKey types.TaskKey, worker string, attest *v1ReceiptAttestation, params types.TaskParamsV1, _ uint64) (types.TaskAuditMetaState, error) {
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil || meta.Worker != worker || meta.ReceiptHeight != 0 {

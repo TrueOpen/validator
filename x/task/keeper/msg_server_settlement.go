@@ -852,6 +852,9 @@ func (k Keeper) applySettlementPlan(
 	if err := k.forgetInputTokenStatement(ctx, taskKey, frozen); err != nil {
 		return types.TaskSettlementState{}, err
 	}
+	if err := k.TaskReceiptRefused.Remove(ctx, taskKey); err != nil {
+		return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
+	}
 	if inputs.Anchor != nil && anchorAuditBinds(*inputs.Anchor) && inputs.Anchor.TaskVerdict != types.AnchorVerdictV1_ANCHOR_VERDICT_V1_REJECT {
 		// A selected audit that did not end in REJECT is counted for the
 		// per-model brake here; a REJECT was counted where its slash is decided.

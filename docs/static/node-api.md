@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 211 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 212 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -236,6 +236,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`WorkerBatches`](#rpc-task-workerbatches) | `/TrueOpen/task/v1/worker/{operator_address}/batches` |
 | `task` | `Query` | [`WorkerEvidence`](#rpc-task-workerevidence) | `/TrueOpen/task/v1/task/{task_id}/worker_evidence/{worker_operator_address}/{seq}` |
 | `task` | `Query` | [`WorkerLateSubmissions`](#rpc-task-workerlatesubmissions) | `/TrueOpen/task/v1/worker/{worker_operator_address}/late_submissions` |
+| `task` | `Query` | [`WorkerRefusedReceipts`](#rpc-task-workerrefusedreceipts) | `/TrueOpen/task/v1/worker_refused_receipts/{worker}` |
 
 ### <a id="rpc-hub-batchconfirmmodelsupport"></a> `hub.BatchConfirmModelSupport`
 
@@ -7040,3 +7041,24 @@ Response fields:
 | Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
 |---|---|---|---|---|
 | `submissions` | array<`task.v1.WorkerLateSubmissionV1` object> | submissions list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+
+### <a id="rpc-task-workerrefusedreceipts"></a> `task.WorkerRefusedReceipts`
+
+- gRPC: `/task.v1.Query/WorkerRefusedReceipts`
+- REST: `GET /TrueOpen/task/v1/worker_refused_receipts/{worker}`
+- Request/response: `task.v1.QueryWorkerRefusedReceiptsRequest` -> `task.v1.QueryWorkerRefusedReceiptsResponse`
+- Purpose: Reads the authoritative on-chain state behind `WorkerRefusedReceipts`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `worker` | `string` | worker; this field is part of the protocol state or of the request. | Built by the caller from the business context; values forwarded by other participants must not be trusted blindly. | Decoded according to the protobuf type, then checked for business state, uniqueness and lifecycle by the corresponding Msg/Query Keeper. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `counts` | array<`task.v1.WorkerRefusedReceiptCountState` object> | counts list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |

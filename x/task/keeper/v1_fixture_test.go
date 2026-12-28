@@ -563,7 +563,8 @@ func v1CountRows(t *testing.T, ctx context.Context, k Keeper) int {
 	count := len(genesis.VerifierArrears) + len(genesis.TaskAuditMetas) + len(genesis.DrawHeightStates) +
 		len(genesis.WorkerPeriodFloors) + len(genesis.WorkerPeriodDispatchSeqs) + len(genesis.WorkerPeriodSlowUncheckedCounts) +
 		len(genesis.BuilderPeriodOpsForceCounts) + len(genesis.WorkerPeriodFenwicks) + len(genesis.WorkerPeriodPruneDues) +
-		len(genesis.BuilderHeartbeats) + len(genesis.GatewayReceiptCounts)
+		len(genesis.BuilderHeartbeats) + len(genesis.GatewayReceiptCounts) +
+		len(genesis.WorkerRefusedReceiptCounts)
 	if genesis.OutagePauseClock != nil {
 		count++
 	}

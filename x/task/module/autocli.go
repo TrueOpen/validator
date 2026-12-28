@@ -88,6 +88,12 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "builder_address"}},
 				},
 				{
+					RpcMethod:      "WorkerRefusedReceipts",
+					Use:            "worker-refused-receipts [worker]",
+					Short:          "Shows how many receipts of a Worker were refused and recorded, per settlement period",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "worker"}},
+				},
+				{
 					RpcMethod:      "AnchorAudit",
 					Use:            "anchor-audit [task-id]",
 					Short:          "Shows one task's anchor commitment audit record (ADR-0040)",

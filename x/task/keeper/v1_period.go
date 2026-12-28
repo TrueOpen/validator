@@ -347,6 +347,7 @@ func (k Keeper) v1PruneWorkerPeriods(ctx context.Context, height uint64, limit u
 			func() error { return k.V1.WorkerSeq.Remove(ctx, key) },
 			func() error { return k.V1.WorkerFloor.Remove(ctx, key) },
 			func() error { return k.V1.WorkerSlowCnt.Remove(ctx, key) },
+			func() error { return k.V1.WorkerRefused.Remove(ctx, key) },
 			func() error { return k.V1.PruneDue.Remove(ctx, due) },
 		} {
 			if err := remove(); err != nil {

@@ -118,6 +118,18 @@ func (k Keeper) exportV1Genesis(ctx context.Context, genesis *types.GenesisState
 	}); err != nil {
 		return err
 	}
+	if err := v1CollectMap(ctx, k.V1.WorkerRefused, func(_ collections.Pair[types.AddrKey, uint64], row types.WorkerRefusedReceiptCountState) error {
+		genesis.WorkerRefusedReceiptCounts = append(genesis.WorkerRefusedReceiptCounts, row)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := k.TaskReceiptRefused.Walk(ctx, nil, func(key types.TaskKey) (bool, error) {
+		genesis.RefusedReceiptTaskIds = append(genesis.RefusedReceiptTaskIds, append([]byte(nil), key[:]...))
+		return false, nil
+	}); err != nil {
+		return err
+	}
 	if err := v1CollectMap(ctx, k.V1.Fenwick, func(key collections.Triple[types.AddrKey, uint64, uint32], node types.WorkerPeriodFenwickNodeState) error {
 		worker, err := k.v1Address(key.K1())
 		genesis.WorkerPeriodFenwicks = append(genesis.WorkerPeriodFenwicks, types.WorkerPeriodFenwickNodeState{
@@ -299,6 +311,20 @@ func (k Keeper) initV1Genesis(ctx context.Context, genesis types.GenesisState) e
 			return err
 		}
 		if err := k.V1.BuilderOpsCnt.Set(ctx, v1ActorPeriodKey(key, row.Period), row.Count); err != nil {
+			return err
+		}
+	}
+	for _, row := range genesis.WorkerRefusedReceiptCounts {
+		key, err := actor("worker", row.Worker)
+		if err != nil {
+			return err
+		}
+		if err := k.V1.WorkerRefused.Set(ctx, v1ActorPeriodKey(key, row.Period), row); err != nil {
+			return err
+		}
+	}
+	for _, taskID := range genesis.RefusedReceiptTaskIds {
+		if err := k.TaskReceiptRefused.Set(ctx, types.NewTaskKey(taskID)); err != nil {
 			return err
 		}
 	}

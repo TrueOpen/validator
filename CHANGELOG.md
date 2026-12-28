@@ -22,6 +22,17 @@
   - Under mode 1 the chain accepts `DispatchTicketV1.issue_height` and
     `answer_by_ms` and `DispatchAcceptV1.input_held`, and stores them with the
     task. An order under mode 0 with one of these fields is refused.
+- **A refused receipt is not a missed deadline, up to a limit.** Task parameter
+  `verification.max_refused_receipt_records_per_period` (251); 0, the value of every
+  existing parameter body, changes nothing. While `receipt_worker_window_blocks` is 0
+  and the limit has room, a valid receipt over `max_unattested_slow_receipts_per_period`
+  is refused and recorded: `MsgSubmitInferReceipt` succeeds with status `REJECTED`. If
+  nobody submits the receipt by the inference deadline, the user is refunded in full,
+  the Worker is neither paid nor faulted and its dispatch is not counted. Over the
+  limit the receipt is refused with `ERR_SLOW_CHANNEL_QUOTA_EXCEEDED` and the deadline
+  counts as missed, as before. The counts are per Worker and settlement period, in the
+  exported genesis and in the query `WorkerRefusedReceipts`; events
+  `EventWorkerReceiptRefused` and `EventWorkerRefusedReceiptExpired`.
 - **A receipt the Worker submits itself waits for the Task Builder.** Upgrade
   plan `v0.6.20-task-lifecycle`. Task parameter `verification.receipt_pending_blocks`, set together with
   `receipt_worker_window_blocks`; 0, the value of every existing parameter body,

@@ -1,6 +1,7 @@
 package types
 
 import (
+	"bytes"
 	"fmt"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -119,6 +120,19 @@ func ValidateV1Genesis(gs GenesisState) error {
 		}
 		if !v1ConfirmationMatchesMeta(meta) {
 			return fmt.Errorf("task_audit_metas[%d].receipt_confirmation does not match where the task stands", index)
+		}
+	}
+	seenRefused := make(map[string]struct{}, len(gs.WorkerRefusedReceiptCounts))
+	for index, row := range gs.WorkerRefusedReceiptCounts {
+		key := fmt.Sprintf("%s/%d", row.Worker, row.Period)
+		if _, duplicate := seenRefused[key]; duplicate || row.Worker == "" || row.Expired > row.Recorded {
+			return fmt.Errorf("worker_refused_receipt_counts[%d] is malformed or a duplicate", index)
+		}
+		seenRefused[key] = struct{}{}
+	}
+	for index, taskID := range gs.RefusedReceiptTaskIds {
+		if len(taskID) != Hash32Len || (index > 0 && bytes.Compare(taskID, gs.RefusedReceiptTaskIds[index-1]) <= 0) {
+			return fmt.Errorf("refused_receipt_task_ids[%d] is malformed or out of order", index)
 		}
 	}
 	seenGateway := make(map[string]struct{}, len(gs.GatewayReceiptCounts))

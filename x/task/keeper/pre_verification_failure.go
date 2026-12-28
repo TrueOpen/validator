@@ -164,7 +164,17 @@ func (k Keeper) applyPreVerificationFailure(
 	if err != nil {
 		return preVerificationFailureResult{}, err
 	}
-	if kind == types.DeadlineKindV1_DEADLINE_KIND_V1_WORKER_INFER && !receiptRefused {
+	// So did one whose receipt was refused and recorded (recordRefusedReceipt).
+	recorded := false
+	if kind == types.DeadlineKindV1_DEADLINE_KIND_V1_WORKER_INFER {
+		if recorded, err = k.closeRefusedReceipt(ctx, taskKey, core.TaskId, false); err != nil {
+			return preVerificationFailureResult{}, err
+		}
+		if recorded {
+			k.uncountRefusedDispatch(ctx, taskKey, core)
+		}
+	}
+	if kind == types.DeadlineKindV1_DEADLINE_KIND_V1_WORKER_INFER && !receiptRefused && !recorded {
 		if assignment.WinnerWorker == "" {
 			return preVerificationFailureResult{}, fmt.Errorf("worker timeout has no assigned Worker")
 		}
@@ -375,6 +385,9 @@ func (k Keeper) applyPreVerificationFailure(
 		return preVerificationFailureResult{}, err
 	}
 	if err := k.forgetInputTokenStatement(ctx, taskKey, frozen); err != nil {
+		return preVerificationFailureResult{}, err
+	}
+	if err := k.TaskReceiptRefused.Remove(ctx, taskKey); err != nil {
 		return preVerificationFailureResult{}, err
 	}
 	if err := k.RemoveRoleActiveTaskIndexes(ctx, core.TaskId); err != nil {

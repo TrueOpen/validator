@@ -35,6 +35,8 @@ type v1Stores struct {
 	BuilderOpsCnt collections.Map[collections.Pair[types.AddrKey, uint64], uint64]
 	// GatewayReceipts is written only while receipt_worker_window_blocks is set.
 	GatewayReceipts collections.Map[collections.Pair[types.AddrKey, uint64], types.GatewayReceiptCountState]
+	// WorkerRefused is written only while max_refused_receipt_records_per_period is set.
+	WorkerRefused collections.Map[collections.Pair[types.AddrKey, uint64], types.WorkerRefusedReceiptCountState]
 	// Fenwick is the binary indexed tree over the Worker's dispatch sequence of
 	// one period: (worker, period, tree_index) -> (receipt_count, gross_revenue).
 	Fenwick  collections.Map[collections.Triple[types.AddrKey, uint64, uint32], types.WorkerPeriodFenwickNodeState]
@@ -69,6 +71,7 @@ func newV1Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1Stores {
 		WorkerSlowCnt:     collections.NewMap(sb, types.V1WorkerPeriodSlowCntKey, "v1_worker_period_slow_cnt", actorPeriod, collections.Uint32Value),
 		BuilderOpsCnt:     collections.NewMap(sb, types.V1BuilderPeriodOpsCntKey, "v1_builder_period_ops_cnt", actorPeriod, collections.Uint64Value),
 		GatewayReceipts:   collections.NewMap(sb, types.V1GatewayPeriodReceiptsKey, "v1_gateway_period_receipts", actorPeriod, codec.CollValue[types.GatewayReceiptCountState](cdc)),
+		WorkerRefused:     collections.NewMap(sb, types.V1WorkerPeriodRefusedKey, "v1_worker_period_refused_receipts", actorPeriod, codec.CollValue[types.WorkerRefusedReceiptCountState](cdc)),
 		Fenwick:           collections.NewMap(sb, types.V1WorkerPeriodFenwickKey, "v1_worker_period_fenwick", collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, collections.Uint32Key), codec.CollValue[types.WorkerPeriodFenwickNodeState](cdc)),
 		PeriodBase:        collections.NewItem(sb, types.V1SettlementPeriodBaseKey, "v1_settlement_period_base", codec.CollValue[types.SettlementPeriodBaseState](cdc)),
 		Quarantine:        collections.NewKeySet(sb, types.V1QuarantineKey, "v1_quarantine", collections.TripleKeyCodec(collections.Uint64Key, collections.Uint32Key, types.Hash32KeyCodec)),

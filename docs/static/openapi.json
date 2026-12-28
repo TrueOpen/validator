@@ -11469,6 +11469,19 @@
       },
       "type": "object"
     },
+    "task.v1.QueryWorkerRefusedReceiptsResponse": {
+      "description": "QueryWorkerRefusedReceiptsResponse returns the periods the chain still keeps.",
+      "properties": {
+        "counts": {
+          "items": {
+            "$ref": "#/definitions/task.v1.WorkerRefusedReceiptCountState",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.ReceiptConfirmationV1": {
       "default": "RECEIPT_CONFIRMATION_V1_UNSPECIFIED",
       "description": "ReceiptConfirmationV1 is where a receipt stands that the Worker submitted\nitself under receipt_pending_blocks.\n\n - RECEIPT_CONFIRMATION_V1_UNSPECIFIED: The rule does not apply to this receipt.\n - RECEIPT_CONFIRMATION_V1_PENDING: Waiting for the recording Task Builder, until slow_due_height.\n - RECEIPT_CONFIRMATION_V1_CONFIRMED: It checked the receipt against the output it holds: the task goes on to the\ndraw like any other.\n - RECEIPT_CONFIRMATION_V1_NOT_RECEIVED: It says that no output reached it. A record, never a ground for a penalty.\n - RECEIPT_CONFIRMATION_V1_LAPSED: It said nothing in time.",
@@ -14831,6 +14844,11 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_refused_receipt_records_per_period": {
+          "description": "Receipts of one Worker and settlement period that are refused and recorded.\nA valid receipt that the chain does not take from the Worker itself, because\nmax_unattested_slow_receipts_per_period is used up or because it names an image\nor video file, is refused and recorded while receipt_worker_window_blocks is 0.\nWhen nobody submits it by the inference deadline, the user is refunded and the\nWorker is neither paid nor faulted. A receipt above this number is refused and\nnot recorded: the deadline then counts as missed. Framed in the params hash\nafter every other optional group, led by the uint32 251, only when it is set;\nfrozen per task. 0: nothing is recorded, as before. At most 1000.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_unattested_slow_receipts_per_period": {
           "description": "Unchecked slow-channel receipts one Worker may hold per settlement period.",
           "format": "int64",
@@ -15777,6 +15795,30 @@
         },
         "timeout_recorded_height": {
           "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.WorkerRefusedReceiptCountState": {
+      "description": "WorkerRefusedReceiptCountState counts the receipts of one Worker and settlement\nperiod that were refused and recorded (max_refused_receipt_records_per_period).",
+      "properties": {
+        "expired": {
+          "description": "Of these, the inference deadline passed: refunded, without a fault.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "period": {
+          "description": "Settlement period of the dispatch records.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "recorded": {
+          "description": "Recorded, and not accepted since. This is what the limit applies to.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker": {
           "type": "string"
         }
       },
@@ -21695,6 +21737,37 @@
           }
         },
         "summary": "WorkerLateSubmissions lists a Worker's audits that await or carry a late submission.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/worker_refused_receipts/{worker}": {
+      "get": {
+        "operationId": "Query_WorkerRefusedReceipts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryWorkerRefusedReceiptsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "WorkerRefusedReceipts returns how many receipts of a Worker were refused and\nrecorded, by settlement period in ascending order.",
         "tags": [
           "Query"
         ]
