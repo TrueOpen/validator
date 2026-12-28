@@ -91,9 +91,9 @@ func validateAdmissionCheckGenesis(gs GenesisState) error {
 	if len(gs.AdmissionChecks) == 0 {
 		return nil
 	}
-	live := make(map[string]bool, len(gs.ServiceBonds))
+	serving := make(map[string]bool, len(gs.ServiceBonds))
 	for _, bond := range gs.ServiceBonds {
-		live[bond.OperatorAddress] = IsLiveServiceBondStatus(bond.Status)
+		serving[bond.OperatorAddress] = IsCandidateEligibleBondStatus(bond.Status)
 	}
 	type pair struct{ operator, model string }
 	seen := make(map[pair]bool, len(gs.AdmissionChecks))
@@ -106,7 +106,7 @@ func validateAdmissionCheckGenesis(gs GenesisState) error {
 			return fmt.Errorf("duplicate admission check of %s", row.OperatorAddress)
 		}
 		seen[key] = true
-		if !live[row.OperatorAddress] {
+		if !serving[row.OperatorAddress] {
 			return fmt.Errorf("admission check of %s, which is not in service", row.OperatorAddress)
 		}
 	}

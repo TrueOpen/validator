@@ -280,7 +280,7 @@ func (m msgServer) RequestAdmissionCheck(ctx context.Context, req *types.MsgRequ
 	if err != nil {
 		return nil, err
 	}
-	if !exists || !types.IsLiveServiceBondStatus(bond.Status) {
+	if !exists || !types.IsCandidateEligibleBondStatus(bond.Status) {
 		return nil, refuse("the operator is not in service")
 	}
 	if req.SubmitterAddress != operator {

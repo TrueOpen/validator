@@ -36,8 +36,14 @@ type checkFixture struct {
 
 func newCheckFixture(t *testing.T) *checkFixture {
 	t.Helper()
-	f := waivedFixture(t)
+	return newCheckFixtureWith(t, func(*types.HubParamsV2) {})
+}
+
+func newCheckFixtureWith(t *testing.T, change func(*types.HubParamsV2)) *checkFixture {
+	t.Helper()
+	f := waivedFixtureWith(t, change)
 	params := waivedParams()
+	change(&params)
 	params.NoBond.AdmissionCheckRule = types.AdmissionCheckRuleV1
 	params.NoBond.AdmissionCheckDeadlineBlocks, params.NoBond.AdmissionCheckRetryBlocks = 100, 20
 	require.NoError(t, params.Validate())
@@ -216,6 +222,81 @@ func TestAdmissionCheckEndsWithTheService(t *testing.T) {
 	require.NoError(t, f.keeper.ConcludeAdmissionCheck(f.ctx, operator, f.model, hubHashBytes("order"), types.AdmissionCheckReason_ADMISSION_CHECK_REASON_UNSPECIFIED, 9))
 	require.Equal(t, types.AdmissionCheckState{}, f.row(t, operator))
 	requireGenesisRoundTrip(t, f.fixture)
+}
+
+// A jailed node is in service: it keeps its checks and may ask for one, or it could never
+// do the orders that end the jail.
+func TestAdmissionCheckThroughAJail(t *testing.T) {
+	const passed, pending = types.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_PASSED, types.AdmissionCheckStatus_ADMISSION_CHECK_STATUS_PENDING
+	f := newCheckFixtureWith(t, func(params *types.HubParamsV2) {
+		params.CandidatePool.CandidateSlotHardCapacity = 8
+		params.CandidatePool.CandidateBitmapSegmentBytes = 1
+		params.CandidatePool.MaxCandidatePoolBuildMembersPerBlock = 8
+		params.Service.JailClearNormalActionCount = 1
+	})
+	jail := func(operator string) bool {
+		_, tombstoned, err := f.keeper.IncJail(f.ctx, operator, types.ServiceBondRoleWorker, 1)
+		require.NoError(t, err)
+		return tombstoned
+	}
+	status := func(operator string) types.ServiceBondStatus {
+		bond, err := f.keeper.GetServiceBondState(f.ctx, operator)
+		require.NoError(t, err)
+		return bond.Status
+	}
+	jailed, free, late := f.node(t, 0x60), f.node(t, 0x61), f.node(t, 0x62)
+	for _, operator := range []string{jailed, free} {
+		require.NoError(t, f.request(operator, operator))
+		require.NoError(t, f.keeper.StartAdmissionCheck(f.ctx, operator, f.model, hubHashBytes(operator), 1))
+		require.NoError(t, f.keeper.ConcludeAdmissionCheck(f.ctx, operator, f.model, hubHashBytes(operator), types.AdmissionCheckReason_ADMISSION_CHECK_REASON_UNSPECIFIED, 1))
+	}
+	require.False(t, jail(jailed))
+	require.False(t, jail(late))
+	require.Equal(t, types.ServiceBondStatusJailed, status(jailed))
+	require.Equal(t, passed, f.row(t, jailed).Status)
+	require.NoError(t, f.request(late, late))
+	require.Equal(t, pending, f.row(t, late).Status)
+	requireGenesisRoundTrip(t, f.fixture)
+
+	_, err := f.keeper.ProcessDirtyCandidatePools(f.ctx, 1, 8)
+	require.NoError(t, err)
+	f.at(2, econStart+1)
+	_, err = f.keeper.ProcessCandidatePoolExpiries(f.ctx, 2, 1)
+	require.NoError(t, err)
+	current, err := f.keeper.CurrentCandidatePool.Get(f.ctx)
+	require.NoError(t, err)
+	pool, err := f.keeper.CandidatePoolSnapshot.Get(f.ctx, current.SnapshotId)
+	require.NoError(t, err)
+	weight := func(operator string) uint32 {
+		reverse, err := f.keeper.ReadOperatorCandidateSlot(f.ctx, operator)
+		require.NoError(t, err)
+		member, err := f.keeper.ReadCandidatePoolMember(f.ctx, types.NewCandidatePoolMemberKey(0, reverse.Slot))
+		require.NoError(t, err)
+		require.Len(t, member.WeightInputs.Profiles, 1)
+		value, err := types.FrozenWorkerCandidateWeight(pool, member.WeightInputs, member.WeightInputs.Profiles[0])
+		require.NoError(t, err)
+		return value
+	}
+	require.NotZero(t, weight(jailed), "it gets the orders that end the jail")
+	require.Less(t, weight(jailed), weight(free))
+	require.Zero(t, weight(late))
+
+	// ---- one normal order ends the jail ----
+	capability, err := f.keeper.GetModelCapabilityState(f.ctx, jailed, f.model)
+	require.NoError(t, err)
+	order := hubHash("normal order")
+	seedOwnedTaskLiabilityForTest(t, f.fixture, order, jailed, shared.DutyWorker, capability.CapabilityVersion, 2)
+	require.NoError(t, f.keeper.ReleaseTaskLiabilities(f.ctx, "jail-session", order, 2))
+	require.True(t, types.IsLiveServiceBondStatus(status(jailed)))
+	require.Equal(t, passed, f.row(t, jailed).Status)
+
+	// ---- the last jail ends the service, and the checks with it ----
+	for !jail(free) {
+		require.Equal(t, passed, f.row(t, free).Status)
+	}
+	require.Equal(t, types.ServiceBondStatusTombstoned, status(free))
+	require.Equal(t, types.AdmissionCheckState{}, f.row(t, free))
+	require.ErrorContains(t, f.request(free, free), "not in service")
 }
 
 func TestAdmissionCheckGenesis(t *testing.T) {
