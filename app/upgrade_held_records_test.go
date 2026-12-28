@@ -58,6 +58,10 @@ func TestUpgradeHoldsRecordsItCannotUse(t *testing.T) {
 		{"identity", func(t *testing.T, ctx sdk.Context, app *App, operator string) {
 			setUnreadable(t, ctx, app, hubtypes.StoreKey, app.HubKeeper.CortexNode, operator)
 		}, hubtypes.CortexNodeRecords, true},
+		{"bond of an identity whose count changes", func(t *testing.T, ctx sdk.Context, app *App, operator string) {
+			setPendingStageDutyCount(t, ctx, app, operator, 2)
+			setUnreadable(t, ctx, app, hubtypes.StoreKey, app.HubKeeper.ServiceBond, hubtypes.NewServiceBondKey(operator))
+		}, hubtypes.CortexNodeRecords, true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			db := dbm.NewMemDB()
