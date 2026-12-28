@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sort"
 
 	"cosmossdk.io/collections"
@@ -41,14 +42,20 @@ func (q *queryServer) validatorView(ctx context.Context, book *validatorBook, pa
 	if err != nil {
 		return types.ValidatorView{}, err
 	}
+	err = q.k.takesDelegation(ctx, book)
+	if err != nil && !errors.Is(err, types.ErrValidatorUnavailable) {
+		return types.ValidatorView{}, err
+	}
+	accepts := err == nil
 	limit := book.delegationCap(params)
 	remaining := uint64(0)
-	if limit > book.delegated && !book.row.Exited {
+	if limit > book.delegated && accepts {
 		remaining = limit - book.delegated
 	}
 	return types.ValidatorView{
 		Stake: settledCommission(book.row, params, now), DelegationCap: shared.NewAmount(limit),
 		DelegationRemaining: shared.NewAmount(remaining), MeetsThreshold: meets,
+		AcceptsDelegation: accepts,
 	}, nil
 }
 
