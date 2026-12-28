@@ -184,7 +184,7 @@ func TestEncodeRESTJSONKeepsTheMessagesOfAQueuedOperation(t *testing.T) {
 	require.NoError(t, err)
 	hash := bytes.Repeat([]byte{0x33}, hash32Bytes)
 	upgrade := `{"@type":"/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade","authority":"gov","plan":{"name":"next","time":"0001-01-01T00:00:00Z","height":"9","info":"","upgraded_client_state":null}}`
-	encoded, err := encodeRESTJSON([]byte(`{"operations":[{"id":"1","messages":[`+upgrade+`,{"@type":"/hub.v1.MsgDelistModel","authority":"gov","model_id":"`+
+	encoded, err := encodeRESTJSON([]byte(`{"operations":[{"id":"1","messages":[`+upgrade+`,{"@type":"/hub.v1.MsgDelistModel","proposer_address":"owner","model_id":"`+
 		base64.StdEncoding.EncodeToString(hash)+`"}]}],"next":"0"}`), response)
 	require.NoError(t, err)
 	var output struct {
@@ -194,7 +194,7 @@ func TestEncodeRESTJSONKeepsTheMessagesOfAQueuedOperation(t *testing.T) {
 	require.Len(t, output.Operations, 1)
 	require.Len(t, output.Operations[0].Messages, 2)
 	require.JSONEq(t, upgrade, string(output.Operations[0].Messages[0]))
-	require.JSONEq(t, `{"@type":"/hub.v1.MsgDelistModel","authority":"gov","model_id":"0x`+strings.Repeat("33", hash32Bytes)+`"}`, string(output.Operations[0].Messages[1]))
+	require.JSONEq(t, `{"@type":"/hub.v1.MsgDelistModel","proposer_address":"owner","model_id":"0x`+strings.Repeat("33", hash32Bytes)+`"}`, string(output.Operations[0].Messages[1]))
 }
 
 // Every message of our own that an operation can carry says how its bytes are written.
