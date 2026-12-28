@@ -22,6 +22,7 @@ import (
 	_ "github.com/TrueOpen/node/x/custody/module"
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	_ "github.com/TrueOpen/node/x/hub/module"
+	_ "github.com/TrueOpen/node/x/issuance/module"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	_ "github.com/TrueOpen/node/x/shield/module"
