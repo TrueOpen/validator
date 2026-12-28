@@ -63,7 +63,9 @@ func newMainnetGenesis() mainnetGenesis {
 	params.Builder.BuilderFaultRetentionBlocks = 3_628_800
 	g.slashing.Params.SlashFractionDowntime = sdkmath.LegacyZeroDec()
 	g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(20, 2)
-	g.task.Params = g.task.Params.WithV1Recommended(1)
+	g.task.Params = g.task.Params.WithV1Recommended(2)
+	g.task.Params.Verification.AnchorAuditMode, g.task.Params.Verification.AnchorPanelSize, g.task.Params.Verification.AnchorPanelThreshold = 2, 3, 2
+	g.task.Params.Verification.AnchorPanelVoteWindowBlocks, g.task.Params.Verification.AnchorPublicationWindowBlocks = 1_200, 1_200
 	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 216_000
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
@@ -182,6 +184,8 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
 		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"min_distinct_vrf_proposers must be 2": func(g *mainnetGenesis) { g.task.Params.Verification.MinDistinctVrfProposers = 1 },
+		"nobody checks an image":               func(g *mainnetGenesis) { g.task.Params.Verification.AnchorAuditMode = 1 },
 		"shield_paused must be true":    func(g *mainnetGenesis) { g.shield.Params.ShieldPaused = false },
 		"business_denom must be uusdc":  func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"bridge must be left as in a default genesis": func(g *mainnetGenesis) {

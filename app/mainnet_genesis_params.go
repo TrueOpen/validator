@@ -30,6 +30,9 @@ import (
 // mainnetMinVotingPeriod is the shortest vote on a mainnet.
 const mainnetMinVotingPeriod = 7 * 24 * time.Hour
 
+// mainnetVrfProposers is how many validators have to add to the seed of a draw.
+const mainnetVrfProposers = uint32(2)
+
 // mainnetWorkerTiers is the number of resource tiers a model may have.
 const mainnetWorkerTiers = 5
 
@@ -218,6 +221,12 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
 	}
 	verification := params.Verification
+	if verification.MinDistinctVrfProposers != mainnetVrfProposers {
+		return fmt.Errorf("verification.min_distinct_vrf_proposers must be %d, got %d", mainnetVrfProposers, verification.MinDistinctVrfProposers)
+	}
+	if verification.AnchorAuditMode != tasktypes.AnchorAuditModePanel {
+		return fmt.Errorf("verification.anchor_audit_mode must be %d, or nobody checks an image, a video or speech", tasktypes.AnchorAuditModePanel)
+	}
 	tiers := [3]uint32{verification.TransitionCheatSlashTier1Bps, verification.TransitionCheatSlashTier2Bps, verification.TransitionCheatSlashTier3Bps}
 	if tiers != mainnetCheatSlashBps {
 		return fmt.Errorf("verification.transition_cheat_slash_tier1_bps to tier3 must be %v, got %v", mainnetCheatSlashBps, tiers)
