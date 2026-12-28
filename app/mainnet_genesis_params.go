@@ -198,6 +198,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
 		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
 	}
+	if !params.Verification.MustAuditOn() || !params.Verification.RecheckOn() {
+		return fmt.Errorf("verification.must_audit_orders and verification.recheck_unpaid_orders must be set")
+	}
 	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
 	}
