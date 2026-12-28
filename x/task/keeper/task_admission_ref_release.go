@@ -46,6 +46,9 @@ func (k Keeper) releaseTaskAdmissionRefs(ctx context.Context, core types.TaskCor
 	}
 
 	if !selection.BuilderSetRefReleased {
+		if err := k.keepTaskBuilderSetVersion(ctx, taskKey, selection); err != nil {
+			return err
+		}
 		released, err := k.hubKeeper.ReleaseBuilderSetTaskRef(
 			ctx, core.TaskId, selection.BuilderSetId, selection.BuilderSetHash, height,
 		)

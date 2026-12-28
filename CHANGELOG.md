@@ -2,12 +2,19 @@
 
 ## Unreleased
 
+- **The version of a Builder set is kept with the task.** The terminal summary
+  takes it from the task instead of the Hub. New store row
+  `task_builder_set_version`, removed with the task. Consensus-breaking; not in
+  the genesis file, which is unchanged.
+
 - **The program for a chain without the native token.** Upgrade plan `usdc-modules`.
   `x/emission` and `x/stakebook` are not part of the program, and a genesis or an
   upgrade of a chain whose business denom is not `uusdc`, or with the native token or
   fee rule 5, is refused. The upgrade adds the stores of `x/custody` and `x/timelock` and puts Hub parameter schema
   version 4 in force. The `economics` section of a genesis seed writes the values of a
   mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
+  The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
+  with another price is refused.
 
 - **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
   and messages of rules that this version does not have yet are refused: Task

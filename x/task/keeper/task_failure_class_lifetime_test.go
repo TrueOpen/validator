@@ -143,8 +143,9 @@ func (prunedRefsHub) GetBuilderSetByID(sdk.Context, string) (hubtypes.BuilderSet
 	return hubtypes.BuilderSetState{}, collections.ErrNotFound
 }
 
-func (h prunedRefsHub) HasBuilderSetTaskRef(context.Context, []byte, string) (bool, error) {
-	return h.held, nil
+// A ref is found through the set's own record.
+func (prunedRefsHub) HasBuilderSetTaskRef(context.Context, []byte, string) (bool, error) {
+	return false, collections.ErrNotFound
 }
 
 // A task that released its candidate pool and Builder set keeps naming them
