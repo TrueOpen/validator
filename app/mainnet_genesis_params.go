@@ -66,6 +66,11 @@ var (
 	MainnetMinDoubleSignSlash = sdkmath.LegacyMustNewDecFromStr("0.20")
 )
 
+// waivedBondReady says whether a chain with real value may admit GPU nodes without a
+// bond. Such a node has only its unpaid orders to lose, so this program first needs the
+// rules that freeze and take them. Only tests set it.
+var waivedBondReady = false
+
 // checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the parameters of
 // the modules and about who may move money or decide penalties.
 func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules map[string]json.RawMessage, hub hubtypes.GenesisState) error {
@@ -238,6 +243,9 @@ func checkMainnetCompensation(dispatch tasktypes.DispatchParamsV1) error {
 }
 
 func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
+	if params.NoBond != nil && !waivedBondReady {
+		return fmt.Errorf("no_bond must be left out until this program has the rules that freeze and take the unpaid orders of a GPU node")
+	}
 	if params.Phase0.NativeTokenEnabled {
 		return fmt.Errorf("phase0.native_token_enabled must be false: this program has no native token")
 	}

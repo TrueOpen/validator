@@ -427,3 +427,16 @@ func TestNoMainnetGenesisWithATestnetCustodyKey(t *testing.T) {
 		require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-testnet-2", 1, raw))
 	}
 }
+
+func TestNoMainnetWaivesTheBondBeforeTheRulesOnUnpaidOrders(t *testing.T) {
+	require.False(t, waivedBondReady, "set it only together with those rules")
+	cdc := newTestApp(t).appCodec
+	genesis := newMainnetGenesis()
+	genesis.hub.Params.NoBond = &hubtypes.NoBondParamsV1{WaivedBond: shared.NewAmount(1_000_000_000)}
+	raw, err := json.Marshal(genesis.sections(cdc))
+	require.NoError(t, err)
+	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "no_bond must be left out")
+	waivedBondReady = true
+	t.Cleanup(func() { waivedBondReady = false })
+	require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw))
+}

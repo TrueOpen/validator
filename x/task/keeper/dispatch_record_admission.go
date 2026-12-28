@@ -185,13 +185,12 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 	if !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("winner bond cannot cover this task"))
 	}
-	capability, capable := k.hubKeeper.GetModelCapability(sdkContextFrom(ctx), sdk.AccAddress(raw), admission.order.ModelId)
-	support, supported := k.hubKeeper.GetModelSupport(sdkContextFrom(ctx), sdk.AccAddress(raw), admission.order.ModelId)
 	epochLength := hubParams.EpochLengthBlocks
 	if epochLength == 0 {
 		return empty, fmt.Errorf("winner support epoch length is unavailable")
 	}
-	if !capable || !supported || !capability.InferenceCapability || capability.CapabilityVersion == 0 || !candidateModelSupportAllowed(k.hubKeeper.GetModelStatus(sdkContextFrom(ctx), admission.order.ModelId), support, bond, stakeless) || support.SupportVersion == 0 || support.SupportFreshUntilEpoch == 0 || height/epochLength >= support.SupportFreshUntilEpoch {
+	capability, support, serves := k.dispatchModelSupport(sdkContextFrom(ctx), sdk.AccAddress(raw), admission.order.ModelId, bond, stakeless, height/epochLength)
+	if !serves {
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("winner liability audit versions are unavailable"))
 	}
 	// With stakeless admission the quota only orders bonded Workers into
@@ -205,6 +204,16 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission dispatchO
 		OrderValue: orderValue, Slot: target.Slot, SlotVersion: target.SlotVersion, RequiredTaskLiability: bond.RequiredTaskLiability, ActiveBondSnapshot: bond.EffectiveActiveBond,
 		AvailableBondSnapshot: bond.AvailableBond, MinStakeSnapshot: admission.profile.MinStake, BondVersionSnapshot: bond.BondVersion,
 		CapabilityVersionSnapshot: capability.CapabilityVersion, SupportVersionSnapshot: support.SupportVersion, ModelID: admission.order.ModelId, ProfileVersion: admission.order.ProfileVersion, Height: height}, nil
+}
+
+// dispatchModelSupport reads the current capability and support of a Worker for a model
+// and reports whether a record may name it.
+func (k Keeper) dispatchModelSupport(ctx sdk.Context, worker sdk.AccAddress, modelID []byte, bond hubtypes.ServiceBondSnapshot, stakeless bool, epoch uint64) (hubtypes.ModelCapabilitySnapshot, hubtypes.ModelSupportSnapshot, bool) {
+	capability, capable := k.hubKeeper.GetModelCapability(ctx, worker, modelID)
+	support, supported := k.hubKeeper.GetModelSupport(ctx, worker, modelID)
+	return capability, support, capable && supported && capability.InferenceCapability && capability.CapabilityVersion != 0 &&
+		candidateModelSupportAllowed(k.hubKeeper.GetModelStatus(ctx, modelID), support, bond, stakeless) &&
+		support.SupportVersion != 0 && support.SupportFreshUntilEpoch != 0 && epoch < support.SupportFreshUntilEpoch
 }
 
 func (k Keeper) applyDispatchRecord(ctx context.Context, admission dispatchOrderAdmission, state types.DispatchRecordState, liability hubtypes.FrozenFactLiabilityRequest, params types.TaskParamsV1, itemIndex uint32) error {

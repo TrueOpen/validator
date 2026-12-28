@@ -281,6 +281,31 @@ func (k Keeper) stakelessOmissionVictim(ctx context.Context, record types.Dispat
 	return nil
 }
 
+// omissionVictimInService refuses the omission claim of a member that has left service,
+// paused or withdrawn its model since the epoch snapshot was taken. The snapshot still
+// lists it, but a record that names it is refused, so no Builder can dispatch to it.
+// Without a bond leaving costs nothing and takes one block, hence the check on a chain
+// with a waived bond.
+func (k Keeper) omissionVictimInService(ctx context.Context, core types.TaskCoreState, victim dispatch.RosterMember, hub hubtypes.HubParamsSnapshot, height uint64) error {
+	orderValue, err := shared.ParseAmount(core.OrderValue)
+	if err != nil {
+		return err
+	}
+	address, err := sdk.AccAddressFromBech32(victim.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	sdkCtx := sdkContextFrom(ctx)
+	bond, found := k.hubKeeper.GetServiceBond(sdkCtx, address, orderValue, false)
+	if !found || !hubtypes.IsCandidateEligibleBondStatus(bond.Status) || bond.DispatchPaused {
+		return fmt.Errorf("omitted member is not in service")
+	}
+	if _, _, ok := k.dispatchModelSupport(sdkCtx, address, core.ModelId, bond, false, height/max(hub.EpochLengthBlocks, 1)); !ok {
+		return fmt.Errorf("omitted member no longer serves the model")
+	}
+	return nil
+}
+
 func (m msgServer) ChallengeDispatchOmission(ctx context.Context, req *types.MsgChallengeDispatchOmission) (*types.MsgChallengeDispatchOmissionResponse, error) {
 	if req == nil {
 		return nil, fmt.Errorf("dispatch omission challenge is required")
@@ -317,6 +342,11 @@ func (m msgServer) ChallengeDispatchOmission(ctx context.Context, req *types.Msg
 		}
 		if inputs.classes.stakeless {
 			if err := m.k.stakelessOmissionVictim(ctx, record, core, round, victim, inputs, height); err != nil {
+				return row, 0, invalidDispatchChallengeProof(err.Error())
+			}
+		}
+		if hub := m.k.hubKeeper.GetHubParams(sdkContextFrom(ctx)); hub.WaivedBond > 0 {
+			if err := m.k.omissionVictimInService(ctx, core, victim, hub, height); err != nil {
 				return row, 0, invalidDispatchChallengeProof(err.Error())
 			}
 		}
