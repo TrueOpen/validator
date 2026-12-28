@@ -85,6 +85,7 @@ func newMainnetGenesis() mainnetGenesis {
 	}
 	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
 	g.emission.Params.OperatorDailyRewardBpsOfBond = emissiontypes.RecommendedOperatorDailyRewardBpsOfBond
+	g.emission.Params.MaxOrderAmount = shared.NewAmount(50_000_000_000)
 	g.emission.MintLedger.GenesisMinted = shared.NewAmount(nativeGenesisSupply)
 	grant := func(category emissiontypes.VestingCategory, total uint64, cliff uint32) emissiontypes.VestingGrant {
 		beneficiary := custodytypes.CustodyAddress(4)
@@ -227,6 +228,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		"must start unreleased":         func(g *mainnetGenesis) { g.emission.VestingGrants[2].Released = one },
 		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
 		"business_denom must be uto1":   func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uusdc" },
+		"max_order_amount":              func(g *mainnetGenesis) { g.emission.Params.MaxOrderAmount = shared.NewAmount(0) },
 		"bridge.bootstrap must not be armed": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},

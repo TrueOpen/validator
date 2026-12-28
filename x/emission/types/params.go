@@ -137,6 +137,9 @@ func (p EmissionParamsV1) Validate() error {
 	if _, err := shared.ParseAmount(p.ConcentrationExemptAmount); err != nil {
 		return fmt.Errorf("concentration_exempt_amount: %w", err)
 	}
+	if _, err := p.OrderCap(); err != nil {
+		return fmt.Errorf("max_order_amount: %w", err)
+	}
 	if err := ValidateBeneficiaryChangeWindow(p.BeneficiaryChangeDelaySeconds, p.BeneficiaryChangeExpirySeconds); err != nil {
 		return fmt.Errorf("beneficiary change: %w", err)
 	}

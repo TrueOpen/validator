@@ -426,7 +426,11 @@ func checkMainnetFirstDays(emission emissiontypes.GenesisState) error {
 // checkMainnetEmissionParams requires the defaults, which are the decided values,
 // except where it says otherwise.
 func checkMainnetEmissionParams(params emissiontypes.EmissionParamsV1) error {
+	if most, err := params.OrderCap(); err != nil || most == 0 {
+		return fmt.Errorf("max_order_amount must be positive, or one order can earn any amount of emission")
+	}
 	decided := emissiontypes.DefaultParams()
+	decided.MaxOrderAmount = params.MaxOrderAmount // any positive amount
 	decided.OperatorDailyRewardBpsOfBond = emissiontypes.RecommendedOperatorDailyRewardBpsOfBond
 	decided.OverflowAnnualSpendCap = shared.NewAmount(mainnetVaultAnnualCap)
 	// Unset is the same as the constant.

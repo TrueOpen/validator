@@ -250,6 +250,23 @@ func (l OrderLimits) Limit(order OrderSize) uint64 {
 	return amount
 }
 
+// OrderCap is max_order_amount. Empty or zero sets no limit.
+func (p EmissionParamsV1) OrderCap() (uint64, error) {
+	if p.MaxOrderAmount.AtomicUnits == "" {
+		return 0, nil
+	}
+	return shared.ParseAmount(p.MaxOrderAmount)
+}
+
+// LimitOrderAmount cuts an amount to max_order_amount.
+func (p EmissionParamsV1) LimitOrderAmount(amount uint64) (uint64, error) {
+	most, err := p.OrderCap()
+	if err != nil || most == 0 {
+		return amount, err
+	}
+	return min(amount, most), nil
+}
+
 // nextBucketBound returns the largest value of the bucket after the one that ends
 // at bound.
 func nextBucketBound(bound uint64, widthBps uint32) uint64 {
