@@ -244,8 +244,10 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 		}
 	}
 	effect.ExecuteAtHeight = execute
-	if err := k.v1FixPenalty(ctx, params.Verification, effect); err != nil {
-		return 0, err
+	if penaltyWaitLimited(params.Verification) {
+		if err := k.v1FixPenalty(ctx, effect); err != nil {
+			return 0, err
+		}
 	}
 	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT && k.anchorBrakeEngaged(ctx, params, effect.ModelId, height) {
 		effect.BrakeWithheld = true

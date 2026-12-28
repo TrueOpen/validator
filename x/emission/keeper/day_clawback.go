@@ -29,7 +29,21 @@ func (k Keeper) clawsBack(ctx context.Context, day uint64) (bool, error) {
 // currentParams reads the parameters to tell whether a rule is in force. It is not
 // metered: a transaction costs the same gas as before while the rule is not.
 func (k Keeper) currentParams(ctx context.Context) (types.EmissionParamsV1, error) {
-	return k.Params.Get(sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter()))
+	return k.Params.Get(unmetered(ctx))
+}
+
+func unmetered(ctx context.Context) context.Context {
+	return sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
+}
+
+// countsClawback reports a day of a payee whose debts are counted: the rule applies to
+// it, or did when something was taken back. A day that has its row keeps it when the
+// rule is moved or taken away.
+func (k Keeper) countsClawback(ctx context.Context, day uint64, payee string, role types.RewardRole) (bool, error) {
+	if clawed, err := k.clawsBack(ctx, day); err != nil || clawed {
+		return clawed, err
+	}
+	return k.DayClawbacks.Has(unmetered(ctx), collections.Join3(day, payee, uint32(role)))
 }
 
 func (k Keeper) dayClawback(ctx context.Context, day uint64, payee string, role types.RewardRole) (types.DayClawback, error) {

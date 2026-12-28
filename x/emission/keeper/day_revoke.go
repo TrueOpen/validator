@@ -248,11 +248,11 @@ func (k Keeper) oweReward(ctx context.Context, model types.DayModelFlow, payee s
 	if err != nil || earned == 0 {
 		return err
 	}
-	clawed, err := k.clawsBack(ctx, model.Day)
+	counted, err := k.countsClawback(ctx, model.Day, address, role)
 	if err != nil {
 		return err
 	}
-	if clawed {
+	if counted {
 		return k.oweDayReward(ctx, model.Day, address, role, earned)
 	}
 	return k.addDebt(ctx, model.Day, address, earned)

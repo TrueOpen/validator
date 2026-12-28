@@ -257,6 +257,35 @@ func TestDebtOfADayNeverExceedsTheDay(t *testing.T) {
 	}
 }
 
+// A day that something was taken back of keeps its limit when the rule is moved past it
+// or taken away.
+func TestDayKeepsItsLimitWithoutTheRule(t *testing.T) {
+	for name, from := range map[string]uint64{"off": 0, "moved": testGenesisDay + 20} {
+		t.Run(name, func(t *testing.T) {
+			f := newClawbackLedger(t, testGenesisDay)
+			f.block(testGenesisDay)
+			first, second := f.order(1, 10, 20, 100*to1), f.order(1, 10, 20, 300*to1)
+			f.send(first)
+			f.send(second)
+			f.run(testGenesisDay+1, testGenesisDay+8)
+			earned, err := f.k.earnedReward(f.last, testGenesisDay, who(20).String(), inferenceRole)
+			require.NoError(t, err)
+			require.NotZero(t, earned.amount)
+			require.True(t, f.forfeit(testGenesisDay, 20, inferenceRole))
+			require.Equal(t, earned.amount, f.debt(20))
+
+			params, err := f.k.Params.Get(f.last)
+			require.NoError(t, err)
+			params.MintedDayClawbackFromDay = from
+			require.NoError(t, f.k.Params.Set(f.last, params))
+			for _, order := range []types.OrderFlow{first, second} {
+				require.NoError(t, f.k.RevokeOrderFlow(f.last, order, who(20)))
+			}
+			require.Equal(t, earned.amount, f.debt(20))
+		})
+	}
+}
+
 func TestDayClawbacksGenesisIsChecked(t *testing.T) {
 	row := func(change func(*types.DayClawback)) types.DayClawback {
 		out := types.DayClawback{

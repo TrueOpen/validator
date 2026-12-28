@@ -544,6 +544,42 @@ func TestUnexecutedPenaltyKeepsItsAmountOnly(t *testing.T) {
 	}
 }
 
+// The limits are set after the confirmation and taken away during the wait.
+func TestPenaltyIsFixedWhenItsWaitOutlivesTheLimits(t *testing.T) {
+	f := newIdlePenaltyFixture(t)
+	restore := f.branch(c2Bond)
+	defer restore()
+	limits := f.v1Params
+	set := func(hold, lock uint64) {
+		f.v1Params.Verification.WithdrawHoldMaxBlocks, f.v1Params.Verification.PenaltyLockMaxBlocks = hold, lock
+		require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+	}
+	set(0, 0)
+	require.NoError(t, f.keeper.v1ConfirmCheat(f.at(1_000), f.v1Params, f.worker, f.modelID, c2SynthPeriod, types.NewTaskKey(bytes32(0x71)), 1_000))
+	effect := f.pendingEffects(t)[0]
+	require.Nil(t, effect.FixedAmount)
+	effect.BrakeWithheld = true
+	require.NoError(t, f.keeper.V1C2.PendingEffect.Set(f.ctx, effect.EffectId, effect))
+
+	set(testHold, testLock)
+	f.turn(t, effect.ExecuteAtHeight)
+	require.Equal(t, effect.ExecuteAtHeight, f.pendingEffects(t)[0].WaitingSinceHeight)
+	set(0, 0)
+	end := effect.ExecuteAtHeight + types.RecommendedWithdrawHoldMaxBlocks
+	f.turn(t, end)
+	got := f.pendingEffects(t)[0]
+	require.True(t, got.LockReduced)
+	require.NotNil(t, got.FixedAmount)
+	fixed := uint64(c2Bond) * uint64(got.SlashBps) / 10_000
+	require.Equal(t, shared.NewAmount(fixed), *got.FixedAmount)
+
+	f.v1Params = limits
+	require.NoError(t, f.keeper.Params.Set(f.ctx, limits))
+	locked, blocked := f.lockOf(t, end+1)
+	require.False(t, blocked)
+	require.Equal(t, fixed, locked)
+}
+
 // A failed execution is tried again each day and leaves nothing behind until it works.
 func TestFailedPenaltyIsRetried(t *testing.T) {
 	f := newPenaltyFixture(t)
@@ -748,8 +784,8 @@ func TestOutageSinceSeesAnOutageBetweenTwoGoodBlocks(t *testing.T) {
 	require.True(t, got)
 }
 
-// TestRulesOutOfForceCostNoGas compares what a transaction pays for with the penalty
-// parameters at zero with what it paid for before they were there.
+// TestRulesOutOfForceCostNoGas checks that with the penalty parameters at zero the
+// lookup of what a withdrawal waits for costs what the plain lookup does.
 func TestRulesOutOfForceCostNoGas(t *testing.T) {
 	f, _ := newV1C2Fixture(t)
 	gas := func(run func(ctx context.Context) error) uint64 {

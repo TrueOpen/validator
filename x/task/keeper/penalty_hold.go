@@ -73,8 +73,8 @@ func penaltyWaitEnd(v types.VerificationParamsV1, since uint64, held, wholeBond,
 
 // v1FixPenalty stores the slash of an effect at its confirmation. Part of the bond may
 // leave before the effect is executed, and that must not make it smaller.
-func (k Keeper) v1FixPenalty(ctx context.Context, v types.VerificationParamsV1, effect *types.PendingCheatEffectState) error {
-	if !penaltyWaitLimited(v) || effect.FixedAmount != nil {
+func (k Keeper) v1FixPenalty(ctx context.Context, effect *types.PendingCheatEffectState) error {
+	if effect.FixedAmount != nil {
 		return nil
 	}
 	amount, err := k.v1SlashOf(ctx, effect.Worker, effect.SlashBps)
@@ -141,8 +141,8 @@ func (k Keeper) endPenaltyWaits(ctx context.Context, params types.TaskParamsV1, 
 		if v1WholeBond(effect) {
 			effect.LockReleased = true
 		} else {
-			// Confirmed before the limits were set.
-			if err := k.v1FixPenalty(ctx, params.Verification, &effect); err != nil {
+			// Confirmed before the limits were set. They may be gone again.
+			if err := k.v1FixPenalty(ctx, &effect); err != nil {
 				return err
 			}
 			effect.LockReduced = true
