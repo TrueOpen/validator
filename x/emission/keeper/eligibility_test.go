@@ -672,6 +672,42 @@ func TestOrderAmountCap(t *testing.T) {
 	require.ErrorContains(t, params.Validate(), "max_order_amount")
 }
 
+// On a chain with real value an update leaves a limit on one order in place. Another
+// limit goes through, and so does an update of a chain that has none.
+func TestOrderAmountCapStaysWhereThereIsRealValue(t *testing.T) {
+	for _, tc := range []struct {
+		chainID  string
+		now      uint64
+		next     shared.Amount
+		accepted bool
+	}{
+		{"trueopen-1", 700, shared.NewAmount(0), false},
+		{"trueopen-1", 700, shared.Amount{}, false},
+		{"trueopen-1", 700, shared.NewAmount(1), true},
+		{"trueopen-1", 0, shared.NewAmount(0), true},
+		{"trueopen-testnet-1", 700, shared.NewAmount(0), true},
+	} {
+		f := newOutlierLedger(t)
+		params, err := f.k.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.RewardDelayDays, params.ClaimExpiryDays = minRewardDelayDays, minClaimExpiryDays
+		params.MaxOrderAmount = shared.NewAmount(tc.now)
+		require.NoError(t, f.k.Params.Set(f.ctx, params))
+		ctx := f.block(testGenesisDay).WithChainID(tc.chainID)
+		params.MaxOrderAmount = tc.next
+		_, err = NewMsgServerImpl(f.k).UpdateEmissionParams(ctx, &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params})
+		waiting, hasErr := f.k.NextParams.Has(ctx)
+		require.NoError(t, hasErr)
+		require.Equal(t, tc.accepted, waiting)
+		if tc.accepted {
+			require.NoError(t, err)
+			continue
+		}
+		require.ErrorIs(t, err, types.ErrInvalidParams)
+		require.ErrorContains(t, err, "max_order_amount stays positive")
+	}
+}
+
 // One payer counts for a bounded number of samples, and the limit is never under
 // the reference values.
 func TestOrderLimitResistsSamples(t *testing.T) {
