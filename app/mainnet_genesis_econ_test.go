@@ -66,6 +66,7 @@ func newMainnetGenesis() mainnetGenesis {
 		ValidatorFloor: shared.NewAmount(300_000 * to1), Day: 20_832, GenesisDay: 20_833,
 	}
 	g.task.Params = g.task.Params.WithV1Recommended(1)
+	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 216_000
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = tasktypes.RecommendedV1BatchSettlementPeriodBlocks
@@ -301,6 +302,7 @@ func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
 		},
 		"v1_protocol_enabled must be true":        func(g *mainnetGenesis) { g.task.Params.Verification.V1ProtocolEnabled = false },
 		"task schema_version must be at least 3":  func(g *mainnetGenesis) { g.task.Params.SchemaVersion = 2 },
+		"max_evidence_retention_blocks must be 2": func(g *mainnetGenesis) { g.task.Params.Evidence.MaxEvidenceRetentionBlocks-- },
 		"material_lock_rule must be 1":            func(g *mainnetGenesis) { g.task.Params.Verification.MaterialLockRule = 0 },
 		"cheat_rolling_window_blocks must be 648": func(g *mainnetGenesis) { g.task.Params.Verification.CheatRollingWindowBlocks-- },
 		"a compensation needs 7200 blocks":        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks-- },

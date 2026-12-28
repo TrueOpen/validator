@@ -51,7 +51,6 @@ func startMainnetTestApp(t *testing.T, members []feeExemptKey, genesisTime time.
 	cdc := app.AppCodec()
 
 	genesis := newMainnetGenesis()
-	genesis.task.Params.Evidence.MaxEvidenceRetentionBlocks = 10_000
 	reviewer, period := genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks
 	genesis.task.Params = genesis.task.Params.WithV1Recommended(1).WithRecommendedMaterialLock()
 	genesis.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000

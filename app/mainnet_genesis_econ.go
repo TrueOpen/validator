@@ -80,6 +80,8 @@ const (
 	mainnetServiceUnbondingBlocks = uint64(3_628_800)
 	// mainnetCheatWindowBlocks is thirty days at two and a half blocks a second.
 	mainnetCheatWindowBlocks = uint64(6_480_000)
+	// mainnetEvidenceRetentionBlocks is one day at two and a half blocks a second.
+	mainnetEvidenceRetentionBlocks = uint64(216_000)
 	// A GPU node has mainnetCompensationClaimBlocks to ask for the compensation of a
 	// dispatch without a record, and the gateway mainnetCompensationRebuttalBlocks to
 	// object: forty and ten minutes at three blocks a second.
@@ -209,6 +211,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	}
 	if params.Verification.BatchSettlementPeriodBlocks == 0 {
 		return fmt.Errorf("verification.batch_settlement_period_blocks must be positive")
+	}
+	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
+		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
 	}
 	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
 		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
