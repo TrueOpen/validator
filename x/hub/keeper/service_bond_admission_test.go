@@ -2,6 +2,7 @@ package keeper_test
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -70,9 +71,14 @@ func TestServiceBondQueryReportsWhatDispatchAdmissionCounts(t *testing.T) {
 			answer, err := keeper.NewQueryServerImpl(f.keeper).ServiceBond(f.ctx, &types.QueryServiceBondRequest{OperatorAddress: operator})
 			require.NoError(t, err)
 			require.Equal(t, tc.own, answer.Bond.ActiveBond, "the row is reported as stored")
+			ends := uint64(0)
+			if tc.usable != 0 {
+				ends = econBootstrapEnd
+			}
 			require.Equal(t, &types.ServiceBondAdmissionV1{
 				EffectiveBond: shared.NewAmount(tc.effective), AvailableBond: shared.NewAmount(tc.available),
 				BondFloorByTier: []types.WorkerBondFloorV1{{ResourceTier: 1, MinBond: shared.NewAmount(tc.wantFloor)}},
+				BootstrapBond:   shared.NewAmount(tc.usable), BootstrapExpiryTime: ends,
 			}, answer.Admission)
 
 			ctx := sdk.UnwrapSDKContext(f.ctx)
@@ -85,4 +91,18 @@ func TestServiceBondQueryReportsWhatDispatchAdmissionCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The row is answered without the admission amounts when these cannot be read.
+func TestServiceBondQueryAnswersTheRowWithoutAdmission(t *testing.T) {
+	f, funds := econFixture(t)
+	operator := sdk.AccAddress(bytes.Repeat([]byte{0x41}, 20)).String()
+	require.NoError(t, f.keeper.WriteServiceBondValue(f.ctx, types.NewServiceBondKey(operator), types.ServiceBondState{
+		OperatorAddress: operator, Status: types.ServiceBondStatusActive, BondVersion: 1, ActiveBond: 7,
+	}))
+	funds.endErr = errors.New("unavailable")
+	answer, err := keeper.NewQueryServerImpl(f.keeper).ServiceBond(f.ctx, &types.QueryServiceBondRequest{OperatorAddress: operator})
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), answer.Bond.ActiveBond)
+	require.Nil(t, answer.Admission)
 }

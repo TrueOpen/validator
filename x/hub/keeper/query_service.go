@@ -45,7 +45,10 @@ func (q queryServer) ServiceBond(ctx context.Context, req *types.QueryServiceBon
 	}
 	admission, err := q.k.serviceBondAdmission(ctx, operatorAddress)
 	if err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+		// The row stands on its own; a reader without the admission amounts works them
+		// out from it, never above what the chain counts.
+		sdk.UnwrapSDKContext(ctx).Logger().Error("service bond query: admission amounts unavailable", "operator", operatorAddress, "error", err)
+		admission = nil
 	}
 	return &types.QueryServiceBondResponse{Bond: bond, Admission: admission}, nil
 }
@@ -63,8 +66,17 @@ func (k Keeper) serviceBondAdmission(ctx context.Context, operatorAddress string
 	if !found {
 		return nil, errors.New("the bond that admission counts is unavailable")
 	}
+	bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+	if err != nil {
+		return nil, err
+	}
+	ends, err := k.usableBootstrapEnd(ctx, operatorAddress)
+	if err != nil {
+		return nil, err
+	}
 	admission := &types.ServiceBondAdmissionV1{
 		EffectiveBond: shared.NewAmount(bond.EffectiveActiveBond), AvailableBond: shared.NewAmount(bond.AvailableBond),
+		BootstrapBond: shared.NewAmount(bootstrap), BootstrapExpiryTime: ends,
 	}
 	terms := k.GetHubParams(sdkCtx).WorkerQuota
 	for _, row := range terms.BondFloorByTier {

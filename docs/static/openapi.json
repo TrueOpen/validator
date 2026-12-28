@@ -4881,6 +4881,15 @@
           },
           "type": "array"
         },
+        "bootstrap_bond": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The usable bootstrap funds in effective_bond; zero without any."
+        },
+        "bootstrap_expiry_time": {
+          "description": "The UNIX second of block time from which bootstrap_bond no longer counts; zero\nwithout any. A record made from then on is admitted on the rest alone.",
+          "format": "uint64",
+          "type": "string"
+        },
         "effective_bond": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "The own bond in force in the current epoch and the usable bootstrap funds."

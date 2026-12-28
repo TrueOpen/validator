@@ -715,6 +715,24 @@ func (k Keeper) UsableBootstrapOf(ctx context.Context, holder sdk.AccAddress, ro
 	return held, nil
 }
 
+// UsableBootstrapEnd returns the first UNIX second of block time at which
+// UsableBootstrapOf is 0 because the slot has run out: the start of its expiry day.
+// It is 0 when UsableBootstrapOf is.
+func (k Keeper) UsableBootstrapEnd(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error) {
+	usable, err := k.UsableBootstrapOf(ctx, holder, role)
+	if err != nil || usable == 0 {
+		return 0, err
+	}
+	slot, _, err := k.slotOf(ctx, holder, role)
+	if err != nil {
+		return 0, err
+	}
+	if slot.ExpiryDay > math.MaxUint64/bootstrapDaySeconds {
+		return math.MaxUint64, nil
+	}
+	return slot.ExpiryDay * bootstrapDaySeconds, nil
+}
+
 // SlashBootstrap takes up to amount out of holder's slot, after every layer of
 // the holder's own money, and freezes it in the pool. amount is what those
 // layers left unpaid.
