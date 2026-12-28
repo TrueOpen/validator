@@ -268,6 +268,9 @@ func (r WorkerLimitHistoryState) Between(from, to uint64) WorkerLimits {
 			limits.Paused = true
 		}
 	}
+	// The row goes with the node, and its pauses with the row. A node without a bond
+	// took no orders either way.
+	limits.Paused = limits.Paused || limits.MinBond == 0
 	return limits
 }
 
@@ -294,7 +297,9 @@ func LimitTermsBetween[T any](rows []T, from, to uint64, height func(T) uint64) 
 	return rows
 }
 
-// AppendLimitTerms adds next to rows when the values changed. An empty history
+// AppendLimitTerms adds next to rows after the values changed. When it refuses, a Hub
+// parameter update that sets worker_limit_history_start_height to 0 lifts the bound,
+// in the same update for Hub parameters and before the update for Task parameters. An empty history
 // starts with the values replaced, which held since the history began.
 func AppendLimitTerms[T any](rows []T, since, height uint64, current, next T, at func(T) uint64) ([]T, error) {
 	rows = slices.DeleteFunc(slices.Clone(rows), func(row T) bool { return at(row) < since })

@@ -58,7 +58,7 @@ func (k Keeper) withWorkerLimits(ctx context.Context, operator string, write fun
 	}
 	// The advanced row is stored before the write, because a write may lead to
 	// another one of the same operator.
-	row, _, err := k.advancedWorkerLimits(free, params, operator, height)
+	row, _, err := k.advancedWorkerLimits(free, params, operator, height, true)
 	if err != nil {
 		return err
 	}
@@ -88,9 +88,33 @@ func (k Keeper) withWorkerLimits(ctx context.Context, operator string, write fun
 	return k.WorkerLimitHistory.Set(free, operator, row)
 }
 
+// noteBootstrapRenewed is called when the bootstrap funds of operator changed, before
+// the write that follows. Funds that are not less than before may have ended and come
+// back since the last update, so they count as gone in between.
+func (k Keeper) noteBootstrapRenewed(ctx context.Context, operator string) error {
+	free := ungasedContext(ctx)
+	params, _, on, err := k.workerLimitStart(free)
+	if err != nil || !on {
+		return err
+	}
+	row, err := k.WorkerLimitHistory.Get(free, operator)
+	if errors.Is(err, collections.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	usable, err := k.usableBootstrap(free, operator)
+	if err != nil || row.BootstrapValue == 0 || usable < row.BootstrapValue || row.SinceHeight != params.WorkerLimitHistoryStartHeight {
+		return err
+	}
+	row.BootstrapValue = 0
+	return k.WorkerLimitHistory.Set(free, operator, row)
+}
+
 // advancedWorkerLimits returns the row up to height, without storing it, and what
-// holds now.
-func (k Keeper) advancedWorkerLimits(ctx context.Context, params types.HubParamsV2, operator string, height uint64) (types.WorkerLimitHistoryState, types.WorkerLimitSource, error) {
+// holds now. writing says that a write to the operator follows.
+func (k Keeper) advancedWorkerLimits(ctx context.Context, params types.HubParamsV2, operator string, height uint64, writing bool) (types.WorkerLimitHistoryState, types.WorkerLimitSource, error) {
 	since := params.WorkerLimitHistoryStartHeight
 	row, err := k.WorkerLimitHistory.Get(ctx, operator)
 	missing := errors.Is(err, collections.ErrNotFound)
@@ -104,9 +128,12 @@ func (k Keeper) advancedWorkerLimits(ctx context.Context, params types.HubParams
 	}
 	now := source.Bootstrap
 	if missing {
-		// The funds may have changed just before this first write, and what they
-		// were is not known.
-		row, source.Bootstrap = types.NewWorkerLimitHistory("", since, height, source.Bond), 0
+		row = types.NewWorkerLimitHistory("", since, height, source.Bond)
+		if writing {
+			// The funds may have changed just before this first write, and what they
+			// were is not known. Without a write they are what they were all along.
+			source.Bootstrap = 0
+		}
 	} else if now != 0 {
 		source.Bootstrap = row.BootstrapValue
 	}
@@ -184,7 +211,7 @@ func (k Keeper) setWorkerLimitTerms(ctx context.Context, rows []types.WorkerLimi
 }
 
 // noteWorkerLimitTerms records a change of the parameters that limit orders. An
-// upgrade that writes such a parameter itself calls it too, or moves
+// upgrade that writes such a parameter itself has to call it too, or move
 // worker_limit_history_start_height so that the history begins anew.
 func (k Keeper) noteWorkerLimitTerms(ctx context.Context, current, next types.HubParamsV2, height uint64) error {
 	since := next.WorkerLimitHistoryStartHeight
@@ -216,7 +243,7 @@ func (k Keeper) WorkerLimitsBetween(ctx context.Context, operator string, from, 
 	if err != nil || !on || from > to || to > height || from < max(params.WorkerLimitHistoryStartHeight, types.WorkerLimitWindowStart(height)) {
 		return types.WorkerLimits{}, false, err
 	}
-	row, source, err := k.advancedWorkerLimits(free, params, operator, height)
+	row, source, err := k.advancedWorkerLimits(free, params, operator, height, false)
 	if err != nil {
 		return types.WorkerLimits{}, false, err
 	}

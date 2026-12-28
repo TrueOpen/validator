@@ -256,7 +256,9 @@ func TestWorkerLimitHistoryMatchesARecount(t *testing.T) {
 					tight++
 					require.Equal(t, want, [2]uint64{got.MinBond, got.MinQuotaLeft}, "seed %d range %d at %d", seed, start, m.height)
 				}
-				if from > joinedUntil {
+				if got.MinBond == 0 {
+					require.True(t, got.Paused)
+				} else if from > joinedUntil {
 					require.Equal(t, paused, got.Paused, "seed %d pauses in %d-%d at %d", seed, from, to, m.height)
 				} else if paused {
 					require.True(t, got.Paused)
@@ -269,6 +271,76 @@ func TestWorkerLimitHistoryMatchesARecount(t *testing.T) {
 	require.Greater(t, silent, 1_000)
 	require.Positive(t, joined)
 	require.Len(t, kinds, 11)
+}
+
+// TestWorkerLimitHistoryWithoutWrites moves the limits by height alone, with changes
+// that often share a block, and brings the row up to date only once.
+func TestWorkerLimitHistoryWithoutWrites(t *testing.T) {
+	const since, height = uint64(1_000), uint64(1_760)
+	random := rand.New(rand.NewSource(1))
+	compared, coinciding := 0, 0
+	for range 8_000 {
+		source := WorkerLimitSource{
+			Bond: ServiceBondState{Status: ServiceBondStatusActive, ActiveBond: uint64(random.Intn(10_000)), EffectiveActiveBond: uint64(random.Intn(10_000)),
+				EffectiveBondEpoch: uint64(5 + random.Intn(20))},
+			Bootstrap: uint64(random.Intn(1_000)),
+		}
+		used := map[uint64]uint64{}
+		source.Used = func(period uint64) (uint64, error) { return used[period], nil }
+		next := func(at uint64) uint64 { return at + 10*uint64(1+random.Intn(40)) }
+		for at := since; at <= height; at = next(at) {
+			source.Terms = append(source.Terms, WorkerLimitTermsState{Height: at, EpochLengthBlocks: []uint64{70, 130, 200}[random.Intn(3)],
+				WorkerQuotaPeriodValueBpsOfBond: []uint32{0, 3_000, 9_000}[random.Intn(3)]})
+		}
+		for at, period := since, uint64(1); at <= height; at, period = next(at), period+1 {
+			source.Periods = append(source.Periods, SettlementPeriodStart{Height: at, Period: period, Unset: random.Intn(4) == 0, Changed: at > since && random.Intn(2) == 0})
+			used[period] = uint64(random.Intn(6_000))
+		}
+		row := NewWorkerLimitHistory("operator", since, height, source.Bond)
+		require.NoError(t, row.Advance(source, height))
+
+		for start := since; start <= height; start += WorkerLimitRangeBlocks {
+			want := [2]uint64{math.MaxUint64, math.MaxUint64}
+			for at := start; at <= min(start+WorkerLimitRangeBlocks-1, height); at++ {
+				var terms []WorkerLimitTermsState
+				for i, row := range source.Terms {
+					ended := i+1 < len(source.Terms) && source.Terms[i+1].Height < at
+					if row.Height <= at && !ended {
+						terms = append(terms, row)
+					}
+				}
+				var periods []SettlementPeriodStart
+				for i, row := range source.Periods {
+					ended := i+1 < len(source.Periods) && (source.Periods[i+1].Height < at || source.Periods[i+1].Height == at && !source.Periods[i+1].Changed)
+					if row.Height <= at && !ended {
+						periods = append(periods, row)
+					}
+				}
+				if len(terms) > 1 && len(periods) > 1 {
+					coinciding++
+				}
+				for _, term := range terms {
+					bond := source.Bond.ActiveBond
+					if at/term.EpochLengthBlocks < source.Bond.EffectiveBondEpoch {
+						bond = source.Bond.EffectiveActiveBond
+					}
+					bond += source.Bootstrap
+					want[0] = min(want[0], bond)
+					for _, period := range periods {
+						if term.WorkerQuotaPeriodValueBpsOfBond != 0 && !period.Unset {
+							quota := bond * uint64(term.WorkerQuotaPeriodValueBpsOfBond) / 10_000
+							want[1] = min(want[1], quota-min(quota, used[period.Period]))
+						}
+					}
+				}
+			}
+			got := row.Between(start, min(start+WorkerLimitRangeBlocks-1, height))
+			require.Equal(t, want, [2]uint64{got.MinBond, got.MinQuotaLeft}, "range %d", start)
+			compared++
+		}
+	}
+	t.Logf("%d ranges compared, %d blocks with a change of both", compared, coinciding)
+	require.Greater(t, coinciding, 500)
 }
 
 func TestWorkerLimitTermsAreBounded(t *testing.T) {

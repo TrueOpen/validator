@@ -664,6 +664,11 @@ func requireGenesisSeedListsAllParams(t *testing.T, cdc codec.Codec, params prot
 	if hub, ok := params.(*hubtypes.HubParamsV2); ok && hub.SchemaVersion < 4 && configuredFields[stepFailure] == nil {
 		delete(schemaFields, stepFailure)
 	}
+	// Like the economics group, this one is no parameter of a chain that does not set it.
+	const limitHistory = "worker_limit_history_start_height"
+	if hub, ok := params.(*hubtypes.HubParamsV2); ok && hub.WorkerLimitHistoryStartHeight == 0 && configuredFields[limitHistory] == nil {
+		delete(schemaFields, limitHistory)
+	}
 	require.ElementsMatch(t, mapKeys(schemaFields), mapKeys(configuredFields))
 }
 

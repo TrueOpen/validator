@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"maps"
 	"math/rand"
 	"testing"
 
@@ -74,7 +75,12 @@ func TestSettlementPeriodStartsMatchTheRule(t *testing.T) {
 		}
 		for height := since - 50; height < since+3_000; height++ {
 			look(height)
-			if random.Intn(110) != 0 {
+			// Often change the length in a block that a period begins in.
+			odds := 150
+			if height > since && !maps.Equal(seen[height], seen[height-1]) {
+				odds = 5
+			}
+			if random.Intn(odds) != 0 {
 				continue
 			}
 			next := params
@@ -225,6 +231,59 @@ func TestModelEnvPausesAreKeptAfterTheyEnd(t *testing.T) {
 	row, err = f.keeper.ModelEnvPauses.Get(f.ctx, v1BacklogKey(f.modelID, c3Env))
 	require.NoError(t, err)
 	require.Len(t, row.Pauses, 1)
+}
+
+// An operator that declared its environment class lately may have been in another one
+// before, so a pause of any class the model allows counts.
+func TestWorkerOrderPausedAfterAChangeOfClass(t *testing.T) {
+	const other, foreign = "cpu.other", "cpu.foreign"
+	f := newV1C3Fixture(t)
+	config := f.st.configs[string(f.modelID)]
+	config.AllowedEnvClassIds = []string{other, c3Env}
+	f.st.configs[string(f.modelID)] = config
+	f.keeper.hubKeeper = c3LimitHistoryHub{f.keeper.hubKeeper.(c3HubStub), 1_000}
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	submit := 1_031 + params.Verification.PausePropagationGraceBlocks
+	raw, err := f.keeper.addressCodec.StringToBytes(f.worker)
+	require.NoError(t, err)
+	pause := func(env string, start, end uint64) {
+		t.Helper()
+		for _, height := range []uint64{start, end} {
+			backlog, err := f.keeper.v1Backlog(f.at(int64(height)), f.modelID, env)
+			require.NoError(t, err)
+			backlog.PausedNewDispatch, backlog.PausedAtHeight = height == start, 0
+			if height == start {
+				backlog.PausedAtHeight = start
+			}
+			require.NoError(t, f.keeper.v1SetBacklog(f.at(int64(height)), backlog))
+		}
+	}
+	pause(other, 1_010, 1_020)
+	pause(foreign, 1_030, 1_040)
+	for _, tc := range []struct {
+		name     string
+		env      string
+		declared uint64
+		from, to uint64
+		paused   bool
+	}{
+		{"its own class was paused", other, 900, 1_005, 1_030, true},
+		{"another class was paused", c3Env, 1_004, 1_005, 1_030, false},
+		{"it changed at the first height", c3Env, 1_005, 1_005, 1_030, true},
+		{"it changed in between", c3Env, 1_025, 1_005, 1_030, true},
+		{"it changed after the heights", c3Env, 1_050, 1_005, 1_030, true},
+		{"it changed, the pause was over", c3Env, 1_025, 1_021, 1_045, false},
+	} {
+		require.NoError(t, f.keeper.V1C3.EnvClass.Set(f.ctx, raw, types.OperatorEnvClassState{OperatorAddress: f.worker, EnvClassId: tc.env, DeclaredHeight: tc.declared}))
+		paused, known, err := f.keeper.WorkerOrderPaused(f.at(1_100), f.modelID, f.worker, submit, tc.from, tc.to)
+		require.NoError(t, err, tc.name)
+		require.True(t, known, tc.name)
+		require.Equal(t, tc.paused, paused, tc.name)
+	}
+	_, known, err := f.keeper.WorkerOrderPaused(f.at(1_100), f.modelID, f.worker, submit, 999, 1_030)
+	require.NoError(t, err)
+	require.False(t, known)
 }
 
 func TestDispatchLimitsAreNotKeptWhenOff(t *testing.T) {

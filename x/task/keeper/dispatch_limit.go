@@ -253,6 +253,40 @@ func (k Keeper) ModelEnvPausedForOrder(ctx context.Context, modelID []byte, env 
 	return false, true, nil
 }
 
+// WorkerOrderPaused reports whether an order of modelID to operator was held back by a
+// pause at some height in [from, to]. Only the environment class declared last is kept,
+// so when it was declared at from or later any class the model allows is read as the one
+// the operator was in. known is false when the history does not cover the heights.
+func (k Keeper) WorkerOrderPaused(ctx context.Context, modelID []byte, operator string, earliestSubmitHeight, from, to uint64) (paused, known bool, err error) {
+	free := withoutGas(ctx)
+	raw, err := k.addressCodec.StringToBytes(operator)
+	if err != nil {
+		return false, false, err
+	}
+	declared, err := k.V1C3.EnvClass.Get(free, raw)
+	if err != nil && !errIsNotFound(err) {
+		return false, false, err
+	}
+	envs := []string{declared.EnvClassId}
+	if declared.DeclaredHeight >= from {
+		hub, ok := k.v1Hub()
+		if !ok {
+			return false, false, nil
+		}
+		config, _, err := hub.GetModelAuditConfig(free, modelID)
+		if err != nil {
+			return false, false, err
+		}
+		envs = append(envs, config.AllowedEnvClassIds...)
+	}
+	for _, env := range envs {
+		if paused, known, err = k.ModelEnvPausedForOrder(free, modelID, env, earliestSubmitHeight, from, to); err != nil || !known || paused {
+			return paused, known, err
+		}
+	}
+	return false, true, nil
+}
+
 func (k Keeper) exportDispatchLimits(ctx context.Context, genesis *types.GenesisState) (err error) {
 	if genesis.DispatchLimitTerms, err = k.storedDispatchLimitTerms(ctx); err != nil {
 		return err

@@ -84,7 +84,7 @@ func newLimitFixture(t *testing.T, start uint64) *limitFixture {
 		// The first write takes the funds as unknown before it, so the row is begun
 		// here and the tests look at later ranges.
 		lf.to(limitStart)
-		require.NoError(t, lf.keeper.OnBootstrapChanged(lf.ctx, lf.account))
+		lf.book(t, limitStart, 0)
 	}
 	return lf
 }
@@ -241,20 +241,20 @@ func TestWorkerLimitsFindChangesWithoutAWrite(t *testing.T) {
 					params.WorkerLimitHistoryStartHeight = limitStart
 					require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 					f.to(limitStart)
-					require.NoError(t, f.keeper.OnBootstrapChanged(f.ctx, f.account))
+					f.book(t, limitStart, 0)
 				}
 				f.to(at - 1)
 				before := f.limits(t, 1_000, at-1)
 				require.Equal(t, total, before.MinBond)
 				if written {
-					require.NoError(t, f.keeper.OnBootstrapChanged(f.ctx, f.account))
+					f.book(t, at-1, 0)
 				}
 				f.to(at)
 				tc.change(t, f)
 				for _, later := range []uint64{at, at + 90, at + 600} {
 					f.to(later)
 					if written {
-						require.NoError(t, f.keeper.OnBootstrapChanged(f.ctx, f.account))
+						f.book(t, later, 0)
 					}
 					got := f.limits(t, 1_000, min(later, 1_099))
 					require.Equal(t, []uint64{tc.bond, tc.quotaLeft}, []uint64{got.MinBond, got.MinQuotaLeft}, "seen from %d", later)
@@ -277,6 +277,103 @@ func TestWorkerLimitsAfterATombstone(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, has, "a node that left keeps no row")
 	require.Zero(t, limits.MinBond, "and has no bond")
+}
+
+// A pause is still found when the node left afterwards, and when it came back.
+func TestWorkerLimitsOfANodeThatLeft(t *testing.T) {
+	pause := func(t *testing.T, f *limitFixture, on bool) {
+		_, _, err := f.keeper.SetWorkerDispatchPause(f.ctx, f.operator, types.WorkerPauseReasonLateSubmission, on)
+		require.NoError(t, err)
+	}
+	leave := func(t *testing.T, f *limitFixture) {
+		bond, err := f.keeper.GetServiceBondState(f.ctx, f.operator)
+		require.NoError(t, err)
+		bond.Status, bond.ActiveBond, bond.EffectiveActiveBond = types.ServiceBondStatusExited, 0, 0
+		bond.PauseReasons, bond.DispatchPaused = 0, false
+		require.NoError(t, f.keeper.WriteServiceBondValue(f.ctx, f.operator, bond))
+	}
+	for name, end := range map[string]func(*testing.T, *limitFixture){
+		"left": leave,
+		"tombstone": func(t *testing.T, f *limitFixture) {
+			require.NoError(t, f.keeper.SetTombstone(f.ctx, f.operator, 1_040, "test"))
+			pause(t, f, false)
+		},
+		"came back": func(t *testing.T, f *limitFixture) {
+			bond, err := f.keeper.GetServiceBondState(f.ctx, f.operator)
+			require.NoError(t, err)
+			leave(t, f)
+			f.to(1_050)
+			bond.PauseReasons, bond.DispatchPaused = 0, false
+			require.NoError(t, f.keeper.WriteServiceBondValue(f.ctx, f.operator, bond))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLimitFixture(t, limitStart)
+			f.to(1_020)
+			pause(t, f, true)
+			f.to(1_040)
+			end(t, f)
+			for _, later := range []uint64{1_050, 1_300, 1_620} {
+				f.to(later)
+				require.True(t, f.limits(t, 1_010, 1_035).Paused, "seen from %d", later)
+			}
+		})
+	}
+}
+
+// A node that nothing was written for keeps the funds it has.
+func TestWorkerLimitsOfANodeWithoutAWrite(t *testing.T) {
+	f := newLimitFixture(t, 0)
+	require.NoError(t, f.update(t, func(p *types.HubParamsV2) { p.WorkerLimitHistoryStartHeight = limitStart }))
+	total := limitBond + limitLent
+	for _, height := range []uint64{limitStart + 50, limitStart + 800, limitStart + 5_000} {
+		f.to(height)
+		limits := f.limits(t, height-50, height)
+		require.Equal(t, []uint64{total, total / 2}, []uint64{limits.MinBond, limits.MinQuotaLeft})
+	}
+	has, err := f.keeper.WorkerLimitHistory.Has(f.ctx, f.operator)
+	require.NoError(t, err)
+	require.False(t, has)
+	f.hooks.usable[f.operator] = 0
+	require.Equal(t, limitBond, f.limits(t, limitStart+4_950, limitStart+5_000).MinBond, "the funds expired")
+}
+
+// The first write to a node may be a grant. The ranges before it do not count it.
+func TestWorkerLimitsBeforeTheFirstWrite(t *testing.T) {
+	f := newLimitFixture(t, 0)
+	f.hooks.set(f.operator, 0)
+	require.NoError(t, f.update(t, func(p *types.HubParamsV2) { p.WorkerLimitHistoryStartHeight = limitStart }))
+	f.to(1_020)
+	f.hooks.set(f.operator, limitLent)
+	require.NoError(t, f.keeper.OnBootstrapChanged(f.ctx, f.account))
+	f.to(1_120)
+	require.Equal(t, limitBond, f.limits(t, 700, 999).MinBond)
+	require.Equal(t, limitBond, f.limits(t, 1_000, 1_020).MinBond)
+	require.Equal(t, limitBond+limitLent, f.limits(t, 1_100, 1_120).MinBond)
+}
+
+// Funds that ended and were renewed before anything was written in between.
+func TestWorkerLimitsOfRenewedFunds(t *testing.T) {
+	for name, tc := range map[string]struct{ renewed, bond uint64 }{
+		"same amount": {limitLent, limitBond},
+		"more":        {limitLent + 5, limitBond},
+		"less":        {limitLent - 5, limitBond + limitLent - 5}, // only a recall leaves less, and it ends nothing
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLimitFixture(t, limitStart)
+			f.to(1_020)
+			f.book(t, 1_020, 0)
+			f.to(1_030)
+			f.hooks.usable[f.operator] = 0
+			f.to(1_040)
+			f.hooks.set(f.operator, tc.renewed)
+			require.NoError(t, f.keeper.OnBootstrapChanged(f.ctx, f.account))
+			f.to(1_060)
+			require.Equal(t, tc.bond, f.limits(t, 1_000, 1_060).MinBond)
+			f.to(1_200)
+			require.Equal(t, limitBond+tc.renewed, f.limits(t, 1_100, 1_200).MinBond, "and in force again")
+		})
+	}
 }
 
 // A deposit and a new settlement period raise the limits with their height, without a

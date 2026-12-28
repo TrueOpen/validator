@@ -282,6 +282,9 @@ func (k Keeper) OnBootstrapChanged(ctx context.Context, operator sdk.AccAddress)
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	cacheCtx, write := sdkCtx.CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
+	if err := k.noteBootstrapRenewed(cache, address); err != nil {
+		return err
+	}
 	// A node whose bootstrap funds were all it had leaves with them, as one whose
 	// bond was slashed away does.
 	mayLive, err := k.zeroBondMayLive(cache, bond)
