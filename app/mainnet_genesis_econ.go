@@ -236,7 +236,7 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
 	}
 	if !materialLockReady {
-		return fmt.Errorf("verification.material_lock_rule %d is not ready", tasktypes.MaterialLockRuleWorker)
+		return fmt.Errorf("verification.material_lock_rule %d is not ready: no mainnet can start until this program has the parameters for the recheck of unpaid orders", tasktypes.MaterialLockRuleWorker)
 	}
 	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)

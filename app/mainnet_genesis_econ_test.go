@@ -158,7 +158,7 @@ func TestNoMainnetStartsBeforeTheRecheckOfUnpaidOrders(t *testing.T) {
 	require.NoError(t, checkMainnetTaskParams(params))
 	materialLockReady = false
 	t.Cleanup(func() { materialLockReady = true })
-	require.ErrorContains(t, checkMainnetTaskParams(params), "material_lock_rule 1 is not ready")
+	require.ErrorContains(t, checkMainnetTaskParams(params), "until this program has the parameters for the recheck of unpaid orders")
 }
 
 func TestCheckMainnetGenesisOfTheEconomicModules(t *testing.T) {
