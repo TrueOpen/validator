@@ -55,10 +55,17 @@ func (v VerificationParamsV1) validatePenalties() error {
 	if v.ObjectiveFaultLadderKinds&ladderInferTimeout != 0 {
 		return fmt.Errorf("verification.objective_fault_ladder_kinds: an inference timeout is not on it before deliveries are confirmed with a signature")
 	}
-	// The pause counts the timeouts of orders whose Worker signed that it held the
-	// input. No acceptance can say so yet.
-	if v.InferTimeoutPauseFree != 0 || v.InferTimeoutPauseWindowBlocks != 0 || v.InferTimeoutPauseBlocks != 0 {
-		return fmt.Errorf("the verification.infer_timeout_pause fields must be zero before acceptances attest the input")
+	// No acceptance says yet that the Worker held the input, so an order without a
+	// result may not be its fault: the stop is short and takes no money, and one order
+	// each of two gateways is never enough for it.
+	if free, window, pause := v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks; free != 0 || window != 0 || pause != 0 {
+		if free < inferTimeoutPauseFreeMinimum || free > inferTimeoutPauseFreeMaximum {
+			return fmt.Errorf("verification.infer_timeout_pause_free must be in [%d, %d]", inferTimeoutPauseFreeMinimum, inferTimeoutPauseFreeMaximum)
+		}
+		if window == 0 || window > inferTimeoutPauseWindowMaximum || pause == 0 || pause > inferTimeoutPauseMaximum {
+			return fmt.Errorf("verification.infer_timeout_pause_window_blocks must be in [1, %d] and infer_timeout_pause_blocks in [1, %d]",
+				inferTimeoutPauseWindowMaximum, inferTimeoutPauseMaximum)
+		}
 	}
 	if (v.WithdrawHoldMaxBlocks == 0) != (v.PenaltyLockMaxBlocks == 0) || v.PenaltyLockMaxBlocks < v.WithdrawHoldMaxBlocks {
 		return fmt.Errorf("verification.withdraw_hold_max_blocks and verification.penalty_lock_max_blocks must be set together, the second no shorter than the first")
@@ -74,6 +81,14 @@ const (
 	RecommendedWithdrawHoldMaxBlocks = uint64(1_512_000)
 	RecommendedPenaltyLockMaxBlocks  = uint64(6_480_000)
 	penaltyWaitMaximumBlocks         = uint64(1) << 40
+)
+
+// Limits of the stop after inference timeouts: a day to count in, an hour to stop for.
+const (
+	inferTimeoutPauseFreeMinimum   = uint32(2)
+	inferTimeoutPauseFreeMaximum   = uint32(100)
+	inferTimeoutPauseWindowMaximum = uint64(216_000)
+	inferTimeoutPauseMaximum       = uint64(9_000)
 )
 
 // penaltyCanonicalFields frames fields 232-237 after field 231, and nothing while

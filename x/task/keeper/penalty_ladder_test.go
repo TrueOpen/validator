@@ -43,10 +43,8 @@ func newPenaltyFixture(t *testing.T) *v1Fixture {
 	v.ObjectiveFaultLadderKinds = 3
 	v.WithdrawHoldMaxBlocks, v.PenaltyLockMaxBlocks = testHold, testLock
 	v.CheatReviewAuthority = v1TestAddress(0xc7)
-	require.NoError(t, f.v1Params.Validate())
-	// The parameter check refuses the timeout pause in this version.
 	v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 500, 300
-	require.ErrorContains(t, f.v1Params.Validate(), "infer_timeout_pause")
+	require.NoError(t, f.v1Params.Validate())
 	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
 	return f
 }

@@ -9,8 +9,11 @@
     outputs (1), and a ticket both accepted and refused (2), are charged on the
     steps of a confirmed cheat. An act counts for a further step only when it is
     later than the last confirmation. Bit 4, inference timeouts, is refused by
-    the parameter validation, and so are `infer_timeout_pause_free`,
-    `infer_timeout_pause_window_blocks` and `infer_timeout_pause_blocks`.
+    the parameter validation.
+  - `infer_timeout_pause_free`, `infer_timeout_pause_window_blocks` and
+    `infer_timeout_pause_blocks`: more accepted orders without a result than the
+    first in a window, from two gateways at least, stop new orders for a Worker for
+    the last. No money is taken. An outage during an order leaves it out.
   - `verification.withdraw_hold_max_blocks` and `penalty_lock_max_blocks`: a hold
     nobody decides on is withdrawn after the first, once extended by governance.
     A penalty that is frozen or could not be executed then locks its own amount
