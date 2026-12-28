@@ -21,6 +21,8 @@ type EconHooks struct {
 	Policy  types.EmissionPolicyKeeper
 	Gateway types.GatewayStakeKeeper
 	Review  types.ReviewAuthorityKeeper
+	// KeepsV1On reports whether governance may not switch the V1 protocol off on a chain.
+	KeepsV1On func(chainID string) bool
 }
 
 type econHookSlot struct{ hooks EconHooks }
@@ -46,7 +48,7 @@ func (h EconHooks) requireWired() error {
 	for _, hook := range []struct {
 		name    string
 		missing bool
-	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}, {"Review", h.Review == nil}} {
+	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}, {"Review", h.Review == nil}, {"KeepsV1On", h.KeepsV1On == nil}} {
 		if hook.missing {
 			return errorsmod.Wrapf(types.ErrFeeRule5Unavailable, "the economic hook %s is not bound", hook.name)
 		}

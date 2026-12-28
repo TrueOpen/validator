@@ -80,12 +80,11 @@ func TestV1SwitchIsCheckedAgainstTheHub(t *testing.T) {
 // On a chain with real value a parameter update leaves the V1 protocol on. Every other
 // change still goes through, and a test chain may switch it off.
 func TestV1StaysOnWhereThereIsRealValue(t *testing.T) {
-	for chainID, stays := range map[string]bool{
-		"trueopen-1": true, "trueopen-rehearsal-1": true, "trueopen-testnet-1": false, "trueopen-localnet-1": false, "trueopen-test-1": false,
-	} {
+	for chainID, stays := range map[string]bool{"real": true, "test": false} {
 		t.Run(chainID, func(t *testing.T) {
 			f := newV1Fixture(t, false)
 			f.ctx = sdk.UnwrapSDKContext(f.ctx).WithChainID(chainID)
+			f.keeper.SetEconHooks(EconHooks{KeepsV1On: func(name string) bool { return name == "real" }})
 			stored := func() types.TaskParamsV1 {
 				params, err := f.keeper.Params.Get(f.ctx)
 				require.NoError(t, err)
