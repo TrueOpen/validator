@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -127,14 +128,26 @@ func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 	}
 }
 
-// The same seed under a mainnet name is checked as that of a mainnet, which cannot start
-// yet with either rule for locked material.
+// The same seed under a mainnet name is checked as that of a mainnet. None can start yet,
+// and that is the last check: a seed with the rule for locked material passes the others.
 func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	const chainID = "trueopen-1"
 	application := newSeedApp(t, chainID)
-	document, _ := economicsDocument(t, application, chainID, time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC))
-	_, err := applyGenesisSeed(application.AppCodec(), document, newEconomicsSeed())
+	document, validator := economicsDocument(t, application, chainID, time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC))
+	seed := newEconomicsSeed()
+	seed.VrfKeys = []genesisSeedVrfKey{{
+		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
+	}}
+	_, err := applyGenesisSeed(application.AppCodec(), document, seed)
 	require.ErrorContains(t, err, "verification.material_lock_rule must be 1")
+	lock := tasktypes.DefaultTaskParams().WithRecommendedMaterialLock().Verification
+	seed.TaskParams, err = json.Marshal(map[string]any{"verification": map[string]any{
+		"material_lock_rule": lock.MaterialLockRule, "material_no_progress_blocks": fmt.Sprint(lock.MaterialNoProgressBlocks),
+		"escalation_extensions_max": lock.EscalationExtensionsMax, "material_fault_min_references": lock.MaterialFaultMinReferences,
+	}})
+	require.NoError(t, err)
+	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
+	require.ErrorContains(t, err, "verification.material_lock_rule 1 is not ready")
 }
 
 func TestGenesisSeedEconomicsRefusals(t *testing.T) {

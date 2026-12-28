@@ -131,6 +131,10 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 			return fmt.Errorf("%s genesis of chain %q: %w", section.name, chainID, err)
 		}
 	}
+	// Last, so that whoever gets this answer knows that nothing else is wrong.
+	if !materialLockReady {
+		return fmt.Errorf("verification.material_lock_rule %d is not ready: no mainnet can start until this program has the parameters for the recheck of unpaid orders", tasktypes.MaterialLockRuleWorker)
+	}
 	return nil
 }
 
@@ -201,9 +205,6 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	}
 	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
 		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
-	}
-	if !materialLockReady {
-		return fmt.Errorf("verification.material_lock_rule %d is not ready: no mainnet can start until this program has the parameters for the recheck of unpaid orders", tasktypes.MaterialLockRuleWorker)
 	}
 	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)

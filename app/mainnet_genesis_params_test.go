@@ -109,11 +109,13 @@ func init() { materialLockReady = true }
 
 func TestNoMainnetStartsBeforeTheRecheckOfUnpaidOrders(t *testing.T) {
 	require.False(t, materialLockShipped, "set it only together with the recheck")
-	params := newMainnetGenesis().task.Params
-	require.NoError(t, checkMainnetTaskParams(params))
+	cdc := newTestApp(t).appCodec
+	raw, err := json.Marshal(newMainnetGenesis().sections(cdc))
+	require.NoError(t, err)
+	require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw))
 	materialLockReady = false
 	t.Cleanup(func() { materialLockReady = true })
-	require.ErrorContains(t, checkMainnetTaskParams(params), "until this program has the parameters for the recheck of unpaid orders")
+	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "until this program has the parameters for the recheck of unpaid orders")
 }
 
 func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
