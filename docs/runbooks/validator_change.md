@@ -63,21 +63,23 @@ takes the key only from a validator, so this cannot be done before.
 
 ```bash
 noded beacon vrf-pop <operator-address> 1 --chain-id <chain-id> --home <home>
-noded tx hub register-vrf-key --participant-type participant-type-validator \
+noded tx hub register-vrf-key --participant-type validator \
   --vrf-pubkey <vrf_pubkey> --vrf-key-pop <vrf_key_pop> --vrf-authorization-nonce 1 \
   --from validator --home <home> --chain-id <chain-id> --gas 400000 --fees 4000uusdc
 ```
 
 The key works from the next epoch. Until then the others refuse the blocks the new
-validator proposes: the chain goes on, but the blocks at its turns need a second round
-and come a few seconds later. To keep that short, submit the proposal so that the vote
+validator proposes: the chain goes on, but the blocks at its turns need a second round.
+On a local chain of five validators that was every fifth block, at most 2.6 seconds after
+the one before instead of 0.8, and it ended with the epoch. To keep that short, submit the proposal so that the vote
 ends shortly before the end of an epoch (`epoch_length_blocks`).
 
 **6. Check.**
 
 ```bash
-noded query comet-validator-set                 # one more validator
-noded query hub vrf-key <operator-address>      # active_vrf_pubkey is set after the epoch
+noded query staking validators                   # one more validator, BOND_STATUS_BONDED
+noded query hub vrf-key <operator-address> --participant-type validator
+                                                # active_vrf_pubkey is set after the epoch
 ```
 
 ## Removing one
@@ -100,4 +102,4 @@ time; nobody receives it.
 | `the candidate signed for chain ...` | `candidate.json` was made with another `--chain-id` |
 | `bridge signer PoP ...` | The file was changed after it was made |
 | The proposal is `FAILED` | `failed_reason` of `noded query gov proposal <n>` says which rule refused it |
-| The new validator never proposes | Its VRF key is not registered or the epoch is not over: `noded query hub vrf-key` |
+| The new validator never proposes | Its VRF key is not registered or the epoch is not over: see step 6 |
