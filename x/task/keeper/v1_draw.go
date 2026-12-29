@@ -261,9 +261,12 @@ func (k Keeper) v1DecideDraw(ctx context.Context, meta types.TaskAuditMetaState,
 		}
 		if consumed {
 			forced, escalationID = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION, id
-		} else if meta.FreezeAuditRequired {
+		}
+		if meta.FreezeAuditRequired {
 			// Taken during a freeze. It uses up none of the forced audits.
 			forced = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_MUST_AUDIT
+		} else if consumed {
+			break
 		} else if must, err := k.v1TakeMustAudit(ctx, meta, params); err != nil {
 			return v1DrawDecision{}, err
 		} else if must {

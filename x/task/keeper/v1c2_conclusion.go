@@ -76,6 +76,18 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 	forced := meta.Sampled && meta.TriggerKind != types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RANDOM_TIER
 
 	switch meta.Conclusion {
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY:
+		// The Worker signed two outputs: that one of them is good does not speak for it.
+		if equivocal, err := k.orderIsEquivocal(ctx, taskKey, meta.Worker, params); err != nil {
+			return err
+		} else if equivocal {
+			if err := k.v1BrakeNote(ctx, params, modelID, height, true, false); err != nil || !bound {
+				return err
+			}
+			return k.returnFreezeSlot(ctx, worker, escalation, height)
+		}
+	}
+	switch meta.Conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_RECEIPT_UNCONFIRMED:
 		// Never audited: nothing is known about the Worker's work.
@@ -276,6 +288,12 @@ func (k Keeper) v1OpenEscalation(ctx context.Context, params types.TaskParamsV1,
 	id, err := k.v1NextSeq(ctx, func(s *types.V1ConsequenceSeqState) *uint64 { return &s.NextEscalationSeq })
 	if err != nil {
 		return err
+	}
+	if params.Verification.FreezeOn() {
+		// The terms of today, not those the order was taken under.
+		if params, err = k.Params.Get(ctx); err != nil {
+			return err
+		}
 	}
 	deadline, overflow := checkedHeightAdd(height, params.Verification.EscalationWindowBlocks)
 	if overflow {

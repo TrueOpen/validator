@@ -210,7 +210,15 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 	}
 	// Reference reports alone have no new order audited.
 	mustAudit := params.Verification.MustAuditOn() && reason != rcReasonReference
-	if err == nil {
+	found := err == nil
+	if found && trigger.OriginClosed && params.Verification.FreezeOn() {
+		// Cancelled, and not yet done with letting go: the order is still audited.
+		if err := k.releaseCancelledRecheck(ctx, taskKey, trigger, params, height); err != nil {
+			return err
+		}
+		found = false
+	}
+	if found {
 		if trigger.OriginClosed || trigger.MustAuditActive {
 			return nil
 		}

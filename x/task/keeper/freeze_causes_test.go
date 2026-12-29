@@ -424,7 +424,7 @@ func (f *rcFixture) dismiss(t *testing.T, kind types.FreezeCauseKindV1, task []b
 func TestFreezeDismissHardReject(t *testing.T) {
 	f := newFreezeFixture(t, 1, nil)
 	f.openEscalation(t, 1, 100)
-	f.concludeSynth(t, 101, f.synth(t, 2, 0x51, 99, randomTier, 0, hardReject))
+	f.concludeSynth(t, 101, f.synth(t, 2, 0x52, 99, randomTier, 0, hardReject))
 	f.last = 120
 	freeze, _ := f.freeze(t)
 	require.Len(t, freeze.Causes, 2)
@@ -443,8 +443,16 @@ func TestFreezeDismissHardReject(t *testing.T) {
 	out, err := f.dismiss(t, freezeHardReject, first, nil)
 	require.NoError(t, err)
 	require.Equal(t, uint32(1), out.OpenCauses)
-	_, active := f.escalation(t)
+	escalation, active := f.escalation(t)
 	require.True(t, active, "the other hard reject needs it")
+	require.Equal(t, other, escalation.OriginTaskId)
+	require.Equal(t, bytes32(0x52), escalation.OriginSessionId)
+	// Its session is the one that is known now.
+	f.concludeSynth(t, 121, f.synth(t, 3, 0x52, 110, randomTier, 0, hardReject))
+	require.Empty(t, f.pendingEffects(t))
+	out, err = f.dismiss(t, freezeHardReject, f.synth(t, 3, 0x52, 110, randomTier, 0, hardReject).TaskId, nil)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), out.OpenCauses)
 	out, err = f.dismiss(t, freezeHardReject, other, nil)
 	require.NoError(t, err)
 	require.True(t, out.Unfrozen)
@@ -469,6 +477,10 @@ func TestFreezeDismissMaterial(t *testing.T) {
 			rows := types.PenaltyRulesGenesisState{MaterialPauses: allValues(t, f, f.keeper.Penalty.MaterialPauses)}
 			require.NoError(t, rows.Validate())
 			require.Error(t, types.ValidateFreezeGenesis(types.GenesisState{PenaltyRules: &rows}), "it names its order only under freeze_rule 1")
+			// The window can be made shorter between two stops.
+			rows.MaterialPauses[0].PreviousPauseBlocks = 1
+			rows.MaterialPauses[0].PreviousRepeatUntilHeight = rows.MaterialPauses[0].RepeatUntilHeight + 1
+			require.NoError(t, rows.Validate())
 			rows.MaterialPauses[0].PausedHeight = 0
 			require.Error(t, rows.Validate())
 			out, err := f.dismiss(t, freezeMaterial, f.origin, nil)
@@ -630,4 +642,99 @@ func TestFreezeEscalationGetsTheSlotOfAnOldHardRejectBack(t *testing.T) {
 		f.ends(t, 10+i, 140, escalation.EscalationId, pass)
 	}
 	require.Empty(t, f.causes(t))
+}
+
+// An order with two signed outputs does not count for the Worker, whatever its audit says.
+func TestFreezeEscalationDoesNotCountAnEquivocalOrder(t *testing.T) {
+	for _, conclusion := range []types.AuditConclusionV1{pass, gray} {
+		f := newFreezeFixture(t, 1, nil)
+		escalation := f.escalate(t)
+		f.last = 110
+		meta := f.synth(t, 2, 0x51, 101, escalTier, escalation.EscalationId, conclusion)
+		f.equivocate(t, meta.TaskId)
+		f.concludeSynth(t, 111, meta)
+		row, active := f.escalation(t)
+		require.True(t, active)
+		require.Zero(t, row.ResolvedOrders)
+		require.Equal(t, escalation.TargetOrders-1, row.DrawnOrders)
+	}
+}
+
+// The terms of an escalation are those of the day it opens.
+func TestFreezeEscalationTakesTheTermsOfTheDay(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	order := f.synth(t, 1, 0x51, 90, randomTier, 0, hardReject)
+	require.NoError(t, f.keeper.PinTaskParams(f.ctx, types.NewTaskKey(order.TaskId)))
+	before, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	version, err := f.keeper.GetTaskParamsMeta(f.ctx)
+	require.NoError(t, err)
+	params := before
+	params.Verification.EscalationWindowBlocks += 7
+	params.Verification.EscalationExtensionsMax++
+	require.NoError(t, f.keeper.writeParamsVersion(f.at(95), version, before, params))
+	pinned, err := f.keeper.ParamsForTask(f.ctx, types.NewTaskKey(order.TaskId))
+	require.NoError(t, err)
+	require.Equal(t, before.Verification.EscalationWindowBlocks, pinned.Verification.EscalationWindowBlocks)
+	f.concludeSynth(t, 100, order)
+	escalation, _ := f.escalation(t)
+	require.Equal(t, 100+params.Verification.EscalationWindowBlocks, escalation.PhaseDeadlineHeight)
+	require.Equal(t, params.Verification.EscalationExtensionsMax, escalation.ExtensionsMax)
+}
+
+// A recheck that an outage cancelled begins again when the material is missing once more,
+// also while the first one still lets go of its orders.
+func TestFreezeMaterialMissingAgainAfterACancel(t *testing.T) {
+	f := newFreezeFixture(t, 10, func(v *types.VerificationParamsV1) { v.RecheckUnpaidOrders = 10 })
+	f.held(t)
+	require.Len(t, f.with(t, rcOrderHeld), 10)
+	require.NoError(t, f.keeper.v1RecheckCancel(f.at(int64(f.last)), f.origin2key(), f.last))
+	require.Empty(t, f.causes(t))
+	f.keeper.v1RecheckEndBlock(f.at(int64(f.last)), f.last, f.v1Params)
+	_, found := f.trigger(t)
+	require.True(t, found)
+	require.NoError(t, f.keeper.v1RecheckTrigger(f.at(int64(f.last)), f.origin2key(), rcReasonNotRegistered, f.last))
+	require.Equal(t, causeCount{freezeMaterial: 1}, f.causes(t))
+	row, _ := f.trigger(t)
+	require.False(t, row.OriginClosed)
+	f.held(t)
+	require.Len(t, f.with(t, rcOrderHeld), 10)
+}
+
+// More shared orders than one block looks at.
+func TestFreezeManySharedOrders(t *testing.T) {
+	f := newFreezeFixture(t, 20, func(v *types.VerificationParamsV1) { v.RecheckUnpaidOrders = 20 })
+	f.held(t)
+	second := f.secondRecheck(t)
+	f.auditing(t, 20)
+	f.endSecondOrigin(t, second)
+	require.Equal(t, 8, f.waiting(t))
+	f.run(t, f.last+1)
+	require.Equal(t, 16, f.waiting(t))
+	f.run(t, f.last+1)
+	require.Equal(t, 20, f.waiting(t))
+	row, err := f.keeper.V1RC.Trigger.Get(f.ctx, second)
+	require.NoError(t, err)
+	require.Equal(t, rcAuditing, row.Status)
+	// Dismissed, it lets go of all of them from the first one on.
+	_, err = f.dismiss(t, freezeMaterial, second, nil)
+	require.NoError(t, err)
+	f.run(t, f.last+3)
+	require.Zero(t, f.waiting(t))
+	require.Empty(t, allValues(t, f, f.keeper.V1RC.Hold))
+	has, err := f.keeper.V1RC.Trigger.Has(f.ctx, second)
+	require.NoError(t, err)
+	require.False(t, has)
+}
+
+// A Worker can be frozen before the chain has recorded an order.
+func TestFreezeEndsWithoutAnOutageClock(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	f.last = 20
+	require.NoError(t, f.keeper.addFreezeCause(f.at(20), f.worker, types.FreezeCauseV1{Kind: freezeDispatch, TaskId: f.origin}, 20))
+	require.NoError(t, f.keeper.V1.OutageClock.Remove(f.ctx))
+	f.moveClock(t, f.v1Params.Verification.FreezeMinSeconds)
+	require.NoError(t, f.keeper.v1EndBlock(f.at(21)))
+	_, frozen := f.freeze(t)
+	require.False(t, frozen)
 }

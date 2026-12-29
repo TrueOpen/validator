@@ -47,6 +47,9 @@ type freezeStores struct {
 	// recheck audits. Derived from the holds: one that is missing is entered again when
 	// its recheck closes.
 	RecheckWaiting collections.KeySet[collections.Triple[types.Hash32Key, types.Hash32Key, uint32]]
+	// RecheckCloseAt is the position a closing recheck goes on from. Not exported: the
+	// recheck begins again, which changes nothing.
+	RecheckCloseAt collections.Map[types.Hash32Key, uint32]
 }
 
 func newFreezeStores(sb *collections.SchemaBuilder, cdc codec.Codec) freezeStores {
@@ -76,5 +79,6 @@ func newFreezeStores(sb *collections.SchemaBuilder, cdc codec.Codec) freezeStore
 			collections.PairKeyCodec(collections.Uint64Key, types.Hash32KeyCodec)),
 		RecheckWaiting: collections.NewKeySet(sb, types.FreezeRecheckWaitingKey, "freeze_recheck_waiting",
 			collections.TripleKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec, collections.Uint32Key)),
+		RecheckCloseAt: collections.NewMap(sb, types.FreezeRecheckCloseAtKey, "freeze_recheck_close_at", types.Hash32KeyCodec, collections.Uint32Value),
 	}
 }

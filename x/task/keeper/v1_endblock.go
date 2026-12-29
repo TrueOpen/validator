@@ -41,14 +41,18 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 		_, found, err = k.v1Clock(c)
 		return err
 	})
-	if !found {
-		return nil
-	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
 		return err
 	}
 	params, err := k.Params.Get(ctx)
+	if !found {
+		// A Worker can be frozen before the first order is recorded.
+		if err == nil {
+			k.freezeEndBlock(ctx, height, params)
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -85,11 +89,18 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 	k.v1C2EndBlock(ctx, height, params)
 	k.v1C3EndBlock(ctx, height)
 	k.v1RecheckEndBlock(ctx, height, params)
-	if params.Verification.FreezeOn() {
-		// Last: what this block concluded holds the pay of this block.
-		k.v1Step(ctx, "freeze_wake", func(c context.Context) error { return k.wakeFreezes(c, height, types.V1DueItemsPerBlock) })
-		k.v1Step(ctx, "refunds_owed", func(c context.Context) error { return k.payRefundsOwed(c, height) })
-		k.v1Step(ctx, "worker_pay", func(c context.Context) error { return k.processWorkerPay(c, height, workerBatchPaymentsPerBlock(params)) })
-	}
+	// Last: what this block concluded holds the pay of this block.
+	k.freezeEndBlock(ctx, height, params)
 	return nil
+}
+
+func (k Keeper) freezeEndBlock(ctx context.Context, height uint64, params types.TaskParamsV1) {
+	if !params.Verification.FreezeOn() {
+		return
+	}
+	k.v1Step(ctx, "freeze_wake", func(c context.Context) error { return k.wakeFreezes(c, height, types.V1DueItemsPerBlock) })
+	k.v1Step(ctx, "refunds_owed", func(c context.Context) error { return k.payRefundsOwed(c, height) })
+	k.v1Step(ctx, "worker_pay", func(c context.Context) error {
+		return k.processWorkerPay(c, height, workerBatchPaymentsPerBlock(params))
+	})
 }

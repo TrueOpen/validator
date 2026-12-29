@@ -270,17 +270,31 @@ func (m msgServer) DismissFreezeCause(ctx context.Context, req *types.MsgDismiss
 	return &types.MsgDismissFreezeCauseResponse{OpenCauses: uint32(len(left.Causes)), Unfrozen: !frozen}, nil
 }
 
-// dismissEscalation ends the escalation of a cause that no other cause belongs to.
+// dismissEscalation ends the escalation of a cause that no other cause belongs to. One
+// that goes on is about the oldest cause that is left.
 func (k Keeper) dismissEscalation(ctx context.Context, worker types.AddrKey, freeze types.WorkerFreezeState, dismissed types.FreezeCauseV1) error {
+	escalation, active, err := k.v1Escalation(ctx, worker)
+	if err != nil || !active || escalation.EscalationId != dismissed.EscalationId {
+		return err
+	}
+	var left []byte
 	for _, cause := range freeze.Causes {
 		same := cause.Kind == dismissed.Kind && bytes.Equal(cause.TaskId, dismissed.TaskId)
-		if escalatedCause(cause) && cause.EscalationId == dismissed.EscalationId && !same {
+		if !escalatedCause(cause) || cause.EscalationId != dismissed.EscalationId || same {
+			continue
+		}
+		if bytes.Equal(cause.TaskId, escalation.OriginTaskId) {
 			return nil
 		}
+		if left == nil {
+			left = cause.TaskId
+		}
 	}
-	escalation, active, err := k.v1Escalation(ctx, worker)
-	if err != nil || !active || escalation.EscalationId != dismissed.EscalationId || freeze.CausesOverflowed {
-		return err
+	if left != nil && bytes.Equal(dismissed.TaskId, escalation.OriginTaskId) {
+		return k.moveEscalationOrigin(ctx, worker, escalation, types.NewTaskKey(left))
+	}
+	if left != nil || freeze.CausesOverflowed {
+		return nil
 	}
 	if err := k.v1ClearEscalation(ctx, worker); err != nil {
 		return err
@@ -288,6 +302,22 @@ func (k Keeper) dismissEscalation(ctx context.Context, worker types.AddrKey, fre
 	return emitTypedEvent(ctx, &types.EventMinerEscalationClosed{
 		Worker: escalation.Worker, EscalationId: escalation.EscalationId, ResolvedOrders: escalation.ResolvedOrders,
 	})
+}
+
+// moveEscalationOrigin has an escalation be about another order. Its session decides
+// which hard reject is a second, independent one.
+func (k Keeper) moveEscalationOrigin(ctx context.Context, worker types.AddrKey, escalation types.MinerEscalationState, taskKey types.TaskKey) error {
+	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	sessionID, modelID, err := k.v1TaskFacts(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	escalation.OriginTaskId, escalation.OriginSessionId = v1CloneBytes(taskKey), v1CloneBytes(sessionID)
+	escalation.ModelId, escalation.TriggerPeriod = v1CloneBytes(modelID), meta.DispatchPeriod
+	return k.V1C2.Escalation.Set(ctx, worker, escalation)
 }
 
 // dismissMaterial has the recheck of an order let go of what it holds. An audit it has

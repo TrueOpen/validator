@@ -53,8 +53,8 @@ func (g PenaltyRulesGenesisState) Validate() error {
 				return fmt.Errorf("material_pauses[%d] names no order", i)
 			}
 		} else if len(row.TaskId) != Hash32Len || row.PausedHeight == 0 || row.PausedHeight >= row.RepeatUntilHeight ||
-			row.PreviousPauseBlocks > materialPauseMaximum || row.PreviousRepeatUntilHeight > row.RepeatUntilHeight ||
-			(row.PreviousPauseBlocks == 0) != (row.PreviousRepeatUntilHeight == 0) {
+			row.PreviousPauseBlocks > materialPauseMaximum || (row.PreviousPauseBlocks == 0) != (row.PreviousRepeatUntilHeight == 0) ||
+			(row.PreviousRepeatUntilHeight != 0 && !shared.IsBlockHeightV1(row.PreviousRepeatUntilHeight)) {
 			return fmt.Errorf("material_pauses[%d] has a malformed stop", i)
 		}
 	}

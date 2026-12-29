@@ -310,6 +310,13 @@ func TestFreezeOrdersAreAuditedAfterItEnds(t *testing.T) {
 	require.True(t, decision.sampled)
 	require.Equal(t, types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_MUST_AUDIT, decision.trigger)
 	require.Zero(t, f.must(t).Remaining)
+	// It can have a slot of an escalation as well.
+	escalation := f.openEscalation(t, 1, f.last+1)
+	meta.RecordHeight = escalation.StartedHeight
+	decision, err = f.keeper.v1DecideDraw(f.ctx, meta, types.DrawHeightSeedState{}, bytes32(0xff), f.v1Params)
+	require.NoError(t, err)
+	require.Equal(t, types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_MUST_AUDIT, decision.trigger)
+	require.Equal(t, escalation.EscalationId, decision.escalationID)
 }
 
 // Random freezes, ends, faults, settlements, outages and imports. After every step the

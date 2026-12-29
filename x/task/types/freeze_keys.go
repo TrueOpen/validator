@@ -23,4 +23,5 @@ var (
 	FreezeRefundOwedKey     = MustVersionedStorePrefix("freeze_refund_owed", CurrentStoreSchemaVersion)
 	FreezeRefundOwedDueKey  = MustVersionedStorePrefix("freeze_refund_owed_due", CurrentStoreSchemaVersion)
 	FreezeRecheckWaitingKey = MustVersionedStorePrefix("freeze_recheck_waiting", CurrentStoreSchemaVersion)
+	FreezeRecheckCloseAtKey = MustVersionedStorePrefix("freeze_recheck_close_at", CurrentStoreSchemaVersion)
 )

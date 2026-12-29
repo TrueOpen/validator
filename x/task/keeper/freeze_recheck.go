@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"math"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -33,24 +34,45 @@ func countEndedOrder(trigger *types.RecheckTriggerState, conclusion types.AuditC
 
 // closeSharedHolds is the loop of v1RecheckCloseHolds under freeze_rule 1.
 func (k Keeper) closeSharedHolds(ctx context.Context, due types.DeadlineIndexKey, trigger types.RecheckTriggerState, params types.TaskParamsV1, height uint64, budget *int) error {
+	if *budget <= 0 {
+		return nil
+	}
 	taskKey := types.NewTaskKey(trigger.TaskId)
+	from := uint32(0)
+	if trigger.AuditOrders {
+		// Only then is something left behind that waits.
+		var err error
+		if from, err = k.Freeze.RecheckCloseAt.Get(ctx, types.Hash32Key(taskKey)); err != nil && !errIsNotFound(err) {
+			return err
+		}
+	}
 	limit := min(rcClosesPerTrigger, *budget)
-	holds, err := k.holdsToClose(ctx, taskKey, trigger.AuditOrders, limit+1)
+	holds, err := k.recheckHolds(ctx, taskKey, from, limit+1)
 	if err != nil {
 		return err
 	}
 	more := len(holds) > limit
 	if more {
+		if err := k.Freeze.RecheckCloseAt.Set(ctx, types.Hash32Key(taskKey), holds[limit].Position); err != nil {
+			return err
+		}
 		holds = holds[:limit]
 	}
+	*budget -= len(holds)
 	for _, hold := range holds {
-		*budget--
 		if err := k.closeSharedHold(ctx, taskKey, &trigger, hold, params.Verification.RecheckUnpaidOrders, height); err != nil {
 			return err
 		}
 	}
 	if more {
 		return k.V1RC.Trigger.Set(ctx, taskKey, trigger)
+	}
+	return k.endRecheckClose(ctx, due, taskKey, trigger)
+}
+
+func (k Keeper) endRecheckClose(ctx context.Context, due types.DeadlineIndexKey, taskKey types.TaskKey, trigger types.RecheckTriggerState) error {
+	if err := k.Freeze.RecheckCloseAt.Remove(ctx, types.Hash32Key(taskKey)); err != nil {
+		return err
 	}
 	if err := k.V1RC.CloseQueue.Remove(ctx, due); err != nil {
 		return err
@@ -59,10 +81,24 @@ func (k Keeper) closeSharedHolds(ctx context.Context, due types.DeadlineIndexKey
 	return k.v1RecheckSaveTrigger(ctx, taskKey, trigger, true)
 }
 
-// holdsToClose lists the first holds of a recheck that are still to be looked at. One
-// that waits is left out as long as the recheck audits its orders.
-func (k Keeper) holdsToClose(ctx context.Context, trigger types.TaskKey, audits bool, limit int) ([]types.RecheckHoldState, error) {
-	iter, err := k.V1RC.Hold.Iterate(ctx, collections.NewPrefixedPairRange[types.Hash32Key, uint32](types.Hash32Key(trigger)))
+// releaseCancelledRecheck lets go of everything a cancelled recheck still holds, so that
+// a new one of the same order can begin.
+func (k Keeper) releaseCancelledRecheck(ctx context.Context, taskKey types.TaskKey, trigger types.RecheckTriggerState, params types.TaskParamsV1, height uint64) error {
+	holds, err := k.recheckHolds(ctx, taskKey, 0, math.MaxInt)
+	if err != nil {
+		return err
+	}
+	for _, hold := range holds {
+		if err := k.closeSharedHold(ctx, taskKey, &trigger, hold, params.Verification.RecheckUnpaidOrders, height); err != nil {
+			return err
+		}
+	}
+	return k.endRecheckClose(ctx, types.NewDeadlineIndexKey(trigger.TriggerHeight, taskKey), taskKey, trigger)
+}
+
+// recheckHolds lists the first holds of a recheck from a position on.
+func (k Keeper) recheckHolds(ctx context.Context, trigger types.TaskKey, from uint32, limit int) ([]types.RecheckHoldState, error) {
+	iter, err := k.V1RC.Hold.Iterate(ctx, collections.NewPrefixedPairRange[types.Hash32Key, uint32](types.Hash32Key(trigger)).StartInclusive(from))
 	if err != nil {
 		return nil, err
 	}
@@ -72,13 +108,6 @@ func (k Keeper) holdsToClose(ctx context.Context, trigger types.TaskKey, audits 
 		hold, err := iter.Value()
 		if err != nil {
 			return nil, err
-		}
-		if audits {
-			if waits, err := k.Freeze.RecheckWaiting.Has(ctx, waitingHoldKey(hold)); err != nil {
-				return nil, err
-			} else if waits {
-				continue
-			}
 		}
 		holds = append(holds, hold)
 	}
