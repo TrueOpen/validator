@@ -191,6 +191,10 @@ func TestV1FeeExemptionThroughTheAppAnteHandler(t *testing.T) {
 		&tasktypes.MsgBuilderHeartbeat{BuilderAddress: builder.addr.String(), ClientHeight: 1}), false)
 	require.NoError(t, err)
 
+	// Its compensation claim is free only while the chain would register it.
+	_, err = ante(check, signFeeExemptTx(t, application, check, worker, nil, gas, unfoundedClaim(worker)), false)
+	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
+
 	// So is what a member of a custody account sends for it, and nobody else.
 	cancel := func(key feeExemptKey) sdk.Msg { return &custodytypes.MsgCustodyCancel{MemberAddress: key.addr.String(), ProposalId: 1} }
 	require.NoError(t, application.CustodyKeeper.Custodies.Set(checkCtx, 1, custodytypes.Custody{

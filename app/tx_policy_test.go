@@ -131,6 +131,8 @@ func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 			require.NoError(t, err)
 			_, err = run(ctx, stranger, nil, gas, skip(stranger))
 			require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "no bond")
+			_, err = run(ctx, worker, nil, gas, unfoundedClaim(worker))
+			require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "nothing to claim")
 			_, err = run(ctx, verifier, nil, params.MaxChallengeTxGas, skip(verifier), skip(verifier))
 			require.NoError(t, err)
 		})
@@ -187,6 +189,56 @@ func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 			require.Equal(t, share(deliver, false), share(check, false))
 		}
 	})
+}
+
+// unfoundedClaim names an acceptance nobody signed.
+func unfoundedClaim(key feeExemptKey) sdk.Msg {
+	return &tasktypes.MsgClaimDispatchCompensation{SubmitterAddress: key.addr.String(), Order: &tasktypes.SignedOrderV2{},
+		Ticket: &tasktypes.DispatchTicketV1{}, Accept: &tasktypes.DispatchAcceptV1{Member: &tasktypes.CandidateMemberRefV1{OperatorAddress: key.addr.String()}}}
+}
+
+type claimsDue struct {
+	txPolicyTask
+	due bool
+}
+
+func (c claimsDue) DispatchClaimDue(context.Context, *tasktypes.MsgClaimDispatchCompensation) bool {
+	return c.due
+}
+
+// Even claims that are all due are bounded: each takes the gas it requests from the
+// node's allowance, none is returned, and one below minFreeClaimGas needs a fee.
+func TestTheAllowanceBoundsFreeCompensationClaims(t *testing.T) {
+	worker := newFeeExemptKey(0x52)
+	application := feeExemptApp(t, newFeeExemptKey(0x51), worker, newFeeExemptKey(0x53), newFeeExemptKey(0x54))
+	params := hubtypes.RecommendedTxPolicyParams()
+	ctx := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID}).WithIsCheckTx(false).WithExecMode(sdk.ExecModeFinalize)
+	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: params}))
+	state := &claimsDue{txPolicyTask: application.txPolicy.task, due: true}
+	application.txPolicy.task = state
+	send := func(ctx sdk.Context, gas uint64) error {
+		cacheCtx, write := ctx.CacheContext()
+		_, err := application.AnteHandler()(cacheCtx, signFeeExemptTx(t, application, cacheCtx, worker, nil, gas, unfoundedClaim(worker)), false)
+		if err == nil {
+			write()
+		}
+		return err
+	}
+	admitted := func(ctx sdk.Context) (n uint64) {
+		for send(ctx, minFreeClaimGas) == nil {
+			n++
+		}
+		return n
+	}
+	require.ErrorIs(t, send(ctx, minFreeClaimGas-1), sdkerrors.ErrInsufficientFee)
+	state.due = false
+	require.ErrorIs(t, send(ctx, 300_000), sdkerrors.ErrInsufficientFee)
+	state.due = true
+	most := params.ChallengeQuotaGas / minFreeClaimGas
+	require.Equal(t, uint64(400), most)
+	require.Equal(t, most, admitted(ctx), "a refused claim takes nothing from the allowance")
+	later := ctx.WithBlockHeight(ctx.BlockHeight() + int64(params.ChallengeQuotaRefillBlocks))
+	require.Equal(t, most, admitted(later), "the allowance refills once in that many blocks")
 }
 
 func TestTxPolicyOffIsTheOldPath(t *testing.T) {
