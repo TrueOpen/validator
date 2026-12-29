@@ -14,7 +14,8 @@ const (
 	// existed.
 	TimeoutFaultRulePenalize = uint32(0)
 	// TimeoutFaultRuleRecord records an accepted order without a result, a ticket both
-	// accepted and rejected and a missed Verifier seat, and does nothing else. Audit
+	// accepted and rejected, a missed Verifier seat, an unrevealed vote and a refused
+	// probe. Refused probes still extend the open reviews; nothing else follows. Audit
 	// material that is late or missing stops new orders for a short time.
 	TimeoutFaultRuleRecord = uint32(1)
 

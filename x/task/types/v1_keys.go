@@ -49,6 +49,7 @@ const (
 	V1HeightSeedDegradedDomain = shared.DomainV1HeightSeedDegradedV1
 	V1HeightSeedForcedDomain   = shared.DomainV1HeightSeedForcedV1
 	V1TaskDrawSeedDomain       = shared.DomainV1TaskDrawSeedV1
+	V1RecheckSeedDomain        = shared.DomainV1RecheckSeedV1
 	V1AuditCoinDomain          = "TRUEOPEN_V1_AUDIT_COIN_V1"
 
 	V1BeaconDegradedSingle = "SINGLE_VERIFIED_BEACON"

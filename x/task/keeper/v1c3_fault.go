@@ -145,6 +145,14 @@ func (k Keeper) v1FaultUnrevealed(ctx context.Context, verifier string, taskID [
 	if err != nil {
 		return err
 	}
+	if v.TimeoutFaultsRecordedOnly() {
+		// The event is the record, as in v1FaultMiss.
+		kind := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS
+		if escalate {
+			kind = types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG
+		}
+		return emitTypedEvent(ctx, &types.EventV1VerifierFault{Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, Period: period})
+	}
 	standing, err := k.v1Standing(ctx, raw, verifier)
 	if err != nil {
 		return err

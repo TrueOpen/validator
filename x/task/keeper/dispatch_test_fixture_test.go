@@ -117,8 +117,12 @@ type dispatchTestHub struct {
 	// Hub parameters carry, and the quota ledger a reservation is booked in.
 	pauseReasons uint32
 	quotaTerms   hubtypes.WorkerQuotaTerms
-	quota        *quotaLedgerStub
-	roleFaults   []hubtypes.TaskRoleFaultFact
+	// waivedBond is the bond the Hub credits every node with; withdrawn lists operators
+	// whose support of the model has ended.
+	waivedBond uint64
+	withdrawn  map[string]bool
+	quota      *quotaLedgerStub
+	roleFaults []hubtypes.TaskRoleFaultFact
 	// profile, when set, replaces the text profile GetProfileState returns.
 	profile *hubtypes.ProfileStateSnapshot
 	// effectiveBonds, when set, replaces the bond in force GetServiceBond
@@ -139,6 +143,7 @@ func (h *dispatchTestHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapsh
 	params.EpochLengthBlocks = 120
 	params.BusinessDenom = dispatchTestDenom
 	params.WorkerQuota = h.quotaTerms
+	params.WaivedBond = h.waivedBond
 	if h.queryMaxBytes != 0 {
 		params.MaxQueryResponseBytes = h.queryMaxBytes
 	}
@@ -229,7 +234,10 @@ func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, 
 func (h *dispatchTestHub) GetModelCapability(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelCapabilitySnapshot, bool) {
 	return hubtypes.ModelCapabilitySnapshot{InferenceCapability: true, CapabilityVersion: 1}, true
 }
-func (h *dispatchTestHub) GetModelSupport(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelSupportSnapshot, bool) {
+func (h *dispatchTestHub) GetModelSupport(_ sdk.Context, address sdk.AccAddress, _ []byte) (hubtypes.ModelSupportSnapshot, bool) {
+	if h.withdrawn[address.String()] {
+		return hubtypes.ModelSupportSnapshot{}, false
+	}
 	return hubtypes.ModelSupportSnapshot{DeclaredSupport: true, SupportActive: true, SuspendReason: hubtypes.ModelSupportSuspendReason_MODEL_SUPPORT_SUSPEND_REASON_NONE, SupportFreshUntilEpoch: 10, SupportVersion: 1}, true
 }
 func (h *dispatchTestHub) AcquireCandidatePoolTaskRef(ctx context.Context, taskID, _ []byte, _ uint64) (bool, error) {

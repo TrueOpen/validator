@@ -7,6 +7,7 @@ import (
 	"github.com/TrueOpen/wire/dispatch"
 	"github.com/stretchr/testify/require"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -89,8 +90,10 @@ func TestSignedDoubleDispatchDoesNotRequireFundedTaskAndDeduplicatesReporters(t 
 	require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
 }
 
-func TestDispatchOmissionUsesBuilderRootWithoutRecheckingStandingKey(t *testing.T) {
-	f := newDispatchFixture(t)
+// omittedMember records a task whose roster leaves out a member of the signed handraise
+// root, and returns the claim of that member.
+func omittedMember(t *testing.T, f *dispatchFixture) (*types.DispatchEntryV1, *types.MsgChallengeDispatchOmission) {
+	t.Helper()
 	entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
 	extra := f.hub.member
 	extra.Slot = 0
@@ -120,9 +123,47 @@ func TestDispatchOmissionUsesBuilderRootWithoutRecheckingStandingKey(t *testing.
 	// proof key must not erase an honest omission proof against the Builder.
 	delete(f.hub.keys, extra.OperatorAddress)
 	request := &types.MsgChallengeDispatchOmission{TaskId: entry.Record.TaskId, Roster: roster, HandraiseRoot: root, InclusionProof: &types.HandraiseInclusionProofV1{Leaf: &types.HandraiseRootLeafV1{Handraise: handraise, Admitted: true, AdmitRejectReason: types.AdmitRejectReasonV1_ADMIT_REJECT_REASON_V1_NONE, BuilderMeasuredRttMs: 0}}, NonInclusionProof: &types.DispatchRosterNonInclusionProofV1{XSuccessor: &types.DispatchRosterNonInclusionProofV1_Successor{Successor: roster.Members[0]}}, ChallengerAddress: f.owner}
+	return entry, request
+}
+
+func TestDispatchOmissionUsesBuilderRootWithoutRecheckingStandingKey(t *testing.T) {
+	f := newDispatchFixture(t)
+	entry, request := omittedMember(t, f)
 	response, err := NewMsgServerImpl(f.keeper).ChallengeDispatchOmission(f.ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, types.DispatchChallengeStatusV1_DISPATCH_CHALLENGE_STATUS_V1_UPHELD, response.Challenge.Status)
 	require.True(t, bytes.Equal(response.Challenge.TaskId, entry.Record.TaskId))
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Status)
+}
+
+// A member that left service after the snapshot was taken cannot be dispatched to, so
+// it was not left out either. One still in service was.
+func TestOmissionClaimNeedsAMemberInServiceUnderAWaivedBond(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		waived uint64
+		change func(*dispatchTestHub, string)
+		want   string
+	}{
+		{name: "in service", waived: 4_000_000, change: func(*dispatchTestHub, string) {}},
+		{name: "left", waived: 4_000_000, change: func(h *dispatchTestHub, _ string) { h.bondStatus = hubtypes.ServiceBondStatusExited }, want: "not in service"},
+		{name: "paused", waived: 4_000_000, change: func(h *dispatchTestHub, _ string) { h.pauseReasons = 1 }, want: "not in service"},
+		{name: "no bond row", waived: 4_000_000, change: func(h *dispatchTestHub, victim string) { h.noBond = map[string]bool{victim: true} }, want: "not in service"},
+		{name: "model withdrawn", waived: 4_000_000, change: func(h *dispatchTestHub, victim string) { h.withdrawn = map[string]bool{victim: true} }, want: "no longer serves the model"},
+		{name: "paused with bonds required", change: func(h *dispatchTestHub, _ string) { h.pauseReasons = 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDispatchFixture(t)
+			f.hub.waivedBond = tc.waived
+			_, request := omittedMember(t, f)
+			tc.change(f.hub, f.hub.builders[2])
+			response, err := NewMsgServerImpl(f.keeper).ChallengeDispatchOmission(f.ctx, request)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, types.DispatchChallengeStatusV1_DISPATCH_CHALLENGE_STATUS_V1_UPHELD, response.Challenge.Status)
+		})
+	}
 }

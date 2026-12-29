@@ -273,6 +273,11 @@ func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDe
 		if open {
 			return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "an operator with open Worker obligations keeps its environment class")
 		}
+		if checks, err := m.k.admissionCheckHub(); err == nil {
+			if err := checks.DropAdmissionChecks(ctx, operator, hubtypes.AdmissionCheckReason_ADMISSION_CHECK_REASON_ENV_CLASS_CHANGED); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err == nil && (old.EnvClassId != req.EnvClassId || bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER) {
 		if err := m.k.V1C3.EnvPool.Remove(ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(old.EnvClassId)), types.AddrKey(raw))); err != nil {

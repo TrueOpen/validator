@@ -399,7 +399,8 @@ func (k Keeper) v1OutageSince(ctx context.Context, start uint64) (bool, error) {
 // v1RecordProbeRefusal enters one refusal. Once the refusals inside
 // probe_refusal_window_blocks number probe_refusal_threshold, this refusal and
 // every further one inside the window each book one late submission (C5 code
-// audit round 1, 裁定 3: no merging per settlement period). It returns the
+// audit round 1, 裁定 3: no merging per settlement period). Each of them also extends
+// the open reviews; under timeout_fault_rule 1 that is all it does. It returns the
 // refusals inside the window and whether this one booked a late submission.
 func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParamsV1, workerKey types.AddrKey, worker string,
 	taskID, modelID []byte, issued, height uint64,
@@ -423,7 +424,8 @@ func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParam
 		kept = kept[len(kept)-types.V1ProbeRefusalEntriesMax+1:]
 	}
 	count := uint32(len(kept)) + 1
-	booked := v.ProbeRefusalThreshold > 0 && count >= v.ProbeRefusalThreshold
+	extends := v.ProbeRefusalThreshold > 0 && count >= v.ProbeRefusalThreshold
+	booked := extends && !v.TimeoutFaultsRecordedOnly()
 	// Consumed now marks a refusal that booked a late submission.
 	kept = append(kept, types.ProbeRefusalEntryV1{TaskId: append([]byte(nil), taskID...), IssueHeight: issued, RecordedHeight: height, Consumed: booked})
 	ledger.Entries = kept
@@ -433,23 +435,24 @@ func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParam
 	if err := k.v1ScheduleFaultLedgerPrune(ctx, workerKey, issued, v.ProbeRefusalWindowBlocks); err != nil {
 		return 0, false, err
 	}
-	if !booked {
-		return count, false, nil
+	if booked {
+		period, ok, err := k.periodOf(ctx, height, params)
+		if err != nil {
+			return 0, false, err
+		}
+		if !ok {
+			return 0, false, errorsmod.Wrap(types.ErrInvariantBroken, "the V1 protocol runs without a settlement period")
+		}
+		if err := k.v1ChargeRefusalLate(ctx, params, worker, workerKey, types.NewTaskKey(taskID), period, height); err != nil {
+			return 0, false, err
+		}
 	}
-	period, ok, err := k.periodOf(ctx, height, params)
-	if err != nil {
-		return 0, false, err
+	if extends {
+		if err := k.v1ExtendProbeObligations(ctx, params, workerKey, modelID, height); err != nil {
+			return 0, false, err
+		}
 	}
-	if !ok {
-		return 0, false, errorsmod.Wrap(types.ErrInvariantBroken, "the V1 protocol runs without a settlement period")
-	}
-	if err := k.v1ChargeRefusalLate(ctx, params, worker, workerKey, types.NewTaskKey(taskID), period, height); err != nil {
-		return 0, false, err
-	}
-	if err := k.v1ExtendProbeObligations(ctx, params, workerKey, modelID, height); err != nil {
-		return 0, false, err
-	}
-	return count, true, nil
+	return count, booked, nil
 }
 
 // v1RefusalPenaltyDomain separates the penalty source of a booked refusal

@@ -35,6 +35,9 @@ func (q *queryServer) V1AuditMaterial(ctx context.Context, req *types.QueryV1Aud
 	case err == nil:
 		view.AuditKnown, view.Sampled, view.Conclusion = true, meta.Sampled, meta.Conclusion
 		view.DrawHeight, view.AnchorHeight, view.Worker = meta.DrawHeight, meta.AnchorHeight, meta.Worker
+		if view.RecheckPossible, err = q.k.v1RecheckPossible(ctx, taskKey, meta); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
 	case !errIsNotFound(err):
 		return nil, status.Error(codes.Internal, err.Error())
 	}

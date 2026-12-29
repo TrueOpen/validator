@@ -690,9 +690,9 @@ func TestUnfinishedOrdersPauseAWorker(t *testing.T) {
 	for i := uint64(0); i < 40; i++ {
 		miss(1_000+i, a)
 	}
-	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat), "one gateway alone cannot stop it")
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout), "one gateway alone cannot stop it")
 	miss(1_050, b)
-	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	require.Equal(t, &types.EventInferTimeoutPaused{
 		WorkerAddress: f.worker, Height: 1_050, PausedUntilHeight: 1_350,
 		Timeouts: []types.InferTimeoutEntryV1{
@@ -703,17 +703,41 @@ func TestUnfinishedOrdersPauseAWorker(t *testing.T) {
 	require.Equal(t, uint64(c2Bond), f.st.c2.bonds[f.worker], "no money is taken")
 	require.Empty(t, f.cheatHistory(t))
 	require.NoError(t, f.keeper.endInferTimeoutPauses(f.at(1_349), 1_349, 10))
-	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	require.NoError(t, f.keeper.endInferTimeoutPauses(f.at(1_350), 1_350, 10))
-	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	// Outside the window they are forgotten.
 	miss(2_000, a)
 	miss(2_001, b)
 	miss(2_501, a)
-	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	miss(2_502, b)
 	miss(2_503, b)
-	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat), "no penalty waits")
+}
+
+// A stop after unfinished orders and a pending penalty end each on its own.
+func TestTimeoutPauseAndPendingPenaltyAreApart(t *testing.T) {
+	f := newPenaltyFixture(t)
+	stop := func(height, until uint64) {
+		require.NoError(t, f.keeper.Penalty.InferTimeouts.Set(f.ctx, f.workerKey(t), types.InferTimeoutPauseState{WorkerAddress: f.worker, PausedUntilHeight: until}))
+		require.NoError(t, f.keeper.Penalty.InferPauseDue.Set(f.ctx, collections.Join(until, f.workerKey(t))))
+		require.NoError(t, f.keeper.refreshTimeoutPause(f.at(int64(height)), f.worker, f.workerKey(t), height))
+	}
+	pending, timeout := hubtypes.WorkerPauseReasonPendingCheat, hubtypes.WorkerPauseReasonTimeout
+	governance := f.authorityString(t)
+
+	stop(1_000, 1_020)
+	require.Equal(t, []bool{false, true}, []bool{f.pausedFor(pending), f.pausedFor(timeout)})
+	f.fault(t, kindEquivocation, 1, 1_000, 1_001)
+	require.Equal(t, []bool{true, true}, []bool{f.pausedFor(pending), f.pausedFor(timeout)})
+	require.NoError(t, f.keeper.endInferTimeoutPauses(f.at(1_020), 1_020, 10))
+	require.Equal(t, []bool{true, false}, []bool{f.pausedFor(pending), f.pausedFor(timeout)})
+
+	stop(1_021, 1_200)
+	require.NoError(t, f.resolve(1_022, governance, actCancel, f.pendingEffects(t)[0].EffectId))
+	require.Equal(t, []bool{false, true}, []bool{f.pausedFor(pending), f.pausedFor(timeout)})
 }
 
 // Every row of the rules survives an export and an import.

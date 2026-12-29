@@ -34,7 +34,7 @@ func TestProtocolEventCodeRegistryMatchesFrozenCatalog(t *testing.T) {
 	for code := 109; code <= 113; code++ {
 		want = append(want, code)
 	}
-	for code := 120; code <= 150; code++ {
+	for code := 120; code <= 151; code++ {
 		want = append(want, code)
 	}
 	for code := 200; code <= 207; code++ {

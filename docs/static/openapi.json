@@ -649,6 +649,89 @@
       },
       "type": "object"
     },
+    "hub.v1.AdmissionCheckReason": {
+      "default": "ADMISSION_CHECK_REASON_UNSPECIFIED",
+      "description": "AdmissionCheckReason says why the last change was made. Values are frozen.\n\n - ADMISSION_CHECK_REASON_UNSPECIFIED: The change needs no reason: asked for, started or passed.\n - ADMISSION_CHECK_REASON_RESULT_REFUSED: The panel refused the result of the check order.\n - ADMISSION_CHECK_REASON_NO_RESULT: The Worker accepted the check order and delivered no result in time.\n - ADMISSION_CHECK_REASON_INCONCLUSIVE: The check order ended without a conclusion about the Worker.\n - ADMISSION_CHECK_REASON_EXPIRED: The check order had no conclusion at deadline_height.\n - ADMISSION_CHECK_REASON_ENV_CLASS_CHANGED: The Worker declared another environment class.\n - ADMISSION_CHECK_REASON_SERVICE_ENDED: The Worker left the service.",
+      "enum": [
+        "ADMISSION_CHECK_REASON_UNSPECIFIED",
+        "ADMISSION_CHECK_REASON_RESULT_REFUSED",
+        "ADMISSION_CHECK_REASON_NO_RESULT",
+        "ADMISSION_CHECK_REASON_INCONCLUSIVE",
+        "ADMISSION_CHECK_REASON_EXPIRED",
+        "ADMISSION_CHECK_REASON_ENV_CLASS_CHANGED",
+        "ADMISSION_CHECK_REASON_SERVICE_ENDED"
+      ],
+      "type": "string"
+    },
+    "hub.v1.AdmissionCheckState": {
+      "description": "AdmissionCheckState is the check of one Worker and model, key (operator_address,\nmodel_id). It is deleted when the Worker declares another environment class or\nleaves the service, and has to be asked for again.\n\nA check that is not passed costs the Worker nothing: no bond, no pause and no\nfault. An order that ends without a conclusion about the Worker, or not in time,\nputs the row back to PENDING.",
+      "properties": {
+        "attempts": {
+          "description": "Check orders that ended PASSED or FAILED.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "deadline_height": {
+          "description": "Only while TESTING: the height at which a check without a conclusion ends.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "env_class_id": {
+          "description": "The environment class the Worker had declared when it asked.",
+          "type": "string"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "operator_address": {
+          "type": "string"
+        },
+        "probe_task_id": {
+          "description": "The last check order; empty before the first one.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/definitions/hub.v1.AdmissionCheckReason"
+        },
+        "requested_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "retry_height": {
+          "description": "Only when FAILED.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/hub.v1.AdmissionCheckStatus"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.AdmissionCheckStatus": {
+      "default": "ADMISSION_CHECK_STATUS_UNSPECIFIED",
+      "description": "AdmissionCheckStatus is where a Worker and a model stand in the admission check:\none order that a gateway sends and pays for, and that is always verified. Values\nare frozen.\n\n - ADMISSION_CHECK_STATUS_UNSPECIFIED: No check was asked for. Never stored.\n - ADMISSION_CHECK_STATUS_PENDING: Asked for. The Worker gets no order of the model but the check order.\n - ADMISSION_CHECK_STATUS_TESTING: A check order is recorded and has no conclusion yet.\n - ADMISSION_CHECK_STATUS_PASSED: Passed: the Worker takes part in the dispatch of the model.\n - ADMISSION_CHECK_STATUS_FAILED: Not passed. The Worker may ask again from retry_height on.",
+      "enum": [
+        "ADMISSION_CHECK_STATUS_UNSPECIFIED",
+        "ADMISSION_CHECK_STATUS_PENDING",
+        "ADMISSION_CHECK_STATUS_TESTING",
+        "ADMISSION_CHECK_STATUS_PASSED",
+        "ADMISSION_CHECK_STATUS_FAILED"
+      ],
+      "type": "string"
+    },
     "hub.v1.BeaconParamsV1": {
       "description": "BeaconParamsV1 controls retained beacon history and VRF activation policy.",
       "properties": {
@@ -1172,6 +1255,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "previous_key_revoked": {
+          "description": "How the previous generation ended: true when its key was REVOKED as the\ncurrent one replaced it, false when an ordinary rotation retired it. Only\nset together with the previous fields.",
+          "type": "boolean"
+        },
         "previous_retired_height": {
           "format": "uint64",
           "type": "string"
@@ -1559,6 +1646,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "previous_key_revoked": {
+          "description": "How the previous generation ended: true when its key was REVOKED as the\ncurrent one replaced it, false when an ordinary rotation retired it. Only\nset together with the previous fields.",
+          "type": "boolean"
+        },
         "previous_retired_height": {
           "format": "uint64",
           "type": "string"
@@ -1621,6 +1712,10 @@
         "pending_rotation": {
           "$ref": "#/definitions/hub.v1.PendingServiceKeyRotationState",
           "description": "A proposal never changes the current fields above until activation."
+        },
+        "previous_key_revoked": {
+          "description": "How the previous generation ended, as stored in the participant's state.",
+          "type": "boolean"
         },
         "previous_retired_height": {
           "format": "uint64",
@@ -2212,6 +2307,10 @@
         "model": {
           "$ref": "#/definitions/hub.v1.ModelParamsV1"
         },
+        "no_bond": {
+          "$ref": "#/definitions/hub.v1.NoBondParamsV1",
+          "description": "Service without a bond, and the admission check. Unset keeps the older rules:\nevery Worker needs its bond and no check. It must be unset when schema_version\nis below 4 and when every field of it is zero. Framed in params_hash only when\nset."
+        },
         "phase0": {
           "$ref": "#/definitions/hub.v1.Phase0ParamsV1"
         },
@@ -2542,6 +2641,31 @@
         "MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED"
       ],
       "type": "string"
+    },
+    "hub.v1.NoBondParamsV1": {
+      "description": "NoBondParamsV1 lets GPU nodes serve without a bond, and checks a Worker with one\norder before it takes part in dispatch.",
+      "properties": {
+        "admission_check_deadline_blocks": {
+          "description": "Blocks from the record of the check order to its deadline.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "admission_check_retry_blocks": {
+          "description": "Blocks a Worker waits after a failed check before it may ask again.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "admission_check_rule": {
+          "description": "0: off. 1: a Worker gets orders of a model only once its admission check\n(AdmissionCheckState) has passed, with or without a bond. Set at genesis or by a\nsoftware upgrade, because Workers already in service have no check yet.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "waived_bond": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Credited to every registered GPU node on top of its own bond wherever a bond\nadmits it: registration, model support, candidate pool, stake score, liability\nand quota. Nobody owns it, it cannot be withdrawn or slashed, and no penalty is\ncomputed from it. It gives no seat on a verification panel. Set it to at least\nthe bond at which the stake score is full, so that every node weighs the same.\nZero: a node needs its own bond. Set at genesis or by a software upgrade, because\nthe stored support of every model counts it."
+        }
+      },
+      "type": "object"
     },
     "hub.v1.ParameterBucketParamsV1": {
       "description": "ParameterBucketParamsV1 groups versioned bucket caps and retention.",
@@ -3065,6 +3189,41 @@
         "PROTOCOL_QUOTA_BUCKET_KIND_CUSTODY"
       ],
       "type": "string"
+    },
+    "hub.v1.QueryAdmissionCheckResponse": {
+      "description": "QueryAdmissionCheckResponse returns the check.",
+      "properties": {
+        "check": {
+          "$ref": "#/definitions/hub.v1.AdmissionCheckState",
+          "description": "Absent when no check was asked for."
+        },
+        "rule": {
+          "description": "NoBondParamsV1.admission_check_rule in force. 0: the check is off, and a Worker\nneeds none to get orders. A failed query never means that.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryAdmissionChecksResponse": {
+      "description": "QueryAdmissionChecksResponse returns one page of checks.",
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/definitions/hub.v1.AdmissionCheckState",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/definitions/shared.v1.QueryPageResponseV1"
+        },
+        "rule": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
     },
     "hub.v1.QueryBeaconResponse": {
       "description": "QueryBeaconResponse is response type for Query/Beacon.",
@@ -7368,7 +7527,7 @@
           "type": "string"
         },
         "unbonding_claim_exclusion_height": {
-          "description": "From this height on, a record that the chain refuses because its winner is\nunbonding, or would meet the bond rules but for the bond it is unbonding,\nleaves a DispatchWinnerIneligibleState with reason UNBONDING, and the ticket\ncarries no dispatch compensation. It is no fault of the Worker. From the same\nheight on, a record past its deadline leaves no such state of any reason and no\nfault, whatever the winner's bond is by then: it is RECORD_LATE. The chain\ncompares it with the height of the record transaction and reads the current\nvalue, never the one a Session froze. Zero: never. Fields 33-35 are framed\ntogether in the params hash, only when at least one of them is set.",
+          "description": "From this height on, a record that the chain refuses because its winner is\nunbonding, or would meet the bond rules but for the bond it is unbonding,\nleaves a DispatchWinnerIneligibleState with reason UNBONDING, and the ticket\ncarries no dispatch compensation. It is no fault of the Worker. From the same\nheight on, a record past its deadline leaves no such state of any reason and no\nfault: where it would have, it is RECORD_LATE. Another refusal that comes before\nthe check of the deadline keeps its own code. The chain\ncompares it with the height of the record transaction and reads the current\nvalue, never the one a Session froze. Zero: never. Fields 33-35 are framed\ntogether in the params hash, only when at least one of them is set.",
           "format": "uint64",
           "type": "string"
         },
@@ -7425,6 +7584,10 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        },
+        "admission_check": {
+          "description": "The order is the admission check of its winner. Only the winner is chosen for it:\nno draw, order of ranks or missing member of this record can be challenged.",
+          "type": "boolean"
         },
         "bound_change_height": {
           "description": "Frozen record anchor; later takeovers never move old-material windows.",
@@ -14934,6 +15097,101 @@
           }
         },
         "summary": "CustodyProposals pages over the proposals, newest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/admission_check/{operator_address}/{model_id}": {
+      "get": {
+        "operationId": "Query_AdmissionCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryAdmissionCheckResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "AdmissionCheck returns the admission check of one Worker and model.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/admission_checks/{status}": {
+      "get": {
+        "operationId": "Query_AdmissionChecks",
+        "parameters": [
+          {
+            "enum": [
+              "ADMISSION_CHECK_STATUS_UNSPECIFIED",
+              "ADMISSION_CHECK_STATUS_PENDING",
+              "ADMISSION_CHECK_STATUS_TESTING",
+              "ADMISSION_CHECK_STATUS_PASSED",
+              "ADMISSION_CHECK_STATUS_FAILED"
+            ],
+            "in": "path",
+            "name": "status",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Empty on the first page. Otherwise the opaque next_page_token returned by the preceding page: it is bound to this RPC, chain, selectors and query height, and must be replayed byte for byte.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+            "format": "byte",
+            "in": "query",
+            "name": "page.page_token",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Optional page size. 0 uses max_query_page_limit; a non-zero value above that cap is rejected with InvalidArgument and is never silently clamped.",
+            "format": "int64",
+            "in": "query",
+            "name": "page.limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryAdmissionChecksResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "AdmissionChecks pages the admission checks of one status.",
         "tags": [
           "Query"
         ]

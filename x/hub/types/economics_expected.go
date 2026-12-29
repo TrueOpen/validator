@@ -18,6 +18,9 @@ type BootstrapFunds interface {
 	BootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
 	// UsableBootstrapOf is the amount that may back new work.
 	UsableBootstrapOf(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
+	// UsableBootstrapEnd is the first UNIX second of block time at which
+	// UsableBootstrapOf is 0 because the slot has run out; 0 when it is 0 already.
+	UsableBootstrapEnd(ctx context.Context, holder sdk.AccAddress, role uint32) (uint64, error)
 	// SlashBootstrap freezes up to amount in the bootstrap pool and returns the
 	// frozen part. blacklist bars the holder and takes every slot back.
 	SlashBootstrap(ctx context.Context, holder sdk.AccAddress, role uint32, amount uint64, blacklist bool) (uint64, error)

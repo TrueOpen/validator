@@ -15,11 +15,15 @@ import (
 
 // noteLateMaterial stops new orders for the Worker of a task. What falls due while it is
 // stopped belongs to the same trouble and changes nothing. An outage needs no check
-// here: it has moved the deadline already.
+// here: it has moved the deadline already. The check of a registration has its own
+// outcome and stops nothing.
 func (k Keeper) noteLateMaterial(ctx context.Context, params types.TaskParamsV1, meta types.TaskAuditMetaState, undelivered bool, height uint64) error {
 	v := params.Verification
 	if !v.TimeoutFaultsRecordedOnly() || v.MaterialPauseBlocks == 0 {
 		return nil
+	}
+	if check, err := k.isAdmissionCheckTask(ctx, meta.TaskId); err != nil || check {
+		return err
 	}
 	worker, err := k.v1WorkerKey(meta.Worker)
 	if err != nil {
@@ -53,7 +57,7 @@ func (k Keeper) noteLateMaterial(ctx context.Context, params types.TaskParamsV1,
 	if err := k.setMaterialPause(ctx, worker, next); err != nil {
 		return err
 	}
-	if err := k.v1RefreshPendingCheatPause(ctx, meta.Worker, worker, height); err != nil {
+	if err := k.refreshTimeoutPause(ctx, meta.Worker, worker, height); err != nil {
 		return err
 	}
 	return emitTypedEvent(ctx, &types.EventMaterialPaused{
@@ -109,6 +113,6 @@ func (k Keeper) endMaterialPauses(ctx context.Context, height uint64, limit int)
 		if err := k.setMaterialPause(ctx, key.K2(), row); err != nil {
 			return err
 		}
-		return k.v1RefreshPendingCheatPause(ctx, row.WorkerAddress, key.K2(), height)
+		return k.refreshTimeoutPause(ctx, row.WorkerAddress, key.K2(), height)
 	}, nil)
 }

@@ -82,6 +82,18 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
 				},
 				{
+					RpcMethod:      "RecheckOrder",
+					Use:            "recheck-order [task-id]",
+					Short:          "Shows where one order of a recheck stands",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
+					RpcMethod:      "WorkerRecheck",
+					Use:            "worker-recheck [worker]",
+					Short:          "Shows a Worker's forced audits and open rechecks (--start-after, --limit to page)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "worker"}},
+				},
+				{
 					RpcMethod:      "GatewayReceiptCounts",
 					Use:            "gateway-receipt-counts [builder-address]",
 					Short:          "Shows how the receipts of a gateway's orders reached the chain, per settlement period",
@@ -89,8 +101,6 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 				},
 				// Rules that this version does not have.
 				{RpcMethod: "QuotaOvercharge", Skip: true},
-				{RpcMethod: "RecheckOrder", Skip: true},
-				{RpcMethod: "WorkerRecheck", Skip: true},
 				{RpcMethod: "WorkerRefusedReceipts", Skip: true},
 				{
 					RpcMethod:      "AnchorAudit",

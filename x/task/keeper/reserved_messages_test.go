@@ -20,10 +20,6 @@ func TestReservedMessagesAreRefused(t *testing.T) {
 	queries := NewQueryServerImpl(Keeper{})
 	_, err = queries.QuotaOvercharge(t.Context(), &types.QueryQuotaOverchargeRequest{})
 	require.ErrorContains(t, err, "not enabled")
-	_, err = queries.RecheckOrder(t.Context(), &types.QueryRecheckOrderRequest{})
-	require.ErrorContains(t, err, "not enabled")
-	_, err = queries.WorkerRecheck(t.Context(), &types.QueryWorkerRecheckRequest{})
-	require.ErrorContains(t, err, "not enabled")
 	_, err = queries.WorkerRefusedReceipts(t.Context(), &types.QueryWorkerRefusedReceiptsRequest{})
 	require.ErrorContains(t, err, "not enabled")
 }

@@ -251,7 +251,10 @@ func (k Keeper) v1MaterialWindowDue(ctx context.Context, key types.DeadlineIndex
 		if err := k.v1NoteRecentLate(ctx, taskKey, height); err != nil {
 			return err
 		}
-		return k.v1OpenLateWindow(ctx, taskKey, lock, late, height)
+		if err := k.v1OpenLateWindow(ctx, taskKey, lock, late, height); err != nil {
+			return err
+		}
+		return k.v1RecheckTrigger(ctx, taskKey, rcReasonNotRegistered, height)
 	case types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE:
 		return k.v1ExpireMaterial(ctx, taskKey)
 	}
@@ -411,7 +414,8 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 		if err := k.v1SetLate(ctx, lock.Worker, taskKey, false, height); err != nil {
 			return rejected, err
 		}
-		if !onTime {
+		// A rechecked order costs its own earnings at most.
+		if !onTime && !meta.RecheckOpen {
 			if err := k.v1ChargeLateSubmission(ctx, params, lock, taskKey, height); err != nil {
 				return rejected, err
 			}
@@ -433,8 +437,19 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	if err != nil {
 		return rejected, err
 	}
-	if err := panel.OnMaterialLocked(ctx, meta, lock, verifyDeadline); err != nil {
+	if meta.RecheckOpen {
+		// Its panel is not drawn yet.
+		err = k.v1RecheckOrderRegistered(ctx, taskKey, meta, height)
+	} else {
+		err = panel.OnMaterialLocked(ctx, meta, lock, verifyDeadline)
+	}
+	if err != nil {
 		return rejected, err
+	}
+	if params.Verification.RecheckOn() {
+		if err := k.v1RecheckMaterialLocked(ctx, taskKey); err != nil {
+			return rejected, err
+		}
 	}
 	event := &types.EventV1MaterialLocked{
 		TaskId: append([]byte(nil), taskKey...), Worker: lock.Worker, BundleHash: append([]byte(nil), lock.BundleHash...),
@@ -465,6 +480,9 @@ func (k Keeper) v1ChargeLateSubmission(ctx context.Context, params types.TaskPar
 	lateBps, booked := v.LateSubmissionSlash()
 	if !booked {
 		return nil
+	}
+	if check, err := k.isAdmissionCheckTask(ctx, taskKey); err != nil || check {
+		return err
 	}
 	workerKey, err := k.v1WorkerKey(lock.Worker)
 	if err != nil {
@@ -903,6 +921,12 @@ func (k Keeper) v1OnRetroactiveOutage(ctx context.Context, fromHeight, height, a
 		}
 		if err := k.v1SetLate(ctx, lock.Worker, taskKey, false, height); err != nil {
 			return err
+		}
+		if params.Verification.RecheckOn() {
+			// The window it started from never ran out.
+			if err := k.v1RecheckCancel(ctx, taskKey, height); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

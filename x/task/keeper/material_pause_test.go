@@ -4,11 +4,13 @@ import (
 	"context"
 	"testing"
 
+	"cosmossdk.io/collections"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	internaltypes "github.com/TrueOpen/node/x/task/internal/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -45,7 +47,7 @@ func TestLateMaterialOnlyStopsForAWhile(t *testing.T) {
 	f.blocks(t, 14, due)
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.submitAs(t, f.builders[0], due+1, f.committed(t, due+1, 0xb1)))
 	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonLateSubmission))
-	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	row, err := f.keeper.Penalty.MaterialPauses.Get(f.ctx, f.workerKey(t))
 	require.NoError(t, err)
 	require.Equal(t, types.MaterialPauseState{WorkerAddress: f.worker, PausedUntilHeight: due + 101, LastPauseBlocks: 100, RepeatUntilHeight: due + 701}, row)
@@ -68,7 +70,7 @@ func TestMaterialPauseDoublesInsideItsWindow(t *testing.T) {
 	require.Equal(t, uint64(1_100), late(1_000), "the same block")
 	require.Equal(t, uint64(1_100), late(1_099), "while it is stopped")
 	turn(1_100)
-	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	require.Equal(t, uint64(1_900), late(1_700), "the last height of the window: 200")
 	turn(1_900)
 	require.Equal(t, uint64(2_300), late(1_900), "400")
@@ -179,13 +181,13 @@ func TestMaterialNeverRegisteredOnlyStopsForAWhile(t *testing.T) {
 	f := newMaterialPauseFixture(t)
 	f.quietBlocks(t, 14, 14+c2UploadWindow+c2LateWindow+1)
 	require.Equal(t, whyNotRegistered, f.meta(t).UnavailableReason)
-	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	f.requireNoPenalty(t)
 	row, err := f.keeper.Penalty.MaterialPauses.Get(f.ctx, f.workerKey(t))
 	require.NoError(t, err)
 	until := row.PausedUntilHeight
 	require.NoError(t, f.keeper.endMaterialPauses(f.at(int64(until-1)), until-1, 10))
-	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	require.True(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
 	require.NoError(t, f.keeper.endMaterialPauses(f.at(int64(until)), until, 10))
 	require.Zero(t, f.st.c2.pauses[f.worker])
 	f.requireNoPenalty(t)
@@ -213,6 +215,59 @@ func TestOnlyMissingRegistrationStopsTheWorker(t *testing.T) {
 		meta := f.meta(t)
 		meta.Conclusion, meta.UnavailableReason = matUnavailable, types.V1MaterialUnavailableReasonV1(reason)
 		require.NoError(t, f.keeper.v1OnConclusion(f.at(1_000), meta))
-		require.Equal(t, meta.UnavailableReason == whyNotRegistered, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat), meta.UnavailableReason)
+		require.Equal(t, meta.UnavailableReason == whyNotRegistered, f.pausedFor(hubtypes.WorkerPauseReasonTimeout), meta.UnavailableReason)
 	}
+}
+
+// Two stops of being late can overlap; new orders wait for the end of the later one.
+func TestTimeoutStopsEndEachOnItsOwn(t *testing.T) {
+	f := newMaterialPauseFixture(t)
+	timeout := hubtypes.WorkerPauseReasonTimeout
+	worker := f.workerKey(t)
+	require.NoError(t, f.keeper.noteLateMaterial(f.at(1_000), f.v1Params, f.meta(t), true, 1_000))
+	require.NoError(t, f.keeper.Penalty.InferTimeouts.Set(f.ctx, worker, types.InferTimeoutPauseState{WorkerAddress: f.worker, PausedUntilHeight: 1_050}))
+	require.NoError(t, f.keeper.Penalty.InferPauseDue.Set(f.ctx, collections.Join(uint64(1_050), worker)))
+	require.NoError(t, f.keeper.endInferTimeoutPauses(f.at(1_050), 1_050, 10))
+	require.True(t, f.pausedFor(timeout), "the material stop runs until 1100")
+	require.NoError(t, f.keeper.endMaterialPauses(f.at(1_100), 1_100, 10))
+	require.False(t, f.pausedFor(timeout))
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+}
+
+// The check of a registration has its own outcome and does not stop the Worker.
+func TestLateMaterialOfAnAdmissionCheckDoesNotStop(t *testing.T) {
+	f := newMaterialPauseFixture(t)
+	require.NoError(t, f.keeper.DispatchRecord.Set(f.ctx, f.taskKey, internaltypes.DispatchRecordStoreState{AdmissionCheck: true}))
+	require.NoError(t, f.keeper.noteLateMaterial(f.at(1_000), f.v1Params, f.meta(t), true, 1_000))
+	has, err := f.keeper.Penalty.MaterialPauses.Has(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	require.False(t, has)
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonTimeout))
+}
+
+func TestUnrevealedCommitIsOnlyRecorded(t *testing.T) {
+	f := newV1C3Fixture(t)
+	params := f.v1Params
+	params.Verification.TimeoutFaultRule = types.TimeoutFaultRuleRecord
+	verifier := c3Addr(0xb1)
+	f.addVerifier(t, verifier)
+	for i, escalate := range []bool{false, true, false, true, true, false} {
+		height := 100 + uint64(i/2)*v1PeriodBlocks
+		ctx := f.at(int64(height))
+		require.NoError(t, f.keeper.v1FaultUnrevealed(ctx, verifier, f.taskID, escalate, params, height))
+		event, ok := lastTypedEvent(t, ctx, &types.EventV1VerifierFault{}).(*types.EventV1VerifierFault)
+		require.True(t, ok)
+		kind := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS
+		if escalate {
+			kind = types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG
+		}
+		require.Equal(t, kind, event.Kind)
+		require.Zero(t, event.SlashBps)
+		require.Zero(t, event.SuspendedUntilHeight)
+	}
+	standing := f.standing(t, verifier)
+	require.Empty(t, standing.UnrevealedCommitPeriods_90D)
+	require.Empty(t, standing.MissedPeriods_30D)
+	require.Zero(t, standing.ConsecutiveMisses)
+	require.Empty(t, f.penalties(t))
 }

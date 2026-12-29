@@ -288,6 +288,7 @@ func (k Keeper) v1WorkerOpenObligations(ctx context.Context, worker types.AddrKe
 			defer iter.Close()
 			return iter.Valid(), nil
 		},
+		func() (bool, error) { return k.v1WorkerHasRecheck(ctx, worker) },
 		func() (bool, error) {
 			escalation, active, err := k.v1Escalation(ctx, worker)
 			return active && !limit.over(escalation.StartedHeight), err

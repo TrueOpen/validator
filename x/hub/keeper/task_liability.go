@@ -194,12 +194,12 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 	currentEpoch := epochForHeight(req.Height, epochLength)
 	// The order was admitted on usable bootstrap funds; a slot that expired since
 	// still counts for it until it is taken back.
-	bootstrap, err := k.bootstrapBehind(ctx, operator)
+	credit, err := k.bondCredit(ctx, operator, false)
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, err
 	}
 	realBond := types.EffectiveActiveBond(bond, currentEpoch)
-	effectiveBond, availableBond, err := backedServiceBond(bond, currentEpoch, bootstrap)
+	effectiveBond, availableBond, err := backedServiceBond(bond, currentEpoch, credit)
 	if err != nil {
 		return types.TaskLiabilityReservationState{}, err
 	}
@@ -215,9 +215,9 @@ func (k Keeper) reserveTaskLiabilityFromFrozenFact(
 		return types.TaskLiabilityReservationState{}, err
 	}
 	bondMatches := effectiveBond == req.ActiveBondSnapshot
-	if !bondMatches && k.economics.bootstrap != nil && params.EconomicsEnabled() {
-		// Bootstrap funds come and go without a new bond_version. bond_version
-		// pins the real bond, so the difference can only be theirs.
+	if !bondMatches && (k.economics.bootstrap != nil || params.WaivedBondUnits() > 0) && params.EconomicsEnabled() {
+		// Bootstrap funds, and the waived bond at an upgrade, come and go without a new
+		// bond_version. That pins the real bond, so the difference can only be theirs.
 		bondMatches = realBond <= req.ActiveBondSnapshot
 	}
 	if stakeless && effectiveBond == 0 && node.ActiveTaskLiabilityCount >= params.DispatchWeight.UnstakedInflightCap {

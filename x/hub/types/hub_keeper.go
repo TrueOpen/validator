@@ -51,6 +51,10 @@ type HubParamsSnapshot struct {
 	MinValidatorSeparation bool
 	// WorkerQuota carries the Worker bond rules a dispatch record applies.
 	WorkerQuota WorkerQuotaTerms
+	// WaivedBond is no_bond.waived_bond, zero on a chain where every node needs a bond.
+	WaivedBond uint64
+	// AdmissionCheckRule is no_bond.admission_check_rule.
+	AdmissionCheckRule uint32
 }
 
 type EndBlockBudgetSnapshot struct {
@@ -105,9 +109,12 @@ const (
 	// undelivered audit material of the Worker waits for its publication
 	// window, or the stop it was charged with has not run out.
 	WorkerPauseReasonPendingCheat = uint32(8)
+	// WorkerPauseReasonTimeout: the Worker is stopped for a while after faults of
+	// being late. No penalty waits for it.
+	WorkerPauseReasonTimeout = uint32(16)
 	// WorkerPauseReasonsMask covers every defined reason (late submission,
-	// unbonding, jailed, pending cheat).
-	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8)
+	// unbonding, jailed, pending cheat, timeout).
+	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8 | 16)
 )
 
 type ServiceBondSnapshot struct {

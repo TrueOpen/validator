@@ -128,8 +128,8 @@ func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 	}
 }
 
-// The same seed under a mainnet name is checked as that of a mainnet. None can start yet,
-// and that is the last check: a seed with the rule for locked material passes the others.
+// The same seed under a mainnet name is checked as that of a mainnet: it needs the rule
+// for locked material, and passes with it.
 func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	const chainID = "trueopen-1"
 	application := newSeedApp(t, chainID)
@@ -140,15 +140,19 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	}}
 	_, err := applyGenesisSeed(application.AppCodec(), document, seed)
 	require.ErrorContains(t, err, "verification.material_lock_rule must be 1")
-	lock := tasktypes.DefaultTaskParams().WithRecommendedMaterialLock().Verification
+	lock := nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams()).WithRecommendedMaterialLock().Verification
 	seed.TaskParams, err = json.Marshal(map[string]any{"verification": map[string]any{
 		"late_unsubmitted_rule": lock.LateUnsubmittedRule, "late_unsubmitted_slash_tier1_bps": lock.LateUnsubmittedSlashTier1Bps,
 		"material_lock_rule": lock.MaterialLockRule, "material_no_progress_blocks": fmt.Sprint(lock.MaterialNoProgressBlocks),
 		"escalation_extensions_max": lock.EscalationExtensionsMax, "material_fault_min_references": lock.MaterialFaultMinReferences,
+		"must_audit_orders": lock.MustAuditOrders, "must_audit_orders_max": lock.MustAuditOrdersMax,
+		"must_audit_decay_blocks": fmt.Sprint(lock.MustAuditDecayBlocks), "recheck_unpaid_orders": lock.RecheckUnpaidOrders,
+		"recheck_max_order_age_blocks": fmt.Sprint(lock.RecheckMaxOrderAgeBlocks), "recheck_hold_max_blocks": fmt.Sprint(lock.RecheckHoldMaxBlocks),
+		"recheck_unseated_reference_reports": lock.RecheckUnseatedReferenceReports,
 	}})
 	require.NoError(t, err)
 	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
-	require.ErrorContains(t, err, "verification.material_lock_rule 1 is not ready")
+	require.NoError(t, err)
 }
 
 func TestGenesisSeedEconomicsRefusals(t *testing.T) {
