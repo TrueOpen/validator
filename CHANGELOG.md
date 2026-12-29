@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Consensus-breaking: a winner refused for its open orders is refused alone.**
+  Ships with the next coordinated upgrade; no migration, store or module version
+  change. All validators have to change versions at the same height.
+  - A winner at `unstaked_inflight_cap` gets the receipt that leaves its ticket
+    out of dispatch compensation. It is neither a fault nor a counted refusal, and
+    the other records of the batch go on. This needs stakeless admission.
+  - With `no_bond.waived_bond` set, the same holds for a winner whose bond would
+    cover the order if nothing of it were reserved. A bond too small in itself,
+    unbonding or tombstoned is still a fault. With the amount at 0 nothing changes.
 - **Consensus-breaking: every round of an order can start at the first rank of
   the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
   module version change. All validators have to change versions at the upgrade

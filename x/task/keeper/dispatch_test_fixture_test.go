@@ -129,6 +129,14 @@ type dispatchTestHub struct {
 	// reports for an operator; noBond lists operators without a bond row.
 	effectiveBonds map[string]uint64
 	noBond         map[string]bool
+	// inflight is the open duties GetServiceBond reports. With reservePerDuty set, each
+	// of them, and each reservation made since, takes that much of the available bond.
+	inflight       uint32
+	reservePerDuty uint64
+	// unstakedCap is dispatch_weight.unstaked_inflight_cap where it is set.
+	unstakedCap uint32
+	// ineligibleCounts lists the Workers a refused record was counted against.
+	ineligibleCounts []string
 	// attemptFacts records what RecordDispatchAttempts received.
 	attemptFacts []hubtypes.DispatchAttemptsFact
 }
@@ -138,12 +146,20 @@ func (h *dispatchTestHub) RecordDispatchAttempts(_ context.Context, fact hubtype
 	return nil
 }
 
+func (h *dispatchTestHub) RecordDispatchIneligible(_ context.Context, operator string, _ []byte, _ uint64) error {
+	h.ineligibleCounts = append(h.ineligibleCounts, operator)
+	return nil
+}
+
 func (h *dispatchTestHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 	params := h.internalStubHubKeeper.GetHubParams(ctx)
 	params.EpochLengthBlocks = 120
 	params.BusinessDenom = dispatchTestDenom
 	params.WorkerQuota = h.quotaTerms
 	params.WaivedBond = h.waivedBond
+	if h.unstakedCap != 0 {
+		params.DispatchWeight.UnstakedInflightCap = h.unstakedCap
+	}
 	if h.queryMaxBytes != 0 {
 		params.MaxQueryResponseBytes = h.queryMaxBytes
 	}
@@ -228,8 +244,13 @@ func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, 
 	if bond, ok := h.effectiveBonds[address.String()]; ok {
 		effective = bond
 	}
-	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: 30_000, BondVersion: 1,
-		DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
+	required, reserved := uint64(30_000), uint64(0)
+	if h.reservePerDuty != 0 {
+		required, reserved = h.reservePerDuty, uint64(h.inflight)*h.reservePerDuty
+		available -= min(available, reserved)
+	}
+	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: required, BondVersion: 1,
+		ReservedLiability: reserved, ActiveTaskLiabilityCount: h.inflight, DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
 }
 func (h *dispatchTestHub) GetModelCapability(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelCapabilitySnapshot, bool) {
 	return hubtypes.ModelCapabilitySnapshot{InferenceCapability: true, CapabilityVersion: 1}, true
@@ -247,6 +268,7 @@ func (h *dispatchTestHub) ReserveTaskLiabilityFromFrozenFact(ctx context.Context
 	if h.reserveFailure {
 		return hubtypes.TaskLiabilityReservationState{}, fmt.Errorf("mock liability reservation failed")
 	}
+	h.inflight++
 	err := h.store.OpenKVStore(ctx).Set(append([]byte("dispatch-test/liability/"), request.TaskID...), []byte{1})
 	return hubtypes.TaskLiabilityReservationState{}, err
 }
