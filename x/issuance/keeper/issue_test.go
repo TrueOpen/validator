@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,7 +52,7 @@ func TestAMintThatIsRefused(t *testing.T) {
 		"no reference":             {f.alice, "", 1, types.ErrInvalidMint},
 		"lower case":               {f.alice, "in-1", 1, types.ErrInvalidMint},
 		"no address":               {"", "IN-1", 1, types.ErrInvalidMint},
-		"an address in upper case": {"TRUEOPEN1", "IN-1", 1, types.ErrInvalidMint},
+		"an address in upper case": {strings.ToUpper(f.alice), "IN-1", 1, types.ErrInvalidMint},
 		"an account of a module":   {f.bob, "IN-1", 1, types.ErrRecipient},
 	} {
 		require.ErrorIs(t, f.k.CheckMint(f.ctx, tc.to, tc.amount, tc.reference), tc.want, name)

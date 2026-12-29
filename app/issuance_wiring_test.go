@@ -268,11 +268,15 @@ func TestIssuanceSurvivesExportAndImport(t *testing.T) {
 // TestTheIssuanceBooksAreCheckedEveryBlock changes the books behind the module's back.
 func TestTheIssuanceBooksAreCheckedEveryBlock(t *testing.T) {
 	c := newIssuanceChain(t)
-	require.NoError(t, c.app.trueopenInvariants.runChecks(c.ctx(), invariantBlockChecks))
-	ctx, _ := c.ctx().CacheContext()
+	c.block()
+	ctx := c.ctx()
 	totals, err := c.app.IssuanceKeeper.Totals.Get(ctx)
 	require.NoError(t, err)
 	totals.Minted = shared.NewAmount(1)
 	require.NoError(t, c.app.IssuanceKeeper.Totals.Set(ctx, totals))
-	require.ErrorContains(t, c.app.trueopenInvariants.runChecks(ctx, invariantBlockChecks), "issuance/supply")
+	height := c.app.LastBlockHeight() + 1
+	_, err = c.app.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height: height, Hash: testFinalizeBlockHash(height), NextValidatorsHash: c.valHash, Time: c.now.Add(time.Second),
+	})
+	require.ErrorContains(t, err, "issuance/supply")
 }
