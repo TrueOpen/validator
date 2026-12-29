@@ -50,6 +50,12 @@ func (gs GenesisState) Validate() error {
 	} else if len(gs.ParamsMeta.ParamsHash) != 0 || gs.ParamsMeta.UpdatedHeight != 0 {
 		return fmt.Errorf("params meta at version 0 must be empty")
 	}
+	if gs.OverchargeRefundYear != nil {
+		return fmt.Errorf("overcharge_refund_year is not supported by this version")
+	}
+	if err := validateAdmissionCheckGenesis(gs); err != nil {
+		return err
+	}
 	models, profiles, err := validateModelProfileGenesis(gs.Models, gs.Profiles)
 	if err != nil {
 		return err
@@ -1355,6 +1361,7 @@ func validateSupportGenesis(
 			Model:      model,
 			Capability: capability,
 			Support:    state,
+			Bootstrap:  gs.Params.WaivedBondUnits(),
 		}, GenesisEpoch, gs.Params.Support)
 		if err != nil {
 			return fmt.Errorf("model support %s: %w", key, err)

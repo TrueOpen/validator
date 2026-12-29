@@ -26,16 +26,15 @@ func (p HubParamsV2) EconomicsEnabled() bool {
 	return p.SchemaVersion >= HubParamsSchemaVersionV4 && p.Economics != nil
 }
 
-// CheckStakelessAdmissionOff refuses admission without a bond where the economic
-// model runs or can be turned on. That mode ranks nodes by their own bond alone
-// and lets idle ones go, bootstrap funds or not, and it cannot be turned off
-// again. A chain with the native token is refused before schema version 4 too:
-// otherwise a vote could close its way to the economics group for good.
+// CheckStakelessAdmissionOff refuses admission without a bond on a chain with the
+// native token. That mode ranks nodes by their own bond alone and lets idle ones go,
+// bootstrap funds or not, and it cannot be turned off again. A chain without the
+// native token has no bootstrap funds and may choose it. It is off by default.
 func (p HubParamsV2) CheckStakelessAdmissionOff() error {
-	if !p.DispatchWeight.StakelessAdmission || (p.SchemaVersion < HubParamsSchemaVersionV4 && !p.Phase0.NativeTokenEnabled) {
+	if !p.DispatchWeight.StakelessAdmission || !p.Phase0.NativeTokenEnabled {
 		return nil
 	}
-	return fmt.Errorf("dispatch_weight.stakeless_admission is true: it and the economic model exclude each other, so it must be false in the genesis of a native token chain and before the economics upgrade")
+	return fmt.Errorf("dispatch_weight.stakeless_admission is true: a chain with the native token must not have it")
 }
 
 func validateEconomicsParams(p HubParamsV2) error {
@@ -61,6 +60,9 @@ func validateEconomicsParams(p HubParamsV2) error {
 	}
 	if _, err := AmountToUint64(e.TreasuryLargeSpendAmount, true); err != nil {
 		return fmt.Errorf("economics.treasury_large_spend_amount: %w", err)
+	}
+	if daily, err := e.refundDailyCap(); err != nil || daily != 0 {
+		return fmt.Errorf("economics.overcharge_refund_daily_cap is not supported") // no rule reads it yet
 	}
 	for _, field := range []struct {
 		name  string
@@ -94,14 +96,27 @@ func economicsCanonicalValues(p HubParamsV2) []canonicalHubParamsValue {
 		return nil
 	}
 	e := *p.Economics
-	return []canonicalHubParamsValue{hubParamsMessage(
+	fields := []canonicalHubParamsValue{
 		hubParamsScalar(shared.Uint64BE(e.ServiceUnbondingSeconds)),
 		hubParamsAmount(e.ModelRegistrationDeposit),
 		hubParamsAmount(e.TreasuryAnnualSpendCap),
 		hubParamsAmount(e.TreasuryLargeSpendAmount),
 		hubParamsScalar(shared.Uint64BE(e.RoleFaultRetentionSeconds)),
 		hubParamsScalar(shared.Uint64BE(e.ModelDepositHoldSeconds)),
-	)}
+	}
+	// Field 7 is framed only when set: a body recorded before it existed keeps its
+	// hash.
+	if daily, err := e.refundDailyCap(); err != nil || daily != 0 {
+		fields = append(fields, hubParamsAmount(*e.OverchargeRefundDailyCap))
+	}
+	return []canonicalHubParamsValue{hubParamsMessage(fields...)}
+}
+
+func (e EconomicsParamsV1) refundDailyCap() (uint64, error) {
+	if e.OverchargeRefundDailyCap == nil {
+		return 0, nil
+	}
+	return shared.ParseAmount(*e.OverchargeRefundDailyCap)
 }
 
 // OptionalAmount parses an amount added by a later schema: rows written before

@@ -14,6 +14,8 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // The transaction policy (x/hub TxPolicyParamsV1) is the rule on fees that every
@@ -54,6 +56,22 @@ type txPolicyHub interface {
 type txPolicyTask interface {
 	OpenDuty(ctx context.Context, msg sdk.Msg) (string, bool)
 	GatewayOf(ctx context.Context, signer string) (string, bool)
+	dispatchClaimState
+}
+
+// policyDuties adds the duty of a validator to those of x/task.
+type policyDuties struct {
+	txPolicyTask
+	emergency interface {
+		EmergencyDuty(ctx context.Context, msg *timelocktypes.MsgSignEmergencyUpgrade) (string, bool)
+	}
+}
+
+func (d policyDuties) OpenDuty(ctx context.Context, msg sdk.Msg) (string, bool) {
+	if sign, ok := msg.(*timelocktypes.MsgSignEmergencyUpgrade); ok {
+		return d.emergency.EmergencyDuty(ctx, sign)
+	}
+	return d.txPolicyTask.OpenDuty(ctx, msg)
 }
 
 type txPolicyCustody interface {
@@ -97,7 +115,8 @@ var txPolicyQuotas = func() map[string]hubtypes.ProtocolQuotaBucketKind {
 }()
 
 func isDutyMsg(url string) bool {
-	return slices.Contains(hubtypes.NodeDutyMsgTypeURLs, url) || slices.Contains(hubtypes.GatewayDutyMsgTypeURLs, url)
+	return slices.Contains(hubtypes.NodeDutyMsgTypeURLs, url) || slices.Contains(hubtypes.GatewayDutyMsgTypeURLs, url) ||
+		slices.Contains(hubtypes.ValidatorDutyMsgTypeURLs, url)
 }
 
 // txStanding is what the chain knows about a transaction besides its fee.
@@ -291,6 +310,7 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 		holder, ok = d.task.GatewayOf(at, signer)
 	case challengeQuota:
 		holder, ok = d.hub.ChallengeQuotaHolder(at, signer)
+		ok = ok && freeClaimsDue(at, d.task, tx)
 	case custodyQuota:
 		holder, ok = signer, true
 		for _, msg := range msgs {
@@ -312,6 +332,31 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 	})
 	_, _, maxGas := params.Quota(quota)
 	return txStanding{quota: quota, holder: holder, urgent: urgent, maxGas: maxGas, disabled: disabled}
+}
+
+// minFreeClaimGas is the least gas of a compensation claim without a fee, which bounds
+// how many of them an allowance covers. A claim uses more.
+const minFreeClaimGas = 100_000
+
+type dispatchClaimState interface {
+	DispatchClaimDue(ctx context.Context, msg *tasktypes.MsgClaimDispatchCompensation) bool
+}
+
+// freeClaimsDue checks a compensation claim before it goes without a fee: it is alone in
+// its transaction, and the chain would register it at the height of ctx. A claim without
+// its signed acceptance, a repeated one and one outside its window need a fee. Any other
+// transaction passes. It reads without gas.
+func freeClaimsDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
+	msgs := tx.GetMsgs()
+	for _, msg := range msgs {
+		claim, ok := msg.(*tasktypes.MsgClaimDispatchCompensation)
+		if !ok {
+			continue
+		}
+		feeTx, ok := tx.(sdk.FeeTx)
+		return ok && len(msgs) == 1 && feeTx.GetGas() >= minFreeClaimGas && state.DispatchClaimDue(at, claim)
+	}
+	return true
 }
 
 // urgentOperation returns the custody account all the messages are urgent for,

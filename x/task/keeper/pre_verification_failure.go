@@ -164,7 +164,20 @@ func (k Keeper) applyPreVerificationFailure(
 	if err != nil {
 		return preVerificationFailureResult{}, err
 	}
-	if kind == types.DeadlineKindV1_DEADLINE_KIND_V1_WORKER_INFER && !receiptRefused {
+	admissionCheck, err := k.isAdmissionCheckTask(ctx, taskKey)
+	if err != nil {
+		return preVerificationFailureResult{}, err
+	}
+	if admissionCheck {
+		reason := hubtypes.AdmissionCheckReason_ADMISSION_CHECK_REASON_INCONCLUSIVE
+		if kind == types.DeadlineKindV1_DEADLINE_KIND_V1_WORKER_INFER && !receiptRefused {
+			reason = hubtypes.AdmissionCheckReason_ADMISSION_CHECK_REASON_NO_RESULT
+		}
+		if err := k.concludeAdmissionCheck(ctx, taskKey, core.ModelId, assignment.WinnerWorker, reason, currentHeight); err != nil {
+			return preVerificationFailureResult{}, err
+		}
+	}
+	if kind == types.DeadlineKindV1_DEADLINE_KIND_V1_WORKER_INFER && !receiptRefused && !admissionCheck {
 		if assignment.WinnerWorker == "" {
 			return preVerificationFailureResult{}, fmt.Errorf("worker timeout has no assigned Worker")
 		}
@@ -263,6 +276,9 @@ func (k Keeper) applyPreVerificationFailure(
 	} else if budget.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
 		// A full refund charges no protocol fee.
 		setPlanFeeRule5(&plan, budget, types.FeeRuleV5SplitV1{})
+		if plan.GatewayFeeToSecurityFund, err = k.gatewayShareToSecurityFund(ctx, core.TaskId); err != nil {
+			return preVerificationFailureResult{}, err
+		}
 	}
 	planHash, err := types.SettlementPlanHash(sdk.UnwrapSDKContext(ctx).ChainID(), plan)
 	if err != nil {

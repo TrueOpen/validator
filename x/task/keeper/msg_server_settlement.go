@@ -680,6 +680,11 @@ func (k Keeper) applySettlementPlan(
 	// instead of being credited now. Every other payee is paid with the task.
 	// Membership is recorded on the settlement so the query lists the same
 	// items as the event.
+	if inputs.V1Draw && facts.Verdict == types.TaskVerdict_TASK_VERDICT_PASS {
+		if err := k.v1RejoinWorkerBatch(ctx, taskKey); err != nil {
+			return types.TaskSettlementState{}, err
+		}
+	}
 	batched, err := k.taskSettlesInBatch(ctx, taskKey)
 	if err != nil {
 		return types.TaskSettlementState{}, err
@@ -955,7 +960,7 @@ type settlementClaim struct {
 // settlementClaims lists, once, every amount of the plan that becomes a Hub
 // earnings claim: the Worker net, each Verifier net, each gas reimbursement
 // and, under fee rule 3, the routing fee and the model revenue, or under fee
-// rule 5 the gateway fee. Maintenance is
+// rule 5 the gateway fee, unless that goes to the security fund. Maintenance is
 // Treasury's and the refund the user's, so neither is a claim. Both the credit
 // vector and the claimable total are derived from this one list.
 func settlementClaims(worker string, plan types.SettlementPlanV1) []settlementClaim {
@@ -972,7 +977,7 @@ func settlementClaims(worker string, plan types.SettlementPlanV1) []settlementCl
 			settlementClaim{beneficiary: plan.RoutingFeePayee, amount: plan.RoutingFee},
 			settlementClaim{beneficiary: plan.ModelRevenuePayee, amount: plan.ModelRevenue})
 	}
-	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV5 {
+	if plan.FeeRuleVersion == types.TaskFeeRuleVersionV5 && !plan.GatewayFeeToSecurityFund {
 		claims = append(claims, settlementClaim{beneficiary: plan.GatewayFeePayee, amount: plan.GatewayFee})
 	}
 	return claims
@@ -1044,7 +1049,8 @@ func sortedEarningsCredits(totals map[string]uint64) ([]hubtypes.TaskEarningsCre
 //	                             pays from, except a Worker net held for its batch
 //	held Worker net           -> the batch holding account
 //	maintenance               -> Treasury
-//	fee rule 5 pool parts     -> Treasury, validator cash pool, audit pool
+//	fee rule 5 pool parts     -> Treasury, validator cash pool, audit pool,
+//	                             security fund
 //	refund                    -> available session balance
 //
 // The earnings ledger is only a claim, never a transfer, so omitting the Rewards

@@ -109,6 +109,9 @@ func (gs GenesisState) Validate() error {
 	if err := gs.Params.Validate(); err != nil {
 		return fmt.Errorf("params: %w", err)
 	}
+	if len(gs.DayClawbacks) != 0 {
+		return fmt.Errorf("day_clawbacks is not supported by this version")
+	}
 	if err := gs.validateLimitRows(); err != nil {
 		return err
 	}
@@ -134,6 +137,15 @@ func (gs GenesisState) Validate() error {
 	if len(gs.BuilderPayees) != 0 {
 		if err := gs.ValidateBuilderPayees(); err != nil {
 			return err
+		}
+	}
+	for i, record := range gs.DayRecords {
+		aside := record.Status == DayStatus_DAY_STATUS_SET_ASIDE
+		if aside && (record.SetAside == nil || (record.ClosedHeight == 0 && record.SetAside.Bucket == nil)) {
+			return fmt.Errorf("day_records[%d]: day %d was set aside without what it needs to be settled", i, record.Day)
+		}
+		if record.SetAside != nil && record.Status == DayStatus_DAY_STATUS_OPEN {
+			return fmt.Errorf("day_records[%d]: day %d is open and was set aside", i, record.Day)
 		}
 	}
 	return modulekit.ValidateAmounts(gs)

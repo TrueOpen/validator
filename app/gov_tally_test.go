@@ -136,7 +136,7 @@ func theOnlyValidator(t *testing.T, app *App, ctx sdk.Context) stakingtypes.Vali
 // The proposal passing is therefore only possible if abstain is excluded.
 func TestTallyAbstainIsExcludedFromThresholdDenominator(t *testing.T) {
 	app, voter := bootAppForGovTally(t)
-	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: 2})
+	ctx := app.NewContextLegacy(true, cmtproto.Header{Height: 2, ChainID: SimAppChainID})
 
 	params, err := app.GovKeeper.Params.Get(ctx)
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -24,15 +25,17 @@ type economicsHooks struct {
 	genesisDay types.GenesisDayReader
 }
 
-// SetEconomicsHooks is called once while the app is built.
+// SetEconomicsHooks is called once while the app is built. A chain without bootstrap
+// funds and voting power by stake leaves bootstrap and bonds nil.
 func (k Keeper) SetEconomicsHooks(bootstrap types.BootstrapFunds, bonds types.ServiceBondObserver, genesisDay types.GenesisDayReader) {
 	k.economics.bootstrap, k.economics.bonds, k.economics.genesisDay = bootstrap, bonds, genesisDay
 }
 
-// CheckEconomicsWiring fails when the app left out SetEconomicsHooks.
+// CheckEconomicsWiring fails when the app left out SetEconomicsHooks. Without the day
+// the spend years are counted from, every payment of the treasury would fail.
 func (k Keeper) CheckEconomicsWiring() error {
-	if k.economics.bootstrap == nil || k.economics.bonds == nil || k.economics.genesisDay == nil {
-		return fmt.Errorf("hub: SetEconomicsHooks was not called with every dependency")
+	if k.economics.genesisDay == nil {
+		return fmt.Errorf("hub: SetEconomicsHooks was not called with the genesis day")
 	}
 	return nil
 }
@@ -98,23 +101,73 @@ func (k Keeper) bootstrapBehind(ctx context.Context, operator string) (uint64, e
 	return k.readBootstrap(ctx, operator, false)
 }
 
+// waivedBond is what the chain credits every node with (no_bond.waived_bond). It admits
+// a node like a bond, but nobody owns it: it is no part of what a slash can reach nor
+// of what backs a Verifier. Without it the read costs no gas, as before it existed.
+func (k Keeper) waivedBond(ctx context.Context) (uint64, error) {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	meter := storetypes.NewInfiniteGasMeter()
+	params, err := k.Params.Get(sdk.WrapSDKContext(sdkCtx.WithGasMeter(meter)))
+	if err != nil {
+		return 0, err
+	}
+	waived := params.WaivedBondUnits()
+	if waived != 0 {
+		sdkCtx.GasMeter().ConsumeGas(meter.GasConsumed(), "hub waived bond")
+	}
+	return waived, nil
+}
+
+// bondCredit is what counts like a bond of the node where a bond admits it: the
+// bootstrap funds, usable ones only or all, and the waived bond.
+func (k Keeper) bondCredit(ctx context.Context, operator string, usable bool) (uint64, error) {
+	bootstrap, err := k.readBootstrap(ctx, operator, usable)
+	if err != nil {
+		return 0, err
+	}
+	waived, err := k.waivedBond(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return checkedAdd(bootstrap, waived)
+}
+
 // usableBootstrap is the bootstrap amount that may back new work. A slot that
 // waits to be taken back is not in it, so its node runs out of open orders.
 func (k Keeper) usableBootstrap(ctx context.Context, operator string) (uint64, error) {
 	return k.readBootstrap(ctx, operator, true)
 }
 
+// usableBootstrapEnd is the UNIX second from which usableBootstrap no longer
+// counts, 0 without any.
+func (k Keeper) usableBootstrapEnd(ctx context.Context, operator string) (uint64, error) {
+	if k.economics.bootstrap == nil {
+		return 0, nil
+	}
+	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
+		return 0, err
+	}
+	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
+	if err != nil {
+		return 0, err
+	}
+	return k.economics.bootstrap.UsableBootstrapEnd(ctx, raw, types.BootstrapRoleGPU)
+}
+
 // replaceBootstrapByDeposit gives back bootstrap funds for amount of the operator's
 // own coins, one for one, before the deposit is booked. inForce is the part of the
 // deposit that is in force at once, because it stands in for bootstrap funds that
-// were. usable is what is left of them to back new work.
-func (k Keeper) replaceBootstrapByDeposit(ctx context.Context, operator string, amount uint64) (inForce, usable uint64, err error) {
-	before, err := k.usableBootstrap(ctx, operator)
-	if err != nil || amount == 0 || k.economics.bootstrap == nil {
-		return 0, before, err
+// were. credit is what is left of them to back new work, and the waived bond.
+func (k Keeper) replaceBootstrapByDeposit(ctx context.Context, operator string, amount uint64) (inForce, credit uint64, err error) {
+	if credit, err = k.bondCredit(ctx, operator, true); err != nil || amount == 0 || k.economics.bootstrap == nil {
+		return 0, credit, err
 	}
 	if _, enabled, err := k.economicsParams(ctx); err != nil || !enabled {
-		return 0, before, err
+		return 0, credit, err
+	}
+	before, err := k.usableBootstrap(ctx, operator)
+	if err != nil {
+		return 0, 0, err
 	}
 	raw, _, err := k.requireCanonicalAddress("operator_address", operator)
 	if err != nil {
@@ -126,7 +179,7 @@ func (k Keeper) replaceBootstrapByDeposit(ctx context.Context, operator string, 
 	}
 	// An expired slot backs nothing, so what replaces it waits like any deposit.
 	inForce = min(replaced, before)
-	return inForce, before - inForce, nil
+	return inForce, credit - inForce, nil
 }
 
 // CommittedServiceBond is the bond an operator has at stake: its own, what it is
@@ -164,21 +217,21 @@ func (k Keeper) CommittedServiceBond(ctx context.Context, operatorAddress string
 }
 
 // effectiveServiceBond is the bond admission and dispatch count: the real bond
-// in force in the epoch plus the usable bootstrap funds, and what is left of the
-// sum after open reservations.
+// in force in the epoch plus the usable bootstrap funds and the waived bond, and what
+// is left of the sum after open reservations.
 func (k Keeper) effectiveServiceBond(ctx context.Context, bond types.ServiceBondState, epoch uint64) (effective, available uint64, err error) {
-	bootstrap, err := k.usableBootstrap(ctx, bond.OperatorAddress)
+	credit, err := k.bondCredit(ctx, bond.OperatorAddress, true)
 	if err != nil {
 		return 0, 0, err
 	}
-	return backedServiceBond(bond, epoch, bootstrap)
+	return backedServiceBond(bond, epoch, credit)
 }
 
 // backedServiceBond is the single source of what candidate eligibility, unstake
 // gating and reservations have left. Reserved liability may exceed the effective
 // bond right after a slash; the rest is then zero and no reservation is released.
-func backedServiceBond(bond types.ServiceBondState, epoch, bootstrap uint64) (effective, available uint64, err error) {
-	effective, err = checkedAdd(types.EffectiveActiveBond(bond, epoch), bootstrap)
+func backedServiceBond(bond types.ServiceBondState, epoch, credit uint64) (effective, available uint64, err error) {
+	effective, err = checkedAdd(types.EffectiveActiveBond(bond, epoch), credit)
 	if err != nil {
 		return 0, 0, fmt.Errorf("effective service bond: %w", err)
 	}
@@ -200,18 +253,18 @@ func (k Keeper) unstakeAllowance(ctx context.Context, bond types.ServiceBondStat
 }
 
 // zeroBondAllowed reports whether the operator may hold a zero real bond: under
-// stakeless admission, or while bootstrap funds stand behind it.
+// stakeless admission, or while bootstrap funds or the waived bond stand behind it.
 func (k Keeper) zeroBondAllowed(ctx context.Context, operator string) (bool, error) {
 	stakeless, err := k.stakelessAdmission(ctx)
 	if err != nil || stakeless {
 		return stakeless, err
 	}
-	bootstrap, err := k.bootstrapBehind(ctx, operator)
-	return bootstrap > 0, err
+	credit, err := k.bondCredit(ctx, operator, false)
+	return credit > 0, err
 }
 
 // zeroBondMayLive reports whether this bond keeps its status at a zero amount.
-// A jailed node keeps it only on bootstrap funds.
+// A jailed node keeps it only on bootstrap funds or the waived bond.
 func (k Keeper) zeroBondMayLive(ctx context.Context, bond types.ServiceBondState) (bool, error) {
 	stakeless, err := k.stakelessAdmission(ctx)
 	if err != nil {
@@ -224,8 +277,8 @@ func (k Keeper) zeroBondMayLive(ctx context.Context, bond types.ServiceBondState
 	if !live && bond.Status != types.ServiceBondStatusJailed {
 		return false, nil
 	}
-	bootstrap, err := k.bootstrapBehind(ctx, bond.OperatorAddress)
-	return bootstrap > 0, err
+	credit, err := k.bondCredit(ctx, bond.OperatorAddress, false)
+	return credit > 0, err
 }
 
 // recordBondFloors writes the bond floor of each tier the operator meets for the
@@ -243,13 +296,13 @@ func (k Keeper) recordBondFloors(ctx context.Context, bond *types.ServiceBondSta
 	if !types.IsCandidateEligibleBondStatus(bond.Status) {
 		return nil
 	}
-	bootstrap, err := k.usableBootstrap(ctx, bond.OperatorAddress)
+	credit, err := k.bondCredit(ctx, bond.OperatorAddress, true)
 	if err != nil {
 		return err
 	}
 	// The amount staked counts, not the part already in force: a floor raised in
 	// the epoch a new bond waits out must not catch it.
-	held, err := checkedAdd(bond.ActiveBond, bootstrap)
+	held, err := checkedAdd(bond.ActiveBond, credit)
 	if err != nil {
 		return err
 	}
@@ -257,6 +310,68 @@ func (k Keeper) recordBondFloors(ctx context.Context, bond *types.ServiceBondSta
 		bond.BondFloorSnapshots, params.Service.WorkerBondFloorByTier, held, candidatePoolContextHeight(ctx),
 	)
 	return err
+}
+
+// leaveBondFloors checks a withdrawal of a part of the real bond against the raised
+// floors. A Worker that serves a tier under the lower floor it joined under can add to
+// its bond or take out all of it, but not a part, until it meets the floor in force.
+// One that goes below a floor in force gives up the lower floor of that tier.
+func (k Keeper) leaveBondFloors(ctx context.Context, params types.HubParamsV2, bond *types.ServiceBondState, amount uint64) error {
+	if !params.EconomicsEnabled() || amount >= bond.ActiveBond || len(bond.BondFloorSnapshots) == 0 {
+		return nil
+	}
+	credit, err := k.bondCredit(ctx, bond.OperatorAddress, true)
+	if err != nil {
+		return err
+	}
+	held, err := checkedAdd(bond.ActiveBond, credit)
+	if err != nil {
+		return err
+	}
+	served, err := k.servedTiers(ctx, *bond)
+	if err != nil {
+		return err
+	}
+	terms := types.WorkerQuotaTerms{BondFloorByTier: params.Service.WorkerBondFloorByTier}
+	joined := types.ServiceBondSnapshot{BondFloorSnapshots: bond.BondFloorSnapshots}
+	var kept []types.BondFloorSnapshotV1
+	for _, row := range bond.BondFloorSnapshots {
+		floor, earlier := terms.BondFloor(row.ResourceTier), joined.BondFloorFor(terms, row.ResourceTier)
+		if earlier < floor && held-amount < floor {
+			if served[row.ResourceTier] && held >= earlier && held < floor {
+				return types.ErrBelowRaisedBondFloor.Wrapf("tier %d now needs %d uto1, the node holds %d", row.ResourceTier, floor, held)
+			}
+			continue
+		}
+		kept = append(kept, row)
+	}
+	bond.BondFloorSnapshots = kept
+	return nil
+}
+
+// servedTiers are the resource tiers of the models a Worker declares. The floors do
+// not apply to a Verifier.
+func (k Keeper) servedTiers(ctx context.Context, bond types.ServiceBondState) (map[uint32]bool, error) {
+	served := map[uint32]bool{}
+	if bond.RoleLock == types.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
+		return served, nil
+	}
+	supports, err := k.collectDeclaredSupports(ctx, bond.OperatorAddress)
+	if err != nil {
+		return nil, err
+	}
+	for _, support := range supports {
+		if err := k.Profile.Walk(ctx, collections.NewPrefixedPairRange[shared.Hash32Key, uint32](support.ModelId),
+			func(_ collections.Pair[shared.Hash32Key, uint32], profile types.ProfileState) (bool, error) {
+				if profile.Status != types.ModelStatusDelisted {
+					served[profile.ResourceTier] = true
+				}
+				return false, nil
+			}); err != nil {
+			return nil, err
+		}
+	}
+	return served, nil
 }
 
 // notifyServiceBondChanged passes a changed active real bond on to voting power,

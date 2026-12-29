@@ -442,6 +442,10 @@ func (k Keeper) v1PostponeQuarantinedArrears(ctx context.Context, key collection
 // stands and the failure is logged, since the hook may be what kept the hold
 // from expiring in the first place.
 func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, height uint64) error {
+	if meta.RecheckOpen {
+		// The order was settled before its recheck; nothing is refunded here.
+		return k.v1RecheckForceClose(ctx, taskKey)
+	}
 	queue, first := meta.QuarantinedQueue, meta.FirstQuarantinedHeight
 	if err := k.V1.Quarantine.Remove(ctx, v1QuarantineKey(meta.QuarantineRetryHeight, queue, taskKey)); err != nil {
 		return err
@@ -461,6 +465,18 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 		}
 	case types.V1QueueKindV1_V1_QUEUE_KIND_V1_SLOW_RECEIPT:
 		meta.SlowDueHeight = 0
+		if meta.ReceiptConfirmation == receiptPending {
+			// It waited for its Task Builder until here. The count is a record
+			// only and never holds up the refund.
+			meta.ReceiptConfirmation = receiptLapsed
+			if cause := blockstep.Run(ctx, func(ctx context.Context) error {
+				return k.v1CountReceiptOutcome(ctx, taskKey, meta)
+			}); cause != nil {
+				if err := k.reportSweepRow(ctx, k.V1.GatewayReceipts.GetName(), hex.EncodeToString(taskKey), 0, height, 0, cause); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	settled := meta
@@ -494,6 +510,12 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return err
+	}
+	// An audit closed without a conclusion starts no audit of other orders.
+	if unconcluded := meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED; unconcluded {
+		if err := k.v1RecheckCancel(ctx, taskKey, height); err != nil {
+			return err
+		}
 	}
 	// C2: the closed audit leaves the Worker's open list with its material.
 	if err := k.v1ForgetAuditOfTask(ctx, taskKey); err != nil {

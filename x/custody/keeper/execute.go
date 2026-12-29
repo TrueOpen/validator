@@ -8,13 +8,10 @@ import (
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 
 	"github.com/TrueOpen/node/x/custody/types"
-	emissiontypes "github.com/TrueOpen/node/x/emission/types"
 	"github.com/TrueOpen/node/x/shared/modulekit"
 	shared "github.com/TrueOpen/node/x/shared/types"
-	stakebooktypes "github.com/TrueOpen/node/x/stakebook/types"
 )
 
 // Proposals settled per block; the rest wait for the next block.
@@ -53,7 +50,6 @@ func (k Keeper) execute(ctx context.Context, custody types.Custody, p types.Cust
 }
 
 func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.CustodyProposal) (movement, error) {
-	self := types.CustodyAddress(custody.Id)
 	still := movement{source: custody.Address}
 	if err := k.checkAction(ctx, custody, p.Action); err != nil {
 		return still, err
@@ -67,65 +63,23 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 		}
 		return movement{amount, custody.Address, content.RecipientAddress}, k.pay(ctx, custody.Id, content.RecipientAddress, amount, false)
 
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP:
-		content := p.Action.GetAllocateBootstrap()
-		holder, amount, err := holderAndAmount(content.Address, content.Amount)
-		if err != nil {
-			return still, err
-		}
-		if err := k.deps.Stakebook.AllocateBootstrapFor(ctx, self, holder, uint32(content.Role), amount, content.ExpiryDay); err != nil || amount == 0 {
-			return still, err
-		}
-		return movement{amount, moduleAddress(stakebooktypes.BootstrapPoolModuleName), content.Address}, nil
-
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP:
-		content := p.Action.GetRecallBootstrap()
-		holder, amount, err := holderAndAmount(content.Address, content.Amount)
-		if err != nil {
-			return still, err
-		}
-		returned, err := k.recall(ctx, self, holder, uint32(content.Role), amount)
-		if err != nil || returned == 0 {
-			return still, err
-		}
-		return movement{returned, content.Address, moduleAddress(stakebooktypes.BootstrapPoolModuleName)}, nil
-
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED:
-		amount, err := k.deps.Emission.ClaimVestedFor(ctx, self, p.Action.GetClaimVested().GrantId)
-		if err != nil || amount == 0 {
-			return still, err
-		}
-		return movement{amount, moduleAddress(emissiontypes.VestingModuleName), custody.Address}, nil
-
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
-		content := p.Action.GetBeneficiary()
-		if content.Step == types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT {
-			return still, k.deps.Emission.AcceptBeneficiaryFor(ctx, self, content.GrantId)
-		}
-		next, err := types.ParseAddress("new_beneficiary_address", content.NewBeneficiaryAddress)
-		if err != nil {
-			return still, err
-		}
-		return still, k.deps.Emission.ProposeBeneficiaryFor(ctx, self, content.GrantId, next)
-
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
-		content := p.Action.GetBuilderPayee()
-		if content.Step == types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT {
-			return still, k.deps.BuilderPayee.AcceptBuilderPayeeFor(ctx, self, emissiontypes.BuilderCategory(content.Category))
-		}
-		next, err := types.ParseAddress("new_payee_address", content.NewPayeeAddress)
-		if err != nil {
-			return still, err
-		}
-		return still, k.deps.BuilderPayee.ProposeBuilderPayeeFor(ctx, self, emissiontypes.BuilderCategory(content.Category), next)
-
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED:
 		content := p.Action.GetCancelTimelocked()
 		return still, k.deps.Timelock.CancelTimelockedFor(ctx, custody.Address, content.OperationId, content.Reason)
 
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
-		content := p.Action.GetExpediteUpgrade()
-		return still, k.deps.Timelock.ExpediteUpgradeFor(ctx, custody.Address, content.OperationId, content.Reason)
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
+		return still, k.deps.Timelock.AcceptCancellerFor(ctx, custody.Address)
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY:
+		return still, k.deps.Timelock.ProposeEmergencyFor(ctx, custody.Address, p.Action.GetProposeEmergency().Upgrade())
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY:
+		content := p.Action.GetWithdrawEmergency()
+		return still, k.deps.Timelock.WithdrawEmergencyFor(ctx, custody.Address, content.EmergencyId, content.Reason)
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		content := p.Action.GetVetoEmergency()
+		return still, k.deps.Timelock.VetoEmergencyFor(ctx, custody.Address, content.EmergencyId, content.Reason)
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return still, k.late.penalties.ReviewPenaltiesFor(ctx, custody.Address, *p.Action.GetReviewPenalties())
@@ -169,30 +123,10 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 	}
 }
 
-// recall returns what came back at once. The rest of amount returns when the
-// holder's open work is done, and x/stakebook reports it then.
-func (k Keeper) recall(ctx context.Context, self, holder sdk.AccAddress, role uint32, amount uint64) (uint64, error) {
-	slots, ok := k.deps.Stakebook.(types.BootstrapReader)
-	if !ok {
-		return 0, types.ErrNotImplemented.Wrap("bootstrap slots")
-	}
-	before, err := slots.BootstrapOf(ctx, holder, role)
-	if err != nil {
-		return 0, err
-	}
-	if err := k.deps.Stakebook.RecallBootstrapFor(ctx, self, holder, role, amount); err != nil {
-		return 0, err
-	}
-	after, err := slots.BootstrapOf(ctx, holder, role)
-	if err != nil || after >= before {
-		return 0, err
-	}
-	return before - after, nil
-}
-
 // voidOthers closes the other open proposals of an account whose members changed.
-// Their number is bounded by MaxMembers and MaxOpenProposalsPerMember, and it runs
-// at the end of a block, because a change of members always waits.
+// Their number is bounded by MaxMembers and MaxOpenProposalsPerMember, plus one
+// refusal per member and emergency upgrade, of which there are few. It runs at the end
+// of a block, because a change of members always waits.
 func (k Keeper) voidOthers(ctx context.Context, custodyID, except uint64) error {
 	var ids []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewPrefixedTripleRange[uint64, string, uint64](custodyID),
@@ -224,9 +158,6 @@ func (k Keeper) voidOthers(ctx context.Context, custodyID, except uint64) error 
 // EndBlocker executes the proposals whose delay is over and closes the expired
 // ones. No failure in it stops the chain.
 func (k Keeper) EndBlocker(ctx context.Context) error {
-	if !k.Enabled(ctx) {
-		return nil
-	}
 	modulekit.RunSteps(ctx, []modulekit.Step{
 		{Name: "execute due proposals", Run: func(ctx context.Context) error {
 			return k.settleQueue(ctx, k.ExecutionQueue, maxExecutionsPerBlock)
@@ -324,14 +255,3 @@ func failureReason(err error) string {
 	}
 	return fmt.Sprintf("%s/%d: %s", registered.Codespace(), registered.ABCICode(), registered.Error())
 }
-
-func holderAndAmount(address string, amount shared.Amount) (sdk.AccAddress, uint64, error) {
-	holder, err := types.ParseAddress("address", address)
-	if err != nil {
-		return nil, 0, err
-	}
-	value, err := shared.ParseAmount(amount)
-	return holder, value, err
-}
-
-func moduleAddress(name string) string { return authtypes.NewModuleAddress(name).String() }

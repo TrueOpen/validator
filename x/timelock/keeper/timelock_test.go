@@ -2,6 +2,8 @@ package keeper
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"math"
 	"math/rand"
 	"sort"
@@ -9,7 +11,6 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
-	upgradetypes "cosmossdk.io/x/upgrade/types"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -227,71 +228,6 @@ func TestCancel(t *testing.T) {
 	require.ErrorIs(t, f.cancel(brake, broken), types.ErrOperationNotQueued)
 }
 
-// The canceller can let one passed software upgrade run at the end of the block, and
-// nothing else.
-func TestExpediteUpgrade(t *testing.T) {
-	f := newFixture(t)
-	upgrade := func(height int64) sdk.Msg {
-		return &upgradetypes.MsgSoftwareUpgrade{Authority: govAddress.String(), Plan: upgradetypes.Plan{Name: "fix", Height: height}}
-	}
-	expedite := func(who string, id uint64, reason string) error {
-		return f.k.ExpediteUpgradeFor(f.ctx, who, id, reason)
-	}
-	urgent, later := f.queue(upgrade(100)), f.queue(upgrade(200))
-	other, mixed := f.queue(spend("good", 1)), f.queue(upgrade(300), spend("good", 2))
-	stopped := f.queue(upgrade(400))
-	require.NoError(t, f.cancel(brake, stopped))
-	f.block(hour)
-	planned := f.operation(urgent).ExecutableTime
-	for _, who := range []string{somebody.String(), govAddress.String(), ""} {
-		require.ErrorIs(t, expedite(who, urgent, "fault"), types.ErrInvalidCanceller)
-	}
-	for _, reason := range []string{"", strings.Repeat("a", 257)} {
-		require.ErrorIs(t, expedite(brake.String(), urgent, reason), types.ErrInvalidReason)
-	}
-	require.ErrorIs(t, expedite(brake.String(), 99, "fault"), types.ErrOperationNotFound)
-	require.ErrorIs(t, expedite(brake.String(), stopped, "fault"), types.ErrOperationNotQueued)
-	require.ErrorIs(t, expedite(brake.String(), other, "fault"), types.ErrNotExpeditable)
-	require.ErrorIs(t, expedite(brake.String(), mixed, "fault"), types.ErrNotExpeditable)
-	f.block(hour)
-	require.Empty(t, f.ran())
-
-	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
-	require.NoError(t, expedite(brake.String(), urgent, "fault"))
-	require.Equal(t, []string{"timelock.v1.EventOperationExpedited"}, f.eventTypes())
-	require.ErrorIs(t, expedite(brake.String(), urgent, "again"), types.ErrNotExpeditable, "due already")
-	require.Empty(t, f.ran(), "not inside the message")
-	require.Len(t, f.queueKeys(), 4)
-	require.NoError(t, f.k.EndBlocker(f.ctx))
-	require.Equal(t, []uint64{100}, f.ran())
-	operation := f.operation(urgent)
-	require.Equal(t, executed, operation.Status)
-	require.Equal(t, uint64(f.ctx.BlockTime().Unix()), operation.ExecutableTime)
-	require.Less(t, operation.ExecutableTime, planned)
-	require.Equal(t, brake.String(), operation.ExpeditedByAddress)
-	require.Equal(t, "fault", operation.ExpediteReason)
-	require.Equal(t, operation.FinishedHeight, operation.ExpeditedHeight)
-	require.ErrorIs(t, expedite(brake.String(), urgent, "again"), types.ErrOperationNotQueued)
-
-	exported, err := f.k.ExportGenesis(f.ctx)
-	require.NoError(t, err)
-	require.NoError(t, exported.Validate())
-	copied := newFixtureFrom(t, *exported)
-	require.Equal(t, operation, copied.operation(urgent))
-	require.Equal(t, f.queueKeys(), copied.queueKeys())
-
-	f.block(46*hour - 1)
-	require.Equal(t, []uint64{100}, f.ran(), "the others wait as before")
-	require.Equal(t, queued, f.status(later))
-	f.block(1)
-	require.Equal(t, []uint64{100, 200, 1, 300, 2}, f.ran())
-	require.Empty(t, f.queueKeys())
-
-	off := newFixtureFrom(t, *types.DefaultGenesis())
-	id := off.queue(upgrade(100))
-	require.ErrorIs(t, off.k.ExpediteUpgradeFor(off.ctx, brake.String(), id, "fault"), types.ErrInvalidCanceller)
-}
-
 func TestCancellingCanBeTurnedOff(t *testing.T) {
 	f := newFixtureFrom(t, *types.DefaultGenesis())
 	id := f.queue(spend("good", 1))
@@ -346,12 +282,69 @@ func TestTheCancellerCannotKeepItsSeat(t *testing.T) {
 			f.block(1)
 			require.Equal(t, executed, f.status(id))
 			third := f.queue(spend("good", 1))
-			require.ErrorIs(t, f.cancel(brake, third), types.ErrInvalidCanceller)
-			if f.params().CancellerAddress != "" {
+			if name == "replace" {
+				require.ErrorIs(t, f.cancel(somebody, third), types.ErrInvalidCanceller, "it has not accepted")
+				require.NoError(t, f.accept(somebody))
 				require.NoError(t, f.cancel(somebody, third))
 			}
+			require.ErrorIs(t, f.cancel(brake, third), types.ErrInvalidCanceller)
 		})
 	}
+}
+
+// Governance names a canceller, and only that address can take the seat. Until then the
+// present one keeps it.
+func TestANewCancellerAccepts(t *testing.T) {
+	f := newFixture(t)
+	pending := func() string {
+		response, err := f.query.Params(f.ctx, &types.QueryParamsRequest{})
+		require.NoError(t, err)
+		return response.PendingCancellerAddress
+	}
+	require.ErrorIs(t, f.accept(somebody), types.ErrNotPendingCanceller)
+	_, err := f.server.AcceptTimelockCanceller(f.ctx, &types.MsgAcceptTimelockCanceller{})
+	require.ErrorIs(t, err, types.ErrNotPendingCanceller, "nobody is named and nobody signs")
+
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	update := f.paramsUpdate(func(p *types.TimelockParamsV1) { p.CancellerAddress, p.MaxMessagesPerOperation = somebody.String(), 3 })
+	_, err = f.server.UpdateTimelockParams(f.ctx, update)
+	require.NoError(t, err)
+	require.Equal(t, []string{"timelock.v1.EventCancellerProposed", "timelock.v1.EventTimelockParamsUpdated"}, f.eventTypes())
+	require.Equal(t, somebody.String(), pending())
+	require.Equal(t, brake.String(), f.params().CancellerAddress)
+	require.Equal(t, uint32(3), f.params().MaxMessagesPerOperation, "the rest of the update applies")
+	require.ErrorIs(t, f.accept(brake), types.ErrNotPendingCanceller)
+	require.NoError(t, f.cancel(brake, f.queue(spend("good", 1))))
+
+	require.NoError(t, f.name(brake.String()))
+	require.Empty(t, pending(), "naming the present one withdraws the other")
+	require.ErrorIs(t, f.accept(somebody), types.ErrNotPendingCanceller)
+
+	require.NoError(t, f.name(somebody.String()))
+	refused := errors.New("not fit any more")
+	f.k.SetCancellerCheck(func(context.Context, string) error { return refused })
+	require.ErrorContains(t, f.accept(somebody), refused.Error(), "it is checked again")
+	f.k.SetCancellerCheck(func(context.Context, string) error { return nil })
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	before, err := f.k.ParamsMeta.Get(f.ctx)
+	require.NoError(t, err)
+	require.NoError(t, f.accept(somebody))
+	after, err := f.k.ParamsMeta.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, before.ParamsVersion+1, after.ParamsVersion)
+	require.Equal(t, []string{"timelock.v1.EventTimelockParamsUpdated", "timelock.v1.EventCancellerAccepted"}, f.eventTypes())
+	require.Empty(t, pending())
+	require.Equal(t, somebody.String(), f.params().CancellerAddress)
+	require.ErrorIs(t, f.accept(somebody), types.ErrNotPendingCanceller, "once")
+	require.NoError(t, f.cancel(somebody, f.queue(spend("good", 1))))
+	require.ErrorIs(t, f.cancel(brake, f.queue(spend("good", 1))), types.ErrInvalidCanceller)
+
+	require.NoError(t, f.name(brake.String()))
+	require.NoError(t, f.name(""))
+	require.Empty(t, pending(), "removing the canceller withdraws the choice too")
+	require.Empty(t, f.params().CancellerAddress)
+	require.NoError(t, f.name(brake.String()))
+	require.NoError(t, f.accept(brake), "an empty seat is taken the same way")
 }
 
 // A protected update cannot turn into a wider one while it waits: when the
@@ -444,6 +437,7 @@ func TestExportAndImportKeepTheQueueOrder(t *testing.T) {
 	f.queue(spend("good", 4))
 	gone := f.queue(spend("good", 5))
 	require.NoError(t, f.cancel(brake, gone))
+	require.NoError(t, f.name(somebody.String()))
 	f.queue(f.paramsUpdate(func(p *types.TimelockParamsV1) { p.CancellerAddress = "" }))
 	f.queue(spend("good", 6))
 	f.block(hour / 2)

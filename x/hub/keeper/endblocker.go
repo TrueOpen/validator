@@ -391,6 +391,13 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	if params.AdmissionCheckRuleOn() {
+		if err := run("admission_check_deadlines", types.MaxAdmissionCheckExpiriesPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {
+			return k.ProcessAdmissionCheckDeadlines(stepCtx, height, limit)
+		})); err != nil {
+			return err
+		}
+	}
 	// Dispatch weight upkeep runs before the pool build so a slot it frees or
 	// fills is seen by this block's build step.
 	if err := run("jail_migration", params.DispatchWeight.MaxJailMigrationItemsPerBlock, visitedOnlyProcessor(rowBytes, func(stepCtx context.Context, limit uint64) (uint64, error) {

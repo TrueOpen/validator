@@ -104,7 +104,7 @@ func (k Keeper) runTaskCleanup(ctx context.Context, _ types.SessionStoreKey, tas
 		cache := sdk.WrapSDKContext(cacheCtx)
 		step, err := k.runTaskCleanupStep(cache, taskKey, &cursor, targetHeight, currentHeight)
 		if err != nil {
-			return evidenceCleanupProgress{}, err
+			return progress, err
 		}
 		if step.done {
 			write()
@@ -116,19 +116,19 @@ func (k Keeper) runTaskCleanup(ctx context.Context, _ types.SessionStoreKey, tas
 		}
 		cursor.VisitedCount, err = addCleanupCount(cursor.VisitedCount, step.visited)
 		if err != nil {
-			return evidenceCleanupProgress{}, err
+			return progress, err
 		}
 		cursor.DeletedCount, err = addCleanupCount(cursor.DeletedCount, step.deleted)
 		if err != nil {
-			return evidenceCleanupProgress{}, err
+			return progress, err
 		}
 		if err := k.TaskCleanupCursor.Set(cache, taskKey, cursor); err != nil {
-			return evidenceCleanupProgress{}, err
+			return progress, err
 		}
 		write()
 		progress.processed, err = addCleanupCount(progress.processed, step.visited)
 		if err != nil {
-			return evidenceCleanupProgress{}, err
+			return progress, err
 		}
 	}
 	return progress, nil
@@ -174,6 +174,13 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	if _, owed, err := k.revocationOwed(ctx, taskKey); err != nil || owed {
 		return owed, err
 	}
+	// So does one that the day ledger has not taken yet.
+	if waiting, err := k.hasUnreported(ctx, taskKey); err != nil || waiting {
+		return waiting, err
+	}
+	if anchored, err := k.hasRenewals(ctx, taskKey); err != nil || anchored {
+		return anchored, err
+	}
 	// A task with a Verifier-panel audit keeps its rows while a panel may
 	// still have to read them, for this task or for one proven with it.
 	if height, err := currentBlockHeight(ctx); err != nil {
@@ -187,6 +194,9 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 		return false, err
 	} else if found && !workerBatchEnded(batch.Status) {
 		return true, nil
+	}
+	if needed, err := k.v1RecheckKeepsTask(ctx, taskKey); err != nil || needed {
+		return needed, err
 	}
 	// Finalized Tasks still own proof authority until their frozen challenge
 	// window closes. A cleanup timer alone cannot retire those consumers.
@@ -905,9 +915,9 @@ func (k Keeper) buildTaskTerminalSummary(ctx context.Context, taskKey types.Task
 	if err != nil {
 		return types.TaskTerminalSummaryState{}, nil, err
 	}
-	builderSet, err := k.hubKeeper.GetBuilderSetByID(sdk.UnwrapSDKContext(ctx), selection.BuilderSetId)
-	if err != nil || !bytes.Equal(builderSet.BuilderSetHash, selection.BuilderSetHash) {
-		return types.TaskTerminalSummaryState{}, nil, fmt.Errorf("task terminal BuilderSet authority is unavailable")
+	builderSetVersion, err := k.taskBuilderSetVersion(ctx, taskKey, selection)
+	if err != nil {
+		return types.TaskTerminalSummaryState{}, nil, err
 	}
 	zero32 := make([]byte, types.Hash32Len)
 	round1Selected := append([]byte(nil), zero32...)
@@ -957,7 +967,7 @@ func (k Keeper) buildTaskTerminalSummary(ctx context.Context, taskKey types.Task
 		CandidatePoolRefReleased:            assignment.CandidatePoolRefReleased,
 		Round1SelectedVerifiersHashOrZero32: round1Selected,
 		Round2SelectedVerifiersHashOrZero32: round2Selected,
-		BuilderSetVersion:                   builderSet.BuilderSetVersion, BuilderSetId: selection.BuilderSetId,
+		BuilderSetVersion:                   builderSetVersion, BuilderSetId: selection.BuilderSetId,
 		BuilderSetHash:               append([]byte(nil), selection.BuilderSetHash...),
 		SelectedTaskBuildersHash:     append([]byte(nil), selection.SelectedTaskBuildersHash...),
 		ProfileExecutionSnapshotHash: append([]byte(nil), retained.ProfileExecutionSnapshotHash...),
@@ -1068,6 +1078,7 @@ func (k Keeper) removeCompactedTaskDetails(ctx context.Context, taskKey types.Ta
 		k.TaskSettlement.Remove,
 		k.SettlementFactsRetained.Remove,
 		k.TaskBuilderSelection.Remove,
+		k.TaskBuilderSetVersion.Remove,
 		k.TaskAssignment.Remove,
 		k.TaskBudget.Remove,
 		k.removeFeeRule5Rows,

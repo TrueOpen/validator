@@ -38,7 +38,7 @@ func TestActionHashMatchesWire(t *testing.T) {
 	actions := map[string]CustodyAction{
 		"transfer": {Content: &CustodyAction_Transfer{Transfer: &CustodyTransfer{RecipientAddress: third, Amount: shared.NewAmount(10_000_000_000_000)}}},
 		"allocate_bootstrap": {Content: &CustodyAction_AllocateBootstrap{AllocateBootstrap: &CustodyAllocateBootstrap{
-			Address: third, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU, Amount: shared.NewAmount(300_000_000_000), ExpiryDay: 21_000,
+			Address: third, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU, Amount: shared.NewAmount(300_000_000_000), ExpiryDay: 21_000, VerifiedCards: 4,
 		}}},
 		"recall_bootstrap": {Content: &CustodyAction_RecallBootstrap{RecallBootstrap: &CustodyRecallBootstrap{
 			Address: third, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU, Amount: shared.NewAmount(300_000_000_000),
@@ -56,6 +56,13 @@ func TestActionHashMatchesWire(t *testing.T) {
 		}}},
 		"cancel_timelocked": {Content: &CustodyAction_CancelTimelocked{CancelTimelocked: &CustodyCancelTimelocked{OperationId: 7, Reason: "wrong recipient"}}},
 		"expedite_upgrade":  {Content: &CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &CustodyExpediteUpgrade{OperationId: 7, Reason: "stops a running fault"}}},
+		"accept_canceller":  {Content: &CustodyAction_AcceptCanceller{AcceptCanceller: &CustodyAcceptCanceller{Reason: "takes the seat"}}},
+		"propose_emergency": {Content: &CustodyAction_ProposeEmergency{ProposeEmergency: &CustodyProposeEmergency{
+			Name: "v2.0.1-fix", Reference: "TO-2027-001", ReplacesName: "v2.1.0", ReplacesHeight: 123_456, ReplacesInfo: "notes",
+			Binaries: []string{"linux/amd64:" + strings.Repeat("1", 64), "linux/arm64:" + strings.Repeat("2", 64)},
+		}}},
+		"withdraw_emergency": {Content: &CustodyAction_WithdrawEmergency{WithdrawEmergency: &CustodyWithdrawEmergency{EmergencyId: 3, Reason: "wrong digest"}}},
+		"veto_emergency":     {Content: &CustodyAction_VetoEmergency{VetoEmergency: &CustodyVetoEmergency{EmergencyId: 3, Reason: "not built from the source"}}},
 		"review_penalties": {Content: &CustodyAction_ReviewPenalties{ReviewPenalties: &CustodyReviewPenalties{
 			PenaltyKind: CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, Decision: CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
 			PenaltyIds: []uint64{5, 8}, Reason: "faulty checker release",
@@ -139,26 +146,8 @@ func TestActionValidate(t *testing.T) {
 	limits.DelaySeconds = 0
 	good := testAddress(7)
 	one, zero := shared.NewAmount(1), shared.NewAmount(0)
-	const (
-		gpu     = CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU
-		propose = CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_PROPOSE
-		accept  = CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT
-		team    = CustodyBuilderCategory_CUSTODY_BUILDER_CATEGORY_TEAM
-	)
 	transfer := func(to string, amount shared.Amount) isCustodyAction_Content {
 		return &CustodyAction_Transfer{Transfer: &CustodyTransfer{RecipientAddress: to, Amount: amount}}
-	}
-	allocate := func(to string, role CustodyStakeRole, amount shared.Amount, day uint64) isCustodyAction_Content {
-		return &CustodyAction_AllocateBootstrap{AllocateBootstrap: &CustodyAllocateBootstrap{Address: to, Role: role, Amount: amount, ExpiryDay: day}}
-	}
-	recall := func(role CustodyStakeRole, amount shared.Amount) isCustodyAction_Content {
-		return &CustodyAction_RecallBootstrap{RecallBootstrap: &CustodyRecallBootstrap{Address: good, Role: role, Amount: amount}}
-	}
-	beneficiary := func(grant uint64, step CustodyBeneficiaryStep, next string) isCustodyAction_Content {
-		return &CustodyAction_Beneficiary{Beneficiary: &CustodyBeneficiary{GrantId: grant, Step: step, NewBeneficiaryAddress: next}}
-	}
-	payee := func(category CustodyBuilderCategory, step CustodyBeneficiaryStep, next string) isCustodyAction_Content {
-		return &CustodyAction_BuilderPayee{BuilderPayee: &CustodyBuilderPayee{Category: category, Step: step, NewPayeeAddress: next}}
 	}
 	cancel := func(id uint64, reason string) isCustodyAction_Content {
 		return &CustodyAction_CancelTimelocked{CancelTimelocked: &CustodyCancelTimelocked{OperationId: id, Reason: reason}}
@@ -177,40 +166,32 @@ func TestActionValidate(t *testing.T) {
 		content isCustodyAction_Content
 		ok      bool
 	}{
-		"nothing":                       {nil, false},
-		"transfer":                      {transfer(good, one), true},
-		"transfer nothing":              {transfer(good, zero), false},
-		"transfer without an amount":    {transfer(good, shared.Amount{}), false},
-		"transfer to itself":            {transfer(custody.Address, one), false},
-		"transfer to nobody":            {transfer("", one), false},
-		"allocate":                      {allocate(good, gpu, one, 1), true},
-		"allocate zero extends":         {allocate(good, gpu, zero, 1), true},
-		"allocate without a day":        {allocate(good, gpu, one, 0), false},
-		"allocate without a role":       {allocate(good, 0, one, 1), false},
-		"allocate to an unknown role":   {allocate(good, 5, one, 1), false},
-		"recall":                        {recall(gpu, one), true},
-		"recall nothing":                {recall(gpu, zero), false},
-		"claim":                         {&CustodyAction_ClaimVested{ClaimVested: &CustodyClaimVested{GrantId: 1}}, true},
-		"claim without a grant":         {&CustodyAction_ClaimVested{ClaimVested: &CustodyClaimVested{}}, false},
-		"propose beneficiary":           {beneficiary(1, propose, good), true},
-		"propose no beneficiary":        {beneficiary(1, propose, ""), false},
-		"propose itself as beneficiary": {beneficiary(1, propose, custody.Address), false},
-		"accept beneficiary":            {beneficiary(1, accept, ""), true},
-		"accept with an address":        {beneficiary(1, accept, good), false},
-		"beneficiary without a step":    {beneficiary(1, 0, good), false},
-		"beneficiary without a grant":   {beneficiary(0, accept, ""), false},
-		"propose payee":                 {payee(team, propose, good), true},
-		"accept payee":                  {payee(team, accept, ""), true},
-		"payee without a category":      {payee(0, propose, good), false},
-		"payee of an unknown category":  {payee(4, propose, good), false},
-		"cancel":                        {cancel(1, strings.Repeat("r", 256)), true},
-		"cancel without a reason":       {cancel(1, ""), false},
-		"cancel with a long reason":     {cancel(1, strings.Repeat("r", 257)), false},
-		"cancel with broken text":       {cancel(1, "\xff"), false},
-		"cancel without an operation":   {cancel(0, "r"), false},
-		"expedite":                      {expedite(1, "r"), true},
-		"expedite without a reason":     {expedite(1, ""), false},
-		"expedite without an operation": {expedite(0, "r"), false},
+		"nothing":                     {nil, false},
+		"transfer":                    {transfer(good, one), true},
+		"transfer nothing":            {transfer(good, zero), false},
+		"transfer without an amount":  {transfer(good, shared.Amount{}), false},
+		"transfer to itself":          {transfer(custody.Address, one), false},
+		"transfer to nobody":          {transfer("", one), false},
+		"cancel":                      {cancel(1, strings.Repeat("r", 256)), true},
+		"cancel without a reason":     {cancel(1, ""), false},
+		"cancel with a long reason":   {cancel(1, strings.Repeat("r", 257)), false},
+		"cancel with broken text":     {cancel(1, "\xff"), false},
+		"cancel without an operation": {cancel(0, "r"), false},
+		"expedite":                    {expedite(1, "r"), false},
+		"claim":                       {&CustodyAction_ClaimVested{ClaimVested: &CustodyClaimVested{GrantId: 1}}, false},
+		"allocate": {&CustodyAction_AllocateBootstrap{AllocateBootstrap: &CustodyAllocateBootstrap{
+			Address: good, Role: CustodyStakeRole_CUSTODY_STAKE_ROLE_GPU, Amount: one, ExpiryDay: 1,
+		}}, false},
+		"accept":                        {&CustodyAction_AcceptCanceller{AcceptCanceller: &CustodyAcceptCanceller{Reason: "r"}}, true},
+		"accept without a reason":       {&CustodyAction_AcceptCanceller{AcceptCanceller: &CustodyAcceptCanceller{}}, false},
+		"propose emergency":             {&CustodyAction_ProposeEmergency{ProposeEmergency: &CustodyProposeEmergency{Name: "fix", Reference: "TO-1", Binaries: []string{"linux/amd64:" + strings.Repeat("a", 64)}}}, true},
+		"propose an empty emergency":    {&CustodyAction_ProposeEmergency{ProposeEmergency: &CustodyProposeEmergency{}}, false},
+		"withdraw emergency":            {&CustodyAction_WithdrawEmergency{WithdrawEmergency: &CustodyWithdrawEmergency{EmergencyId: 1, Reason: "r"}}, true},
+		"withdraw without an id":        {&CustodyAction_WithdrawEmergency{WithdrawEmergency: &CustodyWithdrawEmergency{Reason: "r"}}, false},
+		"withdraw without a reason":     {&CustodyAction_WithdrawEmergency{WithdrawEmergency: &CustodyWithdrawEmergency{EmergencyId: 1}}, false},
+		"veto emergency":                {&CustodyAction_VetoEmergency{VetoEmergency: &CustodyVetoEmergency{EmergencyId: 1, Reason: "r"}}, true},
+		"veto without an id":            {&CustodyAction_VetoEmergency{VetoEmergency: &CustodyVetoEmergency{Reason: "r"}}, false},
+		"veto without a reason":         {&CustodyAction_VetoEmergency{VetoEmergency: &CustodyVetoEmergency{EmergencyId: 1}}, false},
 		"review":                        {review(1, 1, "r", 1, 2), true},
 		"review of most penalties":      {review(2, 2, "r", many[:64]...), true},
 		"review of too many penalties":  {review(2, 2, "r", many...), false},

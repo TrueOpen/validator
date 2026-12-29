@@ -347,8 +347,8 @@ type SupportEligibilityInputs struct {
 	Model      ModelState
 	Capability ModelCapabilityState
 	Support    ModelSupportState
-	// Bootstrap is the usable bootstrap funds behind the operator; they count
-	// like its own bond.
+	// Bootstrap is the usable bootstrap funds behind the operator and the waived bond;
+	// they count like its own bond.
 	Bootstrap uint64
 }
 

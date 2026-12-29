@@ -1,0 +1,113 @@
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/cosmos/cosmos-sdk/codec"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	"github.com/cosmos/gogoproto/proto"
+
+	"github.com/TrueOpen/node/app"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
+)
+
+// genesisSeedEconomics starts a chain at the values of a mainnet. hub_params, task_params
+// and timelock_params below change single fields of them. All amounts are in uusdc.
+type genesisSeedEconomics struct {
+	// Custodies are the accounts 1 to 3: issuer, operations, foundation.
+	Custodies []genesisSeedCustody `json:"custodies"`
+
+	VotingPeriodSeconds uint64 `json:"voting_period_seconds"`
+	MinDeposit          uint64 `json:"min_deposit"`
+
+	TimelockParams json.RawMessage `json:"timelock_params,omitempty"`
+}
+
+type genesisSeedCustody struct {
+	ID              uint64   `json:"id"`
+	MemberAddresses []string `json:"member_addresses"`
+	Threshold       uint32   `json:"threshold"`
+}
+
+// prepareParams puts the values of a mainnet in force, before the overrides of the seed.
+func (e genesisSeedEconomics) prepareParams(cdc codec.Codec, appState map[string]json.RawMessage, hub *hubtypes.GenesisState, task *tasktypes.GenesisState) error {
+	if hub.Params.EconomicsEnabled() {
+		return fmt.Errorf("economics: the genesis file has these values already")
+	}
+	if e.VotingPeriodSeconds == 0 || e.VotingPeriodSeconds > 60*24*60*60 || e.MinDeposit == 0 {
+		return fmt.Errorf("economics: voting_period_seconds must be in [1, 60 days] and min_deposit positive")
+	}
+	hub.Params = app.MainnetHubParams(hub.Params)
+	hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
+	task.Params = app.MainnetTaskParams(task.Params)
+	var gov govv1.GenesisState
+	if err := cdc.UnmarshalJSON(appState[govtypes.ModuleName], &gov); err != nil {
+		return fmt.Errorf("decode gov genesis: %w", err)
+	}
+	if gov.Params == nil {
+		return fmt.Errorf("gov genesis params are required")
+	}
+	app.MainnetGovParams(gov.Params, time.Duration(e.VotingPeriodSeconds)*time.Second, e.MinDeposit)
+	raw, err := cdc.MarshalJSON(&gov)
+	appState[govtypes.ModuleName] = raw
+	return err
+}
+
+// addCustody writes the custody accounts and gives their members an account: a member
+// signs its first message without coins.
+func (e genesisSeedEconomics) addCustody(cdc codec.Codec, appState map[string]json.RawMessage, denom string, auth *authtypes.GenesisState, bank *banktypes.GenesisState) error {
+	signers, members := map[uint64]app.CustodyMembers{}, map[string]struct{}{}
+	for _, custody := range e.Custodies {
+		if _, ok := signers[custody.ID]; ok {
+			return fmt.Errorf("custody %d is listed twice", custody.ID)
+		}
+		signers[custody.ID] = app.CustodyMembers{Members: custody.MemberAddresses, Threshold: custody.Threshold}
+		for _, member := range custody.MemberAddresses {
+			members[member] = struct{}{}
+		}
+	}
+	custody, timelock, err := app.NewCustodyGenesis(signers)
+	if err != nil {
+		return err
+	}
+	if len(e.TimelockParams) != 0 {
+		base, err := cdc.MarshalJSON(&timelock.Params)
+		if err != nil {
+			return fmt.Errorf("timelock_params: %w", err)
+		}
+		merged, err := mergeGenesisParamsJSON(base, e.TimelockParams)
+		if err != nil {
+			return fmt.Errorf("merge timelock_params: %w", err)
+		}
+		timelock.Params.Reset()
+		if err := cdc.UnmarshalJSON(merged, &timelock.Params); err != nil {
+			return fmt.Errorf("decode timelock_params: %w", err)
+		}
+	}
+	if err := ensureGenesisAccountsFunded(auth, bank, members, denom, 0); err != nil {
+		return err
+	}
+	for _, section := range []struct {
+		name  string
+		state interface {
+			proto.Message
+			Validate() error
+		}
+	}{{custodytypes.ModuleName, custody}, {timelocktypes.ModuleName, timelock}} {
+		if err := section.state.Validate(); err != nil {
+			return fmt.Errorf("validate %s genesis: %w", section.name, err)
+		}
+		if appState[section.name], err = cdc.MarshalJSON(section.state); err != nil {
+			return fmt.Errorf("encode %s genesis: %w", section.name, err)
+		}
+	}
+	return nil
+}

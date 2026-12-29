@@ -87,6 +87,8 @@ const (
 	DomainDataUnavailableAggregateV1      = "TRUEOPEN_DATA_UNAVAILABLE_AGGREGATE_V1"
 	DomainDataUnavailableBitmapV1         = "TRUEOPEN_DATA_UNAVAILABLE_BITMAP_V1"
 	DomainDataUnavailableReportV1         = "TRUEOPEN_DATA_UNAVAILABLE_REPORT_V1"
+	DomainEmergencyProgramV1              = "TRUEOPEN_EMERGENCY_PROGRAM_V1"
+	DomainEmergencyUpgradeV1              = "TRUEOPEN_EMERGENCY_UPGRADE_V1"
 	DomainEpochTaskSummaryFoldV1          = "TRUEOPEN_EPOCH_TASK_SUMMARY_FOLD_V1"
 	DomainEpochTaskSummaryReceiptV1       = "TRUEOPEN_EPOCH_TASK_SUMMARY_RECEIPT_V1"
 	DomainEpochTaskSummarySourceV1        = "TRUEOPEN_EPOCH_TASK_SUMMARY_SOURCE_V1"
@@ -198,6 +200,8 @@ const (
 	DomainV1HeightSeedDegradedV1 = "TRUEOPEN_V1_HEIGHT_SEED_DEGRADED_V1"
 	DomainV1HeightSeedForcedV1   = "TRUEOPEN_V1_HEIGHT_SEED_FORCED_V1"
 	DomainV1TaskDrawSeedV1       = "TRUEOPEN_V1_TASK_DRAW_SEED_V1"
+	// The seed that picks the orders of a recheck.
+	DomainV1RecheckSeedV1 = "TRUEOPEN_V1_RECHECK_SEED_V1"
 	// V1 protocol, C3: a V1 panel reveal bound into verifier_value_root.
 	DomainV1PanelResultV1         = "TRUEOPEN_V1_PANEL_RESULT_V1"
 	DomainBillingAttestV2         = "TRUEOPEN_BILLING_ATTEST_V2"
@@ -208,6 +212,10 @@ const (
 // Task Builder signs for the Worker (C4), verified on chain by
 // MsgSubmitSignedMaterialReceipt.
 const DomainSignedMaterialReceiptV1 = "TRUEOPEN_SIGNED_MATERIAL_RECEIPT_V1"
+
+// DomainBuilderStorageConfirmationV2 is a Task Builder's confirmation that it
+// stored an object, verified on chain when a Worker submits its receipt itself.
+const DomainBuilderStorageConfirmationV2 = "TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2"
 
 // DomainV1MaterialCommitment separates the Worker's signature over the audit
 // material bundle it built (wire auditmaterial.CommitmentSigningDigest).

@@ -49,6 +49,7 @@ func DefaultParams() EmissionParamsV1 {
 		ConcentrationMultipleBps:  30_000,
 		ConcentrationExemptAmount: to1(3_000),
 		ValidatorEqualShareBps:    5_000,
+		MaxOrderAmount:            shared.NewAmount(0),
 
 		BeneficiaryChangeDelaySeconds:  PresetBeneficiaryChangeDelay,
 		BeneficiaryChangeExpirySeconds: PresetBeneficiaryChangeExpiry,
@@ -77,6 +78,9 @@ func (p EmissionParamsV1) DailyParams() DailyParams {
 func (p EmissionParamsV1) Validate() error {
 	if p.SchemaVersion != EmissionParamsSchemaVersionV1 {
 		return fmt.Errorf("schema_version must be %d", EmissionParamsSchemaVersionV1)
+	}
+	if p.MintedDayClawbackFromDay != 0 {
+		return fmt.Errorf("minted_day_clawback_from_day is not supported by this version")
 	}
 	if err := p.DailyParams().Validate(); err != nil {
 		return err
@@ -135,6 +139,9 @@ func (p EmissionParamsV1) Validate() error {
 	}
 	if _, err := shared.ParseAmount(p.ConcentrationExemptAmount); err != nil {
 		return fmt.Errorf("concentration_exempt_amount: %w", err)
+	}
+	if _, err := p.OrderCap(); err != nil {
+		return fmt.Errorf("max_order_amount: %w", err)
 	}
 	if err := ValidateBeneficiaryChangeWindow(p.BeneficiaryChangeDelaySeconds, p.BeneficiaryChangeExpirySeconds); err != nil {
 		return fmt.Errorf("beneficiary change: %w", err)

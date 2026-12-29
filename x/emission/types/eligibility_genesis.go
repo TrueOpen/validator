@@ -30,5 +30,45 @@ func (gs GenesisState) validateLimitRows() error {
 			return fmt.Errorf("node_day_bonds[%d]: bond: %w", i, err)
 		}
 	}
+	return gs.validateRecordDays()
+}
+
+func (gs GenesisState) validateRecordDays() error {
+	days := make(map[uint64]bool, len(gs.DayRecords))
+	for _, record := range gs.DayRecords {
+		days[record.Day] = true
+	}
+	for i, row := range gs.NodeRecordDayFlows {
+		if !days[row.Day] {
+			return fmt.Errorf("node_record_day_flows[%d]: day %d has no record", i, row.Day)
+		}
+		if row.RecordDay > row.Day || row.Day-row.RecordDay > RecordLagDays {
+			return fmt.Errorf("node_record_day_flows[%d]: record day %d does not fit day %d", i, row.RecordDay, row.Day)
+		}
+		if _, err := shared.CanonicalBech32Address("operator_address", row.OperatorAddress); err != nil {
+			return fmt.Errorf("node_record_day_flows[%d]: %w", i, err)
+		}
+		amount, err := shared.ParseAmount(row.Amount)
+		if err != nil {
+			return fmt.Errorf("node_record_day_flows[%d]: amount: %w", i, err)
+		}
+		counted, err := shared.ParseAmount(row.CountedAmount)
+		if err != nil {
+			return fmt.Errorf("node_record_day_flows[%d]: counted_amount: %w", i, err)
+		}
+		if row.InferenceWeight > amount || counted > amount {
+			return fmt.Errorf("node_record_day_flows[%d]: a part exceeds the amount %d", i, amount)
+		}
+	}
+	for i, row := range gs.DayCheckFees {
+		if len(row.ModelId) != 32 || row.ProfileVersion == 0 || row.Weight == 0 || row.ExcludedWeight > row.Weight {
+			return fmt.Errorf("day_check_fees[%d] needs a model of 32 bytes, a profile version, and a weight with its excluded part", i)
+		}
+		for _, address := range []struct{ name, value string }{{"worker_address", row.WorkerAddress}, {"checker_address", row.CheckerAddress}} {
+			if _, err := shared.CanonicalBech32Address(address.name, address.value); err != nil {
+				return fmt.Errorf("day_check_fees[%d]: %w", i, err)
+			}
+		}
+	}
 	return nil
 }

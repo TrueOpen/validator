@@ -12,17 +12,15 @@ const basisPoints = 10_000
 
 // The accounts of a mainnet with a number of their own. The numbers are part of the
 // rules because an account does not say what it is for: whoever writes a mainnet
-// genesis has to use them. Every other account, that of the team included, falls
-// under the general bounds.
+// genesis has to use them. Every other account falls under the general bounds.
 const (
-	// LiquidityCustodyID is the account that holds the tokens for the liquidity pool.
-	LiquidityCustodyID = uint64(1)
-	// ExchangeCustodyID supplies the exchange and alone may have a hot key.
-	ExchangeCustodyID = uint64(2)
-	// FoundationCustodyID and InvestorCustodyID belong to the foundation and to the
-	// investors.
+	// IssuerCustodyID is the account whose members create USDC.
+	IssuerCustodyID = uint64(1)
+	// OperationsCustodyID is the account payments are made from. It alone may ever have
+	// a hot key.
+	OperationsCustodyID = uint64(2)
+	// FoundationCustodyID proposes emergency upgrades and reviews penalties.
 	FoundationCustodyID = uint64(3)
-	InvestorCustodyID   = uint64(4)
 )
 
 // ThresholdFloor is the fewest members an account may have and the fewest of them
@@ -41,54 +39,36 @@ type Rules struct {
 	TighteningIsImmediate bool
 	// TighteningCancelNeedsThreshold keeps one member from stopping such a change.
 	TighteningCancelNeedsThreshold bool
-	// MainnetFloor bounds an account from below on a chain with real value, except
-	// for the accounts in MainnetFloorOf, which have their own bound.
-	MainnetFloor   ThresholdFloor
-	MainnetFloorOf map[uint64]ThresholdFloor
+	// MainnetFloor bounds every account from below on a chain with real value.
+	MainnetFloor ThresholdFloor
 	// MainnetMinThresholdBps is the least share of the members, rounded up, that has
 	// to agree in any account on such a chain.
 	MainnetMinThresholdBps uint32
-	// MainnetMaxHotDailyLimit is the most, in uto1, the hot key of the exchange's
-	// account may take out in a day on such a chain. The members of an account need no
-	// daily limit for themselves.
+	// MainnetMaxHotDailyLimit is the most, in uusdc, the hot key of the operations
+	// account may take out in a day on such a chain. At zero no account may have one.
 	MainnetMaxHotDailyLimit uint64
 }
 
-// PresetRules are preset values. Decided are three of five members for the team and
-// for whatever has no bound of its own, and two of three for the foundation and the
-// investors. The rest is still to be confirmed.
+// PresetRules are preset values. Decided are three of five members for every account.
+// Whether an operations key pays out USDC is not decided, so there is none yet.
 func PresetRules() Rules {
-	twoOfThree := ThresholdFloor{Members: 3, Threshold: 2}
 	return Rules{
 		TighteningIsImmediate:          true,
 		TighteningCancelNeedsThreshold: true,
 		MainnetFloor:                   ThresholdFloor{Members: 5, Threshold: 3},
-		MainnetFloorOf: map[uint64]ThresholdFloor{
-			LiquidityCustodyID: twoOfThree, ExchangeCustodyID: twoOfThree,
-			FoundationCustodyID: twoOfThree, InvestorCustodyID: twoOfThree,
-		},
 		// More than half, so that two of four is not enough either.
 		MainnetMinThresholdBps:  5_001,
-		MainnetMaxHotDailyLimit: 50_000_000 * 1_000_000,
+		MainnetMaxHotDailyLimit: 0,
 	}
-}
-
-// HasOwnFloor reports whether an account has a bound other than the general one.
-func (r Rules) HasOwnFloor(custodyID uint64) bool {
-	_, ok := r.MainnetFloorOf[custodyID]
-	return ok
 }
 
 // ValidateThreshold applies the lower bounds of a mainnet. ValidateMembers has
 // the bounds of every chain.
-func (r Rules) ValidateThreshold(chainID string, custodyID uint64, members int, threshold uint32) error {
+func (r Rules) ValidateThreshold(chainID string, members int, threshold uint32) error {
 	if !shieldtypes.RequiresMainnetSafeguards(chainID) {
 		return nil
 	}
-	floor, ok := r.MainnetFloorOf[custodyID]
-	if !ok {
-		floor = r.MainnetFloor
-	}
+	floor := r.MainnetFloor
 	if uint64(members) < uint64(floor.Members) {
 		return fmt.Errorf("an account needs at least %d members on chain %q, got %d", floor.Members, chainID, members)
 	}
@@ -99,14 +79,14 @@ func (r Rules) ValidateThreshold(chainID string, custodyID uint64, members int, 
 	return nil
 }
 
-// ValidateHotKey allows a hot key on a mainnet only for the account that supplies the
-// exchange, and bounds what a stolen one takes out every day until the members stop it.
+// ValidateHotKey allows a hot key on a mainnet only for the operations account, and
+// bounds what a stolen one takes out every day until the members stop it.
 func (r Rules) ValidateHotKey(chainID string, custodyID uint64, limits CustodyLimits) error {
 	if limits.HotOperatorAddress == "" || !shieldtypes.RequiresMainnetSafeguards(chainID) {
 		return nil
 	}
-	if custodyID != ExchangeCustodyID {
-		return fmt.Errorf("custody %d must have no hot operator on chain %q: only custody %d supplies the exchange", custodyID, chainID, ExchangeCustodyID)
+	if custodyID != OperationsCustodyID || r.MainnetMaxHotDailyLimit == 0 {
+		return fmt.Errorf("custody %d must have no hot operator on chain %q", custodyID, chainID)
 	}
 	daily, err := shared.ParseAmount(limits.HotDailyLimit)
 	if err != nil {

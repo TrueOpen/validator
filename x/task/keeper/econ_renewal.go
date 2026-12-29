@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	"cosmossdk.io/collections"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -39,7 +40,7 @@ func (k Keeper) admitRenewal(ctx context.Context, admission dispatchOrderAdmissi
 	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL {
 		return false, nil
 	}
-	now := uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0))
+	now := blockSeconds(ctx)
 	if basis.Kind == types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_DRAWN {
 		return false, k.Econ.RenewalGroups.Set(ctx, types.NewTaskKey(admission.taskID[:]), types.RenewalGroupState{
 			AnchorTaskId: bytes.Clone(admission.taskID[:]), WorkerAddress: state.Winner.OperatorAddress,
@@ -93,7 +94,7 @@ func (k Keeper) settleRenewal(ctx context.Context, basis types.TaskDispatchBasis
 	key := types.NewTaskKey(anchor)
 	group, err := k.Econ.RenewalGroups.Get(ctx, key)
 	if errIsNotFound(err) {
-		// The group went with its anchor, long after the window.
+		// The anchor was admitted, but its group could not be written.
 		return min(compute, limit), nil
 	}
 	if err != nil {
@@ -116,8 +117,56 @@ func (k Keeper) removeFeeRule5Rows(ctx context.Context, key types.TaskKey) error
 	if has, err := k.Econ.DispatchBasis.Has(unmetered, key); err != nil || !has {
 		return err
 	}
+	if err := k.removeRenewal(ctx, key); err != nil {
+		return err
+	}
 	if err := k.Econ.DispatchBasis.Remove(ctx, key); err != nil {
 		return err
 	}
 	return k.Econ.RenewalGroups.Remove(ctx, key)
+}
+
+// setDispatchBasis writes the basis of a task and keeps Renewals the same as the bases.
+func (k Keeper) setDispatchBasis(ctx context.Context, basis types.TaskDispatchBasisState) error {
+	key := types.NewTaskKey(basis.TaskId)
+	if err := k.removeRenewal(ctx, key); err != nil {
+		return err
+	}
+	if err := k.Econ.DispatchBasis.Set(ctx, key, basis); err != nil {
+		return err
+	}
+	return k.addRenewal(ctx, basis)
+}
+
+func (k Keeper) addRenewal(ctx context.Context, basis types.TaskDispatchBasisState) error {
+	if basis.Kind != types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL {
+		return nil
+	}
+	return k.Econ.Renewals.Set(ctx, collections.Join(types.NewTaskKey(basis.AnchorTaskIdOrZero32), types.NewTaskKey(basis.TaskId)))
+}
+
+// removeRenewal takes a task off the renewals of the anchor its stored basis names.
+func (k Keeper) removeRenewal(ctx context.Context, key types.TaskKey) error {
+	basis, err := k.Econ.DispatchBasis.Get(ctx, key)
+	if errIsNotFound(err) || err == nil && basis.Kind != types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return k.Econ.Renewals.Remove(ctx, collections.Join(types.NewTaskKey(basis.AnchorTaskIdOrZero32), key))
+}
+
+// hasRenewals reports whether a task is the anchor of one that still has its rows. An
+// anchor is not cleaned before its renewals: without the group each of them would have
+// the whole limit to itself, however late it settles. Like removeFeeRule5Rows, it
+// charges no gas for the question.
+func (k Keeper) hasRenewals(ctx context.Context, anchor types.TaskKey) (bool, error) {
+	unmetered := sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
+	iter, err := k.Econ.Renewals.Iterate(unmetered, collections.NewPrefixedPairRange[types.TaskKey, types.TaskKey](anchor))
+	if err != nil {
+		return false, err
+	}
+	defer iter.Close()
+	return iter.Valid(), nil
 }

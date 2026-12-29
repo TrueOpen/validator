@@ -19,7 +19,7 @@ func (k Keeper) propose(ctx context.Context, member string, custodyID uint64, ac
 		return none, err
 	}
 	kind := action.Kind()
-	if types.ListableActionKind(kind) && !slices.Contains(custody.AllowedActions, kind) {
+	if !types.AlwaysAllowed(kind) && !slices.Contains(custody.AllowedActions, kind) {
 		return none, types.ErrActionNotAllowed.Wrap(kind.String())
 	}
 	if err := action.Validate(custody); err != nil {
@@ -28,7 +28,7 @@ func (k Keeper) propose(ctx context.Context, member string, custodyID uint64, ac
 	if err := k.checkAction(ctx, custody, action); err != nil {
 		return none, err
 	}
-	if err := k.checkOpenProposals(ctx, custodyID, member); err != nil {
+	if err := k.checkOpenProposals(ctx, custodyID, member, action); err != nil {
 		return none, err
 	}
 	now, err := unixTime(ctx)
@@ -100,20 +100,18 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 	switch action.Kind() {
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER:
 		return payable(action.GetTransfer().RecipientAddress)
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
-		if next := action.GetBeneficiary().NewBeneficiaryAddress; next != "" {
-			return payable(next)
-		}
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
-		if k.deps.BuilderPayee == nil {
-			return types.ErrNotImplemented.Wrap("builder payees")
-		}
-		if next := action.GetBuilderPayee().NewPayeeAddress; next != "" {
-			return payable(next)
-		}
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE:
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED, types.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY, types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
 		if k.deps.Timelock == nil {
 			return types.ErrNotImplemented.Wrap("the timelock")
+		}
+		// Refused now, before others approve something that has no effect.
+		if withdraw := action.GetWithdrawEmergency(); withdraw != nil {
+			return k.deps.Timelock.CheckEmergencyOpen(ctx, withdraw.EmergencyId)
+		}
+		if veto := action.GetVetoEmergency(); veto != nil {
+			return k.deps.Timelock.CheckEmergencyOpen(ctx, veto.EmergencyId)
 		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		if k.late.penalties == nil {
@@ -124,7 +122,7 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
 			return types.ErrInvalidAction.Wrap("the members and the threshold are already these")
 		}
-		if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), custody.Id, len(content.MemberAddresses), content.Threshold); err != nil {
+		if err := k.rules.ValidateThreshold(sdk.UnwrapSDKContext(ctx).ChainID(), len(content.MemberAddresses), content.Threshold); err != nil {
 			return types.ErrInvalidAction.Wrap(err.Error())
 		}
 		for _, member := range content.MemberAddresses {
@@ -152,34 +150,41 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 }
 
 // checkOpenProposals refuses one more proposal of a member who has too many open.
-// Those that a tightening of the limits closed do not count and are cleared away.
-func (k Keeper) checkOpenProposals(ctx context.Context, custodyID uint64, member string) error {
+// Those that a tightening of the limits closed do not count and are cleared away. The
+// refusal of an emergency upgrade has a place of its own, one per member and upgrade,
+// so that nothing else can take it.
+func (k Keeper) checkOpenProposals(ctx context.Context, custodyID uint64, member string, action types.CustodyAction) error {
 	var open []uint64
 	if err := k.ActiveProposals.Walk(ctx, collections.NewSuperPrefixedTripleRange[uint64, string, uint64](custodyID, member),
 		func(key activeKey) (bool, error) {
 			open = append(open, key.K3())
-			return len(open) >= types.MaxOpenProposalsPerMember, nil
+			return false, nil
 		}); err != nil {
 		return err
 	}
-	if len(open) < types.MaxOpenProposalsPerMember {
+	veto := action.GetVetoEmergency()
+	if veto == nil && len(open) < types.MaxOpenProposalsPerMember {
 		return nil
 	}
-	cleared := false
+	count := 0
 	for _, id := range open {
 		p, err := k.proposal(ctx, id)
 		if err != nil {
 			return err
 		}
-		if p.Active() {
-			continue
+		other := p.Action.GetVetoEmergency()
+		switch {
+		case !p.Active():
+			if err := k.closeSuperseded(ctx, p); err != nil {
+				return err
+			}
+		case other == nil:
+			count++
+		case veto != nil && other.EmergencyId == veto.EmergencyId:
+			return types.ErrTooManyProposals.Wrapf("proposal %d refuses emergency upgrade %d already", p.Id, veto.EmergencyId)
 		}
-		if err := k.closeSuperseded(ctx, p); err != nil {
-			return err
-		}
-		cleared = true
 	}
-	if !cleared {
+	if veto == nil && count >= types.MaxOpenProposalsPerMember {
 		return types.ErrTooManyProposals.Wrapf("at most %d", types.MaxOpenProposalsPerMember)
 	}
 	return nil
@@ -230,19 +235,14 @@ func (k Keeper) addApproval(ctx context.Context, custody types.Custody, p types.
 
 // delay is how long an approved action waits. An action not named here waits.
 func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.CustodyAction) (uint64, error) {
-	step := types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_UNSPECIFIED
 	switch action.Kind() {
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_CLAIM_VESTED,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
-		types.CustodyActionKind_CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE,
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return 0, nil
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BENEFICIARY:
-		step = action.GetBeneficiary().Step
-	case types.CustodyActionKind_CUSTODY_ACTION_KIND_BUILDER_PAYEE:
-		step = action.GetBuilderPayee().Step
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		if k.rules.TighteningIsImmediate {
 			if tightens, err := custody.Limits.Tightens(*action.GetSetLimits()); err != nil || tightens {
@@ -264,9 +264,6 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 		if _, ok, err := fits(custody.Limits.DailyLimit, usage.NormalUsed, amount); err != nil || ok {
 			return 0, err
 		}
-	}
-	if step == types.CustodyBeneficiaryStep_CUSTODY_BENEFICIARY_STEP_ACCEPT {
-		return 0, nil
 	}
 	return custody.Limits.DelaySeconds, nil
 }
@@ -336,9 +333,6 @@ func (k Keeper) votable(ctx context.Context, member string, proposalID uint64) (
 }
 
 func (k Keeper) memberCustody(ctx context.Context, member string, custodyID uint64) (types.Custody, error) {
-	if !k.Enabled(ctx) {
-		return types.Custody{}, types.ErrDisabled
-	}
 	custody, err := k.custody(ctx, custodyID)
 	if err != nil {
 		return custody, err

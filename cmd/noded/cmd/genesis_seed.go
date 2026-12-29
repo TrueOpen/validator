@@ -67,10 +67,13 @@ type genesisSeed struct {
 	VrfKeys []genesisSeedVrfKey `json:"vrf_keys,omitempty"`
 	// SlashingParams sets what a Validator loses for misbehaving.
 	SlashingParams genesisSeedSlashingParams `json:"slashing_params"`
+	// Economics, when set, starts the chain at the values of a mainnet.
+	Economics *genesisSeedEconomics `json:"economics,omitempty"`
 }
 
 // genesisSeedSlashingParams are fractions of the stake, "0.05" being 5%. A
-// field left out is 0; a production chain needs a positive double-sign one.
+// field left out is 0; a production chain needs at least
+// app.MainnetMinDoubleSignSlash for double signing.
 type genesisSeedSlashingParams struct {
 	SlashFractionDoubleSign string `json:"slash_fraction_double_sign,omitempty"`
 	SlashFractionDowntime   string `json:"slash_fraction_downtime,omitempty"`
@@ -98,8 +101,8 @@ func (s genesisSeedSlashingParams) apply(params *slashingtypes.Params, chainID s
 		}
 		*field.target = fraction
 	}
-	if shieldtypes.RequiresMainnetSafeguards(chainID) && !params.SlashFractionDoubleSign.IsPositive() {
-		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be positive for chain %q", chainID)
+	if shieldtypes.RequiresMainnetSafeguards(chainID) && params.SlashFractionDoubleSign.LT(app.MainnetMinDoubleSignSlash) {
+		return fmt.Errorf("slashing_params.slash_fraction_double_sign must be at least %s for chain %q", app.MainnetMinDoubleSignSlash, chainID)
 	}
 	return nil
 }
@@ -305,7 +308,7 @@ func applyGenesisSeedFile(cdc codec.Codec, genesisPath, seedPath string) error {
 	}
 	if len(seed.HubParams) == 0 && len(seed.TaskParams) == 0 &&
 		len(seed.Builders) == 0 && len(seed.CortexNodes) == 0 && len(seed.Models) == 0 &&
-		seed.SlashingParams == (genesisSeedSlashingParams{}) {
+		seed.SlashingParams == (genesisSeedSlashingParams{}) && seed.Economics == nil {
 		return nil
 	}
 	raw, err := os.ReadFile(genesisPath)
@@ -679,9 +682,15 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 		return nil, fmt.Errorf("decode auth genesis: %w", err)
 	}
 	var task tasktypes.GenesisState
-	if len(seed.TaskParams) > 0 {
+	setsTask := len(seed.TaskParams) > 0 || seed.Economics != nil
+	if setsTask {
 		if err := cdc.UnmarshalJSON(appState[tasktypes.ModuleName], &task); err != nil {
 			return nil, fmt.Errorf("decode task genesis: %w", err)
+		}
+	}
+	if seed.Economics != nil {
+		if err := seed.Economics.prepareParams(cdc, appState, &hub, &task); err != nil {
+			return nil, err
 		}
 	}
 	if err := applyHubParamsOverride(cdc, &hub.Params, seed.HubParams); err != nil {
@@ -879,13 +888,18 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	if err := hub.Validate(); err != nil {
 		return nil, fmt.Errorf("validate seeded hub genesis: %w", err)
 	}
+	if seed.Economics != nil {
+		if err := seed.Economics.addCustody(cdc, appState, businessDenom, &auth, &bank); err != nil {
+			return nil, fmt.Errorf("economics: %w", err)
+		}
+	}
 	if err := bank.Validate(); err != nil {
 		return nil, fmt.Errorf("validate seeded bank genesis: %w", err)
 	}
 	if err := authtypes.ValidateGenesis(auth); err != nil {
 		return nil, fmt.Errorf("validate seeded auth genesis: %w", err)
 	}
-	if len(seed.TaskParams) > 0 {
+	if setsTask {
 		if err := task.Validate(); err != nil {
 			return nil, fmt.Errorf("validate seeded task genesis: %w", err)
 		}
@@ -906,7 +920,7 @@ func applyGenesisSeed(cdc codec.Codec, rawGenesis []byte, seed genesisSeed) ([]b
 	appState[hubtypes.ModuleName] = hubJSON
 	appState[banktypes.ModuleName] = bankJSON
 	appState[authtypes.ModuleName] = authJSON
-	if len(seed.TaskParams) > 0 {
+	if setsTask {
 		taskJSON, err := cdc.MarshalJSON(&task)
 		if err != nil {
 			return nil, fmt.Errorf("encode task genesis: %w", err)
@@ -951,11 +965,6 @@ func applySDKGenesisParams(cdc codec.Codec, appState map[string]json.RawMessage,
 	}
 	// Keep the SDK v0.53.6 policy: only a veto result forfeits the deposit.
 	// GovernedGovBankKeeper redirects that forfeiture to trueopen_treasury.
-	if shieldtypes.RequiresMainnetSafeguards(chainID) {
-		// app.CheckMainnetGenesis asks for it: the SDK's 0.334 would apply on top of
-		// the quorums of stake voting.
-		governance.Params.Quorum = "0.15"
-	}
 	governance.Params.BurnVoteQuorum = false
 	governance.Params.BurnProposalDepositPrevote = false
 	governance.Params.BurnVoteVeto = true

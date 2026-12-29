@@ -89,6 +89,8 @@ type v1HubState struct {
 	declaredScans  int
 	treasuryDebits uint64
 	maxQuotaPeriod uint64
+	// revoked lists the record heights of the dispatches taken back.
+	revoked []uint64
 	// failEarnings makes every earnings credit to this beneficiary fail.
 	failEarnings string
 	// c2 is the Hub state the C2 consequences use (bonds, security fund,
@@ -100,6 +102,11 @@ type v1HubStub struct {
 	anchorOnlyHubStub
 	st   *v1HubState
 	bank *v1TestBank
+}
+
+func (s v1HubStub) RevokeWorkerDispatch(_ context.Context, _ string, _ []byte, recordHeight uint64) error {
+	s.st.revoked = append(s.st.revoked, recordHeight)
+	return nil
 }
 
 func (s v1HubStub) GetBeaconAtHeight(_ context.Context, height uint64) (hubtypes.BeaconState, error) {
@@ -556,7 +563,7 @@ func v1CountRows(t *testing.T, ctx context.Context, k Keeper) int {
 	count := len(genesis.VerifierArrears) + len(genesis.TaskAuditMetas) + len(genesis.DrawHeightStates) +
 		len(genesis.WorkerPeriodFloors) + len(genesis.WorkerPeriodDispatchSeqs) + len(genesis.WorkerPeriodSlowUncheckedCounts) +
 		len(genesis.BuilderPeriodOpsForceCounts) + len(genesis.WorkerPeriodFenwicks) + len(genesis.WorkerPeriodPruneDues) +
-		len(genesis.BuilderHeartbeats)
+		len(genesis.BuilderHeartbeats) + len(genesis.GatewayReceiptCounts)
 	if genesis.OutagePauseClock != nil {
 		count++
 	}

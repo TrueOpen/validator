@@ -16,16 +16,17 @@ import (
 	"github.com/TrueOpen/node/x/timelock/types"
 )
 
-// EndBlocker executes the operations that are due, oldest first, at most
-// max_executions_per_block of them. It never returns an error: a failed
-// operation is recorded as failed, and an internal fault leaves the operation
-// queued for the next block.
+// EndBlocker moves the emergency upgrade on and executes the operations that are due,
+// oldest first, at most max_executions_per_block of them. The emergency upgrade is
+// looked at again afterwards, because an operation can change the upgrade plan. It
+// never returns an error: a failed operation is recorded as failed, and an internal
+// fault leaves the operation queued for the next block.
 func (k Keeper) EndBlocker(ctx context.Context) error {
 	var (
 		params types.TimelockParamsV1
 		due    []queueKey
 	)
-	modulekit.RunSteps(ctx, []modulekit.Step{{Name: "read the queue", Run: func(ctx context.Context) (err error) {
+	modulekit.RunSteps(ctx, []modulekit.Step{{Name: "advance the emergency upgrade", Run: k.advanceEmergency}, {Name: "read the queue", Run: func(ctx context.Context) (err error) {
 		if params, err = k.Params.Get(ctx); err != nil {
 			return err
 		}
@@ -40,6 +41,7 @@ func (k Keeper) EndBlocker(ctx context.Context) error {
 			Run:  func(ctx context.Context) error { return k.executeOperation(ctx, key, params.MaxOperationGas) },
 		}
 	}
+	steps = append(steps, modulekit.Step{Name: "check the plan of the emergency upgrade", Run: k.reconcileEmergency})
 	modulekit.RunSteps(ctx, steps, reportFailure)
 	return nil
 }
@@ -48,13 +50,26 @@ func reportFailure(ctx context.Context, step string, err error) {
 	sdk.UnwrapSDKContext(ctx).Logger().Error("timelock step failed", "step", step, "error", err)
 }
 
+// dueOperations leaves out the ordinary upgrades while an emergency upgrade is planned.
 func (k Keeper) dueOperations(ctx context.Context, limit uint32) ([]queueKey, error) {
 	now, err := blockUnix(ctx)
 	if err != nil {
 		return nil, err
 	}
+	planned, err := k.emergencyPlanned(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var due []queueKey
 	err = k.Queue.Walk(ctx, collections.NewPrefixUntilPairRange[uint64, uint64](now), func(key queueKey) (bool, error) {
+		if planned {
+			// An upgrade would overwrite the emergency plan. It waits, takes no place in
+			// the block, and what is behind it goes on. An operation that cannot be read
+			// is executed, which records the failure.
+			if operation, err := k.Operations.Get(ctx, key.K2()); err == nil && operation.SchedulesUpgrade() {
+				return false, nil
+			}
+		}
 		due = append(due, key)
 		return uint64(len(due)) >= uint64(limit), nil
 	})

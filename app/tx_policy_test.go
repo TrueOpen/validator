@@ -19,6 +19,7 @@ import (
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
+	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 func TestTxPolicyKnowsItsMessages(t *testing.T) {
@@ -27,7 +28,7 @@ func TestTxPolicyKnowsItsMessages(t *testing.T) {
 		_, err := application.InterfaceRegistry().Resolve(url)
 		require.NoError(t, err, url)
 	}
-	for _, url := range append(append([]string{}, hubtypes.NodeDutyMsgTypeURLs...), hubtypes.GatewayDutyMsgTypeURLs...) {
+	for _, url := range slices.Concat(hubtypes.NodeDutyMsgTypeURLs, hubtypes.GatewayDutyMsgTypeURLs, hubtypes.ValidatorDutyMsgTypeURLs) {
 		_, err := application.InterfaceRegistry().Resolve(url)
 		require.NoError(t, err, url)
 	}
@@ -37,12 +38,42 @@ func TestTxPolicyKnowsItsMessages(t *testing.T) {
 	}
 }
 
+// A validator has no tokens that are free when an emergency comes, so its consent needs
+// no fee, once.
+func TestAConsentToAnEmergencyUpgradeNeedsNoFee(t *testing.T) {
+	validator, other := newFeeExemptKey(0x51), newFeeExemptKey(0x53)
+	application := feeExemptApp(t, validator, newFeeExemptKey(0x52), other, newFeeExemptKey(0x54))
+	ctx := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
+	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}))
+	hash := strings.Repeat("ab", 32)
+	set := func(signed bool) {
+		signer := timelocktypes.EmergencySignerV1{ValidatorAddress: validator.addr.String(), Signed: signed}
+		if signed {
+			signer.TimesSigned = 1
+		}
+		require.NoError(t, application.TimelockKeeper.Emergency.Set(ctx, timelocktypes.EmergencyLaneState{NextId: 2, Latest: &timelocktypes.EmergencyUpgrade{
+			Id: 1, ContentHash: hash, Status: timelocktypes.EmergencyStatus_EMERGENCY_STATUS_SIGNING, Signers: []timelocktypes.EmergencySignerV1{signer},
+		}}))
+	}
+	send := func(key feeExemptKey) error {
+		cacheCtx, _ := ctx.CacheContext()
+		msg := &timelocktypes.MsgSignEmergencyUpgrade{ValidatorAddress: key.addr.String(), EmergencyId: 1, ContentHash: hash}
+		_, err := application.AnteHandler()(cacheCtx, signFeeExemptTx(t, application, cacheCtx, key, nil, 300_000, msg), false)
+		return err
+	}
+	set(false)
+	require.NoError(t, send(validator))
+	require.ErrorIs(t, send(other), sdkerrors.ErrInsufficientFee)
+	set(true)
+	require.ErrorIs(t, send(validator), sdkerrors.ErrInsufficientFee, "it agreed already")
+}
+
 func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 	verifier, worker, stranger, gateway := newFeeExemptKey(0x51), newFeeExemptKey(0x52), newFeeExemptKey(0x53), newFeeExemptKey(0x54)
 	application := feeExemptApp(t, verifier, worker, stranger, gateway)
 	check := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID})
 	seedFeeExemptBuilder(t, application, check, gateway)
-	params := hubtypes.RecommendedTestnetTxPolicyParams()
+	params := hubtypes.RecommendedTxPolicyParams()
 	set := func() {
 		require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(check, hubtypes.TxPolicyState{Version: 1, Params: params}))
 	}
@@ -100,6 +131,8 @@ func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 			require.NoError(t, err)
 			_, err = run(ctx, stranger, nil, gas, skip(stranger))
 			require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "no bond")
+			_, err = run(ctx, worker, nil, gas, unfoundedClaim(worker))
+			require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "nothing to claim")
 			_, err = run(ctx, verifier, nil, params.MaxChallengeTxGas, skip(verifier), skip(verifier))
 			require.NoError(t, err)
 		})
@@ -156,6 +189,56 @@ func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 			require.Equal(t, share(deliver, false), share(check, false))
 		}
 	})
+}
+
+// unfoundedClaim names an acceptance nobody signed.
+func unfoundedClaim(key feeExemptKey) sdk.Msg {
+	return &tasktypes.MsgClaimDispatchCompensation{SubmitterAddress: key.addr.String(), Order: &tasktypes.SignedOrderV2{},
+		Ticket: &tasktypes.DispatchTicketV1{}, Accept: &tasktypes.DispatchAcceptV1{Member: &tasktypes.CandidateMemberRefV1{OperatorAddress: key.addr.String()}}}
+}
+
+type claimsDue struct {
+	txPolicyTask
+	due bool
+}
+
+func (c claimsDue) DispatchClaimDue(context.Context, *tasktypes.MsgClaimDispatchCompensation) bool {
+	return c.due
+}
+
+// Even claims that are all due are bounded: each takes the gas it requests from the
+// node's allowance, none is returned, and one below minFreeClaimGas needs a fee.
+func TestTheAllowanceBoundsFreeCompensationClaims(t *testing.T) {
+	worker := newFeeExemptKey(0x52)
+	application := feeExemptApp(t, newFeeExemptKey(0x51), worker, newFeeExemptKey(0x53), newFeeExemptKey(0x54))
+	params := hubtypes.RecommendedTxPolicyParams()
+	ctx := application.NewContextLegacy(true, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID}).WithIsCheckTx(false).WithExecMode(sdk.ExecModeFinalize)
+	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: params}))
+	state := &claimsDue{txPolicyTask: application.txPolicy.task, due: true}
+	application.txPolicy.task = state
+	send := func(ctx sdk.Context, gas uint64) error {
+		cacheCtx, write := ctx.CacheContext()
+		_, err := application.AnteHandler()(cacheCtx, signFeeExemptTx(t, application, cacheCtx, worker, nil, gas, unfoundedClaim(worker)), false)
+		if err == nil {
+			write()
+		}
+		return err
+	}
+	admitted := func(ctx sdk.Context) (n uint64) {
+		for send(ctx, minFreeClaimGas) == nil {
+			n++
+		}
+		return n
+	}
+	require.ErrorIs(t, send(ctx, minFreeClaimGas-1), sdkerrors.ErrInsufficientFee)
+	state.due = false
+	require.ErrorIs(t, send(ctx, 300_000), sdkerrors.ErrInsufficientFee)
+	state.due = true
+	most := params.ChallengeQuotaGas / minFreeClaimGas
+	require.Equal(t, uint64(400), most)
+	require.Equal(t, most, admitted(ctx), "a refused claim takes nothing from the allowance")
+	later := ctx.WithBlockHeight(ctx.BlockHeight() + int64(params.ChallengeQuotaRefillBlocks))
+	require.Equal(t, most, admitted(later), "the allowance refills once in that many blocks")
 }
 
 func TestTxPolicyOffIsTheOldPath(t *testing.T) {
@@ -253,7 +336,7 @@ func TestUrgentCustodyOperationsHaveTheirOwnAllowance(t *testing.T) {
 	member, other := newFeeExemptKey(0x51), newFeeExemptKey(0x52)
 	application := feeExemptApp(t, member, other, newFeeExemptKey(0x53), newFeeExemptKey(0x54))
 	ctx := application.NewUncachedContext(false, cmtproto.Header{Height: application.LastBlockHeight() + 1, ChainID: SimAppChainID}).WithExecMode(sdk.ExecModeFinalize)
-	params := hubtypes.RecommendedTestnetTxPolicyParams()
+	params := hubtypes.RecommendedTxPolicyParams()
 	require.NoError(t, application.HubKeeper.TxPolicyRecord.Set(ctx, hubtypes.TxPolicyState{Version: 1, Params: params}))
 	application.txPolicy.custody = urgentAbove(100)
 	send := func(key feeExemptKey, proposals ...uint64) error {
@@ -289,7 +372,8 @@ func TestEveryCustodyMessageIsSentWithoutAFee(t *testing.T) {
 	application := newTestApp(t)
 	var messages []string
 	for _, url := range application.InterfaceRegistry().ListImplementations(sdk.MsgInterfaceProtoName) {
-		if strings.HasPrefix(url, "/custody.v1.") {
+		// A message that is refused is not worth a free place.
+		if strings.HasPrefix(url, "/custody.v1.") && !closedCustodyTypeURLs[url] {
 			messages = append(messages, url)
 		}
 	}

@@ -1,5 +1,8 @@
 # Upgrading to the economic model release
 
+This page is about a chain with the native token. For the program without it see
+[UPGRADING_usdc.md](UPGRADING_usdc.md).
+
 ## One height, all validators
 
 This binary replaces the previous one **only in an upgrade with a height**: every
@@ -94,6 +97,41 @@ A failed read of the store is not such a failure: the node stops with the error,
 it does elsewhere, because going on would give it a state of its own. Restart it, and
 restore the data directory if it stops again at the same place.
 
+## A day of the emission that does not settle
+
+Alert on these events of `x/emission`:
+
+| Event | Meaning |
+| --- | --- |
+| `EventDaySettlementFailed` | A day could not be settled. The next block tries again. |
+| `EventLedgerStepFailed` | Another step of a day failed; `step` names it. |
+| `model_gate_failed` | The limits of a model could not be computed for a day. It is emitted in every block until the day is finished, so group the alerts by day. |
+| `day_set_aside` | The day failed ten times. The days after it go on, and the most it can pay is reserved. |
+
+The count of ten includes failures of other steps of the same day, so a day can be set
+aside at its first failed settlement. That does no harm. A day that was set aside is
+tried again every 1,000 blocks. When it succeeds, it is paid like any other day, later.
+
+While a day is set aside no later day expires, each claim starts at the oldest day that
+has not expired, and its reserve stays out of the bucket. Nobody loses anything, but
+state and the gas of a claim grow. Do not leave it for more than a few days:
+
+1. Read `last_failure_reason` of the day record, and find the row that cannot be read or
+   does not add up. The log of any node has the text of a panic, which the event has not.
+2. Prepare an upgrade whose handler repairs the row. The next attempt settles the day.
+3. Only if the row cannot be repaired, let the handler call `EmissionKeeper.VoidDay`. The
+   day then pays no reward to anybody, its reserve goes back into the bucket, and the
+   days after it can expire. Announce it before the vote: this cannot be undone.
+
+Two failures still hold back the days after them, both only when a stored row is damaged:
+
+- `step` is `set the day aside`: the parameters or the bucket the day needs cannot be
+  read, so its reserve is unknown. No later day settles.
+- `step` is `mature rewards` and no day after it matures: the day could not be minted.
+
+`VoidDay` does not help with these. Orders are paid as usual meanwhile, and the days wait
+with their rows. Repair the row in an upgrade; the chain catches up by itself.
+
 ## Before turning fee rule 5 on
 
 Fee rule 5 lets orders earn emission. It needs dispatch challenge windows of at least
@@ -127,6 +165,23 @@ one refuses an order, stops a node or changes what it is paid for its orders:
   its own bond, what it is unbonding until that can be withdrawn, and its bootstrap funds.
   A bootstrap slot that is being taken back does not count, as for the nodes in the pool.
   Zero sets no limit. A mainnet genesis must set it and starts with 500, which is 5%.
+
+Both belong to the day an order was recorded for dispatch, not to the day it became
+final: the orders of one record day share its limits, whatever days they became final on,
+and what a record day leaves is not added to another. The emission itself is that of the
+day the order became final on. An order whose record day is not known, or more than 14
+days ago, counts for the day it became final on. The chain keeps the rows this needs for
+14 days after the day they belong to, and the bonds for 17 days.
+
+These rows start with the economic model. They are not made up for days recorded before
+it, so a chain must not run an earlier version of this ledger with orders in it and then
+upgrade to this one. No chain does.
+
+A day that was set aside and is settled later has the same limits as any other. What the
+days settled before it used of a record day is no longer left for it.
+
+The part of a node's flow that is above its daily limit takes the same part of the check
+fees of its orders out of the emission. The Verifiers are paid those fees in full.
 
 Both take effect from the next day after a change.
 

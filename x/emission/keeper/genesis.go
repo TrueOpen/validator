@@ -47,6 +47,9 @@ func (k Keeper) InitGenesis(ctx context.Context, gs types.GenesisState) error {
 	if err := k.importEligibility(ctx, gs); err != nil {
 		return err
 	}
+	if err := k.importRecordDays(ctx, gs); err != nil {
+		return err
+	}
 	return k.importWhitelist(ctx, gs)
 }
 
@@ -81,6 +84,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if err := k.exportEligibility(ctx, gs); err != nil {
+		return nil, err
+	}
+	if err := k.exportRecordDays(ctx, gs); err != nil {
 		return nil, err
 	}
 	if err := k.exportWhitelist(ctx, gs); err != nil {

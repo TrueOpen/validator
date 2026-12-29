@@ -55,7 +55,7 @@ func (k Keeper) overturnDispatchBasis(ctx context.Context, taskID []byte, builde
 
 // setBasisOverturned makes a task COMMERCIAL and queues it for this block.
 func (k Keeper) setBasisOverturned(ctx context.Context, key types.TaskKey) error {
-	if err := k.Econ.DispatchBasis.Set(ctx, key, types.TaskDispatchBasisState{
+	if err := k.setDispatchBasis(ctx, types.TaskDispatchBasisState{
 		TaskId: bytes.Clone(key), Kind: types.DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_COMMERCIAL, AnchorTaskIdOrZero32: make([]byte, types.Hash32Len),
 	}); err != nil {
 		return err
@@ -254,6 +254,7 @@ func (k Keeper) revokeRecordedFlow(ctx context.Context, key types.TaskKey) error
 	if err != nil {
 		return err
 	}
+	flow.GatewayUnpaid = settlement.GatewayFeeToSecurityFund
 	amount := mustAmount(settlement.EmissionAmount)
 	if err := setFlowAmount(&flow, budget, amount); err != nil {
 		return err
@@ -298,14 +299,35 @@ func (k Keeper) forfeitDayReward(ctx context.Context, taskID []byte, operator st
 			return
 		}
 	}
+	waiting := false
+	if k.runEconHook(ctx, "forfeit_unreported_order", taskID, func(ctx context.Context) (err error) {
+		waiting, err = k.forfeitUnreported(ctx, types.NewTaskKey(taskID), operator, checker)
+		return err
+	}) != nil {
+		return
+	}
 	_ = k.runEconHook(ctx, "forfeit_day_reward", taskID, func(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if settlement.EmissionDay == 0 {
+		day := settlement.EmissionDay
+		if day == 0 && waiting {
+			// The order has no day of its own yet. For its Worker it is the day it took
+			// the order on. A Checker is paid for the day of the audit, which its
+			// penalty has.
+			if checker {
+				return nil
+			}
+			budget, err := k.TaskBudget.Get(ctx, types.NewTaskKey(taskID))
+			if err != nil {
+				return err
+			}
+			day = budget.QuotaDay
+		}
+		if day == 0 {
 			return fmt.Errorf("the task was not reported to the day ledger")
 		}
-		return k.forfeitReward(ctx, settlement.EmissionDay, operator, checker)
+		return k.forfeitReward(ctx, day, operator, checker)
 	})
 }
 
@@ -366,7 +388,14 @@ func (k Keeper) forfeitCheckerReward(ctx context.Context, penalty types.V1Verifi
 		return err
 	}
 	_ = k.runEconHook(ctx, "forfeit_day_reward", penalty.TaskId, func(ctx context.Context) error {
-		return k.forfeitReward(ctx, day, penalty.Verifier, true)
+		waiting, err := k.forfeitUnreported(ctx, types.NewTaskKey(penalty.TaskId), penalty.Verifier, true)
+		if err != nil {
+			return err
+		}
+		if err := k.forfeitReward(ctx, day, penalty.Verifier, true); err != nil && !waiting {
+			return err
+		}
+		return nil
 	})
 	return nil
 }

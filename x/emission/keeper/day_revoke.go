@@ -19,7 +19,7 @@ import (
 // cheated. The model and the payer are not checked again. On an error nothing is
 // written. The caller revokes an order once.
 //
-// While the day is open the flow is subtracted. Once it is closed the weights
+// While the day is not settled the flow is subtracted. Once it is closed the weights
 // stay, so nobody else's part changes. Before the day is minted, what the order
 // earned the GPU node and the gateway is taken out of those two rewards. After
 // that only the one at fault owes its part, and its next rewards pay for it.
@@ -69,17 +69,14 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 	if err != nil {
 		return err
 	}
-	open := record.Status == types.DayStatus_DAY_STATUS_OPEN
+	open := record.Status == types.DayStatus_DAY_STATUS_OPEN || awaitsSettlement(record)
 	// Exclusions belong to a day that has ended. Its next block computes all of them
 	// again, without the order.
 	if today, ok := ledgerDay(ctx); open && ok && flow.Day < today {
 		if err := k.takeBackExclusions(ctx, flow, &model); err != nil {
 			return err
 		}
-		if err := k.ConcentrationCursor.Remove(ctx); err != nil {
-			return err
-		}
-		if err := k.restartRewardCap(ctx); err != nil {
+		if err := k.restartLimits(ctx); err != nil {
 			return err
 		}
 	}
@@ -89,7 +86,7 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 		weight uint64
 	}{
 		{flow.Worker, types.RewardRole_REWARD_ROLE_INFERENCE, flow.InferenceFee},
-		{flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.ComputeAmount},
+		{flow.Gateway, types.RewardRole_REWARD_ROLE_GATEWAY, flow.GatewayWeight()},
 	} {
 		if part.weight == 0 {
 			continue
@@ -97,7 +94,7 @@ func (k Keeper) revokeFlow(ctx context.Context, flow types.OrderFlow, atFault sd
 		switch {
 		case open:
 			err = k.subtractWeight(ctx, &model, part.payee, part.role, part.weight)
-		case record.Status == types.DayStatus_DAY_STATUS_PUBLISHED:
+		case record.Status != types.DayStatus_DAY_STATUS_MATURED:
 			err = k.revokeReward(ctx, model, part.payee, part.role, part.weight)
 		case part.payee.Equals(atFault):
 			err = k.oweReward(ctx, model, part.payee, part.role, part.weight)
@@ -177,14 +174,17 @@ func (k Keeper) subtractDispatchFlow(ctx context.Context, flow types.OrderFlow) 
 	if err != nil {
 		return err
 	}
-	fillGatewayAmount(&row)
+	row.GatewayAmount = gatewayAmount(row)
+	if err := subtractAmount(&row.GatewayAmount, flow.GatewayWeight()); err != nil {
+		return err
+	}
 	if err := subtractAmount(&row.Amount, flow.ComputeAmount); err != nil {
 		return err
 	}
-	if err := subtractAmount(&row.GatewayAmount, flow.ComputeAmount); err != nil {
+	if err := subtractAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
 		return err
 	}
-	if err := subtractAmount(&row.InferenceAmount, flow.InferenceFee); err != nil {
+	if err := k.subtractRecordDay(ctx, flow, worker); err != nil {
 		return err
 	}
 	if err := k.addWorkerDayFlow(ctx, flow.Day, worker, flow.ComputeAmount, 0); err != nil {

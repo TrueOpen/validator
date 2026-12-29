@@ -36,7 +36,9 @@ type OrderCheckerFee struct {
 type OrderFlow struct {
 	TaskID []byte
 	// Day is the UTC day of the current block.
-	Day            uint64
+	Day uint64
+	// RecordDay is the UTC day the order was recorded for dispatch.
+	RecordDay      uint64
 	ModelID        []byte
 	ProfileVersion uint32
 	Payer          sdk.AccAddress
@@ -48,6 +50,9 @@ type OrderFlow struct {
 	InferenceFee  uint64
 	CheckerFees   []OrderCheckerFee
 	Basis         DispatchBasisKindV1
+	// GatewayUnpaid is set when the gateway share of the order went to the
+	// security fund: the gateway earns no emission with it either.
+	GatewayUnpaid bool
 }
 
 // OrderLedgerKeeper is the day ledger of x/emission.

@@ -539,7 +539,7 @@ func TestRemainderIsSummedInPieces(t *testing.T) {
 		flow.Worker[1], flow.Worker[2] = byte(i>>8), byte(i)
 		f.send(flow)
 	}
-	f.block(testGenesisDay + 1)
+	f.closeCrowded(testGenesisDay)
 	require.Zero(t, units(t, f.record(testGenesisDay).RemainderCarried))
 	pending, err := f.k.RemainderCursor.Has(f.last)
 	require.NoError(t, err)
@@ -752,6 +752,11 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 
 	next := gs.Params
 	fillFields(reflect.ValueOf(gs).Elem(), "", set)
+	// Refused until a version has the rule.
+	gs.DayClawbacks, gs.Params.MintedDayClawbackFromDay = nil, 0
+	for i := range gs.DayRecords {
+		gs.DayRecords[i].Params.MintedDayClawbackFromDay = 0
+	}
 	gs.NextParams = &next
 	gs.NextParamsMeta.ParamsVersion = gs.ParamsMeta.ParamsVersion + 1
 	gs.VestingGrants = []types.VestingGrant{} // no part of the ledger, and it needs a bank with a vesting account
@@ -773,6 +778,7 @@ func TestExportHoldsTheWholeLedger(t *testing.T) {
 // leave empty. Other tests cover what writes them.
 const fieldsWithoutADay = `
 BuilderPayees[].PendingPayeeAddress
+DayClawbacks
 DayModelFlows[].CapMultiplierBps
 DayModelFlows[].LowestEntityCount
 DayModelFlows[].LowestPoolStake
@@ -785,17 +791,23 @@ DayRecords[].FailedAttempts
 DayRecords[].LastFailureReason
 DayRecords[].Overflow
 DayRecords[].OverflowBuilderAmount
+DayRecords[].Params.MaxOrderAmount
+DayRecords[].Params.MintedDayClawbackFromDay
+DayRecords[].SetAside
 NextParams
 NextParamsMeta
 NextValidatorFloor
 OverflowVault.SpendYear
 OverflowVault.SpentInYear
 OverflowVault.SpentTotal
+Params.MaxOrderAmount
+Params.MintedDayClawbackFromDay
 ParamsMeta.EffectiveDay
 ParamsMeta.UpdatedHeight
 PendingWhitelist
 RewardBalances[].CompoundedAmount
 RewardBalances[].ConvertedAmount
+RewardClaimCursors[].SkippedMintedDays
 RewardDebts
 SubsidyPayers
 VestingGrants

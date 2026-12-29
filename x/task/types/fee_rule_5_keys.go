@@ -9,6 +9,7 @@ import (
 var (
 	EconDispatchBasisKey     = MustVersionedStorePrefix("econ_dispatch_basis", CurrentStoreSchemaVersion)
 	EconRenewalGroupKey      = MustVersionedStorePrefix("econ_renewal_group", CurrentStoreSchemaVersion)
+	EconRenewalsKey          = MustVersionedStorePrefix("econ_renewals", CurrentStoreSchemaVersion)
 	EconImmediatePaidKey     = MustVersionedStorePrefix("econ_immediate_paid", CurrentStoreSchemaVersion)
 	EconGatewayOpenOrderKey  = MustVersionedStorePrefix("econ_gateway_open_order", CurrentStoreSchemaVersion)
 	EconOpenOrderGatewayKey  = MustVersionedStorePrefix("econ_open_order_gateway", CurrentStoreSchemaVersion)
@@ -16,6 +17,8 @@ var (
 	EconPendingRevocationKey = MustVersionedStorePrefix("econ_pending_revocation", CurrentStoreSchemaVersion)
 	EconBarredOrderKey       = MustVersionedStorePrefix("econ_barred_order", CurrentStoreSchemaVersion)
 	EconForfeitDayKey        = MustVersionedStorePrefix("econ_forfeit_day", CurrentStoreSchemaVersion)
+	EconUnreportedOrderKey   = MustVersionedStorePrefix("econ_unreported_order", CurrentStoreSchemaVersion)
+	EconUnreportedDueKey     = MustVersionedStorePrefix("econ_unreported_due", CurrentStoreSchemaVersion)
 )
 
 // EventTypeEconHookFailed is emitted when a call into another economic module
@@ -39,6 +42,14 @@ const (
 	AttributeKeyRevokedOutcome = "outcome"
 	AttributeValueRevoked      = "revoked"
 	AttributeValueNotRevocable = "not_revocable"
+)
+
+// EventTypeOrderReportedLate is emitted when an order that the day ledger did not take
+// at first was written to it, with the day and the amount it counts for, and
+// EventTypeOrderReportGivenUp when the attempts ended.
+const (
+	EventTypeOrderReportedLate  = "order_reported_late"
+	EventTypeOrderReportGivenUp = "order_report_given_up"
 )
 
 var (

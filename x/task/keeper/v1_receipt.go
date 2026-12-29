@@ -32,6 +32,19 @@ type v1ReceiptAttestation struct {
 	anomalyClass types.BillingAnomalyClassV1
 	// builder is the Task Builder operator the submitter is the service of.
 	builder string
+	// delivery is read for a receipt that waits (v1CheckWaitingReceipt) only.
+	delivery types.ReceiptDeliveryCheckV1
+}
+
+// notReceived reports a check that states only that no output arrived.
+func (a *v1ReceiptAttestation) notReceived() bool {
+	return a.delivery == types.ReceiptDeliveryCheckV1_RECEIPT_DELIVERY_CHECK_V1_OUTPUT_NOT_RECEIVED
+}
+
+// unset reports that the billing fields are empty.
+func (a *v1ReceiptAttestation) unset() bool {
+	return a.status == types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNSPECIFIED && !a.opsForce && a.units == 0 &&
+		len(a.digest) == 0 && a.anomalyClass == types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED
 }
 
 func (a *v1ReceiptAttestation) validate(receiptUnits uint64) error {
@@ -76,36 +89,44 @@ func v1ReceiptGross(units uint64, budget types.TaskBudgetState) (uint64, error) 
 }
 
 // v1ReceiptAdmission loads the audit record of a V1 task whose receipt is
-// about to be accepted and applies the slow-channel quota: outside an outage
-// pause a Worker may hold at most max_unattested_slow_receipts_per_period
-// unchecked slow receipts per settlement period.
+// about to be accepted and applies the slow-channel quota (v1SlowQuotaFull).
+// With receipt_worker_window_blocks a receipt over the quota is not refused: it
+// waits for the recording Task Builder (v1StartReceiptWait).
 func (k Keeper) v1ReceiptAdmission(ctx context.Context, taskKey types.TaskKey, worker string, attest *v1ReceiptAttestation, params types.TaskParamsV1, _ uint64) (types.TaskAuditMetaState, error) {
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil || meta.Worker != worker || meta.ReceiptHeight != 0 {
 		return meta, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no open audit record")
 	}
-	if attest != nil {
+	if attest != nil || params.Verification.ReceiptWindowOn() {
 		return meta, nil
 	}
-	clock, _, err := k.v1Clock(ctx)
+	full, err := k.v1SlowQuotaFull(ctx, meta, params)
 	if err != nil {
 		return meta, err
 	}
-	if v1ClockPaused(clock) {
-		return meta, nil
-	}
-	workerKey, err := k.sessionAddressToStore("worker_operator_address", worker)
-	if err != nil {
-		return meta, err
-	}
-	count, err := k.V1.WorkerSlowCnt.Get(ctx, v1ActorPeriodKey(workerKey, meta.DispatchPeriod))
-	if err != nil && !errIsNotFound(err) {
-		return meta, err
-	}
-	if count >= params.Verification.MaxUnattestedSlowReceiptsPerPeriod {
+	if full {
 		return meta, errorsmod.Wrap(types.ErrSlowChannelQuotaExceeded, "the Worker holds the period's maximum of unchecked slow-channel receipts")
 	}
 	return meta, nil
+}
+
+// v1SlowQuotaFull reports whether, outside an outage pause, the Worker holds
+// max_unattested_slow_receipts_per_period unchecked slow receipts of the task's
+// settlement period.
+func (k Keeper) v1SlowQuotaFull(ctx context.Context, meta types.TaskAuditMetaState, params types.TaskParamsV1) (bool, error) {
+	clock, _, err := k.v1Clock(ctx)
+	if err != nil || v1ClockPaused(clock) {
+		return false, err
+	}
+	workerKey, err := k.sessionAddressToStore("worker_operator_address", meta.Worker)
+	if err != nil {
+		return false, err
+	}
+	count, err := k.V1.WorkerSlowCnt.Get(ctx, v1ActorPeriodKey(workerKey, meta.DispatchPeriod))
+	if err != nil && !errIsNotFound(err) {
+		return false, err
+	}
+	return count >= params.Verification.MaxUnattestedSlowReceiptsPerPeriod, nil
 }
 
 // v1NoteOpsForce counts a forced audit against the Task Builder that asked
@@ -124,15 +145,31 @@ func (k Keeper) v1NoteOpsForce(ctx context.Context, builder string, period, heig
 		return err
 	}
 	if errIsNotFound(err) {
-		// Remove the counter two periods on.
-		due, overflow := checkedHeightAdd(height, 2*params.Verification.BatchSettlementPeriodBlocks)
-		if !overflow {
-			if err := k.V1.PruneDue.Set(ctx, collections.Join3(due, v1BuilderPruneActor(builderKey), period)); err != nil {
-				return err
-			}
+		if err := k.v1ScheduleBuilderPrune(ctx, key, height, params); err != nil {
+			return err
 		}
 	}
 	return k.V1.BuilderOpsCnt.Set(ctx, key, count+1)
+}
+
+// v1ScheduleBuilderPrune has the counters of a Task Builder's period removed two
+// periods on, and not before a receipt that waits now can have been decided. It
+// is called before the first of the period's counters is written.
+func (k Keeper) v1ScheduleBuilderPrune(ctx context.Context, key collections.Pair[types.AddrKey, uint64], height uint64, params types.TaskParamsV1) error {
+	if has, err := k.V1.BuilderOpsCnt.Has(ctx, key); err != nil || has {
+		return err
+	}
+	if has, err := k.V1.GatewayReceipts.Has(ctx, key); err != nil || has {
+		return err
+	}
+	due, overflow := checkedHeightAdd(height, 2*params.Verification.BatchSettlementPeriodBlocks)
+	if !overflow {
+		due, overflow = checkedHeightAdd(due, params.Verification.ReceiptPendingBlocks)
+	}
+	if overflow {
+		return nil
+	}
+	return k.V1.PruneDue.Set(ctx, collections.Join3(due, v1BuilderPruneActor(key.K1()), key.K2()))
 }
 
 func (k Keeper) v1AddSlowCount(ctx context.Context, worker string, period uint64, delta int) error {
@@ -187,8 +224,13 @@ func (k Keeper) v1FenwickNote(ctx context.Context, meta *types.TaskAuditMetaStat
 // figure), and queued for the draw anchored at this block.
 //
 // Slow channel: the receipt is entered without revenue and waits for the Task
-// Builder's check.
+// Builder's check. Under receipt_worker_window_blocks one over the quota, and
+// one the caller marked PENDING, waits for the recording Task Builder instead
+// and is entered in the tree when it has checked it.
 func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, receipt types.InferReceiptV3, budget types.TaskBudgetState, attest *v1ReceiptAttestation, taskType shared.TaskType, height uint64, params types.TaskParamsV1) error {
+	if attest != nil && attest.notReceived() {
+		return errorsmod.Wrap(types.ErrInvalidBillingCheck, "OUTPUT_NOT_RECEIVED checks a receipt that waits, it does not submit one")
+	}
 	payable, err := v1PayableUnits(taskType, budget, receipt.GeneratedTokenCount, receipt.GeneratedTokenCount)
 	if err != nil {
 		return err
@@ -200,11 +242,29 @@ func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, 
 	meta.ReceiptHeight = height
 	meta.ReceiptGrossAmount = shared.NewAmount(gross)
 	if attest == nil {
+		if params.Verification.ReceiptWindowOn() {
+			full, err := k.v1SlowQuotaFull(ctx, meta, params)
+			if err != nil {
+				return err
+			}
+			if full || meta.ReceiptConfirmation == receiptPending {
+				if err := k.v1StartReceiptWait(ctx, taskKey, &meta, height, params); err != nil {
+					return err
+				}
+				if err := k.v1CountReceipt(ctx, taskKey, meta, height, params); err != nil {
+					return err
+				}
+				return k.V1.AuditMeta.Set(ctx, taskKey, meta)
+			}
+		}
 		meta.BillingStatus = types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_UNCHECKED_SLOW
 		if err := k.v1FenwickNote(ctx, &meta, 1, 0); err != nil {
 			return err
 		}
 		if err := k.v1AddSlowCount(ctx, meta.Worker, meta.DispatchPeriod, 1); err != nil {
+			return err
+		}
+		if err := k.v1CountReceipt(ctx, taskKey, meta, height, params); err != nil {
 			return err
 		}
 		due, overflow := checkedHeightAdd(height, params.Verification.SlowReceiptCheckWindowBlocks)
@@ -235,6 +295,9 @@ func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, 
 	if err := k.v1FenwickNote(ctx, &meta, 1, revenue); err != nil {
 		return err
 	}
+	if err := k.v1CountReceipt(ctx, taskKey, meta, height, params); err != nil {
+		return err
+	}
 	if attest.opsForce {
 		if err := k.v1NoteOpsForce(ctx, attest.builder, meta.DispatchPeriod, height, params); err != nil {
 			return err
@@ -255,9 +318,18 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 	if err != nil || meta.ReceiptHeight == 0 {
 		return 0, errorsmod.Wrap(types.ErrInvalidBillingCheck, "task has no V1 receipt")
 	}
-	if meta.HasBuilderAttestation || meta.ForceClosedHeight != 0 {
-		// Checked already, or closed after its lifecycle in quarantine.
+	if meta.HasBuilderAttestation || meta.ForceClosedHeight != 0 ||
+		meta.ReceiptConfirmation == receiptNotReceived || meta.ReceiptConfirmation == receiptLapsed {
+		// Checked already, closed after its lifecycle in quarantine, or refunded
+		// for want of a check.
 		return shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP, nil
+	}
+	waited := meta.ReceiptConfirmation == receiptPending
+	if waited {
+		ended, mutation, err := k.v1CheckWaitingReceipt(ctx, taskKey, &meta, attest, height)
+		if err != nil || ended {
+			return mutation, err
+		}
 	}
 	infer, err := k.ReadInferReceipt(ctx, taskKey)
 	if err != nil {
@@ -276,8 +348,12 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 	// audit flag (C6 design section 4; ruling 5 of audit round 2).
 	meta.HasBuilderAttestation, meta.AttestedBillingUnits, meta.AttestingBuilder = true, attest.units, attest.builder
 	meta.AttestedBillingDigest, meta.BillingAnomalyClass = attest.digest, attest.anomalyClass
-	// The receipt came through the slow channel and is unchecked no longer.
-	if err := k.v1AddSlowCount(ctx, meta.Worker, meta.DispatchPeriod, -1); err != nil {
+	if waited {
+		if err := k.v1FenwickNote(ctx, &meta, 1, 0); err != nil {
+			return 0, err
+		}
+	} else if err := k.v1AddSlowCount(ctx, meta.Worker, meta.DispatchPeriod, -1); err != nil {
+		// The receipt came through the slow channel and is unchecked no longer.
 		return 0, err
 	}
 	switch {
@@ -381,7 +457,7 @@ func (m msgServer) BatchSubmitInferReceipts(ctx context.Context, req *types.MsgB
 		attest := v1ReceiptAttestation{
 			status: entry.BillingStatus, opsForce: entry.OpsForceAudit, units: entry.AttestedBillingUnits,
 			digest: entry.AttestedBillingDigest, anomalyClass: entry.BillingAnomalyClass,
-			builder: authority.Binding.OperatorAddress,
+			builder: authority.Binding.OperatorAddress, delivery: entry.DeliveryCheck,
 		}
 		results[index] = types.BatchItemResultV1{
 			ItemIndex: uint32(index), ObjectId: append([]byte(nil), entry.Receipt.TaskId...),
@@ -390,10 +466,13 @@ func (m msgServer) BatchSubmitInferReceipts(ctx context.Context, req *types.MsgB
 		// An entry whose billing check fields break the contract (a PENDING
 		// without its anomaly class, a digest where none belongs, ...) is
 		// refused alone, like any other refused entry: the rest of the batch
-		// goes on (CHAINFIX1).
-		if err := attest.validate(entry.Receipt.GeneratedTokenCount); err != nil {
-			sdkCtx.Logger().Debug("V1 receipt batch entry refused", "index", index, "error", err.Error())
-			continue
+		// goes on (CHAINFIX1). OUTPUT_NOT_RECEIVED has none; it is refused below
+		// for a receipt that does not wait.
+		if !attest.notReceived() {
+			if err := attest.validate(entry.Receipt.GeneratedTokenCount); err != nil {
+				sdkCtx.Logger().Debug("V1 receipt batch entry refused", "index", index, "error", err.Error())
+				continue
+			}
 		}
 		itemCtx, commit := sdkCtx.CacheContext()
 		response, err := m.submitInferReceipt(sdk.WrapSDKContext(itemCtx),
@@ -456,7 +535,7 @@ func (m msgServer) AttestSlowReceipts(ctx context.Context, req *types.MsgAttestS
 		mutation, err := m.k.v1ApplyAttestation(cache, taskKey, v1ReceiptAttestation{
 			status: item.BillingStatus, opsForce: item.OpsForceAudit, units: item.AttestedBillingUnits,
 			digest: item.AttestedBillingDigest, anomalyClass: item.BillingAnomalyClass,
-			builder: authority.Binding.OperatorAddress,
+			builder: authority.Binding.OperatorAddress, delivery: item.DeliveryCheck,
 		}, height)
 		if err != nil {
 			sdkCtx.Logger().Debug("V1 slow receipt attestation refused", "index", index, "error", err.Error())
@@ -496,7 +575,8 @@ func v1DueTasks(ctx context.Context, set collections.KeySet[types.DeadlineIndexK
 // v1ExpireSlowReceipts is the EndBlock step for slow receipts whose check
 // window fell due. The window is a Worker-side window: it is first extended
 // by the outage pause; once that is used up the receipt turns billing-pending
-// and is queued for the draw anchored at this block.
+// and is queued for the draw anchored at this block. One that waited for the
+// recording Task Builder is refunded.
 func (k Keeper) v1ExpireSlowReceipts(ctx context.Context, height uint64, limit uint32) error {
 	return sweepDueRows(ctx, k, k.V1.SlowReceiptDue, dueBy(pairHeight[[]byte], height), height, int(limit),
 		func(ctx context.Context, key types.DeadlineIndexKey) error {
@@ -540,6 +620,9 @@ func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndex
 			return err
 		}
 		return k.V1.AuditMeta.Set(ctx, taskKey, meta)
+	}
+	if meta.ReceiptConfirmation == receiptPending {
+		return k.v1RefundWaitingReceipt(ctx, taskKey, &meta, receiptLapsed, height)
 	}
 	meta.BillingStatus = types.BillingCheckStatusV1_BILLING_CHECK_STATUS_V1_PENDING
 	meta.SlowDueHeight = 0

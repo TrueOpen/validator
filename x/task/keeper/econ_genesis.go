@@ -28,6 +28,9 @@ func (k Keeper) initFeeRule5Genesis(ctx context.Context, genesis types.GenesisSt
 		if err := setUnique(ctx, k.Econ.DispatchBasis, types.NewTaskKey(row.TaskId), row, "dispatch basis"); err != nil {
 			return err
 		}
+		if err := k.addRenewal(ctx, row); err != nil {
+			return err
+		}
 	}
 	for _, row := range genesis.FeeRule_5.RenewalGroups {
 		if err := setUnique(ctx, k.Econ.RenewalGroups, types.NewTaskKey(row.AnchorTaskId), row, "renewal group"); err != nil {
@@ -51,6 +54,9 @@ func (k Keeper) initFeeRule5Genesis(ctx context.Context, genesis types.GenesisSt
 		if err := k.Econ.UnbookedCash.Set(ctx, unbooked); err != nil {
 			return err
 		}
+	}
+	if err := k.importUnreported(ctx, genesis.FeeRule_5.UnreportedOrders); err != nil {
+		return err
 	}
 	return k.rebuildRevocations(ctx, genesis.FeeRule_5.DispatchBases)
 }
@@ -76,12 +82,15 @@ func (k Keeper) exportFeeRule5Genesis(ctx context.Context, genesis *types.Genesi
 	if rows.ImmediatePaid, err = collectMapValues(ctx, k.Econ.ImmediatePaid); err != nil {
 		return err
 	}
+	if rows.UnreportedOrders, err = collectMapValues(ctx, k.Econ.UnreportedOrders); err != nil {
+		return err
+	}
 	unbooked, err := k.Econ.UnbookedCash.Get(ctx)
 	if err != nil && !errIsNotFound(err) {
 		return err
 	}
 	rows.UnbookedValidatorCash = shared.NewAmount(unbooked)
-	if len(rows.DispatchBases)+len(rows.RenewalGroups)+len(rows.ImmediatePaid) != 0 || unbooked != 0 {
+	if len(rows.DispatchBases)+len(rows.RenewalGroups)+len(rows.ImmediatePaid)+len(rows.UnreportedOrders) != 0 || unbooked != 0 {
 		genesis.FeeRule_5 = &rows
 	}
 	return nil

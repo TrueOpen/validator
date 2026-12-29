@@ -45,7 +45,9 @@ import (
 //     for this block than its role's per-block cap and the exempt gas admitted
 //     for this block stays within Phase0ParamsV1.max_bypass_gas_per_block. The
 //     signers of custody accounts are counted apart, against a total of their own,
-//     and what is urgent for one of these accounts against a total of that account.
+//     and what is urgent for one of these accounts against a total of that account;
+//   - a compensation claim is alone in the transaction and would be registered in the
+//     next block (freeClaimsDue).
 //
 // A near miss is never an error: the transaction is simply not exempt and the
 // ordinary fee rule applies (a zero-fee transaction is then refused in CheckTx
@@ -70,6 +72,8 @@ const (
 // never exempt through this path.
 var v1FeeExemptRoles = map[string]v1FeeRole{
 	// Worker
+	"/hub.v1.MsgRequestAdmissionCheck":       v1FeeRoleWorker,
+	"/task.v1.MsgClaimDispatchCompensation":   v1FeeRoleWorker,
 	"/task.v1.MsgSubmitSignedMaterialReceipt": v1FeeRoleWorker,
 	"/task.v1.MsgRegisterAuditMaterial":       v1FeeRoleWorker,
 	"/task.v1.MsgSubmitInferReceipt":          v1FeeRoleWorker | v1FeeRoleBuilder,
@@ -95,20 +99,18 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/task.v1.MsgRespondDispatchChallenge":    v1FeeRoleBuilder,
 	"/task.v1.MsgRebutDispatchCompensation":   v1FeeRoleBuilder,
 	// Members and hot operators of custody accounts
-	"/custody.v1.MsgCustodyAllocateBootstrap": v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyAcceptCanceller":   v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyApprove":           v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyBeneficiary":       v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyBuilderPayee":      v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyCancel":            v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyCancelTimelocked":  v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyExpediteUpgrade":   v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyClaimVested":       v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyProposeEmergency":  v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyHotWithdraw":       v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyRecallBootstrap":   v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyReviewPenalties":   v1FeeRoleCustody,
 	"/custody.v1.MsgCustodySetLimits":         v1FeeRoleCustody,
 	"/custody.v1.MsgCustodySetMembers":        v1FeeRoleCustody,
 	"/custody.v1.MsgCustodyTransfer":          v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyVetoEmergency":     v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyWithdrawEmergency": v1FeeRoleCustody,
 }
 
 // v1FeeExemptionState is what the decorator reads from the chain.
@@ -118,9 +120,10 @@ type v1FeeExemptionState interface {
 }
 
 // v1BuilderServiceState answers whether an address is a current Task Builder
-// service (x/task's dispatchSubmitterAuthority).
+// service (x/task's dispatchSubmitterAuthority), and whether a compensation claim is due.
 type v1BuilderServiceState interface {
 	IsActiveTaskBuilderService(ctx context.Context, submitter string) bool
+	dispatchClaimState
 }
 
 // v1ReferenceVerifierState answers whether an address is an active V1 reference
@@ -300,6 +303,9 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 		maxGas = d.limits.maxGasPerBuilderTx
 	}
 	if candidate.gasWanted == 0 || candidate.gasWanted > maxGas {
+		return none, false
+	}
+	if !freeClaimsDue(policyContext(ctx), d.builder, tx) {
 		return none, false
 	}
 	return candidate, true

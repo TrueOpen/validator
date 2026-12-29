@@ -67,7 +67,7 @@ func (f *ledgerFixture) excluded(day uint64, gateway, worker byte) uint64 {
 func (f *ledgerFixture) checkExclusions(day uint64) {
 	f.t.Helper()
 	model := f.model(day)
-	excluded, gpu, gateway := uint64(0), uint64(0), uint64(0)
+	excluded, gpu, gateway, fees := uint64(0), uint64(0), uint64(0), uint64(0)
 	require.NoError(f.t, f.k.DayDispatchFlows.Walk(f.last, collections.NewPrefixedQuadRange[uint64, string, ModelKey, string](day), func(_ dispatchFlowKey, row types.DayDispatchFlow) (bool, error) {
 		excluded += units(f.t, row.ExcludedAmount)
 		return false, nil
@@ -81,9 +81,10 @@ func (f *ledgerFixture) checkExclusions(day uint64) {
 		switch row.Role {
 		case types.RewardRole_REWARD_ROLE_GATEWAY:
 			gateway += row.Weight - row.ExcludedWeight
+		case types.RewardRole_REWARD_ROLE_VALIDATOR:
 		case types.RewardRole_REWARD_ROLE_CHECKER:
-			require.Zero(f.t, row.ExcludedWeight)
-			gpu += row.Weight
+			fees += row.ExcludedWeight
+			gpu += row.Weight - row.ExcludedWeight
 		default:
 			gpu += row.Weight - row.ExcludedWeight
 		}
@@ -91,6 +92,13 @@ func (f *ledgerFixture) checkExclusions(day uint64) {
 	}))
 	require.Equal(f.t, gpu, model.GpuTotalWeight)
 	require.Equal(f.t, gateway, model.GatewayTotalWeight)
+	require.NoError(f.t, f.k.DayCheckFees.Walk(f.last, nil, func(key checkFeeKey, row types.DayCheckFee) (bool, error) {
+		if key.K1() == day {
+			fees -= row.ExcludedWeight
+		}
+		return false, nil
+	}))
+	require.Zero(f.t, fees)
 }
 
 const (
@@ -424,7 +432,7 @@ func TestFlowOfANodeIsBoundedPerDay(t *testing.T) {
 		f.checkExclusions(at)
 	}
 	require.NoError(t, f.k.BeginBlocker(f.last))
-	for back, want := range map[uint64]bool{1: true, 2: true, 3: false} {
+	for back, want := range map[uint64]bool{1: true, 2: true, 3: true} {
 		has, err := f.k.WorkerBonds.Has(f.last, collections.Join(day+6-back, who(10).String()))
 		require.NoError(t, err)
 		require.Equal(t, want, has, "the bond of %d days before", back)
@@ -545,10 +553,14 @@ func TestConcentrationLimitInParts(t *testing.T) {
 			f.send(f.order(1, 210+gateway, worker, amount))
 		}
 	}
-	f.block(day + 1)
-	require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day).Status)
-	require.NotZero(t, f.excluded(day, 210, 1))
-	f.checkExclusions(day)
+	// A block takes whole gateways until it has read its rows.
+	const perBlock = (maxConcentrationRowsPerBlock + workers - 1) / workers
+	for left := gateways; left > perBlock; left -= perBlock {
+		f.block(day + 1)
+		require.Equal(t, types.DayStatus_DAY_STATUS_OPEN, f.record(day).Status)
+		require.NotZero(t, f.excluded(day, 210, 1))
+		f.checkExclusions(day)
+	}
 	f.block(day + 1)
 	require.Equal(t, types.DayStatus_DAY_STATUS_PUBLISHED, f.record(day).Status)
 	for gateway := byte(0); gateway < gateways; gateway++ {
@@ -644,6 +656,68 @@ func TestOrderLimitFollowsTheWindow(t *testing.T) {
 	f.run(testGenesisDay+10, testGenesisDay+16)
 	f.block(testGenesisDay + 17)
 	require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000))
+}
+
+// max_order_amount cuts what is left after the limits of the model. The samples keep
+// the size of the order, and an amount of zero sets no limit.
+func TestOrderAmountCap(t *testing.T) {
+	f := newOutlierLedger(t)
+	params, err := f.k.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.MaxOrderAmount = shared.NewAmount(700)
+	require.NoError(t, params.Validate())
+	require.NoError(t, f.k.Params.Set(f.ctx, params))
+	f.block(testGenesisDay)
+	require.Equal(t, uint64(700), f.limit(1, 100, 1_000, 701))
+	require.Equal(t, uint64(700), f.limit(1, 100, 1_000, 700))
+	require.Equal(t, uint64(500), f.limit(1, 200, 1_000, 1_000), "the price limit comes first")
+	require.Equal(t, uint64(700), f.limit(1, 200, 1_000, 1_800), "both apply")
+
+	for _, none := range []shared.Amount{{}, shared.NewAmount(0)} {
+		params.MaxOrderAmount = none
+		require.NoError(t, params.Validate())
+		amount, err := params.LimitOrderAmount(1 << 63)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1<<63), amount)
+	}
+	params.MaxOrderAmount.AtomicUnits = "-1"
+	require.ErrorContains(t, params.Validate(), "max_order_amount")
+}
+
+// On a chain with real value an update leaves a limit on one order in place. Another
+// limit goes through, and so does an update of a chain that has none.
+func TestOrderAmountCapStaysWhereThereIsRealValue(t *testing.T) {
+	for _, tc := range []struct {
+		chainID  string
+		now      uint64
+		next     shared.Amount
+		accepted bool
+	}{
+		{"trueopen-1", 700, shared.NewAmount(0), false},
+		{"trueopen-1", 700, shared.Amount{}, false},
+		{"trueopen-1", 700, shared.NewAmount(1), true},
+		{"trueopen-1", 0, shared.NewAmount(0), true},
+		{"trueopen-testnet-1", 700, shared.NewAmount(0), true},
+	} {
+		f := newOutlierLedger(t)
+		params, err := f.k.Params.Get(f.ctx)
+		require.NoError(t, err)
+		params.RewardDelayDays, params.ClaimExpiryDays = minRewardDelayDays, minClaimExpiryDays
+		params.MaxOrderAmount = shared.NewAmount(tc.now)
+		require.NoError(t, f.k.Params.Set(f.ctx, params))
+		ctx := f.block(testGenesisDay).WithChainID(tc.chainID)
+		params.MaxOrderAmount = tc.next
+		_, err = NewMsgServerImpl(f.k).UpdateEmissionParams(ctx, &types.MsgUpdateEmissionParams{Authority: authority(f), ExpectedVersion: 1, Params: params})
+		waiting, hasErr := f.k.NextParams.Has(ctx)
+		require.NoError(t, hasErr)
+		require.Equal(t, tc.accepted, waiting)
+		if tc.accepted {
+			require.NoError(t, err)
+			continue
+		}
+		require.ErrorIs(t, err, types.ErrInvalidParams)
+		require.ErrorContains(t, err, "max_order_amount stays positive")
+	}
 }
 
 // One payer counts for a bounded number of samples, and the limit is never under

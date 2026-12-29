@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -318,11 +319,12 @@ var registryDescriptiveFieldAliases = map[string]string{
 	"canonical SettlementPlanV1 rule 5": "settlement_plan",
 }
 
-// registryOptionalLastField names, per domain, a last field that is framed only
-// when it is set. A vector may leave it out; every field before it stays fixed.
-var registryOptionalLastField = map[string]string{
-	"TRUEOPEN_DISPATCH_ACCEPT_V1": "accept_height",
-	"TRUEOPEN_DISPATCH_RECORD_V1": "walk_rule",
+// registryOptionalLastFields names, per domain, the last fields that are framed
+// only when set. A vector may leave them out; every field before them stays fixed.
+var registryOptionalLastFields = map[string][]string{
+	"TRUEOPEN_DISPATCH_ACCEPT_V1": {"accept_height", "input_held"},
+	"TRUEOPEN_DISPATCH_RECORD_V1": {"walk_rule"},
+	"TRUEOPEN_DISPATCH_TICKET_V1": {"issue_height", "answer_by_ms"},
 }
 
 var registryDomainFieldAliases = map[string]map[string]string{
@@ -504,10 +506,14 @@ func assertRegistryFieldOrder(t *testing.T, spec shared.DomainSpec, label, varia
 		return
 	}
 
-	if last, optional := registryOptionalLastField[spec.Domain]; optional {
-		require.Equal(t, last, want[len(want)-1], "%s: the optional field is not the last one of %s", label, spec.Domain)
-		if len(got) == len(want)-1 {
-			want = want[:len(want)-1]
+	if last := registryOptionalLastFields[spec.Domain]; len(last) != 0 {
+		fixed := want[:len(want)-len(last)]
+		require.Equal(t, last, want[len(fixed):], "%s: the optional fields are not the last ones of %s", label, spec.Domain)
+		want = slices.Clone(fixed)
+		for _, name := range last {
+			if slices.Contains(got, name) {
+				want = append(want, name)
+			}
 		}
 	}
 	if !repeatedTail {
@@ -687,6 +693,7 @@ var domainVectorCoverageAllowlistV1 = map[string]string{
 	shared.DomainV1HeightSeedDualV1:       "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedForcedV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainV1HeightSeedSingleV1:     "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
+	shared.DomainV1RecheckSeedV1:          "chain-internal V1 recheck seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestRecheckSeedFieldOrder in x/task/keeper",
 	shared.DomainV1TaskDrawSeedV1:         "chain-internal V1 audit draw seed; the Wire release carries no vector for it yet, the producer is pinned against the registered field order by the seed tests in x/task/keeper/v1_draw_test.go",
 	shared.DomainBillingAttestV2:          "V1 canonical content billing attestation digest (C6, N-11); the Wire release carries no vector for it yet, the producer is pinned against the registered field order by TestBillingAttestDigestV2GoldenVector in x/task/types",
 	shared.DomainBeaconVRFInputV1:         "no released cross-language input vector",
@@ -725,6 +732,8 @@ var wirePublishedDomainVectorCoverage = map[string]string{
 
 	shared.DomainBridgeDeploymentManifestV1:    "Wire testdata/v1/hub/bridge_vrf_v1.json; TestBridgeProducersMatchPinnedWire executes the public producer",
 	shared.DomainCustodyActionV1:               "Wire testdata/custody/v1/action_hash_v1.json; the tests of x/custody/types run the producer, ActionHash",
+	shared.DomainEmergencyProgramV1:            "Wire testdata/timelock/v1/emergency_upgrade_v1.json; the tests of x/timelock/types run the producer, ProgramHash",
+	shared.DomainEmergencyUpgradeV1:            "Wire testdata/timelock/v1/emergency_upgrade_v1.json; the tests of x/timelock/types run the producer, Hash",
 	shared.DomainOrderInputTokensV1:            "Wire testdata/v1/task/order_input_tokens_v1.json; the SDK produces it, the Task consumer rule arrives with the input-token change",
 	"TRUEOPEN_BUILDER_STORAGE_CONFIRMATION_V2": "Wire testdata/v1/task/builder_confirmation_v1.json",
 	"TRUEOPEN_OUTPUT_STREAM_HEADER_V1":         "Wire testdata/v1/task/output_stream_header_v1.json",

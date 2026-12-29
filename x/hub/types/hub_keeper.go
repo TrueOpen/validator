@@ -51,6 +51,10 @@ type HubParamsSnapshot struct {
 	MinValidatorSeparation bool
 	// WorkerQuota carries the Worker bond rules a dispatch record applies.
 	WorkerQuota WorkerQuotaTerms
+	// WaivedBond is no_bond.waived_bond, zero on a chain where every node needs a bond.
+	WaivedBond uint64
+	// AdmissionCheckRule is no_bond.admission_check_rule.
+	AdmissionCheckRule uint32
 }
 
 type EndBlockBudgetSnapshot struct {
@@ -327,6 +331,7 @@ type HubKeeper interface {
 	RecordDispatchAttempts(ctx context.Context, fact DispatchAttemptsFact) error
 	RecordDispatchIneligible(ctx context.Context, operator string, bucketID []byte, height uint64) error
 	RecordInferTimeoutReject(ctx context.Context, operator string, bucketID []byte, height uint64) error
+	RevokeWorkerDispatch(ctx context.Context, operator string, bucketID []byte, recordHeight uint64) error
 	RecordVerifierWindow(ctx context.Context, fact VerifierWindowFact) error
 	RecordSettlementPerformance(ctx context.Context, fact SettlementPerformanceFact) error
 	NoteAnchorPrep(ctx context.Context, operator string, from, until uint64) error

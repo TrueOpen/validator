@@ -40,6 +40,15 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 			return fmt.Errorf("dispatch basis %s: %w", tid, err)
 		}
 	}
+	// An anchor stays until its renewals are gone: their limit is counted in its group.
+	for _, row := range rows.DispatchBases {
+		if row.Kind != DispatchBasisKindV1_DISPATCH_BASIS_KIND_V1_RENEWAL {
+			continue
+		}
+		if _, ok := bases[hex.EncodeToString(row.AnchorTaskIdOrZero32)]; !ok {
+			return fmt.Errorf("the anchor of renewal %x has no dispatch basis", row.TaskId)
+		}
+	}
 	for _, budget := range gs.TaskBudgets {
 		if budget.FeeRuleVersion != TaskFeeRuleVersionV5 {
 			continue
@@ -47,6 +56,33 @@ func validateFeeRule5Genesis(gs GenesisState) error {
 		tid := hex.EncodeToString(budget.TaskId)
 		if _, ok := bases[tid]; !ok {
 			return fmt.Errorf("fee rule %d task %s has no dispatch basis", TaskFeeRuleVersionV5, tid)
+		}
+	}
+	unreported := map[string]struct{}{}
+	for _, row := range rows.UnreportedOrders {
+		tid, err := requireHash32("unreported order task_id", row.TaskId)
+		if err != nil {
+			return err
+		}
+		if err := addUnique(unreported, tid, "duplicate unreported order %s", tid); err != nil {
+			return err
+		}
+		if _, ok := bases[tid]; !ok {
+			return fmt.Errorf("unreported order %s has no dispatch basis", tid)
+		}
+		if _, err := shared.ParseAmount(row.ComputeAmount); err != nil {
+			return fmt.Errorf("unreported order %s compute_amount: %w", tid, err)
+		}
+		if row.FirstFailedTime == 0 {
+			return fmt.Errorf("unreported order %s has no first_failed_time", tid)
+		}
+		for _, fee := range row.CheckerFees {
+			if _, err := CanonicalOperatorAddressBytes("unreported order checker_address", fee.CheckerAddress); err != nil {
+				return err
+			}
+			if _, err := shared.ParseAmount(fee.Amount); err != nil {
+				return fmt.Errorf("unreported order %s checker fee: %w", tid, err)
+			}
 		}
 	}
 	groups := map[string]struct{}{}
@@ -144,11 +180,18 @@ func validateFeeRule5Settlements(gs GenesisState) error {
 		}
 		payouts[tid] = sum
 	}
+	toFund := make(map[string]bool, len(gs.TaskAuditMetas))
+	for _, meta := range gs.TaskAuditMetas {
+		toFund[hex.EncodeToString(meta.TaskId)] = meta.GatewayShareRule == UnsubmittedGatewayShareSecurityFund
+	}
 	for _, s := range gs.TaskSettlements {
 		if s.FeeRuleVersion != TaskFeeRuleVersionV5 {
 			continue
 		}
 		tid := hex.EncodeToString(s.TaskId)
+		if rule, ok := toFund[tid]; ok && rule != s.GatewayFeeToSecurityFund {
+			return fmt.Errorf("task settlement %s sends its gateway fee elsewhere than its audit record says", tid)
+		}
 		v, err := parseNamedAmounts(namedAmount{"compute_amount", s.ComputeAmount}, namedAmount{"in_quota_amount", s.InQuotaAmount},
 			namedAmount{"worker_net", s.WorkerNet}, namedAmount{"verify_pool_amount", s.VerifyPoolAmount})
 		if err != nil {

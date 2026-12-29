@@ -21,6 +21,8 @@ type EconHooks struct {
 	Policy  types.EmissionPolicyKeeper
 	Gateway types.GatewayStakeKeeper
 	Review  types.ReviewAuthorityKeeper
+	// KeepsV1On reports whether governance may not switch the V1 protocol off on a chain.
+	KeepsV1On func(chainID string) bool
 }
 
 type econHookSlot struct{ hooks EconHooks }
@@ -46,7 +48,7 @@ func (h EconHooks) requireWired() error {
 	for _, hook := range []struct {
 		name    string
 		missing bool
-	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}, {"Review", h.Review == nil}} {
+	}{{"Quota", h.Quota == nil}, {"Ledger", h.Ledger == nil}, {"Policy", h.Policy == nil}, {"Gateway", h.Gateway == nil}, {"Review", h.Review == nil}, {"KeepsV1On", h.KeepsV1On == nil}} {
 		if hook.missing {
 			return errorsmod.Wrapf(types.ErrFeeRule5Unavailable, "the economic hook %s is not bound", hook.name)
 		}
@@ -58,6 +60,15 @@ func (h EconHooks) requireWired() error {
 // rule 5 calls it while it starts and does not start on an error.
 func (k Keeper) CheckEconHooks() error { return k.econHooks().requireWired() }
 
+// CheckGovernanceHooks fails unless the hooks are bound that limit what governance may
+// change. Every app needs them, also one that never runs fee rule 5.
+func (k Keeper) CheckGovernanceHooks() error {
+	if hooks := k.econHooks(); hooks.Review == nil || hooks.KeepsV1On == nil {
+		return fmt.Errorf("task: SetEconHooks was not called with Review and KeepsV1On")
+	}
+	return nil
+}
+
 // checkReviewAuthority refuses a new holder of the review power that the chain does
 // not allow. An update that leaves the holder alone is not held up by it.
 func (k Keeper) checkReviewAuthority(ctx context.Context, current, next types.TaskParamsV1) error {
@@ -66,7 +77,7 @@ func (k Keeper) checkReviewAuthority(ctx context.Context, current, next types.Ta
 	}
 	review := k.econHooks().Review
 	if review == nil {
-		return k.CheckEconHooks()
+		return k.CheckGovernanceHooks()
 	}
 	if err := review.CheckReviewAuthority(ctx, next.Verification.CheatReviewAuthority); err != nil {
 		return errorsmod.Wrapf(types.ErrInvariantBroken, "verification.cheat_review_authority: %s", err)
@@ -126,7 +137,12 @@ const secondsPerDay = uint64(86_400)
 
 // econDay is the UTC day number of the block.
 func econDay(ctx context.Context) uint64 {
-	return uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0)) / secondsPerDay
+	return blockSeconds(ctx) / secondsPerDay
+}
+
+// blockSeconds is the time of the block in Unix seconds.
+func blockSeconds(ctx context.Context) uint64 {
+	return uint64(max(sdk.UnwrapSDKContext(ctx).BlockTime().Unix(), 0))
 }
 
 // econPayer is the account an order's money comes from: the account that funded
@@ -246,7 +262,7 @@ func (k Keeper) admitFeeRule5Task(ctx context.Context, admission *dispatchOrderA
 	}); err != nil {
 		basis.RenewalOverLimit = false
 	}
-	return k.Econ.DispatchBasis.Set(ctx, types.NewTaskKey(admission.taskID[:]), basis)
+	return k.setDispatchBasis(ctx, basis)
 }
 
 // reserveChannelQuota holds channel quota for the largest compute amount of the

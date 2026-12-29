@@ -1,0 +1,176 @@
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"cosmossdk.io/log"
+	sdkmath "cosmossdk.io/math"
+	abci "github.com/cometbft/cometbft/abci/types"
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/client/flags"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+	"github.com/stretchr/testify/require"
+
+	nodeapp "github.com/TrueOpen/node/app"
+	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
+)
+
+func newAddress() string { return sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address()).String() }
+
+func newEconomicsSeed() genesisSeed {
+	economics := &genesisSeedEconomics{VotingPeriodSeconds: 7 * 24 * 60 * 60, MinDeposit: 1_000_000}
+	for id := uint64(1); id <= 3; id++ {
+		custody := genesisSeedCustody{ID: id, Threshold: 3}
+		for range 5 {
+			custody.MemberAddresses = append(custody.MemberAddresses, newAddress())
+		}
+		economics.Custodies = append(economics.Custodies, custody)
+	}
+	return genesisSeed{
+		Version: genesisSeedVersion, AccountBalance: 5_000_000, Economics: economics,
+		SlashingParams: genesisSeedSlashingParams{SlashFractionDoubleSign: "0.2"},
+	}
+}
+
+// economicsDocument is a genesis file of chainID with one validator, and its operator.
+func economicsDocument(t *testing.T, application *nodeapp.App, chainID string, start time.Time) (document []byte, validator string) {
+	validators, err := simtestutil.CreateRandomValidatorSet()
+	require.NoError(t, err)
+	key := secp256k1.GenPrivKey()
+	account := authtypes.NewBaseAccount(key.PubKey().Address().Bytes(), key.PubKey(), 0, 0)
+	state, err := simtestutil.GenesisStateWithValSet(application.AppCodec(), application.DefaultGenesis(), validators,
+		[]authtypes.GenesisAccount{account}, banktypes.Balance{
+			Address: account.GetAddress().String(), Coins: sdk.NewCoins(sdk.NewCoin(sdk.DefaultBondDenom, sdkmath.NewInt(100_000_000_000_000))),
+		})
+	require.NoError(t, err)
+	raw, err := json.Marshal(state)
+	require.NoError(t, err)
+	document, err = json.Marshal(map[string]any{
+		"chain_id": chainID, "initial_height": "1", "genesis_time": start, "app_state": json.RawMessage(raw),
+	})
+	require.NoError(t, err)
+	return document, sdk.AccAddress(validators.Validators[0].Address).String()
+}
+
+func newSeedApp(t *testing.T, chainID string) *nodeapp.App {
+	database := dbm.NewMemDB()
+	t.Cleanup(func() { _ = database.Close() })
+	return nodeapp.New(log.NewNopLogger(), database, nil, true, simtestutil.AppOptionsMap{flags.FlagHome: t.TempDir()}, baseapp.SetChainID(chainID))
+}
+
+// A seed with the economics section starts a chain with the values of a mainnet, whose
+// custody members can sign without holding a coin.
+func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
+	const chainID = "trueopen-testnet-2"
+	start := time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC)
+	application := newSeedApp(t, chainID)
+	document, validator := economicsDocument(t, application, chainID, start)
+	seed := newEconomicsSeed()
+	seed.VrfKeys = []genesisSeedVrfKey{{
+		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
+	}}
+	seed.HubParams = json.RawMessage(`{"reward":{"min_claim_amount":{"atomic_units":"77"}}}`)
+	seed.TaskParams = json.RawMessage(`{"session":{"session_min_prefund":{"atomic_units":"1050"}}}`)
+	seed.Economics.TimelockParams = json.RawMessage(`{"delay_seconds":"3600"}`)
+	seeded, err := applyGenesisSeed(application.AppCodec(), document, seed)
+	require.NoError(t, err)
+
+	_, err = applyGenesisSeed(application.AppCodec(), seeded, seed)
+	require.ErrorContains(t, err, "has these values already")
+
+	var decoded struct {
+		AppState json.RawMessage `json:"app_state"`
+	}
+	require.NoError(t, json.Unmarshal(seeded, &decoded))
+	_, err = application.InitChain(&abci.RequestInitChain{
+		ChainId: chainID, Time: start, InitialHeight: 1, ConsensusParams: simtestutil.DefaultConsensusParams, AppStateBytes: decoded.AppState,
+	})
+	require.NoError(t, err)
+	ctx := application.GetContextForFinalizeBlock(nil)
+	require.True(t, application.BankKeeper.GetSupply(ctx, shared.NativeDenom).IsZero())
+	task, err := application.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Less(t, task.Fee.FeeRuleVersion, tasktypes.TaskFeeRuleVersionV5)
+	require.True(t, task.Verification.V1ProtocolEnabled)
+	require.Equal(t, custodytypes.CustodyAddress(3).String(), task.Verification.CheatReviewAuthority)
+	require.Equal(t, "1050", task.Session.SessionMinPrefund.AtomicUnits)
+	hub, err := application.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, hubtypes.HubParamsSchemaVersionV4, hub.SchemaVersion)
+	require.False(t, hub.Phase0.NativeTokenEnabled)
+	require.Equal(t, hubtypes.DefaultBusinessDenom, hub.Phase0.BusinessDenom)
+	require.Equal(t, "77", hub.Reward.MinClaimAmount.AtomicUnits, "the seed's own values count")
+	timelock, err := application.TimelockKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(3_600), timelock.DelaySeconds)
+	require.Equal(t, custodytypes.CustodyAddress(1).String(), timelock.CancellerAddress)
+	for id := uint64(1); id <= 3; id++ {
+		custody, err := application.CustodyKeeper.Custodies.Get(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, uint32(3), custody.Threshold)
+		for _, member := range custody.MemberAddresses {
+			address := sdk.MustAccAddressFromBech32(member)
+			require.NotNil(t, application.AuthKeeper.GetAccount(ctx, address))
+			require.True(t, application.BankKeeper.GetAllBalances(ctx, address).IsZero())
+		}
+	}
+}
+
+// The same seed under a mainnet name is checked as that of a mainnet: it needs the rule
+// for locked material, and passes with it.
+func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
+	const chainID = "trueopen-1"
+	application := newSeedApp(t, chainID)
+	document, validator := economicsDocument(t, application, chainID, time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC))
+	seed := newEconomicsSeed()
+	seed.VrfKeys = []genesisSeedVrfKey{{
+		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
+	}}
+	_, err := applyGenesisSeed(application.AppCodec(), document, seed)
+	require.ErrorContains(t, err, "verification.material_lock_rule must be 1")
+	lock := nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams()).WithRecommendedMaterialLock().Verification
+	seed.TaskParams, err = json.Marshal(map[string]any{"verification": map[string]any{
+		"late_unsubmitted_rule": lock.LateUnsubmittedRule, "late_unsubmitted_slash_tier1_bps": lock.LateUnsubmittedSlashTier1Bps,
+		"material_lock_rule": lock.MaterialLockRule, "material_no_progress_blocks": fmt.Sprint(lock.MaterialNoProgressBlocks),
+		"escalation_extensions_max": lock.EscalationExtensionsMax, "material_fault_min_references": lock.MaterialFaultMinReferences,
+		"must_audit_orders": lock.MustAuditOrders, "must_audit_orders_max": lock.MustAuditOrdersMax,
+		"must_audit_decay_blocks": fmt.Sprint(lock.MustAuditDecayBlocks), "recheck_unpaid_orders": lock.RecheckUnpaidOrders,
+		"recheck_max_order_age_blocks": fmt.Sprint(lock.RecheckMaxOrderAgeBlocks), "recheck_hold_max_blocks": fmt.Sprint(lock.RecheckHoldMaxBlocks),
+		"recheck_unseated_reference_reports": lock.RecheckUnseatedReferenceReports,
+	}})
+	require.NoError(t, err)
+	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
+	require.NoError(t, err)
+}
+
+func TestGenesisSeedEconomicsRefusals(t *testing.T) {
+	const chainID = "trueopen-testnet-2"
+	application := newSeedApp(t, chainID)
+	document, _ := economicsDocument(t, application, chainID, time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC))
+	for want, change := range map[string]func(*genesisSeedEconomics){
+		"custody 2 is listed twice":         func(e *genesisSeedEconomics) { e.Custodies[0].ID = 2 },
+		"need members":                      func(e *genesisSeedEconomics) { e.Custodies = e.Custodies[:2] },
+		"custody 3 has no members":          func(e *genesisSeedEconomics) { e.Custodies[2].ID = 4 },
+		"voting_period_seconds":             func(e *genesisSeedEconomics) { e.VotingPeriodSeconds = 0 },
+		"min_deposit positive":              func(e *genesisSeedEconomics) { e.MinDeposit = 0 },
+		"decode timelock_params":            func(e *genesisSeedEconomics) { e.TimelockParams = json.RawMessage(`{"nothing":1}`) },
+		"validate timelock genesis: params": func(e *genesisSeedEconomics) { e.TimelockParams = json.RawMessage(`{"delay_seconds":"0"}`) },
+	} {
+		seed := newEconomicsSeed()
+		change(seed.Economics)
+		_, err := applyGenesisSeed(application.AppCodec(), document, seed)
+		require.ErrorContains(t, err, want)
+	}
+}
