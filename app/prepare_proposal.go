@@ -37,6 +37,7 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtcrypto "github.com/cometbft/cometbft/crypto"
+	cmttypes "github.com/cometbft/cometbft/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	nodeante "github.com/TrueOpen/node/app/ante"
@@ -194,10 +195,12 @@ func newPrepareProposalHandler(
 			return inner, nil
 		}
 
-		// Shrink the budget by the sentinel size so inner handler
-		// respects the modified cap.
+		// Shrink the budget by the sentinel's block-encoded size so the
+		// inner handler respects the modified cap. The reservation must use
+		// the same protobuf-encoded accounting the block data budget uses
+		// downstream, not the raw byte length.
 		reservedReq := *req
-		reservedReq.MaxTxBytes = req.MaxTxBytes - int64(len(sentinel))
+		reservedReq.MaxTxBytes = req.MaxTxBytes - cmttypes.ComputeProtoSizeForTxs([]cmttypes.Tx{cmttypes.Tx(sentinel)})
 		if reservedReq.MaxTxBytes < 0 {
 			// Sentinel alone exceeds MaxTxBytes; refuse silently and let
 			// ProcessProposal fail the block (extreme edge case).
