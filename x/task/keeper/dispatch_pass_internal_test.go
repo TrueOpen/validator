@@ -40,7 +40,7 @@ func TestValidateDispatchRanks(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateDispatchRanks(&types.DispatchRecordV1{Rounds: tc.rounds})
+			err := validateDispatchRanks(&types.DispatchRecordV1{Rounds: tc.rounds}, dispatchWalkContinues)
 			require.Equal(t, tc.ok, err == nil, "err=%v", err)
 		})
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"testing"
 
 	corestore "cosmossdk.io/core/store"
@@ -26,6 +27,11 @@ import (
 )
 
 const dispatchTestDenom = "uusdc"
+
+// dispatchFullWalkEnv puts every order of the fixture under the full walk; see
+// TestDispatchCasesUnderTheFullWalk.
+const dispatchFullWalkEnv = "TRUEOPEN_TEST_DISPATCH_FULL_WALK"
+
 const dispatchTestPrefund = uint64(2_000_000)
 
 type dispatchTestAuth struct{ account sdk.AccountI }
@@ -127,6 +133,14 @@ type dispatchTestHub struct {
 	// reports for an operator; noBond lists operators without a bond row.
 	effectiveBonds map[string]uint64
 	noBond         map[string]bool
+	// inflight is the open duties GetServiceBond reports. With reservePerDuty set, each
+	// of them, and each reservation made since, takes that much of the available bond.
+	inflight       uint32
+	reservePerDuty uint64
+	// unstakedCap is dispatch_weight.unstaked_inflight_cap where it is set.
+	unstakedCap uint32
+	// ineligibleCounts lists the Workers a refused record was counted against.
+	ineligibleCounts []string
 	// attemptFacts records what RecordDispatchAttempts received.
 	attemptFacts []hubtypes.DispatchAttemptsFact
 }
@@ -136,12 +150,20 @@ func (h *dispatchTestHub) RecordDispatchAttempts(_ context.Context, fact hubtype
 	return nil
 }
 
+func (h *dispatchTestHub) RecordDispatchIneligible(_ context.Context, operator string, _ []byte, _ uint64) error {
+	h.ineligibleCounts = append(h.ineligibleCounts, operator)
+	return nil
+}
+
 func (h *dispatchTestHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 	params := h.internalStubHubKeeper.GetHubParams(ctx)
 	params.EpochLengthBlocks = 120
 	params.BusinessDenom = dispatchTestDenom
 	params.WorkerQuota = h.quotaTerms
 	params.WaivedBond = h.waivedBond
+	if h.unstakedCap != 0 {
+		params.DispatchWeight.UnstakedInflightCap = h.unstakedCap
+	}
 	if h.queryMaxBytes != 0 {
 		params.MaxQueryResponseBytes = h.queryMaxBytes
 	}
@@ -226,8 +248,13 @@ func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, 
 	if bond, ok := h.effectiveBonds[address.String()]; ok {
 		effective = bond
 	}
-	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: 30_000, BondVersion: 1,
-		PendingUnbonding: h.pendingUnbonding, DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
+	required, reserved := uint64(30_000), uint64(0)
+	if h.reservePerDuty != 0 {
+		required, reserved = h.reservePerDuty, uint64(h.inflight)*h.reservePerDuty
+		available -= min(available, reserved)
+	}
+	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: required, BondVersion: 1,
+		ReservedLiability: reserved, ActiveTaskLiabilityCount: h.inflight, PendingUnbonding: h.pendingUnbonding, DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
 }
 func (h *dispatchTestHub) GetModelCapability(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelCapabilitySnapshot, bool) {
 	return hubtypes.ModelCapabilitySnapshot{InferenceCapability: true, CapabilityVersion: 1}, true
@@ -245,6 +272,7 @@ func (h *dispatchTestHub) ReserveTaskLiabilityFromFrozenFact(ctx context.Context
 	if h.reserveFailure {
 		return hubtypes.TaskLiabilityReservationState{}, fmt.Errorf("mock liability reservation failed")
 	}
+	h.inflight++
 	err := h.store.OpenKVStore(ctx).Set(append([]byte("dispatch-test/liability/"), request.TaskID...), []byte{1})
 	return hubtypes.TaskLiabilityReservationState{}, err
 }
@@ -288,6 +316,9 @@ func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*
 	require.NoError(t, err)
 	params.Session.SessionWithdrawDelayBlocks = 30
 	params.Session.SessionChangeDelayBlocks = 30
+	if os.Getenv(dispatchFullWalkEnv) != "" {
+		params.Dispatch.FullWalkHeight = 1
+	}
 	for _, apply := range configure {
 		apply(&params)
 	}
@@ -381,7 +412,13 @@ func (f *dispatchFixture) entry(t *testing.T, signed types.SignedOrderV2, builde
 	require.NoError(t, err)
 	accept := &types.DispatchAcceptV1{SchemaVersion: 1, ChainId: order.ChainId, TaskId: taskID[:], TaskHash: taskHash[:], DispatchTicketHash: ticketHash[:], Member: member, ServiceAuthorizationNonce: 1}
 	signDispatchTestMaterial(t, dispatchAcceptMessageName, accept, f.hub.keys[f.worker], func(signature []byte) { accept.ServiceSignature = signature })
-	record := &types.DispatchRecordV1{ServiceAuthorizationNonce: 1, SchemaVersion: 1, ChainId: order.ChainId, TaskId: taskID[:], TaskHash: taskHash[:], SessionId: order.SessionId, OrderSequence: order.OrderSequence, BuilderAddress: builder, ReferenceHeight: 120, CandidatePoolSnapshotId: member.CandidatePoolSnapshotId, VrfEpoch: 1, VrfOutput: randomness[:], VrfProof: proof, RandomnessScheme: ticket.RandomnessScheme, BoundChangeHeight: ticket.BoundChangeHeight, StickyAnchorSequence: order.OrderSequence, StickyRunCount: 1, DispatchTicketHash: ticketHash[:], Rounds: []*types.DispatchRoundV1{{DispatchRound: 0, HandraiseRootDigest: ticket.HandraiseRootDigest, RosterHash: ticket.RosterHash, Attempts: []*types.DispatchAttemptV1{{DispatchTicketHash: ticketHash[:], Rank: 0, Member: member, Outcome: types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED, RejectDigestOrZero32: make([]byte, 32)}}}}}
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	walkRule := dispatchWalkUnstated
+	if params.Dispatch.FullWalkHeight != 0 && order.EarliestSubmitHeight >= params.Dispatch.FullWalkHeight {
+		walkRule = dispatchWalkFromStart
+	}
+	record := &types.DispatchRecordV1{WalkRule: walkRule, ServiceAuthorizationNonce: 1, SchemaVersion: 1, ChainId: order.ChainId, TaskId: taskID[:], TaskHash: taskHash[:], SessionId: order.SessionId, OrderSequence: order.OrderSequence, BuilderAddress: builder, ReferenceHeight: 120, CandidatePoolSnapshotId: member.CandidatePoolSnapshotId, VrfEpoch: 1, VrfOutput: randomness[:], VrfProof: proof, RandomnessScheme: ticket.RandomnessScheme, BoundChangeHeight: ticket.BoundChangeHeight, StickyAnchorSequence: order.OrderSequence, StickyRunCount: 1, DispatchTicketHash: ticketHash[:], Rounds: []*types.DispatchRoundV1{{DispatchRound: 0, HandraiseRootDigest: ticket.HandraiseRootDigest, RosterHash: ticket.RosterHash, Attempts: []*types.DispatchAttemptV1{{DispatchTicketHash: ticketHash[:], Rank: 0, Member: member, Outcome: types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED, RejectDigestOrZero32: make([]byte, 32)}}}}}
 	signDispatchTestMaterial(t, dispatchRecordMessageName, record, f.hub.keys[builder], func(signature []byte) { record.BuilderServiceSignature = signature })
 	return &types.DispatchEntryV1{SignedOrder: &signed, Record: record, WinnerTicket: ticket, Accept: accept}
 }
