@@ -26,6 +26,7 @@ var RecommendedV1FeeBypassTypeURLs = []string{
 	"/task.v1.MsgBatchSubmitVerifyCommit",
 	"/task.v1.MsgBatchSubmitVerifyResult",
 	"/task.v1.MsgBuilderHeartbeat",
+	"/task.v1.MsgClaimDispatchCompensation",
 	"/task.v1.MsgCommitProbeBatchRoot",
 	"/task.v1.MsgDeclareProbeBatch",
 	"/task.v1.MsgRebutDispatchCompensation",

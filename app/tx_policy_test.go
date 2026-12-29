@@ -95,6 +95,9 @@ func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 	skip := func(key feeExemptKey) sdk.Msg {
 		return &tasktypes.MsgChallengeDispatchSkip{ChallengerAddress: key.addr.String()}
 	}
+	claim := func(key feeExemptKey) sdk.Msg {
+		return &tasktypes.MsgClaimDispatchCompensation{SubmitterAddress: key.addr.String()}
+	}
 
 	for name, ctx := range map[string]sdk.Context{"mempool": check, "block": deliver} {
 		t.Run(name, func(t *testing.T) {
@@ -130,6 +133,10 @@ func TestTxPolicyThroughTheAppAnteHandler(t *testing.T) {
 			_, err = run(ctx, verifier, nil, gas, skip(verifier))
 			require.NoError(t, err)
 			_, err = run(ctx, stranger, nil, gas, skip(stranger))
+			require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "no bond")
+			_, err = run(ctx, worker, nil, gas, claim(worker))
+			require.NoError(t, err)
+			_, err = run(ctx, stranger, nil, gas, claim(stranger))
 			require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee, "no bond")
 			_, err = run(ctx, verifier, nil, params.MaxChallengeTxGas, skip(verifier), skip(verifier))
 			require.NoError(t, err)
