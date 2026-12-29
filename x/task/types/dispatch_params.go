@@ -98,8 +98,8 @@ func validateDispatchParams(p DispatchParamsV1, session SessionParamsV1) error {
 	if err := p.validateInputAttestationSchedule(); err != nil {
 		return err
 	}
-	if len(claimLimitCanonicalFields(p)) != 0 {
-		return fmt.Errorf("dispatch fields 33-35 are not supported by this version")
+	if err := p.validateClaimLimits(); err != nil {
+		return err
 	}
 	if p.MaxSkips > MaxCandidateUnionMembersLimit {
 		return fmt.Errorf("dispatch.max_skips exceeds %d", MaxCandidateUnionMembersLimit)

@@ -116,7 +116,9 @@ type dispatchTestHub struct {
 	// Worker bond rules: pause reasons of the winner's bond, the terms the
 	// Hub parameters carry, and the quota ledger a reservation is booked in.
 	pauseReasons uint32
-	quotaTerms   hubtypes.WorkerQuotaTerms
+	// pendingUnbonding is the bond the winner is unbonding.
+	pendingUnbonding uint64
+	quotaTerms       hubtypes.WorkerQuotaTerms
 	// waivedBond is the bond the Hub credits every node with; withdrawn lists operators
 	// whose support of the model has ended.
 	waivedBond uint64
@@ -250,7 +252,7 @@ func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, 
 		available -= min(available, reserved)
 	}
 	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: required, BondVersion: 1,
-		ReservedLiability: reserved, ActiveTaskLiabilityCount: h.inflight, DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
+		ReservedLiability: reserved, ActiveTaskLiabilityCount: h.inflight, PendingUnbonding: h.pendingUnbonding, DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
 }
 func (h *dispatchTestHub) GetModelCapability(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelCapabilitySnapshot, bool) {
 	return hubtypes.ModelCapabilitySnapshot{InferenceCapability: true, CapabilityVersion: 1}, true

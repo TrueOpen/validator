@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Consensus-breaking: limits of the dispatch compensation.** Off while the
+  parameters below are zero, which is the default. A chain that leaves them at zero
+  keeps its params hash, its state and the gas of every transaction. The chain reads
+  the current values, not those a Session froze.
+  - Task parameter `dispatch.unbonding_claim_exclusion_height`: from this height on, a
+    record refused because of its winner's own unbonding leaves a winner-ineligible
+    receipt with reason `UNBONDING`, and its ticket carries no dispatch compensation.
+    The receipt is no fault and no performance count. A refusal for another pause, a
+    raised floor or a slash is compensated as before. From the same height on, a record
+    past its deadline leaves no receipt of any reason and no fault, and the ticket keeps
+    its compensation. The same holds once the accept has expired. Where the record would
+    have left a receipt it is refused as `RECORD_LATE`; another refusal that comes before
+    the check of the deadline keeps its own code.
+  - Task parameters `dispatch.worker_claim_window_blocks` and
+    `dispatch.max_worker_claims_per_window`: how many compensation claims one Worker
+    registers in that many blocks, with or without a bond. A claim above the limit is
+    refused with `COMPENSATION_CLAIM_LIMIT`, needs the ordinary fee until the window has
+    moved on, and can be sent again in its claim window. A dismissed claim still counts.
+    The new index `dispatch_claim_by_worker` has the claims written while the limit is
+    on; a genesis import with the limit on fills it from all claims.
 - **Consensus-breaking: a winner refused for its open orders is refused alone.**
   Ships with the next coordinated upgrade; no migration, store or module version
   change. All validators have to change versions at the same height.
@@ -99,7 +119,7 @@
 
 - **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
   and messages of rules that this version does not have yet are refused: Task
-  verification 232-237, 246-249 and 251, dispatch 33-35, fee 16
+  verification 232-237, 246-249 and 251, fee 16
   and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
   `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
   enabled. The params hash frames every one of these groups and is compared with

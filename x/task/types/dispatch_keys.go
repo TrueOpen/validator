@@ -1,5 +1,7 @@
 package types
 
+import "cosmossdk.io/collections"
+
 var (
 	DispatchRecordKey                 = MustVersionedStorePrefix("dispatch_record", CurrentStoreSchemaVersion)
 	DispatchRecordByHashKey           = MustVersionedStorePrefix("dispatch_record_by_hash", CurrentStoreSchemaVersion)
@@ -13,6 +15,7 @@ var (
 	DispatchClaimRebuttalKey          = MustVersionedStorePrefix("dispatch_claim_rebuttal", CurrentStoreSchemaVersion)
 	DispatchClaimPruneKey             = MustVersionedStorePrefix("dispatch_claim_prune", CurrentStoreSchemaVersion)
 	DispatchOpenClaimByBuilderKey     = MustVersionedStorePrefix("dispatch_open_claim_by_builder", CurrentStoreSchemaVersion)
+	DispatchClaimByWorkerKey          = MustVersionedStorePrefix("dispatch_claim_by_worker", CurrentStoreSchemaVersion)
 	DispatchWinnerIneligibleKey       = MustVersionedStorePrefix("dispatch_winner_ineligible", CurrentStoreSchemaVersion)
 	DispatchWinnerIneligiblePruneKey  = MustVersionedStorePrefix("dispatch_winner_ineligible_prune", CurrentStoreSchemaVersion)
 	DispatchChallengeKey              = MustVersionedStorePrefix("dispatch_challenge", CurrentStoreSchemaVersion)
@@ -22,3 +25,6 @@ var (
 	DispatchUpheldScopeKey            = MustVersionedStorePrefix("dispatch_upheld_scope", CurrentStoreSchemaVersion)
 	DispatchPendingByTaskKey          = MustVersionedStorePrefix("dispatch_pending_by_task", CurrentStoreSchemaVersion)
 )
+
+// DispatchClaimByWorkerKeyTriple is (Worker, claimed height, ticket hash).
+type DispatchClaimByWorkerKeyTriple = collections.Triple[[]byte, uint64, []byte]
