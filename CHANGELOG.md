@@ -75,6 +75,9 @@
   fee rule 5, is refused. The upgrade adds the stores of `x/custody` and `x/timelock` and puts Hub parameter schema
   version 4 in force. The `economics` section of a genesis seed writes the values of a
   mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
+  A seeded model can carry its audit configuration and needs no registration fee, so a
+  chain can start with models and without a coin. The shielded pool starts paused; a
+  mainnet genesis that leaves it open is refused.
   The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
   with another price is refused.
 

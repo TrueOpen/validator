@@ -59,7 +59,12 @@ func MainnetHubParams(params hubtypes.HubParamsV2) hubtypes.HubParamsV2 {
 // MainnetTaskParams returns params with the V1 protocol on. The rule for locked material
 // stays as it is in params.
 func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
-	params = params.WithV1Recommended(1)
+	params = params.WithV1Recommended(mainnetVrfProposers)
+	verification := &params.Verification
+	verification.AnchorAuditMode = tasktypes.AnchorAuditModePanel
+	verification.AnchorPanelSize, verification.AnchorPanelThreshold = 3, 2
+	verification.AnchorPanelVoteWindowBlocks, verification.AnchorPublicationWindowBlocks = 1_200, 1_200
+	verification.AnchorListWindowBlocks, verification.AnchorPositionBeaconBlocks = 1_800, 8
 	params.Evidence.MaxEvidenceRetentionBlocks = mainnetEvidenceRetentionBlocks
 	params.Verification.BatchSettlementPeriodBlocks = mainnetMinSettlementBlocks
 	dispatch := &params.Dispatch

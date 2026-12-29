@@ -22,12 +22,16 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
 // mainnetMinVotingPeriod is the shortest vote on a mainnet.
 const mainnetMinVotingPeriod = 7 * 24 * time.Hour
+
+// mainnetVrfProposers is how many validators have to add to the seed of a draw.
+const mainnetVrfProposers = uint32(2)
 
 // mainnetWorkerTiers is the number of resource tiers a model may have.
 const mainnetWorkerTiers = 5
@@ -82,6 +86,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		bank     banktypes.GenesisState
 		gov      govv1.GenesisState
 		slashing slashingtypes.GenesisState
+		shield   shieldtypes.GenesisState
 	)
 	// Genesis import would skip a section without a module and say nothing.
 	for _, name := range modulesLeftOut {
@@ -115,6 +120,12 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		}},
 		{slashingtypes.ModuleName, &slashing, func() error { return checkMainnetSlashing(slashing.Params) }},
 		{govtypes.ModuleName, &gov, func() error { return checkMainnetGovernance(gov) }},
+		{shieldtypes.ModuleName, &shield, func() error {
+			if !shield.Params.ShieldPaused {
+				return fmt.Errorf("shield_paused must be true: governance opens the shielded pool")
+			}
+			return nil
+		}},
 	} {
 		if section.state != nil {
 			raw, ok := modules[section.name]
@@ -210,6 +221,12 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
 	}
 	verification := params.Verification
+	if verification.MinDistinctVrfProposers != mainnetVrfProposers {
+		return fmt.Errorf("verification.min_distinct_vrf_proposers must be %d, got %d", mainnetVrfProposers, verification.MinDistinctVrfProposers)
+	}
+	if verification.AnchorAuditMode != tasktypes.AnchorAuditModePanel {
+		return fmt.Errorf("verification.anchor_audit_mode must be %d, or nobody checks an image, a video or speech", tasktypes.AnchorAuditModePanel)
+	}
 	tiers := [3]uint32{verification.TransitionCheatSlashTier1Bps, verification.TransitionCheatSlashTier2Bps, verification.TransitionCheatSlashTier3Bps}
 	if tiers != mainnetCheatSlashBps {
 		return fmt.Errorf("verification.transition_cheat_slash_tier1_bps to tier3 must be %v, got %v", mainnetCheatSlashBps, tiers)
