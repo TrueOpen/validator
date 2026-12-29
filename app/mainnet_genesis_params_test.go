@@ -235,14 +235,16 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) {
 			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
 		},
-		"delay_seconds":                         func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
-		"fee rule 5 needs the native token":     func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
-		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
-		"got 7200 and 1799":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
-		"batch_settlement_period_blocks":        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
-		"native_token_enabled must be false":    func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
-		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
-		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
+		"delay_seconds":                            func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"fee rule 5 needs the native token":        func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
+		"model_revenue_bps must be 0, got 1 and 0": func(g *mainnetGenesis) { g.task.Params.Fee.RoutingFeeBps = 1 },
+		"model_revenue_bps must be 0, got 0 and 1": func(g *mainnetGenesis) { g.task.Params.Fee.ModelRevenueBps = 1 },
+		"got 7199 and 1800":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
+		"got 7200 and 1799":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
+		"batch_settlement_period_blocks":           func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
+		"native_token_enabled must be false":       func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
+		"with the economics group":                 func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
+		"worker_quota_period_value_bps_of_bond":    func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
 		"slash_fraction_double_sign": func(g *mainnetGenesis) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},

@@ -34,6 +34,9 @@
 - **`noded validator-change`.** Prepares the proposal that adds or removes one validator:
   `candidate` prints the public data of a new one, `add` and `remove` write the file for
   `tx gov submit-proposal`. The steps are in `docs/runbooks/validator_change.md`.
+- **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
+  `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
+  what a node earns and stays a parameter of the genesis and of governance.
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
