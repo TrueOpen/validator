@@ -152,11 +152,11 @@ func (k Keeper) syncCandidateSlotMembershipOnBondExit(ctx context.Context, opera
 		return err
 	}
 	epoch := epochForHeight(height, normalizedEpochLengthBlocks(params))
-	bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+	credit, err := k.bondCredit(ctx, operatorAddress, true)
 	if err != nil {
 		return err
 	}
-	if candidateBondChangeRequiresMembershipSync(bond, epoch) && (bootstrap == 0 || !types.IsCandidateEligibleBondStatus(bond.Status)) {
+	if candidateBondChangeRequiresMembershipSync(bond, epoch) && (credit == 0 || !types.IsCandidateEligibleBondStatus(bond.Status)) {
 		return k.syncCandidateSlotMembership(ctx, operatorAddress, height)
 	}
 	return nil

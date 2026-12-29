@@ -95,12 +95,17 @@ func (k Keeper) captureCandidateWeightInputs(ctx context.Context, operator strin
 			return nil, err
 		}
 		capabilities[string(support.ModelId)] = capability
-		profiles, err := k.candidateProfileWeightInputs(ctx, support, capability.InferenceCapability, epoch)
+		admitted, err := k.admissionPassed(ctx, params, operator, support.ModelId)
+		if err != nil {
+			return nil, err
+		}
+		admitted = admitted && capability.InferenceCapability
+		profiles, err := k.candidateProfileWeightInputs(ctx, support, admitted, epoch)
 		if err != nil {
 			return nil, err
 		}
 		inputs.Profiles = append(inputs.Profiles, profiles...)
-		inputs.InferenceCapable = inputs.InferenceCapable || capability.InferenceCapability
+		inputs.InferenceCapable = inputs.InferenceCapable || admitted
 	}
 	if err := k.capturePerformanceFacts(ctx, params, operator, epoch, inputs, capabilities); err != nil {
 		return nil, err

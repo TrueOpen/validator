@@ -421,7 +421,7 @@ func (d *dispatchInvariantState) checkIndexes(ctx context.Context) error {
 	if len(d.claimTickets) != 0 {
 		return fmt.Errorf("claim primary is missing its ticket index")
 	}
-	// One way only: a claim registered before this index existed has no row.
+	// One way only: a claim registered while the limit was off has no row.
 	if err := d.keeper.DispatchClaimByWorker.Walk(ctx, nil, func(key types.DispatchClaimByWorkerKeyTriple) (bool, error) {
 		encoded, err := indexKeyBytes(d.keeper.DispatchClaimByWorker.KeyCodec(), key)
 		if err != nil {

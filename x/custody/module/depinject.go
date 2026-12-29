@@ -26,16 +26,10 @@ type ModuleInputs struct {
 	Cdc          codec.Codec
 	AddressCodec address.Codec
 
-	AccountKeeper   types.AccountKeeper
-	BankKeeper      types.BankKeeper
-	HubKeeper       types.HubKeeper
-	EmissionKeeper  types.EmissionKeeper
-	StakebookKeeper types.StakebookKeeper
-
-	// Bound as soon as x/emission and x/timelock have these methods. Until then
-	// the two actions that need them are refused.
-	BuilderPayeeKeeper types.BuilderPayeeKeeper `optional:"true"`
-	TimelockKeeper     types.TimelockKeeper     `optional:"true"`
+	AccountKeeper  types.AccountKeeper
+	BankKeeper     types.BankKeeper
+	HubKeeper      types.HubKeeper
+	TimelockKeeper types.TimelockKeeper
 }
 
 // ModuleOutputs exposes the custody keeper, the app module, and the restriction
@@ -50,8 +44,7 @@ type ModuleOutputs struct {
 
 func ProvideModule(in ModuleInputs) ModuleOutputs {
 	k := keeper.NewKeeper(in.StoreService, in.Cdc, in.AddressCodec, keeper.Dependencies{
-		Account: in.AccountKeeper, Bank: in.BankKeeper, Hub: in.HubKeeper, Emission: in.EmissionKeeper, Stakebook: in.StakebookKeeper,
-		BuilderPayee: in.BuilderPayeeKeeper, Timelock: in.TimelockKeeper,
+		Account: in.AccountKeeper, Bank: in.BankKeeper, Hub: in.HubKeeper, Timelock: in.TimelockKeeper,
 	})
 	return ModuleOutputs{CustodyKeeper: k, Module: NewAppModule(in.Cdc, k), SendRestriction: k.BookTransfer}
 }

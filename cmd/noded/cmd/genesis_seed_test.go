@@ -969,9 +969,10 @@ func TestGenesisSeedActivatesVrfKeysFromEpochZero(t *testing.T) {
 }
 
 // x/gov applies its own quorum on top of the tiers of stake voting.
+// Every chain keeps the quorum of the SDK, which a mainnet genesis must not go below.
 func TestGenesisSeedQuorum(t *testing.T) {
 	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
-	for chainID, want := range map[string]string{"trueopen-1": "0.15", "trueopen-testnet-1": govv1.DefaultParams().Quorum} {
+	for _, chainID := range []string{"trueopen-1", "trueopen-testnet-1"} {
 		state := map[string]json.RawMessage{
 			govtypes.ModuleName:      mustGenesisSeedJSON(t, cdc, govv1.DefaultGenesisState()),
 			slashingtypes.ModuleName: mustGenesisSeedJSON(t, cdc, slashingtypes.DefaultGenesisState()),
@@ -979,7 +980,7 @@ func TestGenesisSeedQuorum(t *testing.T) {
 		require.NoError(t, applySDKGenesisParams(cdc, state, "uto1", chainID, genesisSeedSlashingParams{SlashFractionDoubleSign: "0.2"}))
 		var governance govv1.GenesisState
 		require.NoError(t, cdc.UnmarshalJSON(state[govtypes.ModuleName], &governance))
-		require.Equal(t, want, governance.Params.Quorum)
+		require.Equal(t, govv1.DefaultParams().Quorum, governance.Params.Quorum)
 	}
 }
 

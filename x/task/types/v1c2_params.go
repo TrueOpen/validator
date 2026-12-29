@@ -232,9 +232,12 @@ func (v VerificationParamsV1) v1GrayProbeOrdersFloor() uint32 {
 // protocol calibrates. Below schema version 3 every C2 field must be unset;
 // the ranges apply once the switch is on.
 func (p TaskParamsV1) validateV1C2Params() error {
+	if err := p.Verification.refuseReservedFields(); err != nil {
+		return err
+	}
 	if p.SchemaVersion < TaskParamsSchemaVersionV3 {
 		if !p.v1C2FieldsUnset() || !p.Verification.lateUnsubmittedFieldsUnset() || !p.Verification.materialLockFieldsUnset() ||
-			!p.Verification.receiptWindowFieldsUnset() {
+			!p.Verification.receiptWindowFieldsUnset() || !p.Verification.recheckFieldsUnset() {
 			return fmt.Errorf("V1 protocol parameters require schema_version %d", TaskParamsSchemaVersionV3)
 		}
 		return nil
@@ -247,6 +250,9 @@ func (p TaskParamsV1) validateV1C2Params() error {
 		return err
 	}
 	if err := p.validateReceiptWindow(); err != nil {
+		return err
+	}
+	if err := p.validateRecheck(); err != nil {
 		return err
 	}
 	if v.CheatReviewAuthority != "" {

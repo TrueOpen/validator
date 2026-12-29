@@ -21,9 +21,15 @@ func (k Keeper) recordSettlementPerformance(ctx context.Context, inputs settleme
 		if err != nil {
 			return err
 		}
+		worker := inputs.Assignment.WinnerWorker
+		if check, err := k.isAdmissionCheckTask(ctx, inputs.Core.TaskId); err != nil {
+			return err
+		} else if check {
+			worker = ""
+		}
 		return k.hubKeeper.RecordSettlementPerformance(ctx, hubtypes.SettlementPerformanceFact{
 			BucketID: bucket, AnchorBucket: anchor, Height: height,
-			Worker:       inputs.Assignment.WinnerWorker,
+			Worker:       worker,
 			WorkerPaid:   facts.Verdict == types.TaskVerdict_TASK_VERDICT_PASS && !inputs.isDisqualified(inputs.Assignment.WinnerWorker),
 			RecordHeight: inputs.Core.CreatedHeight, ReceiptHeight: inputs.Infer.ReceiptHeight,
 			GeneratedTokens: plan.GeneratedTokenCount, Verifiers: verifiers,

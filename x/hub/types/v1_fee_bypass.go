@@ -19,12 +19,14 @@ import "sort"
 // Verifier or a Task Builder sends in the course of an order, its audit and the
 // Builder's bookkeeping. Strictly sorted.
 var RecommendedV1FeeBypassTypeURLs = []string{
+	"/hub.v1.MsgRequestAdmissionCheck",
 	"/task.v1.MsgAttestSlowReceipts",
 	"/task.v1.MsgBatchAttestMaterialReceipts",
 	"/task.v1.MsgBatchSubmitInferReceipts",
 	"/task.v1.MsgBatchSubmitVerifyCommit",
 	"/task.v1.MsgBatchSubmitVerifyResult",
 	"/task.v1.MsgBuilderHeartbeat",
+	"/task.v1.MsgClaimDispatchCompensation",
 	"/task.v1.MsgCommitProbeBatchRoot",
 	"/task.v1.MsgDeclareProbeBatch",
 	"/task.v1.MsgRebutDispatchCompensation",
@@ -49,16 +51,11 @@ var RecommendedV1FeeBypassTypeURLs = []string{
 // has custody accounts adds them to its genesis.
 var CustodyFeeBypassTypeURLs = []string{
 	"/custody.v1.MsgCustodyAcceptCanceller",
-	"/custody.v1.MsgCustodyAllocateBootstrap",
 	"/custody.v1.MsgCustodyApprove",
-	"/custody.v1.MsgCustodyBeneficiary",
-	"/custody.v1.MsgCustodyBuilderPayee",
 	"/custody.v1.MsgCustodyCancel",
 	"/custody.v1.MsgCustodyCancelTimelocked",
-	"/custody.v1.MsgCustodyClaimVested",
 	"/custody.v1.MsgCustodyHotWithdraw",
 	"/custody.v1.MsgCustodyProposeEmergency",
-	"/custody.v1.MsgCustodyRecallBootstrap",
 	"/custody.v1.MsgCustodyReviewPenalties",
 	"/custody.v1.MsgCustodySetLimits",
 	"/custody.v1.MsgCustodySetMembers",

@@ -183,7 +183,7 @@ func (q *dispatchDeadlineQueue) prune(ctx context.Context, height uint64) error 
 			if err != nil {
 				return err
 			}
-			if err := q.k.DispatchClaimByWorker.Remove(ctx, dispatchClaimWorkerKey(state)); err != nil {
+			if err := q.k.unindexDispatchClaimByWorker(ctx, state); err != nil {
 				return err
 			}
 			return q.k.DispatchCompensationClaim.Remove(ctx, types.NewOrderSequenceStateKey(row.SessionId, row.OrderSequence))

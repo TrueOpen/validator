@@ -125,6 +125,7 @@ type Keeper struct {
 	TaskStageHandraiseUnionSegment collections.Map[types.TaskStageSegmentKeyTriple, types.TaskStageHandraiseUnionSegmentState]
 	TaskCandidateFinalizeCursor    collections.Map[types.TaskStageKey, types.TaskCandidateFinalizeCursorState]
 	TaskBuilderSelection           collections.Map[types.TaskKey, internaltypes.TaskBuilderSelectionStoreState]
+	TaskBuilderSetVersion          collections.Map[types.TaskKey, uint64]
 
 	// TaskBucketRef is the reference-count-only side of the versioned governance
 	// parameter buckets: the bodies and the current/pending pointers
@@ -259,6 +260,9 @@ type Keeper struct {
 	// V1PB holds the material-unavailable reports of V1 tasks and the
 	// per-declarer manual outage rows (V1 off-chain wiring, package B).
 	V1PB v1PBStores
+	// V1RC holds the rechecks of unpaid orders and the forced audits
+	// (must_audit_orders, recheck_unpaid_orders).
+	V1RC v1RCStores
 	// testV1ProbeOrderAdmission replaces the probe order admission of a
 	// refusal report in keeper tests whose fixtures hold no real session. It
 	// is nil in every production keeper.
@@ -393,6 +397,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		TaskStageHandraiseUnionSegment: collections.NewMap(sb, types.TaskStageHandraiseUnionSegmentKey, "task_stage_handraise_union_segment", taskStageSlotKeyCodec, codec.CollValue[types.TaskStageHandraiseUnionSegmentState](cdc)),
 		TaskCandidateFinalizeCursor:    collections.NewMap(sb, types.TaskCandidateFinalizeCursorKey, "task_candidate_finalize_cursor", taskStageKeyCodec, codec.CollValue[types.TaskCandidateFinalizeCursorState](cdc)),
 		TaskBuilderSelection:           collections.NewMap(sb, types.TaskBuilderSelectionKey, "task_builder_selection", types.Hash32KeyCodec, codec.CollValue[internaltypes.TaskBuilderSelectionStoreState](cdc)),
+		TaskBuilderSetVersion:          collections.NewMap(sb, types.TaskBuilderSetVersionKey, "task_builder_set_version", types.Hash32KeyCodec, collections.Uint64Value),
 		TaskBucketRef:                  collections.NewMap(sb, types.TaskBucketRefKey, "task_bucket_ref", taskBucketRefKeyCodec, codec.CollValue[types.TaskBucketRefState](cdc)),
 
 		InferReceipt:                        collections.NewMap(sb, types.InferReceiptKey, "infer_receipt", types.Hash32KeyCodec, codec.CollValue[internaltypes.InferReceiptStoreState](cdc)),
@@ -487,6 +492,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 	k.V1C3 = newV1C3Stores(sb, cdc)
 	k.V1C5 = newV1C5Stores(sb, cdc)
 	k.V1PB = newV1PBStores(sb, cdc)
+	k.V1RC = newV1RCStores(sb, cdc)
 	k.Econ = newEconStores(sb, cdc)
 	k.econHookSlot = &econHookSlot{}
 

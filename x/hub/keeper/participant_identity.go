@@ -1262,6 +1262,11 @@ func (k Keeper) removeCortexIdentityOnTerminalBond(ctx context.Context, operator
 	if bond.Status != types.ServiceBondStatusTombstoned && bond.Status != types.ServiceBondStatusExited {
 		return fmt.Errorf("cortex identity can only be retired with a terminal service bond")
 	}
+	// The supports it declared end with the service. An exit without an unbonding
+	// wait comes before they expire.
+	if err := k.deactivateDeclaredSupports(ctx, operatorAddress, types.ModelSupportDeactivateBondBelowMin, sdkContextHeight(sdk.UnwrapSDKContext(ctx))); err != nil {
+		return err
+	}
 	node, err := k.ReadCortexNodeStore(ctx, operatorAddress)
 	if err != nil {
 		if !errors.Is(err, collections.ErrNotFound) {

@@ -38,6 +38,8 @@ type dispatchOrderAdmission struct {
 	pools dispatchPools
 	// followsDraw is set for a fee rule 5 order whose attempts follow the draw.
 	followsDraw bool
+	// admissionCheck is set for the check order of a Worker without weight.
+	admissionCheck bool
 }
 
 // prepareDispatchOrder validates user authority and derives every Task-owned fact

@@ -233,9 +233,13 @@ type v1DrawDecision struct {
 
 // v1DecideDraw applies the audit priorities to one task, in order: a height
 // without any verified beacon audits everything; a pending billing check, an
-// active escalation and the forced-audit flag each audit the task whatever the
-// coin says; everything else is the tiered random draw.
+// active escalation, the Worker's forced audits (must_audit_orders) and the
+// forced-audit flag each audit the task whatever the coin says; everything else is
+// the tiered random draw. The seed of a rechecked order only draws its panel.
 func (k Keeper) v1DecideDraw(ctx context.Context, meta types.TaskAuditMetaState, state types.DrawHeightSeedState, taskSeed []byte, params types.TaskParamsV1) (v1DrawDecision, error) {
+	if meta.RecheckOpen {
+		return v1DrawDecision{sampled: true, rateBps: types.BasisPointsMaximum, trigger: types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RECHECK}, nil
+	}
 	forced := types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_UNSPECIFIED
 	escalationID := uint64(0)
 	switch {
@@ -243,12 +247,24 @@ func (k Keeper) v1DecideDraw(ctx context.Context, meta types.TaskAuditMetaState,
 		meta.BillingAnomalyClass != types.BillingAnomalyClassV1_BILLING_ANOMALY_CLASS_V1_UNSPECIFIED:
 		forced = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING
 	default:
+		check, err := k.isAdmissionCheckTask(ctx, meta.TaskId)
+		if err != nil {
+			return v1DrawDecision{}, err
+		}
+		if check {
+			forced = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_OPS_FORCE
+			break
+		}
 		id, consumed, err := k.v1Hooks().ConsumeEscalationSlot(ctx, meta)
 		if err != nil {
 			return v1DrawDecision{}, err
 		}
 		if consumed {
 			forced, escalationID = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION, id
+		} else if must, err := k.v1TakeMustAudit(ctx, meta, params); err != nil {
+			return v1DrawDecision{}, err
+		} else if must {
+			forced = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_MUST_AUDIT
 		} else if meta.OpsForceAudit {
 			forced = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_OPS_FORCE
 		}
@@ -332,6 +348,9 @@ func (k Keeper) v1DrawTask(ctx context.Context, taskKey types.TaskKey, anchor, h
 		}
 	} else if err := k.V1.DrawHeight.Set(ctx, anchor, state); err != nil {
 		return err
+	}
+	if meta.RecheckOpen {
+		return k.v1RecheckDrawn(ctx, taskKey, meta, params, height)
 	}
 	if !decision.sampled {
 		if err := k.v1ApplyConclusion(ctx, taskKey, V1AuditOutcome{Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS}); err != nil {

@@ -514,3 +514,13 @@ func TestActivateDueBuilderSetReplacementsRejectsAnOrphanedIndexRow(t *testing.T
 	due := f.atHeight(f.leadFor)
 	require.ErrorContains(t, due.keeper.BeginBlocker(due.ctx), "has no pending replacement")
 }
+
+// A ref is looked up through its set, so an unknown set is an error and not "no ref".
+func TestBuilderSetTaskRefOfAnUnknownSet(t *testing.T) {
+	f := newBuilderSetReplacementFixture(t)
+	current, err := f.keeper.CurrentBuilderSet.Get(f.ctx)
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.BuilderSetByIDIndex.Remove(f.ctx, current.BuilderSetId))
+	_, err = f.keeper.HasBuilderSetTaskRef(f.ctx, bytes.Repeat([]byte{1}, 32), current.BuilderSetId)
+	require.ErrorIs(t, err, collections.ErrNotFound)
+}

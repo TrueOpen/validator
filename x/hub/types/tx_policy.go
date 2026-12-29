@@ -79,26 +79,27 @@ var GatewayQuotaMsgTypeURLs = []string{
 	"/task.v1.MsgSubmitInferReceipt",
 }
 
-// ChallengeQuotaMsgTypeURLs are the dispatch challenges a GPU node sends from
-// its allowance.
+// ChallengeQuotaMsgTypeURLs are what a GPU node sends from its allowance: the
+// dispatch challenges, its compensation claims and its request for an admission check.
 var ChallengeQuotaMsgTypeURLs = []string{
+	"/hub.v1.MsgRequestAdmissionCheck",
 	"/task.v1.MsgChallengeDispatchDoubleDispatch",
 	"/task.v1.MsgChallengeDispatchDraw",
 	"/task.v1.MsgChallengeDispatchOmission",
 	"/task.v1.MsgChallengeDispatchSkip",
+	"/task.v1.MsgClaimDispatchCompensation",
 	"/task.v1.MsgReportDispatchRosterUnavailable",
 }
 
-// RecommendedTxPolicyParams is the policy a mainnet starts with, for a business
-// denom of which 1,050 whole tokens are worth one US dollar.
+// RecommendedTxPolicyParams is the policy a mainnet starts with, at 0.005 uusdc per gas.
 func RecommendedTxPolicyParams() TxPolicyParamsV1 {
 	// At least twice the most gas measured for each message on a private chain and
 	// in keeper tests.
 	const reportGas, commitGas, revealGas, receiptGas = 600_000, 800_000, 1_000_000, 1_000_000
 	return TxPolicyParamsV1{
 		RuleVersion:            TxPolicyRuleVersionV1,
-		MinGasPriceNumerator:   21,
-		MinGasPriceDenominator: 4,
+		MinGasPriceNumerator:   1,
+		MinGasPriceDenominator: 200,
 		MaxOrdinaryTxGas:       20_000_000,
 		MaxOrdinaryTxBytes:     256 * 1024,
 		MaxDutyTxGasNode:       receiptGas,
@@ -119,13 +120,6 @@ func RecommendedTxPolicyParams() TxPolicyParamsV1 {
 		CustodyQuotaRefillBlocks:     9_000,
 		MaxCustodyTxGas:              10_000_000,
 	}
-}
-
-// RecommendedTestnetTxPolicyParams is the same policy at 0.005 uusdc per gas.
-func RecommendedTestnetTxPolicyParams() TxPolicyParamsV1 {
-	params := RecommendedTxPolicyParams()
-	params.MinGasPriceNumerator, params.MinGasPriceDenominator = 1, 200
-	return params
 }
 
 // Enabled reports whether blocks enforce the policy.

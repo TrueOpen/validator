@@ -32,7 +32,4 @@ func TestSentByOperator(t *testing.T) {
 	require.NoError(t, f.k.Custodies.Set(f.ctx, 1, custody))
 	require.False(t, f.k.SentByOperator(f.ctx, &types.MsgCustodyApprove{MemberAddress: f.members[0], ProposalId: p.Id}), "a former member")
 	require.False(t, f.k.SentByOperator(f.ctx, &types.MsgCustodyHotWithdraw{CustodyId: 1}), "no hot wallet")
-
-	f.host.enabled = false
-	require.False(t, f.k.SentByOperator(f.ctx, &types.MsgCustodyApprove{MemberAddress: f.members[1], ProposalId: p.Id}))
 }

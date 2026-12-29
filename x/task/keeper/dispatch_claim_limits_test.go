@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
@@ -201,9 +202,7 @@ func TestNoBondIsNeverRefusedForUnbonding(t *testing.T) {
 // window has moved on. Another Worker has its own count.
 func TestWorkerClaimLimitOverAWindow(t *testing.T) {
 	const window, limit = uint64(10), uint32(2)
-	f := newClaimLimitsFixture(t, func(p *types.DispatchParamsV1) {
-		p.WorkerClaimWindowBlocks, p.MaxWorkerClaimsPerWindow = window, limit
-	})
+	f := newClaimLimitsFixture(t, limitClaims(window, limit))
 	var entries []*types.DispatchEntryV1
 	for sequence := uint64(0); sequence < 4; sequence++ {
 		entries = append(entries, f.entry(t, f.signedOrder(t, sequence, f.ownerKey), f.hub.builders[0]))
@@ -239,6 +238,95 @@ func TestWorkerClaimLimitOverAWindow(t *testing.T) {
 	require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
 }
 
+func limitClaims(window uint64, limit uint32) func(*types.DispatchParamsV1) {
+	return func(p *types.DispatchParamsV1) { p.WorkerClaimWindowBlocks, p.MaxWorkerClaimsPerWindow = window, limit }
+}
+
+func (f *dispatchFixture) claimWorkerRows(t *testing.T) (count int) {
+	t.Helper()
+	require.NoError(t, f.keeper.DispatchClaimByWorker.Walk(f.ctx, nil, func(types.DispatchClaimByWorkerKeyTriple) (bool, error) {
+		count++
+		return false, nil
+	}))
+	return count
+}
+
+// A claim above the limit is not due, so it is not admitted without a fee, and is due
+// again when the handler registers it.
+func TestClaimOverTheLimitIsNotDue(t *testing.T) {
+	const window = uint64(10)
+	f := newClaimLimitsFixture(t, limitClaims(window, 1))
+	first := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
+	second := f.entry(t, f.signedOrder(t, 1, f.ownerKey), f.hub.builders[0])
+	due := func(entry *types.DispatchEntryV1) bool {
+		return f.keeper.DispatchClaimDue(f.ctx, &types.MsgClaimDispatchCompensation{Order: entry.SignedOrder, Ticket: entry.WinnerTicket, Accept: entry.Accept, SubmitterAddress: f.worker})
+	}
+	_, deadline := f.i4RecordWindow(t, first)
+	dispatchFixtureHeight(f, deadline+1)
+	require.True(t, due(first))
+	require.True(t, due(second))
+	require.NoError(t, f.claim(first))
+	require.False(t, due(second))
+	require.Error(t, f.claim(second))
+	dispatchFixtureHeight(f, deadline+window)
+	require.False(t, due(second))
+	dispatchFixtureHeight(f, deadline+1+window)
+	require.True(t, due(second))
+	require.NoError(t, f.claim(second))
+}
+
+// A claim that was dismissed still counts until its window has moved on: the limit is
+// on what one Worker registers, whatever became of it.
+func TestDismissedClaimCountsAgainstTheLimit(t *testing.T) {
+	const window = uint64(50)
+	f := newClaimLimitsFixture(t, limitClaims(window, 1))
+	first := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
+	second := f.entry(t, f.signedOrder(t, 1, f.ownerKey), f.hub.builders[0])
+	_, deadline := f.i4RecordWindow(t, first)
+	dispatchFixtureHeight(f, deadline+1)
+	require.NoError(t, f.claim(first))
+	row, err := f.keeper.readDispatchClaim(f.ctx, first.Accept.DispatchTicketHash)
+	require.NoError(t, err)
+	row.Status = types.DispatchCompensationClaimStatusV1_DISPATCH_COMPENSATION_CLAIM_STATUS_V1_DISMISSED
+	row.XResolvedHeight = &types.DispatchCompensationClaimState_ResolvedHeight{ResolvedHeight: deadline + 2}
+	require.NoError(t, f.keeper.writeDispatchClaim(f.ctx, row))
+	require.Equal(t, 1, f.claimWorkerRows(t))
+	dispatchFixtureHeight(f, deadline+window)
+	require.Error(t, f.claim(second))
+	dispatchFixtureHeight(f, deadline+1+window)
+	require.NoError(t, f.claim(second))
+	require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
+}
+
+// With the limit off a claim leaves no row of the index, and with it on the row costs a
+// transaction no gas. Rows that are left when the limit is turned off go with their
+// claims.
+func TestClaimWorkerIndexIsFreeAndOnlyKeptWithTheLimit(t *testing.T) {
+	cost := func(mutate func(*types.DispatchParamsV1)) (*dispatchFixture, *types.DispatchEntryV1, uint64) {
+		f := newClaimLimitsFixture(t, mutate)
+		entry := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
+		require.NoError(t, f.claimAfterDeadline(t, entry))
+		row, err := f.keeper.readDispatchClaim(f.ctx, entry.Accept.DispatchTicketHash)
+		require.NoError(t, err)
+		ctx := sdk.UnwrapSDKContext(f.ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
+		require.NoError(t, f.keeper.writeDispatchClaim(sdk.WrapSDKContext(ctx), row))
+		return f, entry, ctx.GasMeter().GasConsumed()
+	}
+	off, _, offGas := cost(func(*types.DispatchParamsV1) {})
+	on, entry, onGas := cost(limitClaims(10, 5))
+	require.Zero(t, off.claimWorkerRows(t))
+	require.Equal(t, 1, on.claimWorkerRows(t))
+	require.NotZero(t, offGas)
+	require.Equal(t, offGas, onGas)
+
+	on.bumpTaskParams(t, func(p *types.TaskParamsV1) { limitClaims(0, 0)(&p.Dispatch) })
+	row, err := on.keeper.readDispatchClaim(on.ctx, entry.Accept.DispatchTicketHash)
+	require.NoError(t, err)
+	runDispatchFixtureQueue(t, on, dispatchClaimMaturity, row.RebuttalDeadlineHeight+1)
+	require.Zero(t, on.claimWorkerRows(t))
+	require.NoError(t, on.keeper.EnsureDispatchInvariant(on.ctx))
+}
+
 // Without the limit nothing is counted.
 func TestWorkerClaimsAreUnlimitedAtDefaults(t *testing.T) {
 	f := newDispatchFixtureAtHeight(t, claimLimitsFixtureHeight)
@@ -256,29 +344,24 @@ func TestWorkerClaimsAreUnlimitedAtDefaults(t *testing.T) {
 // The Worker index follows its claim: one row while the claim is kept, none after.
 func TestClaimWorkerIndexIsRemovedWithItsClaim(t *testing.T) {
 	f := newDispatchFixture(t)
+	f.bumpTaskParams(t, func(p *types.TaskParamsV1) { limitClaims(10, 5)(&p.Dispatch) })
 	entry := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
-	rows := func() (count int) {
-		require.NoError(t, f.keeper.DispatchClaimByWorker.Walk(f.ctx, nil, func(types.DispatchClaimByWorkerKeyTriple) (bool, error) {
-			count++
-			return false, nil
-		}))
-		return count
-	}
 	claim := dispatchFixtureClaim(t, f, entry, 144)
-	require.Equal(t, 1, rows())
+	require.Equal(t, 1, f.claimWorkerRows(t))
 	runDispatchFixtureQueue(t, f, dispatchClaimMaturity, claim.RebuttalDeadlineHeight+1)
-	require.Equal(t, 1, rows())
+	require.Equal(t, 1, f.claimWorkerRows(t))
 	prune, _, found, err := nextSweepRow(f.ctx, f.keeper, f.keeper.DispatchClaimPrune, nil, pairHeight[[]byte], ^uint64(0))
 	require.NoError(t, err)
 	require.True(t, found)
 	runDispatchFixtureQueue(t, f, dispatchClaimPruning, prune.K1())
-	require.Zero(t, rows())
+	require.Zero(t, f.claimWorkerRows(t))
 }
 
 // A genesis import fills the Worker index from the claims, so the count goes on
 // where it was. A row without its claim fails the invariant.
 func TestClaimWorkerIndexIsRebuiltAtGenesisImport(t *testing.T) {
 	f := newDispatchFixture(t)
+	f.bumpTaskParams(t, func(p *types.TaskParamsV1) { limitClaims(10, 5)(&p.Dispatch) })
 	entry := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
 	claim := dispatchFixtureClaim(t, f, entry, 144)
 	genesis, err := f.keeper.ExportGenesis(f.ctx)

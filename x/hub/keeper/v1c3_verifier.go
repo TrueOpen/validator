@@ -22,9 +22,10 @@ import (
 
 // V1VerifierBond returns the operator's service bond as the panel draw sees it.
 // effective_active_bond, which the draw checks, includes the usable bootstrap
-// funds. active_bond stays the real bond: a reference Verifier needs one of its
-// own, and its check reads that field. The result is a view, never to be written
-// back.
+// funds but not the waived bond: a node without a bond has no seat on a panel, because
+// a wrong vote would cost it nothing. active_bond stays the real bond: a reference
+// Verifier needs one of its own, and its check reads that field. The result is a view,
+// never to be written back.
 func (k Keeper) V1VerifierBond(ctx context.Context, operatorAddress string) (types.ServiceBondState, bool, error) {
 	bond, exists, err := k.loadServiceBond(ctx, operatorAddress)
 	if err != nil || !exists {

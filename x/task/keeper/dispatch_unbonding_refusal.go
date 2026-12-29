@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -39,13 +40,17 @@ func refusedForOwnUnbonding(bond hubtypes.ServiceBondSnapshot, refuse func(hubty
 // onTimeWinnerRefusal turns the refusal of an ineligible winner into RECORD_LATE
 // when the record is past its deadline. The Task Builder missed the deadline, and
 // what became of the Worker's bond since then neither excludes the ticket from
-// compensation nor is a fault. params are those the Session froze.
-func onTimeWinnerRefusal(err error, order types.TaskOrderV3, ticket *types.DispatchTicketV1, params types.DispatchParamsV1, height uint64) error {
+// compensation nor is a fault. Another refusal keeps its own code.
+func (k Keeper) onTimeWinnerRefusal(ctx context.Context, err error, order types.TaskOrderV3, ticket *types.DispatchTicketV1, height uint64) error {
 	var ineligible *dispatchWinnerIneligibleError
 	if !errors.As(err, &ineligible) {
 		return err
 	}
-	deadline, _, boundsErr := dispatchWindowBounds(order.EarliestSubmitHeight, ticket.BoundChangeHeight, params.RecordDeadlineBlocks, params.DispatchCompensationClaimWindowBlocks)
+	params, paramsErr := k.ParamsForSession(ctx, order.SessionId)
+	if paramsErr != nil {
+		return paramsErr
+	}
+	deadline, _, boundsErr := dispatchWindowBounds(order.EarliestSubmitHeight, ticket.BoundChangeHeight, params.Dispatch.RecordDeadlineBlocks, params.Dispatch.DispatchCompensationClaimWindowBlocks)
 	if boundsErr != nil {
 		return invalidDispatchTicket(boundsErr.Error())
 	}

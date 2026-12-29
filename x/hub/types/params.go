@@ -213,6 +213,9 @@ func (p HubParamsV2) Validate() error {
 	if err := validateStepFailureLimit(p); err != nil {
 		return err
 	}
+	if err := validateNoBondParams(p); err != nil {
+		return err
+	}
 	if err := validateV1C3ServiceParams(p); err != nil {
 		return err
 	}
@@ -714,7 +717,7 @@ func canonicalHubParamsValues(p HubParamsV2) []canonicalHubParamsValue {
 			hubParamsScalar(shared.Uint32BE(p.Model.MaxRepoTypeBytes)), hubParamsScalar(shared.Uint32BE(p.Model.MaxManifestUriBytes)),
 		),
 		canonicalDispatchWeightParams(p.DispatchWeight),
-	}, append(economicsCanonicalValues(p), stepFailureLimitCanonicalValues(p)...)...)
+	}, append(append(economicsCanonicalValues(p), stepFailureLimitCanonicalValues(p)...), noBondCanonicalValues(p)...)...)
 }
 
 func HubParamsHash(chainID string, version uint64, params HubParamsV2) ([]byte, error) {
@@ -775,7 +778,7 @@ func GenesisOnlyHubParamsChanged(current, next HubParamsV2) (GenesisOnlyHubParam
 		current.Bridge.BridgeBootstrapMaxGas != next.Bridge.BridgeBootstrapMaxGas:
 		return GenesisOnlyHubParamsField{Name: "bridge.frozen"}, true
 	default:
-		return GenesisOnlyHubParamsField{}, false
+		return noBondGenesisOnlyChanged(current, next)
 	}
 }
 
