@@ -313,6 +313,10 @@ func (k Keeper) v1UnpaidRoutingFee(ctx context.Context, taskKey types.TaskKey) (
 		// The gateway would not have had it from the settlement either.
 		return 0, "", nil
 	}
+	if meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RECHECK {
+		// Its settlement paid the fee; only the Worker's earnings were refunded.
+		return 0, "", nil
+	}
 	// Only a refunded task leaves its routing fee unpaid.
 	switch meta.Conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT,
@@ -396,6 +400,11 @@ func (k Keeper) v1RemovePendingEffect(ctx context.Context, effect types.PendingC
 			if err := k.V1C2.PendingByTrigger.Remove(ctx, types.NewTaskKey(effect.TriggerTaskId)); err != nil {
 				return err
 			}
+		}
+	}
+	if !effect.KeepBatch {
+		if err := k.v1RecheckEffectResolved(ctx, workerKey, effect.TriggerPeriod); err != nil {
+			return err
 		}
 	}
 	if !effect.BatchHoldApplied {
@@ -685,6 +694,16 @@ func (k Keeper) v1ForfeitTriggerBatch(ctx context.Context, hub V1ConsequenceHubK
 	case workerBatchForfeited(batch.Status):
 		return 0, 0, nil
 	case batch.Status == batchSettled:
+		// What the batch still holds goes first, whatever the bond can pay.
+		held, err := k.v1RecheckForfeitHeld(ctx, &batch)
+		if err != nil {
+			return 0, 0, err
+		}
+		if held != 0 {
+			if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
+				return 0, 0, err
+			}
+		}
 		paid, err := shared.ParseAmount(types.V1Amount(batch.PaidAmount))
 		if err != nil {
 			return 0, 0, err
@@ -694,7 +713,7 @@ func (k Keeper) v1ForfeitTriggerBatch(ctx context.Context, hub V1ConsequenceHubK
 			return 0, 0, err
 		}
 		if paid <= already {
-			return 0, 0, nil
+			return held, 0, nil
 		}
 		result, err := k.v1ApplyPenalty(ctx, hub, hubtypes.V1WorkerPenaltyRequest{
 			OperatorAddress: effect.Worker, TaskID: triggerTask, SourceID: v1PenaltySourceID(sdkChainID(ctx), effect.EffectId, 1),
@@ -708,8 +727,12 @@ func (k Keeper) v1ForfeitTriggerBatch(ctx context.Context, hub V1ConsequenceHubK
 		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
 			return 0, 0, err
 		}
-		return 0, result.Applied, nil
+		return held, result.Applied, nil
 	default:
+		held, err := k.v1RecheckForfeitHeld(ctx, &batch)
+		if err != nil {
+			return 0, 0, err
+		}
 		due, err := shared.ParseAmount(batch.WorkerDue)
 		if err != nil {
 			return 0, 0, err
@@ -752,7 +775,7 @@ func (k Keeper) v1ForfeitTriggerBatch(ctx context.Context, hub V1ConsequenceHubK
 		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
 			return 0, 0, err
 		}
-		return due, 0, nil
+		return held + due, 0, nil
 	}
 }
 

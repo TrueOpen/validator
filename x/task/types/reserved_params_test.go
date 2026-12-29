@@ -13,15 +13,6 @@ import (
 func TestReservedParametersAreRefused(t *testing.T) {
 	require.NoError(t, DefaultTaskParamsV2().Validate())
 	for name, set := range map[string]func(*TaskParamsV1){
-		"209":         func(p *TaskParamsV1) { p.Verification.MustAuditOrders = 1 },
-		"211":         func(p *TaskParamsV1) { p.Verification.MustAuditOrdersMax = 1 },
-		"212":         func(p *TaskParamsV1) { p.Verification.RecheckUnpaidOrders = 1 },
-		"213":         func(p *TaskParamsV1) { p.Verification.MustAuditNetworkMaxOpen = 1 },
-		"240":         func(p *TaskParamsV1) { p.Verification.RecheckMaxOrderAgeBlocks = 1 },
-		"241":         func(p *TaskParamsV1) { p.Verification.RecheckHoldMaxBlocks = 1 },
-		"242":         func(p *TaskParamsV1) { p.Verification.RecheckCountReferenceReports = 1 },
-		"243":         func(p *TaskParamsV1) { p.Verification.MustAuditDecayBlocks = 1 },
-		"244":         func(p *TaskParamsV1) { p.Verification.RecheckUnseatedReferenceReports = 1 },
 		"246":         func(p *TaskParamsV1) { p.Verification.TimeoutFaultRule = 1 },
 		"247":         func(p *TaskParamsV1) { p.Verification.MaterialPauseBlocks = 1 },
 		"248":         func(p *TaskParamsV1) { p.Verification.MaterialPauseWindowBlocks = 1 },
@@ -52,8 +43,6 @@ func TestReservedParametersAreRefused(t *testing.T) {
 
 func TestReservedGenesisIsRefused(t *testing.T) {
 	require.NoError(t, GenesisState{}.refuseReservedGenesis())
-	require.NoError(t, GenesisState{Recheck: &RecheckGenesisState{}}.refuseReservedGenesis())
-	require.Error(t, GenesisState{Recheck: &RecheckGenesisState{MustAudits: []WorkerMustAuditState{{}}}}.refuseReservedGenesis())
 	require.Error(t, GenesisState{WorkerRefusedReceiptCounts: []WorkerRefusedReceiptCountState{{}}}.refuseReservedGenesis())
 	require.Error(t, GenesisState{RefusedReceiptTaskIds: [][]byte{{1}}}.refuseReservedGenesis())
 }

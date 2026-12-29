@@ -43,12 +43,45 @@
   - Set the height only when every active Builder states rule 1 in its records.
     A Builder that does not know the later rule has its records refused from the
     height on, and owes compensation for the tickets it sent.
+  - A genesis may carry any height. Every Builder then has to know the later rule
+    from its first order.
   - While stakeless admission is on, a record whose later pass starts at a
     lower rank is accepted; earlier versions refuse it.
 - **Consensus-breaking: a closer bound on the handraise roots of an omission
   proof.** Same plan, in force from the upgrade. A root newer than the round's
   own counts for the last round only, and has to be ten blocks below
   `earliest_submit_height` instead of two.
+- **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
+  the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
+  is signed by the service address, which holds no funds. It is free only alone in its
+  transaction and while the chain would register it; an unfounded, repeated or late
+  claim is refused before it runs. Under the transaction policy it also draws on the
+  Worker's challenge allowance. A running chain also adds it to
+  `fee_bypass_type_urls`. Consensus-breaking where the transaction policy is on.
+
+- **Service bond query reports the amounts dispatch admission uses.**
+  `Query/ServiceBond` returns `admission`: the effective bond, the available bond
+  and the bond floor by resource tier of the operator, from the same functions
+  dispatch admission calls, a waived bond included, and the bootstrap funds in it
+  with the time from which they no longer count. Query only; no change to state,
+  parameters or consensus.
+- **GPU nodes without a bond, as a parameter.** New Hub parameter group `no_bond`
+  (schema version 4). While `waived_bond` is set the chain credits every registered GPU
+  node with it: registration, membership, support, weight, liability and tier floors
+  count it like a bond. It belongs to nobody, so no slash base, no voting power and no
+  seat on a verification panel counts it. It is set in a genesis or by an upgrade
+  handler only, excludes `dispatch_weight.stakeless_admission`, and is refused by the
+  check of a mainnet genesis. While it is set, an omission claim needs a member that is
+  still in service. A node without a bond that has unfinished tasks cannot leave where
+  `service.unbond_requires_no_open_tasks` is on. With `no_bond.admission_check_rule` 1 a
+  Worker gets orders of a model only after a check order of it was verified
+  (`MsgRequestAdmissionCheck`, queries `AdmissionCheck` and `AdmissionChecks`); a check
+  order brings no penalty. A jailed node keeps its checks and may ask for one with its
+  service address, whose protocol messages now carry no fee during a jail either.
+  `previous_key_revoked` of a genesis is refused: this version does not have that rule.
+  Consensus-breaking; a chain without the group keeps its parameter hash.
+  Pinned wire 0e00282a.
+
 - **The version of a Builder set is kept with the task.** The terminal summary
   takes it from the task instead of the Hub. New store row
   `task_builder_set_version`, removed with the task. Consensus-breaking; not in
@@ -65,7 +98,7 @@
 
 - **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
   and messages of rules that this version does not have yet are refused: Task
-  verification 209, 211-213, 240-244, 246-249 and 251, dispatch 33-35, fee 16
+  verification 246-249 and 251, dispatch 33-35, fee 16
   and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
   `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
   enabled. The params hash frames every one of these groups and is compared with
@@ -85,6 +118,21 @@
   - Under mode 1 the chain accepts `DispatchTicketV1.issue_height` and
     `answer_by_ms` and `DispatchAcceptV1.input_held`, and stores them with the
     task. An order under mode 0 with one of these fields is refused.
+- **Consensus-breaking: audits of unpaid orders.** Upgrade plan
+  `v0.6.20-task-lifecycle`. Nine Task parameters under `verification`, all 0 in every
+  existing parameter body, which changes nothing.
+  - `recheck_unpaid_orders`: when the audit of an order ends without its material, up to
+    this many unpaid orders of the same Worker that were not sampled are audited too.
+    Their earnings wait outside the batch meanwhile. An order that passes is paid, one
+    that ends without its material is refunded to the user, and the stake of the Worker
+    is not touched for it.
+  - `must_audit_orders`: the next orders of that Worker are audited whatever the draw
+    says. The count grows with further such orders and decays.
+  - `material_lock_rule` 1 needs both parameters.
+  - New queries `RecheckOrder` and `WorkerRecheck`; `recheck_possible` in the audit
+    material query says whether an order that was not sampled can still be audited.
+  - A refund after a recheck does not change what x/emission recorded for the order.
+    This has to be added before the native token is turned on.
 - **A receipt the Worker submits itself waits for the Task Builder.** Upgrade
   plan `v0.6.20-task-lifecycle`. Task parameter `verification.receipt_pending_blocks`, set together with
   `receipt_worker_window_blocks`; 0, the value of every existing parameter body,

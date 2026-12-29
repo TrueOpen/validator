@@ -58,7 +58,7 @@ func (k Keeper) dispatchRecordToStore(state types.DispatchRecordState) (internal
 		VrfEpoch: state.VrfEpoch, EarliestSubmitHeight: state.EarliestSubmitHeight, VrfOutput: bytes.Clone(state.VrfOutput), VrfProof: bytes.Clone(state.VrfProof),
 		RandomnessScheme: int32(state.RandomnessScheme), WinnerRound: state.WinnerRound, StickyAnchorSequence: state.StickyAnchorSequence,
 		StickyRunCount: state.StickyRunCount, StickyApplied: state.StickyApplied, Winner: winner, RecordedHeight: state.RecordedHeight,
-		AcceptedEntryDigest: bytes.Clone(state.AcceptedEntryDigest), ClaimWindowCloseHeight: state.ClaimWindowCloseHeight, ServiceAuthorizationNonce: state.ServiceAuthorizationNonce, BoundChangeHeight: state.BoundChangeHeight,
+		AcceptedEntryDigest: bytes.Clone(state.AcceptedEntryDigest), ClaimWindowCloseHeight: state.ClaimWindowCloseHeight, ServiceAuthorizationNonce: state.ServiceAuthorizationNonce, BoundChangeHeight: state.BoundChangeHeight, AdmissionCheck: state.AdmissionCheck,
 	}
 	if state.StickySnapshot == nil {
 		return empty, fmt.Errorf("dispatch record lacks its pre-admission sticky snapshot")
@@ -107,7 +107,7 @@ func (k Keeper) ProjectDispatchRecordStore(stored internaltypes.DispatchRecordSt
 		VrfEpoch: stored.VrfEpoch, EarliestSubmitHeight: stored.EarliestSubmitHeight, VrfOutput: bytes.Clone(stored.VrfOutput), VrfProof: bytes.Clone(stored.VrfProof),
 		RandomnessScheme: types.DispatchRandomnessSchemeV1(stored.RandomnessScheme), WinnerRound: stored.WinnerRound, StickyAnchorSequence: stored.StickyAnchorSequence,
 		StickyRunCount: stored.StickyRunCount, StickyApplied: stored.StickyApplied, Winner: winner, RecordedHeight: stored.RecordedHeight,
-		AcceptedEntryDigest: bytes.Clone(stored.AcceptedEntryDigest), ClaimWindowCloseHeight: stored.ClaimWindowCloseHeight, ServiceAuthorizationNonce: stored.ServiceAuthorizationNonce, BoundChangeHeight: stored.BoundChangeHeight,
+		AcceptedEntryDigest: bytes.Clone(stored.AcceptedEntryDigest), ClaimWindowCloseHeight: stored.ClaimWindowCloseHeight, ServiceAuthorizationNonce: stored.ServiceAuthorizationNonce, BoundChangeHeight: stored.BoundChangeHeight, AdmissionCheck: stored.AdmissionCheck,
 	}
 	if stored.StickySnapshot == nil {
 		return types.DispatchRecordState{}, fmt.Errorf("stored dispatch sticky snapshot is nil")

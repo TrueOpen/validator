@@ -101,7 +101,7 @@ func genesisCandidateOperators(gs GenesisState) ([]genesisCandidateOperator, err
 		if !exists {
 			return nil, fmt.Errorf("cortex node %s has no service bond", node.OperatorAddress)
 		}
-		if !genesisCandidateEligible(node, bond) {
+		if !genesisCandidateEligible(gs.Params, node, bond) {
 			continue
 		}
 		raw, err := sdk.AccAddressFromBech32(node.OperatorAddress)
@@ -119,8 +119,8 @@ func genesisCandidateOperators(gs GenesisState) ([]genesisCandidateOperator, err
 	return operators, nil
 }
 
-func genesisCandidateEligible(node CortexNodeState, bond ServiceBondState) bool {
-	if node.ServiceKeyStatus != ServiceKeyStatusActive || EffectiveActiveBond(bond, GenesisEpoch) == 0 {
+func genesisCandidateEligible(params HubParamsV2, node CortexNodeState, bond ServiceBondState) bool {
+	if node.ServiceKeyStatus != ServiceKeyStatusActive || EffectiveActiveBond(bond, GenesisEpoch) == 0 && params.WaivedBondUnits() == 0 {
 		return false
 	}
 	switch bond.Status {
@@ -192,7 +192,7 @@ func validateCandidateSlotGenesisCoverage(
 
 	for operator, node := range nodes {
 		bond, exists := bonds[operator]
-		if !exists || !genesisCandidateEligible(node, bond) {
+		if !exists || !genesisCandidateEligible(gs.Params, node, bond) {
 			continue
 		}
 		current, exists := currentByOperator[operator]

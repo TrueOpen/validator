@@ -38,6 +38,17 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 	if !v1TaskEnabled(params) {
 		return nil
 	}
+	if params.Verification.RecheckOn() {
+		// Before the material reports of the task are removed.
+		if err := k.v1RecheckOriginConcluded(ctx, meta, params, height); err != nil {
+			return err
+		}
+	}
+	if meta.TriggerKind != types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RECHECK {
+		if err := k.v1NoteMustAuditDelivery(ctx, meta, params); err != nil {
+			return err
+		}
+	}
 	worker, err := k.v1WorkerKey(meta.Worker)
 	if err != nil {
 		return err
@@ -50,6 +61,11 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 		if err := k.v1CloseMaterial(ctx, taskKey, meta, height); err != nil {
 			return err
 		}
+	}
+	if check, err := k.isAdmissionCheckTask(ctx, taskKey); err != nil {
+		return err
+	} else if check {
+		return k.concludeAdmissionCheck(ctx, taskKey, modelID, meta.Worker, admissionCheckReason(meta.Conclusion), height)
 	}
 	escalation, escalationActive, err := k.v1Escalation(ctx, worker)
 	if err != nil {

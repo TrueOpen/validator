@@ -77,6 +77,11 @@ func (b feeExemptTestBuilders) IsActiveTaskBuilderService(ctx context.Context, s
 	return b[submitter]
 }
 
+// DispatchClaimDue: the test takes a claim with a ticket for one that is due.
+func (b feeExemptTestBuilders) DispatchClaimDue(_ context.Context, msg *tasktypes.MsgClaimDispatchCompensation) bool {
+	return msg.Ticket != nil
+}
+
 // feeExemptTestCustody are the signers of custody accounts. A review is urgent for
 // the account it names, whose threshold is 3.
 type feeExemptTestCustody map[string]bool
@@ -251,6 +256,19 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.verifier, 300_000, commitMsg(t, f.verifier)), false), "Verifier commit")
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.worker, 300_000, materialMsg(t, f.worker)), false), "Worker material receipt")
 	require.NoError(t, f.run(ctx, zeroFeeTx(f.builder, 2_000_000, recordMsg(t, f.builder)), false), "Builder record")
+	// A Worker's compensation claim is free only while it is due, alone, and with the gas it needs.
+	worker, err := feeExemptTestCodec.BytesToString(f.worker)
+	require.NoError(t, err)
+	due := &tasktypes.MsgClaimDispatchCompensation{SubmitterAddress: worker, Ticket: &tasktypes.DispatchTicketV1{}}
+	require.NoError(t, f.run(ctx, zeroFeeTx(f.worker, 300_000, due), false))
+	for name, tx := range map[string]feeExemptTestTx{
+		"not due":      zeroFeeTx(f.worker, 300_000, &tasktypes.MsgClaimDispatchCompensation{SubmitterAddress: worker}),
+		"two claims":   zeroFeeTx(f.worker, 300_000, due, due),
+		"too few gas":  zeroFeeTx(f.worker, minFreeClaimGas-1, due),
+		"another role": zeroFeeTx(f.verifier, 300_000, due),
+	} {
+		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+	}
 	// The Worker/Builder message admits either role.
 	infer := func(signer []byte) sdk.Msg {
 		s, _ := feeExemptTestCodec.BytesToString(signer)
