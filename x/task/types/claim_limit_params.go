@@ -34,12 +34,31 @@ func (p DispatchParamsV1) validateClaimLimits() error {
 const MaxWorkerClaimsPerWindowLimit = uint32(1_000)
 
 // claimLimitCanonicalFields frames fields 33 to 35 together, when one of them is
-// set: a body recorded before they existed keeps its hash. The last of them is the
-// only four-byte field that can end the frame, so a body with the group never has
-// the bytes of one without it.
+// set: a body recorded before they existed keeps its hash. No other optional group has
+// their frame shape, so a body with the group never has the bytes of one without it.
 func claimLimitCanonicalFields(p DispatchParamsV1) []shared.CanonicalFieldV1 {
 	if p.UnbondingClaimExclusionHeight == 0 && p.WorkerClaimWindowBlocks == 0 && p.MaxWorkerClaimsPerWindow == 0 {
 		return nil
 	}
 	return shared.RawCanonicalFieldsV1(shared.Uint64BE(p.UnbondingClaimExclusionHeight), shared.Uint64BE(p.WorkerClaimWindowBlocks), shared.Uint32BE(p.MaxWorkerClaimsPerWindow))
+}
+
+// MaxOmissionChargesPerOrderLimit is the highest limit of fields 36 and 37. A higher
+// one would limit nothing in practice.
+const MaxOmissionChargesPerOrderLimit = uint32(1_000)
+
+func (p DispatchParamsV1) validateOmissionLimits() error {
+	if p.MaxOmissionPenaltiesPerOrder > MaxOmissionChargesPerOrderLimit || p.MaxOmissionCompensationsPerOrder > MaxOmissionChargesPerOrderLimit {
+		return fmt.Errorf("dispatch.max_omission_penalties_per_order and max_omission_compensations_per_order may not exceed %d", MaxOmissionChargesPerOrderLimit)
+	}
+	return nil
+}
+
+// omissionLimitCanonicalFields frames fields 36 and 37 together, when one of them is
+// set, after every other field. No other optional group is two four-byte fields.
+func omissionLimitCanonicalFields(p DispatchParamsV1) []shared.CanonicalFieldV1 {
+	if p.MaxOmissionPenaltiesPerOrder == 0 && p.MaxOmissionCompensationsPerOrder == 0 {
+		return nil
+	}
+	return shared.RawCanonicalFieldsV1(shared.Uint32BE(p.MaxOmissionPenaltiesPerOrder), shared.Uint32BE(p.MaxOmissionCompensationsPerOrder))
 }

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Consensus-breaking: limits of the omission charges of one order.** Task parameters
+  `dispatch.max_omission_penalties_per_order` and
+  `dispatch.max_omission_compensations_per_order` limit how many times the penalty of an
+  omission and the compensation of one Worker all upheld omission challenges against one
+  order add up to. Zero, the default, is no limit and changes nothing: no params hash,
+  no state, no gas. What was in fact taken and paid counts, first come first served, and
+  the two limits do not affect each other. A challenge beyond a limit is upheld and
+  recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
+  then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
+  recorded with. Pinned wire 0de3800a.
+
 - **Consensus-breaking: limits of the dispatch compensation.** Off while the
   parameters below are zero, which is the default. A chain that leaves them at zero
   keeps its params hash, its state and the gas of every transaction. The chain reads
