@@ -22,6 +22,50 @@
     moved on, and can be sent again in its claim window. A dismissed claim still counts.
     The new index `dispatch_claim_by_worker` has the claims written while the limit is
     on; a genesis import with the limit on fills it from all claims.
+- **Consensus-breaking: a winner refused for its open orders is refused alone.**
+  Ships with the next coordinated upgrade; no migration, store or module version
+  change. All validators have to change versions at the same height.
+  - A winner at `unstaked_inflight_cap` gets the receipt that leaves its ticket
+    out of dispatch compensation. It is neither a fault nor a counted refusal, and
+    the other records of the batch go on. This needs stakeless admission.
+  - With `no_bond.waived_bond` set, the same holds for a winner whose bond would
+    cover the order if nothing of it were reserved. A bond too small in itself,
+    unbonding or tombstoned is still a fault. With the amount at 0 nothing changes.
+- **Consensus-breaking: every round of an order can start at the first rank of
+  the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
+  module version change. All validators have to change versions at the upgrade
+  height. While the height is unset a dispatch challenge and a compensation
+  rebuttal use the same gas as before. A chain that has already executed a plan
+  of this name needs a new one.
+  - New Task parameter `dispatch.full_walk_height`, 0 for unset. At 0 orders are
+    dispatched as before and the parameter hash is the same.
+  - Orders with an `earliest_submit_height` at or above it are dispatched again
+    from rank 0, over the members not asked yet. A draw challenge then counts
+    every rank up to the last one asked in the last round. Voided and revoked
+    attempts count towards `max_skips` for these orders.
+  - `DispatchRecordV1.walk_rule` states the rule the Builder followed: unset or
+    1 below the height, 2 from it on. A record that states the wrong rule is
+    refused on its own.
+  - The chain reads the current value, not the one a session froze. The height
+    has to be set at least 28800 blocks ahead, and cannot be moved or cleared
+    within 28800 blocks of it or after it.
+  - Set the height only when every active Builder states rule 1 in its records.
+    A Builder that does not know the later rule has its records refused from the
+    height on, and owes compensation for the tickets it sent.
+  - A genesis may carry any height. Every Builder then has to know the later rule
+    from its first order.
+  - While stakeless admission is on, a record whose later pass starts at a
+    lower rank is accepted; earlier versions refuse it.
+- **Consensus-breaking: a closer bound on the handraise roots of an omission
+  proof.** Same plan, in force from the upgrade. A root newer than the round's
+  own counts for the last round only, and has to be ten blocks below
+  `earliest_submit_height` instead of two.
+- **`noded validator-change`.** Prepares the proposal that adds or removes one validator:
+  `candidate` prints the public data of a new one, `add` and `remove` write the file for
+  `tx gov submit-proposal`. The steps are in `docs/runbooks/validator_change.md`.
+- **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
+  `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
+  what a node earns and stays a parameter of the genesis and of governance.
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
@@ -50,6 +94,8 @@
   (`MsgRequestAdmissionCheck`, queries `AdmissionCheck` and `AdmissionChecks`); a check
   order brings no penalty. A jailed node keeps its checks and may ask for one with its
   service address, whose protocol messages now carry no fee during a jail either.
+  While `waived_bond` is set, the service address of a new GPU node or gateway, and the
+  new one of a key rotation once it is in force, gets an account.
   `previous_key_revoked` of a genesis is refused: this version does not have that rule.
   Consensus-breaking; a chain without the group keeps its parameter hash.
   Pinned wire 0e00282a.
@@ -65,6 +111,9 @@
   fee rule 5, is refused. The upgrade adds the stores of `x/custody` and `x/timelock` and puts Hub parameter schema
   version 4 in force. The `economics` section of a genesis seed writes the values of a
   mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
+  A seeded model can carry its audit configuration and needs no registration fee, so a
+  chain can start with models and without a coin. The shielded pool starts paused; a
+  mainnet genesis that leaves it open is refused.
   The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
   with another price is refused.
 

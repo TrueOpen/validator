@@ -94,6 +94,47 @@ func TestUnbondingRefusalExcludesCompensationFromItsHeight(t *testing.T) {
 	}
 }
 
+// A record of a Worker that its open orders leave no room keeps the rules of both cases:
+// in time it leaves the receipt and no fault, late it leaves neither from the height on,
+// and a bond short by what it is unbonding is an unbonding.
+func TestRecordOfAFullWorkerFromTheExclusionHeight(t *testing.T) {
+	const (
+		full      = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT
+		unbonding = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING
+	)
+	for name, tc := range map[string]struct {
+		height, late, unbonding uint64
+		receipt                 types.DispatchWinnerIneligibleReasonV1
+	}{
+		"in time":                 {height: 1, receipt: full},
+		"in time, unbonding":      {height: 1, unbonding: 1_000_000, receipt: unbonding},
+		"late":                    {height: 1, late: 1},
+		"late, unbonding":         {height: 1, late: 1, unbonding: 1_000_000},
+		"in time, height unset":   {receipt: full},
+		"unbonding, height unset": {unbonding: 1_000_000, receipt: full},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newClaimLimitsFixture(t, excludeUnbondingFrom(tc.height))
+			f.hub.waivedBond, f.hub.pendingUnbonding = 4_000_000, tc.unbonding
+			f.hub.reservePerDuty, f.hub.inflight = 1_500_000, 2
+			entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
+			_, deadline := f.i4RecordWindow(t, entry)
+			dispatchFixtureHeight(f, deadline+tc.late)
+			response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0], Entries: []*types.DispatchRecordEntryV1{dispatchEntryItem(entry)}})
+			require.NoError(t, err)
+			require.Empty(t, f.hub.roleFaults)
+			require.Empty(t, f.hub.ineligibleCounts)
+			if tc.receipt != 0 {
+				f.requireRefusedWithReceipt(t, entry, response.Results[0], tc.receipt)
+				requireNotClaimable(t, f, entry, f.claimAfterDeadline(t, entry))
+				return
+			}
+			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, response.Results[0].RejectCode)
+			requireClaimed(t, f, entry, f.claimAfterDeadline(t, entry))
+		})
+	}
+}
+
 // Refusals the winner did not bring about by unbonding are compensated as before.
 func TestOtherBondRefusalsStillCarryCompensation(t *testing.T) {
 	for name, refuse := range map[string]func(*dispatchFixture){

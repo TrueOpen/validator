@@ -37,7 +37,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err != nil {
 		return admission, state, liability, invalidDispatchTicket(err.Error())
 	}
-	if err := validateDispatchRecordStructure(record, ticket, ticketHash, params.Dispatch.MaxSkips); err != nil {
+	if err := validateDispatchRecordStructure(record, ticket, ticketHash, params.Dispatch.MaxSkips, dispatchWalkRule(params.Dispatch.FullWalkHeight, order.EarliestSubmitHeight)); err != nil {
 		return admission, state, liability, err
 	}
 	if err := validateDispatchSticky(admission.stream, order, ticket, params.Dispatch); err != nil {
@@ -201,7 +201,12 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 		if excludeUnbonding && bondRefusedForUnbonding(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap) {
 			return empty, unbondingWinnerRefusal()
 		}
-		return empty, &dispatchWinnerIneligibleError{reason: reason}
+		// Being at the in-flight cap is no fault of the Worker.
+		full := reason == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL
+		if hubParams.WaivedBond != 0 {
+			full = full || refusedForOpenOrders(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap)
+		}
+		return empty, &dispatchWinnerIneligibleError{reason: reason, receiptOnly: full}
 	}
 	if !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("winner bond cannot cover this task"))
@@ -443,4 +448,12 @@ func dispatchWinnerBondRefusal(bond hubtypes.ServiceBondSnapshot, minStake uint6
 		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT
 	}
 	return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED
+}
+
+// refusedForOpenOrders reports whether a bond that dispatchWinnerBondRefusal refuses
+// would cover the duty if none of it were reserved: only the Worker's open orders stand
+// in the way. A bond too small in itself, unbonding or tombstoned is not such a case.
+func refusedForOpenOrders(bond hubtypes.ServiceBondSnapshot, minStake uint64, stakeless bool, inflightCap uint32) bool {
+	bond.AvailableBond = bond.EffectiveActiveBond
+	return dispatchWinnerBondRefusal(bond, minStake, stakeless, inflightCap) == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED
 }
