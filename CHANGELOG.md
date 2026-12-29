@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Service bond query reports the amounts dispatch admission uses.**
+  `Query/ServiceBond` returns `admission`: the effective bond, the available bond
+  and the bond floor by resource tier of the operator, from the same functions
+  dispatch admission calls, a waived bond included, and the bootstrap funds in it
+  with the time from which they no longer count. Query only; no change to state,
+  parameters or consensus.
 - **GPU nodes without a bond, as a parameter.** New Hub parameter group `no_bond`
   (schema version 4). While `waived_bond` is set the chain credits every registered GPU
   node with it: registration, membership, support, weight, liability and tier floors
