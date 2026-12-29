@@ -190,6 +190,9 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 		}
 		// Being at the in-flight cap is no fault of the Worker.
 		full := reason == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL
+		if hubParams.WaivedBond != 0 {
+			full = full || refusedForOpenOrders(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap)
+		}
 		return empty, &dispatchWinnerIneligibleError{reason: reason, receiptOnly: full}
 	}
 	if !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {
@@ -421,4 +424,12 @@ func dispatchWinnerBondRefusal(bond hubtypes.ServiceBondSnapshot, minStake uint6
 		return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT
 	}
 	return types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED
+}
+
+// refusedForOpenOrders reports whether a bond that dispatchWinnerBondRefusal refuses
+// would cover the duty if none of it were reserved: only the Worker's open orders stand
+// in the way. A bond too small in itself, unbonding or tombstoned is not such a case.
+func refusedForOpenOrders(bond hubtypes.ServiceBondSnapshot, minStake uint64, stakeless bool, inflightCap uint32) bool {
+	bond.AvailableBond = bond.EffectiveActiveBond
+	return dispatchWinnerBondRefusal(bond, minStake, stakeless, inflightCap) == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED
 }
