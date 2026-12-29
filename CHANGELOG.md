@@ -4,8 +4,10 @@
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
-  is signed by the service address, which holds no funds. Under the transaction policy
-  it draws on the Worker's challenge allowance. A running chain also adds it to
+  is signed by the service address, which holds no funds. It is free only alone in its
+  transaction and while the chain would register it; an unfounded, repeated or late
+  claim is refused before it runs. Under the transaction policy it also draws on the
+  Worker's challenge allowance. A running chain also adds it to
   `fee_bypass_type_urls`. Consensus-breaking where the transaction policy is on.
 
 - **Service bond query reports the amounts dispatch admission uses.**
