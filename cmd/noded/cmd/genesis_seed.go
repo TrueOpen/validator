@@ -1348,6 +1348,7 @@ func appendModelAuditConfigs(cdc codec.Codec, hub *hubtypes.GenesisState, models
 	for _, config := range hub.ModelAuditConfigs {
 		exists[string(config.ModelId)] = true
 	}
+	seeded := make(map[string]bool, len(models))
 	for i, model := range models {
 		if len(model.AuditConfig) == 0 {
 			continue
@@ -1356,6 +1357,10 @@ func appendModelAuditConfigs(cdc codec.Codec, hub *hubtypes.GenesisState, models
 		if err != nil {
 			return err
 		}
+		if seeded[string(modelID)] {
+			return fmt.Errorf("models[%d].audit_config: an earlier profile version of the model has one", i)
+		}
+		seeded[string(modelID)] = true
 		if exists[string(modelID)] {
 			continue
 		}
@@ -1373,7 +1378,6 @@ func appendModelAuditConfigs(cdc codec.Codec, hub *hubtypes.GenesisState, models
 		if err := config.ValidateForV1(); err != nil {
 			return fmt.Errorf("models[%d].audit_config: %w", i, err)
 		}
-		exists[string(modelID)] = true
 		hub.ModelAuditConfigs = append(hub.ModelAuditConfigs, config)
 	}
 	sort.Slice(hub.ModelAuditConfigs, func(i, j int) bool {

@@ -160,6 +160,15 @@ func TestGenesisSeedModelsHaveTheirAuditConfiguration(t *testing.T) {
 	_, err := applyGenesisSeed(application.AppCodec(), document, refused)
 	require.ErrorContains(t, err, "models[0].audit_config: leave model_id out")
 
+	twice := seed
+	second := seed.Models[0]
+	second.Profile.PreviousProfileVersion = second.Profile.ProfileVersion
+	second.Profile.ProfileVersion++
+	second.AuditConfig = json.RawMessage(`{"floor_tier_amount":{"atomic_units":"1"},"v1_audit_material_supported":true}`)
+	twice.Models = append(slices.Clone(seed.Models), second)
+	_, err = applyGenesisSeed(application.AppCodec(), document, twice)
+	require.ErrorContains(t, err, "models[3].audit_config: an earlier profile version of the model has one")
+
 	seeded, err := applyGenesisSeed(application.AppCodec(), document, seed)
 	require.NoError(t, err)
 	var decoded struct {
