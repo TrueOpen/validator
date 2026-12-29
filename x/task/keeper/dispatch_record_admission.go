@@ -37,7 +37,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err != nil {
 		return admission, state, liability, invalidDispatchTicket(err.Error())
 	}
-	if err := validateDispatchRecordStructure(record, ticket, ticketHash, params.Dispatch.MaxSkips); err != nil {
+	if err := validateDispatchRecordStructure(record, ticket, ticketHash, params.Dispatch.MaxSkips, dispatchWalkRule(params.Dispatch.FullWalkHeight, order.EarliestSubmitHeight)); err != nil {
 		return admission, state, liability, err
 	}
 	if err := validateDispatchSticky(admission.stream, order, ticket, params.Dispatch); err != nil {

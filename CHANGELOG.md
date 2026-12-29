@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **Consensus-breaking: every round of an order can start at the first rank of
+  the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
+  module version change. All validators have to change versions at the upgrade
+  height. While the height is unset a dispatch challenge and a compensation
+  rebuttal use the same gas as before. A chain that has already executed a plan
+  of this name needs a new one.
+  - New Task parameter `dispatch.full_walk_height`, 0 for unset. At 0 orders are
+    dispatched as before and the parameter hash is the same.
+  - Orders with an `earliest_submit_height` at or above it are dispatched again
+    from rank 0, over the members not asked yet. A draw challenge then counts
+    every rank up to the last one asked in the last round. Voided and revoked
+    attempts count towards `max_skips` for these orders.
+  - `DispatchRecordV1.walk_rule` states the rule the Builder followed: unset or
+    1 below the height, 2 from it on. A record that states the wrong rule is
+    refused on its own.
+  - The chain reads the current value, not the one a session froze. The height
+    has to be set at least 28800 blocks ahead, and cannot be moved or cleared
+    within 28800 blocks of it or after it.
+  - Set the height only when every active Builder states rule 1 in its records.
+    A Builder that does not know the later rule has its records refused from the
+    height on, and owes compensation for the tickets it sent.
+  - A genesis may carry any height. Every Builder then has to know the later rule
+    from its first order.
+  - While stakeless admission is on, a record whose later pass starts at a
+    lower rank is accepted; earlier versions refuse it.
+- **Consensus-breaking: a closer bound on the handraise roots of an omission
+  proof.** Same plan, in force from the upgrade. A root newer than the round's
+  own counts for the last round only, and has to be ten blocks below
+  `earliest_submit_height` instead of two.
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
   is signed by the service address, which holds no funds. It is free only alone in its

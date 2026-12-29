@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"testing"
 
 	corestore "cosmossdk.io/core/store"
@@ -26,6 +27,11 @@ import (
 )
 
 const dispatchTestDenom = "uusdc"
+
+// dispatchFullWalkEnv puts every order of the fixture under the full walk; see
+// TestDispatchCasesUnderTheFullWalk.
+const dispatchFullWalkEnv = "TRUEOPEN_TEST_DISPATCH_FULL_WALK"
+
 const dispatchTestPrefund = uint64(2_000_000)
 
 type dispatchTestAuth struct{ account sdk.AccountI }
@@ -284,6 +290,9 @@ func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*
 	require.NoError(t, err)
 	params.Session.SessionWithdrawDelayBlocks = 30
 	params.Session.SessionChangeDelayBlocks = 30
+	if os.Getenv(dispatchFullWalkEnv) != "" {
+		params.Dispatch.FullWalkHeight = 1
+	}
 	for _, apply := range configure {
 		apply(&params)
 	}
@@ -377,7 +386,13 @@ func (f *dispatchFixture) entry(t *testing.T, signed types.SignedOrderV2, builde
 	require.NoError(t, err)
 	accept := &types.DispatchAcceptV1{SchemaVersion: 1, ChainId: order.ChainId, TaskId: taskID[:], TaskHash: taskHash[:], DispatchTicketHash: ticketHash[:], Member: member, ServiceAuthorizationNonce: 1}
 	signDispatchTestMaterial(t, dispatchAcceptMessageName, accept, f.hub.keys[f.worker], func(signature []byte) { accept.ServiceSignature = signature })
-	record := &types.DispatchRecordV1{ServiceAuthorizationNonce: 1, SchemaVersion: 1, ChainId: order.ChainId, TaskId: taskID[:], TaskHash: taskHash[:], SessionId: order.SessionId, OrderSequence: order.OrderSequence, BuilderAddress: builder, ReferenceHeight: 120, CandidatePoolSnapshotId: member.CandidatePoolSnapshotId, VrfEpoch: 1, VrfOutput: randomness[:], VrfProof: proof, RandomnessScheme: ticket.RandomnessScheme, BoundChangeHeight: ticket.BoundChangeHeight, StickyAnchorSequence: order.OrderSequence, StickyRunCount: 1, DispatchTicketHash: ticketHash[:], Rounds: []*types.DispatchRoundV1{{DispatchRound: 0, HandraiseRootDigest: ticket.HandraiseRootDigest, RosterHash: ticket.RosterHash, Attempts: []*types.DispatchAttemptV1{{DispatchTicketHash: ticketHash[:], Rank: 0, Member: member, Outcome: types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED, RejectDigestOrZero32: make([]byte, 32)}}}}}
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	walkRule := dispatchWalkUnstated
+	if params.Dispatch.FullWalkHeight != 0 && order.EarliestSubmitHeight >= params.Dispatch.FullWalkHeight {
+		walkRule = dispatchWalkFromStart
+	}
+	record := &types.DispatchRecordV1{WalkRule: walkRule, ServiceAuthorizationNonce: 1, SchemaVersion: 1, ChainId: order.ChainId, TaskId: taskID[:], TaskHash: taskHash[:], SessionId: order.SessionId, OrderSequence: order.OrderSequence, BuilderAddress: builder, ReferenceHeight: 120, CandidatePoolSnapshotId: member.CandidatePoolSnapshotId, VrfEpoch: 1, VrfOutput: randomness[:], VrfProof: proof, RandomnessScheme: ticket.RandomnessScheme, BoundChangeHeight: ticket.BoundChangeHeight, StickyAnchorSequence: order.OrderSequence, StickyRunCount: 1, DispatchTicketHash: ticketHash[:], Rounds: []*types.DispatchRoundV1{{DispatchRound: 0, HandraiseRootDigest: ticket.HandraiseRootDigest, RosterHash: ticket.RosterHash, Attempts: []*types.DispatchAttemptV1{{DispatchTicketHash: ticketHash[:], Rank: 0, Member: member, Outcome: types.DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED, RejectDigestOrZero32: make([]byte, 32)}}}}}
 	signDispatchTestMaterial(t, dispatchRecordMessageName, record, f.hub.keys[builder], func(signature []byte) { record.BuilderServiceSignature = signature })
 	return &types.DispatchEntryV1{SignedOrder: &signed, Record: record, WinnerTicket: ticket, Accept: accept}
 }
