@@ -41,6 +41,8 @@
   (`MsgRequestAdmissionCheck`, queries `AdmissionCheck` and `AdmissionChecks`); a check
   order brings no penalty. A jailed node keeps its checks and may ask for one with its
   service address, whose protocol messages now carry no fee during a jail either.
+  While `waived_bond` is set, the service address of a new GPU node or gateway, and the
+  new one of a key rotation once it is in force, gets an account.
   `previous_key_revoked` of a genesis is refused: this version does not have that rule.
   Consensus-breaking; a chain without the group keeps its parameter hash.
   Pinned wire 0e00282a.
