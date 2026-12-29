@@ -23,15 +23,16 @@
     The receipt is no fault and no performance count. A refusal for another pause, a
     raised floor or a slash is compensated as before. From the same height on, a record
     past its deadline leaves no receipt of any reason and no fault, and the ticket keeps
-    its compensation. Where it would have left a receipt it is refused as `RECORD_LATE`;
-    another refusal that comes before the check of the deadline keeps its own code.
+    its compensation. The same holds once the accept has expired. Where the record would
+    have left a receipt it is refused as `RECORD_LATE`; another refusal that comes before
+    the check of the deadline keeps its own code.
   - Task parameters `dispatch.worker_claim_window_blocks` and
     `dispatch.max_worker_claims_per_window`: how many compensation claims one Worker
     registers in that many blocks, with or without a bond. A claim above the limit is
     refused with `COMPENSATION_CLAIM_LIMIT`, needs the ordinary fee until the window has
     moved on, and can be sent again in its claim window. A dismissed claim still counts.
-    The new index `dispatch_claim_by_worker` has the claims registered while the limit
-    is on; a genesis import with the limit on fills it from all claims.
+    The new index `dispatch_claim_by_worker` has the claims written while the limit is
+    on; a genesis import with the limit on fills it from all claims.
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it

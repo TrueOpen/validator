@@ -36,8 +36,8 @@ func (k Keeper) unindexDispatchClaimByWorker(ctx context.Context, state internal
 // max_worker_claims_per_window claims in the last worker_claim_window_blocks,
 // this block included. The claim is not consumed: the window is no longer than
 // the claim window, so it can be sent again. It holds with and without a bond.
-// It reads at most max_worker_claims_per_window index rows. Claims registered
-// while the limit was off are not counted.
+// It reads at most max_worker_claims_per_window index rows. A claim
+// registered while the limit was off counts only if it was written again since.
 func (k Keeper) checkDispatchClaimLimit(ctx context.Context, worker string, height uint64, params types.DispatchParamsV1) error {
 	limit := params.MaxWorkerClaimsPerWindow
 	if limit == 0 {
