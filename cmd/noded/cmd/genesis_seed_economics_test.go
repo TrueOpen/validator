@@ -128,8 +128,8 @@ func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 	}
 }
 
-// The same seed under a mainnet name is checked as that of a mainnet: it needs the rule
-// for locked material, and passes with it.
+// The same seed under a mainnet name is checked as that of a mainnet: it needs the rules
+// for locked material and for faults of being late, and passes with them.
 func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	const chainID = "trueopen-1"
 	application := newSeedApp(t, chainID)
@@ -139,8 +139,8 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
 	}}
 	_, err := applyGenesisSeed(application.AppCodec(), document, seed)
-	require.ErrorContains(t, err, "verification.material_lock_rule must be 1")
-	lock := nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams()).WithRecommendedMaterialLock().Verification
+	require.ErrorContains(t, err, "verification.timeout_fault_rule must be 1")
+	lock := nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams()).WithTimeoutFaultsRecorded().Verification
 	seed.TaskParams, err = json.Marshal(map[string]any{"verification": map[string]any{
 		"late_unsubmitted_rule": lock.LateUnsubmittedRule, "late_unsubmitted_slash_tier1_bps": lock.LateUnsubmittedSlashTier1Bps,
 		"material_lock_rule": lock.MaterialLockRule, "material_no_progress_blocks": fmt.Sprint(lock.MaterialNoProgressBlocks),
@@ -149,6 +149,8 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 		"must_audit_decay_blocks": fmt.Sprint(lock.MustAuditDecayBlocks), "recheck_unpaid_orders": lock.RecheckUnpaidOrders,
 		"recheck_max_order_age_blocks": fmt.Sprint(lock.RecheckMaxOrderAgeBlocks), "recheck_hold_max_blocks": fmt.Sprint(lock.RecheckHoldMaxBlocks),
 		"recheck_unseated_reference_reports": lock.RecheckUnseatedReferenceReports,
+		"timeout_fault_rule":                 lock.TimeoutFaultRule, "material_pause_blocks": fmt.Sprint(lock.MaterialPauseBlocks),
+		"material_pause_window_blocks": fmt.Sprint(lock.MaterialPauseWindowBlocks), "material_pause_max_blocks": fmt.Sprint(lock.MaterialPauseMaxBlocks),
 	}})
 	require.NoError(t, err)
 	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
