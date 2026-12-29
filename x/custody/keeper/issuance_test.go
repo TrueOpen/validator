@@ -53,35 +53,59 @@ func TestAMintNeedsThreeMembers(t *testing.T) {
 	require.Equal(t, []string{fmt.Sprintf("mint %d %s 5 IN-1", p.Id, f.to)}, f.host.calls)
 }
 
-func TestAMintAboveTheLimitOfTheDayWaits(t *testing.T) {
+func (f *fixture) proposeRemint(member string) types.CustodyProposal {
+	f.t.Helper()
+	response, err := f.msg.CustodyRemint(f.ctx, &types.MsgCustodyRemint{MemberAddress: member, CustodyId: 1, BurnSequence: 9, Reason: "returned"})
+	require.NoError(f.t, err)
+	return f.get(response.ProposalId)
+}
+
+func TestAMintAboveTheLimitOfTheDayIsRefused(t *testing.T) {
 	f := newFixture(t)
+	p, err := f.proposeMint(f.members[0], 1)
+	require.NoError(t, err)
+	_, err = f.approve(f.members[1], p)
+	require.NoError(t, err)
+
 	f.host.waits = true
-	mint, err := f.proposeMint(f.members[0], 1)
-	require.NoError(t, err)
-	response, err := f.msg.CustodyRemint(f.ctx, &types.MsgCustodyRemint{MemberAddress: f.members[0], CustodyId: 1, BurnSequence: 9, Reason: "returned"})
-	require.NoError(t, err)
-	remint := f.get(response.ProposalId)
-	for _, p := range []types.CustodyProposal{mint, remint} {
-		require.Equal(t, waiting, f.pass(p).Status)
-	}
+	_, err = f.proposeMint(f.members[0], 1)
+	require.ErrorIs(t, err, issuancetypes.ErrDailyLimit)
+	_, err = f.approve(f.members[2], p)
+	require.ErrorIs(t, err, issuancetypes.ErrDailyLimit, "the approval that would run it")
+	require.Equal(t, open, f.get(p.Id).Status, "it never waits")
+	require.Empty(t, f.host.calls)
+
+	f.host.waits = false
+	_, err = f.approve(f.members[2], p)
+	require.NoError(t, err, "on a day with room")
+	require.Equal(t, executed, f.get(p.Id).Status)
+}
+
+func TestARemintAboveTheLimitOfTheDayWaits(t *testing.T) {
+	f := newFixture(t)
+	now := f.pass(f.proposeRemint(f.members[0]))
+	require.Equal(t, executed, now.Status, "below the limit")
+	f.host.calls, f.host.waits = nil, true
+	p := f.pass(f.proposeRemint(f.members[0]))
+	require.Equal(t, waiting, p.Status)
+	require.GreaterOrEqual(t, p.ExecutableTime, uint64(f.ctx.BlockTime().Unix())+48*60*60)
 	f.at(delaySeconds - 1)
 	f.endBlock()
 	require.Empty(t, f.host.calls)
 	f.at(delaySeconds)
 	f.endBlock()
-	require.Len(t, f.host.calls, 2, "what waited runs although the limit is still used up")
-	require.Equal(t, executed, f.get(mint.Id).Status)
-	require.Equal(t, executed, f.get(remint.Id).Status)
+	require.Equal(t, []string{fmt.Sprintf("remint %d 9", p.Id)}, f.host.calls, "it runs although the limit is still used up")
+	require.Equal(t, executed, f.get(p.Id).Status)
 }
 
-func TestAPauseHoldsForMintsThatWait(t *testing.T) {
+func TestAPauseHoldsForWhatWaits(t *testing.T) {
 	f := newFixture(t)
-	f.host.waits = true
-	early, err := f.proposeMint(f.members[0], 1)
-	require.NoError(t, err)
-	require.Equal(t, waiting, f.pass(early).Status)
 	late, err := f.proposeMint(f.members[0], 1)
 	require.NoError(t, err)
+	f.host.waits = true
+	early := f.pass(f.proposeRemint(f.members[0]))
+	require.Equal(t, waiting, early.Status)
+	f.host.waits = false
 
 	status, err := f.pauseIssuance(f.members[4], 1, "a key is lost")
 	require.NoError(t, err, "one member is enough")

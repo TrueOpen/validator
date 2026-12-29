@@ -14,7 +14,9 @@
 - `x/issuance` mints and burns `uusdc`. The members of custody account 1 mint; the limits
   are `issuance.params` in the genesis, or `economics.issuance_params` in a seed.
   **The amounts for a mainnet are not decided.** The program proposes none, and the check
-  of a mainnet genesis refuses `mint_limit` or `daily_mint_limit` at 0.
+  of a mainnet genesis refuses `mint_limit` or `daily_mint_limit` at 0. A mint above
+  either is refused; only a remint above the limit of the day waits. A burn names its
+  withdrawal by a random UUID in lower case.
 - Validators have one vote each. On a mainnet a proposal also needs a yes from more
   than half of all validators.
 

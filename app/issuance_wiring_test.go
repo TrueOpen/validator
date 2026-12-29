@@ -21,6 +21,7 @@ import (
 const (
 	issuanceMintLimit  = uint64(1_000)
 	issuanceDailyLimit = uint64(1_500)
+	withdrawalUUID     = "6f1c2d7e-93b4-4a58-8e0f-2b7d5c9a1e34"
 )
 
 // issuanceChain is a chain that starts without any uusdc and charges fees. Its members
@@ -173,8 +174,32 @@ func TestTheFirstMintOfAChainWithoutCoins(t *testing.T) {
 	require.Equal(t, issuancetypes.ModuleName, again.Codespace)
 }
 
-// TestAPauseCatchesAMintThatWaits stops the mints while one of them waits.
-func TestAPauseCatchesAMintThatWaits(t *testing.T) {
+// TestTheLimitOfTheDayRefusesAMint has two mints that fit when they are proposed and not
+// together.
+func TestTheLimitOfTheDayRefusesAMint(t *testing.T) {
+	c := newIssuanceChain(t)
+	c.send(c.members[0], c.mint(c.members[0], 1_000, "IN-1"))
+	c.send(c.members[0], c.mint(c.members[0], 501, "IN-2"))
+	for _, id := range []uint64{1, 2} {
+		c.send(c.members[1], c.approval(c.members[1], id))
+	}
+	results := c.block(c.free(c.members[2], c.approval(c.members[2], 1)), c.free(c.members[3], c.approval(c.members[3], 2)))
+	require.Zero(t, results[0].Code, results[0].Log)
+	require.Equal(t, issuancetypes.ErrDailyLimit.ABCICode(), results[1].Code, results[1].Log)
+	require.Equal(t, issuancetypes.ModuleName, results[1].Codespace)
+	require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN, c.proposal(2).Status)
+	require.Equal(t, int64(1_000), c.supply())
+	refused := c.block(c.free(c.members[0], c.mint(c.members[0], 501, "IN-3")))[0]
+	require.Equal(t, issuancetypes.ErrDailyLimit.ABCICode(), refused.Code, refused.Log)
+
+	c.now = c.now.Add(24 * time.Hour)
+	c.block()
+	c.send(c.members[3], c.approval(c.members[3], 2))
+	require.Equal(t, int64(1_501), c.supply(), "on the next day")
+}
+
+// TestAPauseCatchesARemintThatWaits stops the mints while a remint waits.
+func TestAPauseCatchesARemintThatWaits(t *testing.T) {
 	for _, paused := range []bool{false, true} {
 		c := newIssuanceChain(t)
 		approve := func(id uint64) {
@@ -184,23 +209,26 @@ func TestAPauseCatchesAMintThatWaits(t *testing.T) {
 		}
 		c.send(c.members[0], c.mint(c.members[0], 1_000, "IN-1"))
 		approve(1)
-		c.send(c.members[0], c.mint(c.members[0], 501, "IN-2"))
+		burn := &issuancetypes.MsgBurn{BurnerAddress: c.other.addr.String(), Amount: shared.NewAmount(501), WithdrawalReference: withdrawalUUID}
+		_, err := c.app.MsgServiceRouter().Handler(burn)(c.ctx(), burn)
+		require.NoError(t, err)
+		c.send(c.members[0], &custodytypes.MsgCustodyRemint{MemberAddress: c.members[0].addr.String(), CustodyId: 1, BurnSequence: 1, Reason: "the bank returned it"})
 		approve(2)
 		require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_WAITING, c.proposal(2).Status)
-		require.Equal(t, int64(1_000), c.supply())
+		require.Equal(t, int64(499), c.supply())
 		if paused {
-			c.send(c.members[4], &custodytypes.MsgCustodyPauseIssuance{MemberAddress: c.members[4].addr.String(), CustodyId: 1, Reason: "a deposit is in doubt"})
+			c.send(c.members[4], &custodytypes.MsgCustodyPauseIssuance{MemberAddress: c.members[4].addr.String(), CustodyId: 1, Reason: "a payment is in doubt"})
 		}
 		c.now = time.Unix(int64(c.proposal(2).ExecutableTime)-2, 0).UTC()
 		c.block()
-		require.Equal(t, int64(1_000), c.supply(), "not a second early")
+		require.Equal(t, int64(499), c.supply(), "not a second early")
 		c.block()
 		if paused {
 			require.Equal(t, custodytypes.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_FAILED, c.proposal(2).Status)
-			require.Equal(t, int64(1_000), c.supply())
+			require.Equal(t, int64(499), c.supply())
 			continue
 		}
-		require.Equal(t, int64(1_501), c.supply())
+		require.Equal(t, int64(1_000), c.supply())
 	}
 }
 
@@ -211,7 +239,7 @@ func TestIssuanceSurvivesExportAndImport(t *testing.T) {
 	for _, member := range c.members[1:3] {
 		c.send(member, c.approval(member, 1))
 	}
-	burn := &issuancetypes.MsgBurn{BurnerAddress: c.other.addr.String(), Amount: shared.NewAmount(200), WithdrawalReference: "6f1c2d7e-93b4-4a58-8e0f-2b7d5c9a1e34"}
+	burn := &issuancetypes.MsgBurn{BurnerAddress: c.other.addr.String(), Amount: shared.NewAmount(200), WithdrawalReference: withdrawalUUID}
 	ctx := c.ctx()
 	_, err := c.app.MsgServiceRouter().Handler(burn)(ctx, burn)
 	require.NoError(t, err)

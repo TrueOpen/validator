@@ -1,6 +1,7 @@
 package types
 
 import (
+	"errors"
 	"fmt"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -12,10 +13,11 @@ const (
 	// ParamsSchemaVersionV1 is the only parameter body version.
 	ParamsSchemaVersionV1 = uint32(1)
 
-	// maxReferenceBytes has room for a UUID with its dashes and none for a SHA-256 in
-	// hex. A hash of a bank account can be guessed back, so none may be a reference.
-	maxReferenceBytes = 36
-	addressBytes      = 20
+	// maxDepositReferenceBytes has no room for a SHA-256 in hex. A hash of a bank account
+	// can be guessed back, so none may be a reference.
+	maxDepositReferenceBytes = 36
+	uuidBytes                = 36
+	addressBytes             = 20
 )
 
 // DefaultParams allow no mint. The members of the issuer's account, or the genesis,
@@ -44,23 +46,34 @@ func (p IssuanceParamsV1) Validate() error {
 
 // ValidateDepositReference takes upper case only, so that one deposit has one spelling.
 func ValidateDepositReference(reference string) error {
-	return validateReference("deposit_reference", reference, false)
-}
-
-func ValidateWithdrawalReference(reference string) error {
-	return validateReference("withdrawal_reference", reference, true)
-}
-
-func validateReference(field, value string, lower bool) error {
-	if len(value) == 0 || len(value) > maxReferenceBytes {
-		return fmt.Errorf("%s must have 1-%d characters", field, maxReferenceBytes)
+	if len(reference) == 0 || len(reference) > maxDepositReferenceBytes {
+		return fmt.Errorf("deposit_reference must have 1-%d characters", maxDepositReferenceBytes)
 	}
-	for _, c := range []byte(value) {
+	for _, c := range []byte(reference) {
 		switch {
-		case c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '.', c == '_', lower && c >= 'a' && c <= 'z':
+		case c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '.', c == '_':
 		default:
-			return fmt.Errorf("%s has a character that is not allowed", field)
+			return errors.New("deposit_reference has a character that is not allowed")
 		}
+	}
+	return nil
+}
+
+// ValidateWithdrawalReference takes a UUID in lower case only. A holder writes it, and
+// other text could be the name or the bank account of a person.
+func ValidateWithdrawalReference(reference string) error {
+	valid := len(reference) == uuidBytes
+	for i := 0; valid && i < len(reference); i++ {
+		c := reference[i]
+		switch i {
+		case 8, 13, 18, 23:
+			valid = c == '-'
+		default:
+			valid = c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
+		}
+	}
+	if !valid {
+		return errors.New("withdrawal_reference must be a UUID in lower case")
 	}
 	return nil
 }

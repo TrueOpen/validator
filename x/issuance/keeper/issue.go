@@ -10,9 +10,10 @@ import (
 )
 
 // The methods below are the ones x/custody calls. It checks a mint when a member
-// proposes it, and MintFor checks it again when it runs, up to weeks later.
+// proposes it and when the last one approves it, and MintFor checks it again when it runs.
 
-// CheckMint refuses a mint that could not run now.
+// CheckMint refuses a mint that could not run now, one above what is left of the limit
+// of the day included.
 func (k Keeper) CheckMint(ctx context.Context, recipient string, amount uint64, depositReference string) error {
 	if err := k.checkOpen(ctx); err != nil {
 		return err
@@ -37,6 +38,13 @@ func (k Keeper) CheckMint(ctx context.Context, recipient string, amount uint64, 
 	if amount > limit {
 		return types.ErrMintLimit.Wrapf("%d is above %d", amount, limit)
 	}
+	left, err := k.leftToday(ctx)
+	if err != nil {
+		return err
+	}
+	if amount > left {
+		return types.ErrDailyLimit.Wrapf("%d is above %d, what is left of today", amount, left)
+	}
 	minted, err := k.MintByDeposit.Has(ctx, depositReference)
 	if err != nil {
 		return err
@@ -48,7 +56,7 @@ func (k Keeper) CheckMint(ctx context.Context, recipient string, amount uint64, 
 }
 
 // CheckRemint does the same for a burn whose payment failed, and returns its amount.
-// The limit of one mint does not apply: a larger burn could never be put right.
+// Neither limit refuses it, or a larger burn could never be put right: see RemintWaits.
 func (k Keeper) CheckRemint(ctx context.Context, burnSequence uint64) (amount uint64, err error) {
 	if err := k.checkOpen(ctx); err != nil {
 		return 0, err
@@ -103,25 +111,32 @@ func (k Keeper) recipient(value string) (sdk.AccAddress, error) {
 	return address, nil
 }
 
-// MintWaits reports whether creating amount now would go above the limit of the day.
-func (k Keeper) MintWaits(ctx context.Context, amount uint64) (bool, error) {
+// RemintWaits reports whether a remint of amount now would go above the limit of the day.
+func (k Keeper) RemintWaits(ctx context.Context, amount uint64) (bool, error) {
+	left, err := k.leftToday(ctx)
+	return amount > left, err
+}
+
+// leftToday is what mints and remints may still create on this UTC day. A remint that
+// waited may have gone above the limit.
+func (k Keeper) leftToday(ctx context.Context) (uint64, error) {
 	params, err := k.Params.Get(ctx)
 	if err != nil {
-		return true, err
+		return 0, err
 	}
 	limit, err := shared.ParseAmount(params.DailyMintLimit)
 	if err != nil {
-		return true, err
+		return 0, err
 	}
 	usage, err := k.today(ctx)
 	if err != nil {
-		return true, err
+		return 0, err
 	}
 	used, err := shared.ParseAmount(usage.Amount)
 	if err != nil {
-		return true, err
+		return 0, err
 	}
-	return used > limit || amount > limit-used, nil
+	return limit - min(used, limit), nil
 }
 
 // MintFor creates the coins of one approved mint.

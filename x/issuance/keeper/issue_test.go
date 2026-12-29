@@ -69,38 +69,47 @@ func TestWithoutLimitsNothingIsMinted(t *testing.T) {
 
 func TestTheLimitOfTheDay(t *testing.T) {
 	f := newFixture(t)
-	waits := func(amount uint64) bool {
+	params := testParams()
+	params.MintLimit = shared.NewAmount(math.MaxUint64)
+	require.NoError(t, f.k.SetParamsFor(f.ctx, 1, 1, params))
+	left := func(amount uint64) {
 		t.Helper()
-		got, err := f.k.MintWaits(f.ctx, amount)
-		require.NoError(t, err)
-		return got
+		require.NoError(t, f.k.CheckMint(f.ctx, f.alice, amount, "IN-9"))
+		require.ErrorIs(t, f.k.CheckMint(f.ctx, f.alice, amount+1, "IN-9"), types.ErrDailyLimit)
+		require.ErrorIs(t, f.mint(f.alice, amount+1, "IN-9"), types.ErrDailyLimit, "also when it runs")
+		require.ErrorIs(t, f.mint(f.alice, math.MaxUint64, "IN-9"), types.ErrDailyLimit, "no overflow")
+		for more, want := range map[uint64]bool{0: false, 1: true} {
+			waits, err := f.k.RemintWaits(f.ctx, amount+more)
+			require.NoError(t, err)
+			require.Equal(t, want, waits)
+		}
 	}
-	require.False(t, waits(dailyLimit))
-	require.True(t, waits(dailyLimit+1))
+	left(dailyLimit)
 	f.at(day - 1)
 	f.mustMint(f.alice, 100, "IN-1")
-	require.False(t, waits(150))
-	require.True(t, waits(151))
-	require.True(t, waits(math.MaxUint64), "no overflow")
+	left(150)
 
-	sequence := f.mustBurn(f.alice, 90, "out-1")
+	sequence := f.mustBurn(f.alice, 90, out(1))
 	_, _, err := f.k.RemintFor(f.ctx, 2, sequence)
 	require.NoError(t, err)
-	require.False(t, waits(60), "a remint counts and a burn gives nothing back")
-	require.True(t, waits(61))
+	left(60) // A remint counts and a burn gives nothing back.
 
-	// What waited runs whatever was used, and counts for its day.
-	f.mustMint(f.alice, 100, "IN-2")
-	require.True(t, waits(1))
+	// A remint that waited runs whatever was used, and counts for its day.
+	_, _, err = f.k.RemintFor(f.ctx, 3, f.mustBurn(f.alice, 90, out(2)))
+	require.NoError(t, err)
+	require.ErrorIs(t, f.mint(f.alice, 1, "IN-9"), types.ErrDailyLimit)
+	waits, err := f.k.RemintWaits(f.ctx, 1)
+	require.NoError(t, err)
+	require.True(t, waits)
 	f.at(day)
-	require.False(t, waits(dailyLimit), "a new UTC day")
+	left(dailyLimit) // A new UTC day.
 }
 
 func TestTheAmountOfABurnThatFailedIsMintedOnce(t *testing.T) {
 	f := newFixture(t)
 	f.mustMint(f.alice, 100, "IN-1")
 	f.mustMint(f.alice, 100, "IN-2")
-	sequence := f.mustBurn(f.alice, 150, "out-1")
+	sequence := f.mustBurn(f.alice, 150, out(1))
 	require.Greater(t, uint64(150), mintLimit)
 
 	recipient, amount, err := f.k.RemintFor(f.ctx, 7, sequence)
@@ -127,7 +136,7 @@ func TestTheAmountOfABurnThatFailedIsMintedOnce(t *testing.T) {
 func TestAPauseStopsMintsAndNotBurns(t *testing.T) {
 	f := newFixture(t)
 	f.mustMint(f.alice, 100, "IN-1")
-	sequence := f.mustBurn(f.alice, 10, "out-1")
+	sequence := f.mustBurn(f.alice, 10, out(1))
 	require.ErrorIs(t, f.k.ResumeFor(f.ctx, 1, "nothing to do"), types.ErrNotPaused)
 
 	changed, err := f.k.PauseFor(f.ctx, f.bob, "a key is lost")
@@ -144,7 +153,7 @@ func TestAPauseStopsMintsAndNotBurns(t *testing.T) {
 	require.ErrorIs(t, f.mint(f.alice, 1, "IN-2"), types.ErrPaused)
 	_, _, err = f.k.RemintFor(f.ctx, 1, sequence)
 	require.ErrorIs(t, err, types.ErrPaused)
-	f.mustBurn(f.alice, 10, "out-2")
+	f.mustBurn(f.alice, 10, out(2))
 
 	require.NoError(t, f.k.ResumeFor(f.ctx, 9, "a new key"))
 	require.Equal(t, 1, f.events("EventIssuanceResumed"))
@@ -156,12 +165,12 @@ func TestAPauseStopsMintsAndNotBurns(t *testing.T) {
 func TestWithABridgeNothingIsMintedOrBurned(t *testing.T) {
 	f := newFixture(t)
 	f.mustMint(f.alice, 100, "IN-1")
-	sequence := f.mustBurn(f.alice, 10, "out-1")
+	sequence := f.mustBurn(f.alice, 10, out(1))
 	f.host.bridged = true
 	require.ErrorIs(t, f.mint(f.alice, 1, "IN-2"), types.ErrBridge)
 	_, _, err := f.k.RemintFor(f.ctx, 1, sequence)
 	require.ErrorIs(t, err, types.ErrBridge)
-	_, err = f.burn(f.alice, 10, "out-2")
+	_, err = f.burn(f.alice, 10, out(2))
 	require.ErrorIs(t, err, types.ErrBridge)
 	f.host.write(f.ctx, supplyKey, 7)
 	require.NoError(t, f.k.CheckSupply(f.ctx), "the bridge changes the supply")
@@ -202,7 +211,7 @@ func TestTheSupplyMustBeWhatTheRecordsSay(t *testing.T) {
 		f.host.write(ctx, supplyKey, supply)
 		require.ErrorIs(t, f.k.CheckSupply(ctx), types.ErrSupply)
 		require.ErrorIs(t, f.k.MintFor(ctx, 1, f.alice, 1, "IN-2"), types.ErrSupply, "found in the block that does it")
-		_, err := NewMsgServerImpl(f.k).Burn(ctx, &types.MsgBurn{BurnerAddress: f.alice, Amount: shared.NewAmount(10), WithdrawalReference: "out"})
+		_, err := NewMsgServerImpl(f.k).Burn(ctx, &types.MsgBurn{BurnerAddress: f.alice, Amount: shared.NewAmount(10), WithdrawalReference: out(1)})
 		require.ErrorIs(t, err, types.ErrSupply)
 		status, err := f.query.Status(ctx, nil)
 		require.NoError(t, err)

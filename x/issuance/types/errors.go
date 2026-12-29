@@ -21,4 +21,5 @@ var (
 	ErrSupply         = errorsmod.Register(ModuleName, 15, "the supply is not what the records say")
 	ErrOverflow       = errorsmod.Register(ModuleName, 16, "a total is above what 64 bits hold")
 	ErrBlockTime      = errorsmod.Register(ModuleName, 17, "block time is before 1970")
+	ErrDailyLimit     = errorsmod.Register(ModuleName, 18, "above the limit of the day")
 )

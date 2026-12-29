@@ -156,7 +156,12 @@ func (h *host) checkOpen() error {
 	return nil
 }
 
-func (h *host) CheckMint(context.Context, string, uint64, string) error { return h.checkOpen() }
+func (h *host) CheckMint(context.Context, string, uint64, string) error {
+	if h.waits {
+		return issuancetypes.ErrDailyLimit
+	}
+	return h.checkOpen()
+}
 
 func (h *host) CheckRemint(context.Context, uint64) (uint64, error) {
 	return remintAmount, h.checkOpen()
@@ -176,7 +181,7 @@ func (h *host) CheckParams(_ context.Context, version uint64, _ issuancetypes.Is
 	return nil
 }
 
-func (h *host) MintWaits(context.Context, uint64) (bool, error) { return h.waits, nil }
+func (h *host) RemintWaits(context.Context, uint64) (bool, error) { return h.waits, nil }
 
 func (h *host) MintFor(_ context.Context, proposal uint64, recipient string, amount uint64, deposit string) error {
 	return h.call("mint %d %s %d %s", proposal, recipient, amount, deposit)

@@ -280,12 +280,15 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 		return 0, nil
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT, types.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT:
 		// The last approval is refused, and the proposal stays open, when the mint could
-		// not run now, for example while mints are stopped.
+		// not run now, for example while mints are stopped or above the limit of the day.
 		amount, err := k.createdAmount(ctx, action)
 		if err != nil {
 			return 0, err
 		}
-		if waits, err := k.deps.Issuance.MintWaits(ctx, amount); err != nil || !waits {
+		if action.GetMint() != nil {
+			return 0, nil
+		}
+		if waits, err := k.deps.Issuance.RemintWaits(ctx, amount); err != nil || !waits {
 			return 0, err
 		}
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:

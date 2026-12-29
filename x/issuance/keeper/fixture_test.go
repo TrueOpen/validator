@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -145,6 +146,9 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, f.k.InitGenesis(f.ctx, *gs))
 	return f
 }
+
+// out is the withdrawal_reference number n.
+func out(n int) string { return fmt.Sprintf("6f9619ff-8b86-4d01-b42d-%012x", n) }
 
 func (f *fixture) at(seconds uint64) {
 	f.ctx = f.ctx.WithBlockTime(startTime.Add(time.Duration(seconds) * time.Second)).WithBlockHeight(f.ctx.BlockHeight() + 1)

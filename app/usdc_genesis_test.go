@@ -208,6 +208,9 @@ func TestAGenesisWithTheNativeTokenIsRefused(t *testing.T) {
 			gs.Params.Treasury.ModelProfileRegistrationFee = shared.NewAmount(0)
 			gs.Params.Treasury.ProfileVersionUpdateFee = shared.NewAmount(0)
 			state[hubtypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+			// No coin of that denom exists; the issuance records must say so too, or they
+			// are what refuses the genesis.
+			state[issuancetypes.ModuleName] = app.AppCodec().MustMarshalJSON(issuancetypes.DefaultGenesis())
 		}, "which have no native token"},
 		"its coins": {func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			addBankSupply(t, app, state, sdk.NewInt64Coin(shared.NativeDenom, 1), testAccount(1).String())
