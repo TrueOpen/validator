@@ -56,8 +56,8 @@ func TestWorkerDispatchPauseFollowsItsReasons(t *testing.T) {
 	require.Equal(t, before, after, "a pause that came and went leaves the bond as it was")
 	require.NoError(t, f.keeper.EnsureServiceBondInvariant(f.ctx))
 
-	// 32 is undefined.
-	_, _, err = f.keeper.SetWorkerDispatchPause(f.ctx, operator, 32, true)
+	// 64 is undefined.
+	_, _, err = f.keeper.SetWorkerDispatchPause(f.ctx, operator, 64, true)
 	require.Error(t, err, "an undefined reason is refused")
 	_, _, err = f.keeper.SetWorkerDispatchPause(f.ctx, operator, 0, true)
 	require.Error(t, err)
