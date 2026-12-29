@@ -130,12 +130,14 @@ func TestLateRecordKeepsTheCompensation(t *testing.T) {
 		change func(*dispatchFixture)
 		faults int
 		always bool // the refusal leaves a receipt with the height unset, too
+		own    bool // the refusal is for the winner's own unbonding: no fault from the height on
 	}{
 		"paused for the unbonding": {func(f *dispatchFixture) {
 			f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
-		}, 0, false},
-		"unbonding":         {func(f *dispatchFixture) { f.hub.bondStatus = hubtypes.ServiceBondStatusUnbonding }, 1, true},
-		"insufficient bond": {func(f *dispatchFixture) { f.hub.availableBond = &none }, 1, true},
+		}, 0, false, true},
+		"unbonding":         {func(f *dispatchFixture) { f.hub.bondStatus = hubtypes.ServiceBondStatusUnbonding }, 1, true, true},
+		"insufficient bond": {func(f *dispatchFixture) { f.hub.availableBond = &none }, 1, true, false},
+		"insufficient bond by what it is unbonding": {func(f *dispatchFixture) { f.hub.availableBond, f.hub.pendingUnbonding = &none, 4_000_000 }, 1, true, true},
 	} {
 		for _, tc := range []struct {
 			name         string
@@ -170,7 +172,11 @@ func TestLateRecordKeepsTheCompensation(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, tc.receipt, excluded)
 				if tc.receipt {
-					require.Len(t, f.hub.roleFaults, bond.faults)
+					faults := bond.faults
+					if bond.own && tc.height == 1 {
+						faults = 0
+					}
+					require.Len(t, f.hub.roleFaults, faults)
 					requireNotClaimable(t, f, entry, f.claimAfterDeadline(t, entry))
 					return
 				}
@@ -184,6 +190,72 @@ func TestLateRecordKeepsTheCompensation(t *testing.T) {
 				require.Equal(t, types.DispatchCompensationClaimStatusV1_DISPATCH_COMPENSATION_CLAIM_STATUS_V1_PAID, row.Status)
 			})
 		}
+	}
+}
+
+// An accept that has expired was recorded too late by the Task Builder, as a record past
+// its deadline is: an unbonding since then does not exclude the ticket.
+func TestExpiredAcceptKeepsTheCompensation(t *testing.T) {
+	const start = uint64(123) // the order's earliest height in the fixture
+	for _, expired := range []bool{false, true} {
+		f := newDispatchFixtureAtHeight(t, claimLimitsFixtureHeight, func(p *types.TaskParamsV1) {
+			p.Dispatch.AcceptExpiryBlocks, p.Dispatch.WorkerRecordWindowBlocks = 5, 10
+			p.Dispatch.UnbondingClaimExclusionHeight = 1
+		})
+		entry := f.entry(t, f.signedOrder(t, 0, f.ownerKey), f.hub.builders[0])
+		entry.Accept.AcceptHeight = start
+		signDispatchTestMaterial(t, dispatchAcceptMessageName, entry.Accept, f.hub.keys[f.worker], func(signature []byte) { entry.Accept.ServiceSignature = signature })
+		height, code := start+5, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE
+		if expired {
+			height, code = start+6, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE
+		}
+		dispatchFixtureHeight(f, height)
+		f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
+		response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0], Entries: []*types.DispatchRecordEntryV1{dispatchEntryItem(entry)}})
+		require.NoError(t, err)
+		require.Equal(t, code, response.Results[0].RejectCode)
+		excluded, err := f.keeper.DispatchWinnerIneligible.Has(f.ctx, entry.Accept.DispatchTicketHash)
+		require.NoError(t, err)
+		require.Equal(t, !expired, excluded)
+		require.Empty(t, f.hub.roleFaults)
+		if err := f.claimAfterDeadline(t, entry); expired {
+			requireClaimed(t, f, entry, err)
+		} else {
+			requireNotClaimable(t, f, entry, err)
+		}
+	}
+}
+
+// Which refusals of a bond that cannot cover the duty are the winner's own unbonding, and
+// so no fault. A slash or a tombstone is not, and an unbonding that would not have
+// covered the duty either is not.
+func TestBondRefusedForUnbonding(t *testing.T) {
+	const minStake, inflightCap = uint64(100), uint32(1)
+	bond := func(change func(*hubtypes.ServiceBondSnapshot)) hubtypes.ServiceBondSnapshot {
+		b := hubtypes.ServiceBondSnapshot{Status: hubtypes.ServiceBondStatusActive, ActiveBond: 50, EffectiveActiveBond: 50, AvailableBond: 50, RequiredTaskLiability: 60}
+		change(&b)
+		return b
+	}
+	for name, tc := range map[string]struct {
+		bond              hubtypes.ServiceBondSnapshot
+		bonded, stakeless bool
+	}{
+		"slashed":           {bond(func(b *hubtypes.ServiceBondSnapshot) {}), false, false},
+		"unbonding all":     {bond(func(b *hubtypes.ServiceBondSnapshot) { b.Status = hubtypes.ServiceBondStatusUnbonding }), true, true},
+		"paused":            {bond(func(b *hubtypes.ServiceBondSnapshot) { b.PauseReasons = hubtypes.WorkerPauseReasonUnbonding }), true, false},
+		"other pause":       {bond(func(b *hubtypes.ServiceBondSnapshot) { b.PauseReasons = 1 }), false, false},
+		"enough with it":    {bond(func(b *hubtypes.ServiceBondSnapshot) { b.PendingUnbonding = 50 }), true, true},
+		"too little anyway": {bond(func(b *hubtypes.ServiceBondSnapshot) { b.PendingUnbonding = 9 }), false, false},
+		"tombstoned": {bond(func(b *hubtypes.ServiceBondSnapshot) {
+			b.Status, b.PendingUnbonding, b.PauseReasons = hubtypes.ServiceBondStatusTombstoned, 50, hubtypes.WorkerPauseReasonUnbonding
+		}), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for stakeless, want := range map[bool]bool{false: tc.bonded, true: tc.stakeless} {
+				require.NotEqual(t, types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED, dispatchWinnerBondRefusal(tc.bond, minStake, stakeless, inflightCap))
+				require.Equal(t, want, bondRefusedForUnbonding(tc.bond, minStake, stakeless, inflightCap), "stakeless %v", stakeless)
+			}
+		})
 	}
 }
 
@@ -318,6 +390,14 @@ func TestClaimWorkerIndexIsFreeAndOnlyKeptWithTheLimit(t *testing.T) {
 	require.Equal(t, 1, on.claimWorkerRows(t))
 	require.NotZero(t, offGas)
 	require.Equal(t, offGas, onGas)
+	claim, err := on.keeper.readDispatchClaim(on.ctx, entry.Accept.DispatchTicketHash)
+	require.NoError(t, err)
+	state, err := on.keeper.dispatchClaimToStore(claim)
+	require.NoError(t, err)
+	cached, _ := sdk.UnwrapSDKContext(on.ctx).CacheContext()
+	cached = cached.WithGasMeter(storetypes.NewInfiniteGasMeter())
+	require.NoError(t, on.keeper.unindexDispatchClaimByWorker(cached, state))
+	require.Zero(t, cached.GasMeter().GasConsumed())
 
 	on.bumpTaskParams(t, func(p *types.TaskParamsV1) { limitClaims(0, 0)(&p.Dispatch) })
 	row, err := on.keeper.readDispatchClaim(on.ctx, entry.Accept.DispatchTicketHash)

@@ -37,11 +37,31 @@ func refusedForOwnUnbonding(bond hubtypes.ServiceBondSnapshot, refuse func(hubty
 	return refuse(bond) == nil
 }
 
+// bondRefusedForUnbonding reports whether a bond that dispatchWinnerBondRefusal refuses
+// is refused for its own unbonding: all of it is unbonding, an unbonding pauses the
+// Worker, or the amount it is unbonding would cover the duty. Under stakeless admission
+// a pause does not refuse, so it is no reason there. A tombstone is always its own.
+func bondRefusedForUnbonding(bond hubtypes.ServiceBondSnapshot, minStake uint64, stakeless bool, inflightCap uint32) bool {
+	switch {
+	case bond.Status == hubtypes.ServiceBondStatusTombstoned:
+		return false
+	case bond.Status == hubtypes.ServiceBondStatusUnbonding,
+		!stakeless && bond.PauseReasons&hubtypes.WorkerPauseReasonUnbonding != 0:
+		return true
+	}
+	return refusedForOwnUnbonding(bond, func(bond hubtypes.ServiceBondSnapshot) error {
+		if reason := dispatchWinnerBondRefusal(bond, minStake, stakeless, inflightCap); reason != types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED {
+			return &dispatchWinnerIneligibleError{reason: reason}
+		}
+		return nil
+	})
+}
+
 // onTimeWinnerRefusal turns the refusal of an ineligible winner into RECORD_LATE
-// when the record is past its deadline. The Task Builder missed the deadline, and
-// what became of the Worker's bond since then neither excludes the ticket from
+// when the record is past its deadline or the accept has expired. The Task Builder was
+// late, and what became of the Worker's bond since then neither excludes the ticket from
 // compensation nor is a fault. Another refusal keeps its own code.
-func (k Keeper) onTimeWinnerRefusal(ctx context.Context, err error, order types.TaskOrderV3, ticket *types.DispatchTicketV1, height uint64) error {
+func (k Keeper) onTimeWinnerRefusal(ctx context.Context, err error, order types.TaskOrderV3, ticket *types.DispatchTicketV1, accept *types.DispatchAcceptV1, height uint64) error {
 	var ineligible *dispatchWinnerIneligibleError
 	if !errors.As(err, &ineligible) {
 		return err
@@ -54,7 +74,7 @@ func (k Keeper) onTimeWinnerRefusal(ctx context.Context, err error, order types.
 	if boundsErr != nil {
 		return invalidDispatchTicket(boundsErr.Error())
 	}
-	if height > deadline {
+	if height > params.Dispatch.AcceptExpiryHeight(accept.AcceptHeight, deadline) {
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, fmt.Errorf("dispatch record is late"))
 	}
 	return err

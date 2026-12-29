@@ -63,7 +63,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	liability, err = k.dispatchWinnerLiability(ctx, &admission, ticket, pool, excludeUnbonding, height)
 	if err != nil {
 		if excludeUnbonding {
-			err = k.onTimeWinnerRefusal(ctx, err, order, ticket, height)
+			err = k.onTimeWinnerRefusal(ctx, err, order, ticket, accept, height)
 		}
 		return admission, state, liability, err
 	}
@@ -197,6 +197,9 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 	if reason != types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED {
 		if admission.admissionCheck {
 			return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("the Worker cannot take its check order: %s", reason))
+		}
+		if excludeUnbonding && bondRefusedForUnbonding(bond, admission.profile.MinStake, stakeless, hubParams.DispatchWeight.UnstakedInflightCap) {
+			return empty, unbondingWinnerRefusal()
 		}
 		return empty, &dispatchWinnerIneligibleError{reason: reason}
 	}
