@@ -95,6 +95,10 @@ func TestFreezeMaterialNotClearedByAFailedOrder(t *testing.T) {
 	f.passes(t, f.orders[1], c3Pass())
 	f.recheckGone(t)
 	require.Equal(t, causeCount{freezeMaterial: 1}, f.causes(t))
+	f.moveClock(t, types.RecommendedFreezeMinSeconds)
+	f.run(t, f.last+5)
+	_, frozen := f.freeze(t)
+	require.True(t, frozen, "the shortest freeze ends nothing that is open")
 	require.Zero(t, f.st.earnings[f.worker])
 }
 
@@ -462,6 +466,11 @@ func TestFreezeDismissMaterial(t *testing.T) {
 			paused, err := f.keeper.materialPaused(f.ctx, f.workerKey(t), f.last)
 			require.NoError(t, err)
 			require.True(t, paused)
+			rows := types.PenaltyRulesGenesisState{MaterialPauses: allValues(t, f, f.keeper.Penalty.MaterialPauses)}
+			require.NoError(t, rows.Validate())
+			require.Error(t, types.ValidateFreezeGenesis(types.GenesisState{PenaltyRules: &rows}), "it names its order only under freeze_rule 1")
+			rows.MaterialPauses[0].PausedHeight = 0
+			require.Error(t, rows.Validate())
 			out, err := f.dismiss(t, freezeMaterial, f.origin, nil)
 			require.NoError(t, err)
 			require.True(t, out.Unfrozen)
