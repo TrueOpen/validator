@@ -198,6 +198,9 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	if needed, err := k.v1RecheckKeepsTask(ctx, taskKey); err != nil || needed {
 		return needed, err
 	}
+	if needed, err := k.freezeKeepsTask(ctx, taskKey); err != nil || needed {
+		return needed, err
+	}
 	// Finalized Tasks still own proof authority until their frozen challenge
 	// window closes. A cleanup timer alone cannot retire those consumers.
 	if record, err := k.readDispatchRecord(ctx, taskKey); err == nil {
@@ -539,6 +542,9 @@ func (k Keeper) cleanupReceiptDetails(ctx context.Context, taskKey types.TaskKey
 		return taskCleanupStepResult{}, err
 	} else if visited > 0 {
 		return taskCleanupStepResult{visited: visited}, nil
+	}
+	if removed, err := k.cleanupHeldPay(ctx, taskKey); err != nil || removed {
+		return taskCleanupStepResult{visited: boolCount(removed)}, err
 	}
 	advanceTaskCleanupPhase(cursor)
 	return taskCleanupStepResult{}, nil

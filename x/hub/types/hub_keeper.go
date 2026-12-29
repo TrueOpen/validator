@@ -112,9 +112,12 @@ const (
 	// WorkerPauseReasonTimeout: the Worker is stopped for a while after faults of
 	// being late. No penalty waits for it.
 	WorkerPauseReasonTimeout = uint32(16)
+	// WorkerPauseReasonFreezeEnding: the pay of the Worker is frozen and the end of
+	// the freeze is near.
+	WorkerPauseReasonFreezeEnding = uint32(32)
 	// WorkerPauseReasonsMask covers every defined reason (late submission,
-	// unbonding, jailed, pending cheat, timeout).
-	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8 | 16)
+	// unbonding, jailed, pending cheat, timeout, freeze).
+	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8 | 16 | 32)
 )
 
 type ServiceBondSnapshot struct {

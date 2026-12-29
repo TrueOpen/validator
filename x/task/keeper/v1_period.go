@@ -324,7 +324,14 @@ func (k Keeper) v1PruneWorkerPeriods(ctx context.Context, height uint64, limit u
 		if err != nil && !errIsNotFound(err) {
 			return err
 		}
-		if err == nil && !workerBatchEnded(batch.Status) {
+		keep := err == nil && !workerBatchEnded(batch.Status)
+		if err == nil && !keep && freezeRuleBatch(batch) {
+			// A recheck can still pick the orders that are not paid.
+			if keep, err = batchHoldsFunds(batch); err != nil {
+				return err
+			}
+		}
+		if keep {
 			next, overflow := checkedHeightAdd(height, periodBlocks/8+1)
 			if overflow {
 				return nil

@@ -36,7 +36,6 @@ const (
 	cheatTombstoneAtMaximum            = uint32(3)
 	settlementReviewWarningsMaximum    = 8
 	freezeBlockGapSecondsMaximum       = uint64(3_600)
-	freezeMillisecondsPerSecond        = uint64(1_000)
 	settlementReviewSecondsMaximum     = freezeSecondsMaximum
 	recommendedReviewWarningFirst      = uint64(604_800)
 	recommendedReviewWarningSecond     = uint64(1_814_400)

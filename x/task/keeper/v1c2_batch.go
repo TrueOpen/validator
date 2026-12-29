@@ -28,6 +28,9 @@ func (k Keeper) v1StartPublication(ctx context.Context, key collections.Pair[typ
 		return false, err
 	}
 	window := params.Verification.BatchPublicationWindowBlocks
+	if freezeRuleBatch(*batch) {
+		window = batch.PublicationWindowBlocks
+	}
 	if !v1TaskEnabled(params) || window == 0 {
 		return false, nil
 	}
@@ -69,21 +72,10 @@ func (k Keeper) v1ProcessBatchPublications(ctx context.Context, height uint64, l
 			return nil
 		}
 		batch.Status = batchClosing
-		if workerBatchPayable(batch) {
-			batch.Status, batch.QueuedHeight = batchQueued, height
-			if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(height, key.K1(), key.K2())); err != nil {
-				return err
-			}
-			if err := emitTypedEvent(ctx, &types.EventWorkerBatchQueued{
-				OperatorAddress: batch.OperatorAddress, Period: batch.Period, WorkerDue: batch.WorkerDue,
-			}); err != nil {
-				return err
-			}
-		}
-		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
+		if err := k.v1QueueBatchIfPayable(ctx, key, &batch, height); err != nil {
 			return err
 		}
-		return nil
+		return k.writePayableBatch(ctx, key, batch)
 	}, nil)
 }
 

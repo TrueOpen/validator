@@ -232,7 +232,13 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			if err != nil {
 				return err
 			}
-			if !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 ||
+			holds := false
+			if freezeRuleBatch(batch) {
+				if holds, err = batchHoldsFunds(batch); err != nil {
+					return err
+				}
+			}
+			if holds || !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 ||
 				batch.RecheckHeldCount != 0 || batch.RecheckSelectingCount != 0 || hasMembers || pending {
 				later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
 				if overflow {

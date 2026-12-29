@@ -143,7 +143,16 @@ func (k Keeper) exportV1C2Genesis(ctx context.Context, genesis *types.GenesisSta
 	}
 	collect(len(out.PenaltySummaryPrunes))
 	if err := k.V1C2.DeadlineRetry.Walk(ctx, nil, func(key collections.Pair[uint32, []byte], failures uint32) (bool, error) {
-		out.DeadlineRetries = append(out.DeadlineRetries, types.V1DeadlineRetryState{Kind: key.K1(), ItemKey: v1CloneBytes(key.K2()), Failures: failures})
+		row := types.V1DeadlineRetryState{Kind: key.K1(), ItemKey: v1CloneBytes(key.K2()), Failures: failures}
+		if row.Kind == types.V1DeadlineWorkerPay {
+			// Zero when the Worker does not wait for the next try at the moment.
+			at, err := k.Freeze.PayRetry.Get(ctx, types.AddrKey(key.K2()))
+			if err != nil && !errIsNotFound(err) {
+				return true, err
+			}
+			row.RetryHeight = at
+		}
+		out.DeadlineRetries = append(out.DeadlineRetries, row)
 		return false, nil
 	}); err != nil {
 		return err
@@ -418,6 +427,11 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 	for _, retry := range in.DeadlineRetries {
 		if err := k.V1C2.DeadlineRetry.Set(ctx, collections.Join(retry.Kind, v1CloneBytes(retry.ItemKey)), retry.Failures); err != nil {
 			return err
+		}
+		if retry.RetryHeight != 0 {
+			if err := k.setPayRetry(ctx, types.AddrKey(v1CloneBytes(retry.ItemKey)), retry.RetryHeight); err != nil {
+				return err
+			}
 		}
 	}
 	for _, prune := range in.BatchPrunes {

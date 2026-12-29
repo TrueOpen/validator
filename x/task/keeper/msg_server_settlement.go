@@ -691,7 +691,15 @@ func (k Keeper) applySettlementPlan(
 	}
 
 	feeRule5 := plan.FeeRuleVersion == types.TaskFeeRuleVersionV5
-	if feeRule5 && batched {
+	// Under freeze_rule 1 nothing is paid to the Worker here, be the task in a batch or
+	// not: what it earned waits for processWorkerPay.
+	held, err := k.settlementHoldsWorkerNet(ctx, taskKey)
+	if err != nil {
+		return types.TaskSettlementState{}, err
+	}
+	single := held && !batched
+	batched = batched || held
+	if feeRule5 && batched && !held {
 		immediate := false
 		if err := k.runEconHook(ctx, "pay_at_finality", inputs.Core.TaskId, func(ctx context.Context) (err error) {
 			immediate, err = k.payAtFinality(ctx, inputs, plan)
@@ -787,12 +795,12 @@ func (k Keeper) applySettlementPlan(
 		}
 	}
 
-	held := uint64(0)
+	heldNet := uint64(0)
 	if batched {
-		if held, err = shared.ParseAmount(plan.WorkerNet); err != nil {
+		if heldNet, err = shared.ParseAmount(plan.WorkerNet); err != nil {
 			return types.TaskSettlementState{}, err
 		}
-		inputs.BatchHeldWorkerNet = held
+		inputs.BatchHeldWorkerNet = heldNet
 	}
 	credits, err := settlementEarningsCredits(inputs, plan)
 	if err != nil {
@@ -835,7 +843,11 @@ func (k Keeper) applySettlementPlan(
 			forfeiture = logprobForfeitureOf(inputs, frozen)
 		}
 	}
-	if err := k.closeWorkerBatchTask(ctx, taskKey, held, inputs.Anchor != nil, forfeiture, inputs.AnchorSlashWithheld, height); err != nil {
+	if single && heldNet != 0 {
+		if err := k.holdOrderPay(ctx, taskKey, inputs.Assignment.WinnerWorker, heldNet, height); err != nil {
+			return types.TaskSettlementState{}, err
+		}
+	} else if err := k.closeWorkerBatchTask(ctx, taskKey, heldNet, inputs.Anchor != nil, forfeiture, inputs.AnchorSlashWithheld, height); err != nil {
 		return types.TaskSettlementState{}, err
 	}
 	settledValue, err := settledOrderValue(plan, inputs.Budget)

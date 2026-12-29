@@ -346,7 +346,7 @@ func (k Keeper) v1RecheckLeaveSelection(ctx context.Context, taskKey types.TaskK
 		if err := k.v1QueueBatchIfPayable(ctx, key, &batch, height); err != nil {
 			return err
 		}
-		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
+		if err := k.writePayableBatch(ctx, key, batch); err != nil {
 			return err
 		}
 	}
@@ -360,8 +360,11 @@ func (k Keeper) v1QueueBatchIfPayable(ctx context.Context, key collections.Pair[
 		return nil
 	}
 	batch.Status, batch.QueuedHeight = batchQueued, height
-	if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(height, key.K1(), key.K2())); err != nil {
-		return err
+	// Under freeze_rule 1 the Worker queues up, not the batch (writePayableBatch).
+	if !freezeRuleBatch(*batch) {
+		if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(height, key.K1(), key.K2())); err != nil {
+			return err
+		}
 	}
 	return emitTypedEvent(ctx, &types.EventWorkerBatchQueued{
 		OperatorAddress: batch.OperatorAddress, Period: batch.Period, WorkerDue: batch.WorkerDue,

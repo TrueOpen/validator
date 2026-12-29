@@ -257,6 +257,8 @@ type Keeper struct {
 	Econ         econStores
 	// Penalty holds the stores of the penalty rules of fields 232-237.
 	Penalty      penaltyStores
+	// Freeze holds the stores of freeze_rule 1.
+	Freeze freezeStores
 	econHookSlot *econHookSlot
 	// V1PB holds the material-unavailable reports of V1 tasks and the
 	// per-declarer manual outage rows (V1 off-chain wiring, package B).
@@ -496,6 +498,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 	k.Econ = newEconStores(sb, cdc)
 	k.econHookSlot = &econHookSlot{}
 	k.Penalty = newPenaltyStores(sb, cdc)
+	k.Freeze = newFreezeStores(sb, cdc)
 
 	schema, err := sb.Build()
 	if err != nil {

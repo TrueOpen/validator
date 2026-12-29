@@ -54,8 +54,14 @@ func v1AmountPointer(amount uint64) *shared.Amount {
 // It reports false for an order that earned nothing or whose batch is over.
 func (k Keeper) v1RecheckHoldEarnings(ctx context.Context, taskKey types.TaskKey) (bool, uint64, error) {
 	member, batch, key, found, err := k.workerBatchOfTask(ctx, taskKey)
-	if err != nil || !found || !member.Final || workerBatchEnded(batch.Status) {
+	if err != nil || !found {
 		return false, 0, err
+	}
+	if freezeRuleBatch(batch) {
+		return k.holdOrderForRecheck(ctx, key, member, batch)
+	}
+	if !member.Final || workerBatchEnded(batch.Status) {
+		return false, 0, nil
 	}
 	net, err := shared.ParseAmount(member.WorkerNet)
 	if err != nil || net == 0 {
@@ -130,6 +136,9 @@ func (k Keeper) v1RecheckRelease(ctx context.Context, taskKey types.TaskKey, ord
 	if !live {
 		return k.v1RecheckEndOrder(ctx, taskKey, order, rcOrderForfeited)
 	}
+	if freezeRuleBatch(batch) {
+		return k.letGoOfRecheckedOrder(ctx, taskKey, order, false)
+	}
 	// A batch that is not paid yet waits for its pending effects itself.
 	if batch.Status == batchSettled {
 		pending, err := k.v1PeriodMayForfeit(ctx, key.K1(), order.Period)
@@ -186,6 +195,9 @@ func (k Keeper) v1RecheckRefund(ctx context.Context, taskKey types.TaskKey, orde
 	}
 	if !live {
 		return k.v1RecheckEndOrder(ctx, taskKey, order, rcOrderForfeited)
+	}
+	if freezeRuleBatch(batch) {
+		return k.letGoOfRecheckedOrder(ctx, taskKey, order, true)
 	}
 	if err := v1TakeHeldEarnings(&batch, amount); err != nil {
 		return err
@@ -370,8 +382,19 @@ func (k Keeper) v1RefundUser(ctx context.Context, taskKey types.TaskKey, amount 
 	if err != nil {
 		return err
 	}
+	return k.v1RefundSession(ctx, sessionKey, nil, amount)
+}
+
+// v1RefundSession is v1RefundUser for an order that may be gone. target is where the
+// refund goes when the session is gone as well, or nil when it has to be there.
+func (k Keeper) v1RefundSession(ctx context.Context, sessionKey types.SessionStoreKey, target *types.SessionRefundTargetV1, amount uint64) error {
 	stream, err := k.ReadStream(ctx, sessionKey)
-	if err != nil {
+	if errIsNotFound(err) && target != nil {
+		stream = types.StreamState{
+			SessionId: v1CloneBytes(sessionKey), Status: types.SessionStatus_SESSION_STATUS_CLOSED,
+			XRefundTarget: &types.StreamState_RefundTarget{RefundTarget: target},
+		}
+	} else if err != nil {
 		return err
 	}
 	if stream.Status != types.SessionStatus_SESSION_STATUS_CLOSED {

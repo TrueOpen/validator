@@ -161,6 +161,7 @@ func (k Keeper) v1BeginBlock(ctx context.Context) error {
 		v1ClockTick(clock, height)
 		return nil
 	}))
+	k.v1Step(ctx, "freeze_clock", k.tickFreezeClock)
 	return nil
 }
 

@@ -72,6 +72,11 @@ func (k Keeper) WriteWorkerBatch(ctx context.Context, key collections.Pair[types
 	if err := k.WorkerBatch.Set(ctx, key, batch); err != nil {
 		return err
 	}
+	if freezeRuleBatch(batch) {
+		if err := k.indexFreezeBatch(ctx, key, batch); err != nil {
+			return err
+		}
+	}
 	if workerBatchEnded(batch.Status) {
 		return k.WorkerOpenBatchIndex.Remove(ctx, key)
 	}
@@ -130,19 +135,10 @@ func (k Keeper) resolveWithheldForfeiture(ctx context.Context, taskKey types.Tas
 		return k.WriteWorkerBatch(ctx, key, batch)
 	}
 	batch.ForfeitingTaskId = nil
-	if batch.Status == batchClosing && workerBatchPayable(batch) {
-		batch.Status = batchQueued
-		batch.QueuedHeight = height
-		if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(height, key.K1(), batch.Period)); err != nil {
-			return err
-		}
-		if err := emitTypedEvent(ctx, &types.EventWorkerBatchQueued{
-			OperatorAddress: batch.OperatorAddress, Period: batch.Period, WorkerDue: batch.WorkerDue,
-		}); err != nil {
-			return err
-		}
+	if err := k.v1QueueBatchIfPayable(ctx, key, &batch, height); err != nil {
+		return err
 	}
-	return k.WriteWorkerBatch(ctx, key, batch)
+	return k.writePayableBatch(ctx, key, batch)
 }
 
 // workerBatchID is the 32-byte identifier of a batch in Hub's credit and
@@ -204,6 +200,13 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 		if end == 0 {
 			return nil
 		}
+		if params.Verification.FreezeOn() {
+			clock, err := k.freezeClock(ctx)
+			if err != nil {
+				return err
+			}
+			batch.Created, batch.PublicationWindowBlocks = &clock, params.Verification.BatchPublicationWindowBlocks
+		}
 		if scheduled {
 			batch.CloseHeight = end
 		}
@@ -241,9 +244,13 @@ func (k Keeper) joinWorkerBatch(ctx context.Context, taskKey types.TaskKey, work
 	if err := k.WorkerBatchTaskIndex.Set(ctx, collections.Join3(types.AddrKey(raw), period, taskKey)); err != nil {
 		return err
 	}
-	return k.WorkerBatchTask.Set(ctx, taskKey, types.WorkerBatchTaskState{
+	member := types.WorkerBatchTaskState{
 		OperatorAddress: worker, Period: period, TaskId: append([]byte(nil), taskKey...), WorkerNet: shared.NewAmount(0),
-	})
+	}
+	if freezeRuleBatch(batch) {
+		member.PayStatus = payOpen
+	}
+	return k.WorkerBatchTask.Set(ctx, taskKey, member)
 }
 
 // workerBatchOfTask returns the member row of a task and its batch.
@@ -334,8 +341,17 @@ func (k Keeper) closeWorkerBatchTask(
 	height uint64,
 ) error {
 	member, batch, key, found, err := k.workerBatchOfTask(ctx, taskKey)
-	if err != nil || !found || member.Final {
+	if err != nil || !found {
 		return err
+	}
+	if member.PayStatus != payUnset {
+		if forfeiture != types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "an order forfeits its batch under freeze_rule 1")
+		}
+		return k.closeOrderPay(ctx, key, member, batch, workerNet, audited, height)
+	}
+	if member.Final {
+		return nil
 	}
 	member.Final = true
 	member.WorkerNet = shared.NewAmount(workerNet)
@@ -447,7 +463,7 @@ func (k Keeper) closeWorkerBatchTask(
 // unscheduleWorkerBatch takes a batch off the payment queue. Its period-end
 // entry is left for the sweep, which skips a batch that is no longer open.
 func (k Keeper) unscheduleWorkerBatch(ctx context.Context, key collections.Pair[types.AddrKey, uint64], batch types.WorkerBatchState) error {
-	if batch.Status != batchQueued {
+	if batch.Status != batchQueued || freezeRuleBatch(batch) {
 		return nil
 	}
 	return k.WorkerBatchQueue.Remove(ctx, collections.Join3(batch.QueuedHeight, key.K1(), key.K2()))
@@ -502,19 +518,10 @@ func (k Keeper) processWorkerBatchCloses(ctx context.Context, currentHeight, lim
 			}
 			continue
 		}
-		if workerBatchPayable(batch) {
-			batch.Status = batchQueued
-			batch.QueuedHeight = currentHeight
-			if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(currentHeight, key.K1(), key.K2())); err != nil {
-				return visited, err
-			}
-			if err := emitTypedEvent(ctx, &types.EventWorkerBatchQueued{
-				OperatorAddress: batch.OperatorAddress, Period: batch.Period, WorkerDue: batch.WorkerDue,
-			}); err != nil {
-				return visited, err
-			}
+		if err := k.v1QueueBatchIfPayable(ctx, key, &batch, currentHeight); err != nil {
+			return visited, err
 		}
-		if err := k.WriteWorkerBatch(ctx, key, batch); err != nil {
+		if err := k.writePayableBatch(ctx, key, batch); err != nil {
 			return visited, err
 		}
 	}
@@ -665,6 +672,9 @@ func (k Keeper) cleanupWorkerBatchTask(ctx context.Context, taskKey types.TaskKe
 	if found && !workerBatchEnded(batch.Status) {
 		return 0, nil
 	}
+	if found && freezeRuleBatch(batch) && !types.OrderPayFinal(orderPayStatus(member, batch)) {
+		return 0, nil
+	}
 	if found {
 		if err := k.WorkerBatchTaskIndex.Remove(ctx, collections.Join3(key.K1(), member.Period, taskKey)); err != nil {
 			return 0, err
@@ -711,6 +721,9 @@ func (k Keeper) rebuildWorkerBatchIndexes(ctx context.Context, genesis types.Gen
 				return err
 			}
 		case batchQueued:
+			if freezeRuleBatch(batch) {
+				break // paid from the queue of the Workers
+			}
 			if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(batch.QueuedHeight, types.AddrKey(raw), batch.Period)); err != nil {
 				return err
 			}

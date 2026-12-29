@@ -426,18 +426,10 @@ func (k Keeper) v1ReleaseBatchHold(ctx context.Context, key collections.Pair[typ
 	if batch.PendingCheatHoldCount > 0 {
 		batch.PendingCheatHoldCount--
 	}
-	if batch.Status == batchClosing && workerBatchPayable(batch) {
-		batch.Status, batch.QueuedHeight = batchQueued, height
-		if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(height, key.K1(), batch.Period)); err != nil {
-			return err
-		}
-		if err := emitTypedEvent(ctx, &types.EventWorkerBatchQueued{
-			OperatorAddress: batch.OperatorAddress, Period: batch.Period, WorkerDue: batch.WorkerDue,
-		}); err != nil {
-			return err
-		}
+	if err := k.v1QueueBatchIfPayable(ctx, key, &batch, height); err != nil {
+		return err
 	}
-	return k.WriteWorkerBatch(ctx, key, batch)
+	return k.writePayableBatch(ctx, key, batch)
 }
 
 // v1EffectFrozen reports an effect whose automatic execution is withheld:

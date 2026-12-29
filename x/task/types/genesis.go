@@ -122,6 +122,9 @@ func (gs GenesisState) Validate() error {
 			return err
 		}
 	}
+	if err := ValidateFreezeGenesis(gs); err != nil {
+		return err
+	}
 	return validateFeeRule5Genesis(gs)
 }
 

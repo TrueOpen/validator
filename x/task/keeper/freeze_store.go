@@ -1,0 +1,80 @@
+package keeper
+
+import (
+	"cosmossdk.io/collections"
+	"github.com/cosmos/cosmos-sdk/codec"
+
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+// freezeStores are the stores of freeze_rule 1. All of them are empty while it is 0.
+type freezeStores struct {
+	// Clock is the clock freezes are measured with; NextID and NextPay are the next
+	// freeze_id and place in the payment queue.
+	Clock   collections.Item[types.FreezeClockState]
+	NextID  collections.Item[uint64]
+	NextPay collections.Item[uint64]
+	// Row is the freeze of a Worker, Carry what is remembered of its earlier ones.
+	Row   collections.Map[types.AddrKey, types.WorkerFreezeState]
+	Carry collections.Map[types.AddrKey, types.WorkerFreezeCarryState]
+	// Wake is (run_ms, Worker) of the next look at a freeze and WakeAt the run_ms by
+	// Worker. Both are derived.
+	Wake    collections.KeySet[collections.Pair[uint64, types.AddrKey]]
+	WakeAt  collections.Map[types.AddrKey, uint64]
+	Watched collections.Map[types.AddrKey, types.WorkerWatchedOrdersState]
+	// PayQueue is a Worker with something to be paid; PayOrder, (sequence, Worker), is
+	// derived from it. PayRetry is the height of the next try of a Worker whose payment
+	// failed; it is not in the queue meanwhile. PayRetryDue is derived from that.
+	PayQueue    collections.Map[types.AddrKey, types.WorkerPayQueueState]
+	PayOrder    collections.KeySet[collections.Pair[uint64, types.AddrKey]]
+	PayRetry    collections.Map[types.AddrKey, uint64]
+	PayRetryDue collections.KeySet[collections.Pair[uint64, types.AddrKey]]
+	// HeldPay is the pay of a settled order that is in no batch. HeldPayByWorker lists
+	// the ones that are not final.
+	HeldPay         collections.Map[types.TaskKey, types.HeldOrderPayState]
+	HeldPayByWorker collections.KeySet[collections.Pair[types.AddrKey, types.Hash32Key]]
+	// Derived from the batches, their members and HeldPay: the orders paid on their
+	// own, the batches with money that is not at its end, and the batches ready to be
+	// paid.
+	LateDue     collections.KeySet[collections.Pair[types.AddrKey, types.Hash32Key]]
+	FundsBatch  collections.KeySet[collections.Pair[types.AddrKey, uint64]]
+	QueuedBatch collections.KeySet[collections.Pair[types.AddrKey, uint64]]
+	// RefundOwed is a refund that could not be paid out yet; RefundOwedDue,
+	// (next_attempt_height, order), is derived from it.
+	RefundOwed    collections.Map[types.TaskKey, types.RefundOwedState]
+	RefundOwedDue collections.KeySet[types.DeadlineIndexKey]
+	// RecheckWaiting is (order, recheck, position) of a hold whose order another
+	// recheck audits. Derived from the holds: one that is missing is entered again when
+	// its recheck closes.
+	RecheckWaiting collections.KeySet[collections.Triple[types.Hash32Key, types.Hash32Key, uint32]]
+}
+
+func newFreezeStores(sb *collections.SchemaBuilder, cdc codec.Codec) freezeStores {
+	workerTask := collections.PairKeyCodec(types.AddrKeyCodec, types.Hash32KeyCodec)
+	workerPeriod := collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key)
+	numberWorker := collections.PairKeyCodec(collections.Uint64Key, types.AddrKeyCodec)
+	return freezeStores{
+		Clock:           collections.NewItem(sb, types.FreezeClockKey, "freeze_clock", codec.CollValue[types.FreezeClockState](cdc)),
+		NextID:          collections.NewItem(sb, types.FreezeNextIDKey, "freeze_next_id", collections.Uint64Value),
+		NextPay:         collections.NewItem(sb, types.FreezeNextPayKey, "freeze_next_pay", collections.Uint64Value),
+		Row:             collections.NewMap(sb, types.FreezeRowKey, "freeze_row", types.AddrKeyCodec, codec.CollValue[types.WorkerFreezeState](cdc)),
+		Carry:           collections.NewMap(sb, types.FreezeCarryKey, "freeze_carry", types.AddrKeyCodec, codec.CollValue[types.WorkerFreezeCarryState](cdc)),
+		Wake:            collections.NewKeySet(sb, types.FreezeWakeKey, "freeze_wake", numberWorker),
+		WakeAt:          collections.NewMap(sb, types.FreezeWakeAtKey, "freeze_wake_at", types.AddrKeyCodec, collections.Uint64Value),
+		Watched:         collections.NewMap(sb, types.FreezeWatchedKey, "freeze_watched", types.AddrKeyCodec, codec.CollValue[types.WorkerWatchedOrdersState](cdc)),
+		PayQueue:        collections.NewMap(sb, types.FreezePayQueueKey, "freeze_pay_queue", types.AddrKeyCodec, codec.CollValue[types.WorkerPayQueueState](cdc)),
+		PayOrder:        collections.NewKeySet(sb, types.FreezePayOrderKey, "freeze_pay_order", numberWorker),
+		PayRetry:        collections.NewMap(sb, types.FreezePayRetryKey, "freeze_pay_retry", types.AddrKeyCodec, collections.Uint64Value),
+		PayRetryDue:     collections.NewKeySet(sb, types.FreezePayRetryDueKey, "freeze_pay_retry_due", numberWorker),
+		HeldPay:         collections.NewMap(sb, types.FreezeHeldPayKey, "freeze_held_pay", types.Hash32KeyCodec, codec.CollValue[types.HeldOrderPayState](cdc)),
+		HeldPayByWorker: collections.NewKeySet(sb, types.FreezeHeldPayByWorker, "freeze_held_pay_by_worker", workerTask),
+		LateDue:         collections.NewKeySet(sb, types.FreezeLateDueKey, "freeze_late_due", workerTask),
+		FundsBatch:      collections.NewKeySet(sb, types.FreezeFundsBatchKey, "freeze_funds_batch", workerPeriod),
+		QueuedBatch:     collections.NewKeySet(sb, types.FreezeQueuedBatchKey, "freeze_queued_batch", workerPeriod),
+		RefundOwed:      collections.NewMap(sb, types.FreezeRefundOwedKey, "freeze_refund_owed", types.Hash32KeyCodec, codec.CollValue[types.RefundOwedState](cdc)),
+		RefundOwedDue: collections.NewKeySet(sb, types.FreezeRefundOwedDueKey, "freeze_refund_owed_due",
+			collections.PairKeyCodec(collections.Uint64Key, types.Hash32KeyCodec)),
+		RecheckWaiting: collections.NewKeySet(sb, types.FreezeRecheckWaitingKey, "freeze_recheck_waiting",
+			collections.TripleKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec, collections.Uint32Key)),
+	}
+}
