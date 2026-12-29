@@ -286,37 +286,9 @@ func (k Keeper) ProcessServiceKeyRotations(ctx context.Context, nextHeight uint6
 	cacheCtx, commit := sdk.UnwrapSDKContext(ctx).CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
 	for _, key := range keys {
-		pending, err := k.ReadPendingServiceKeyRotation(cache, shared.ParticipantType(key.K2()), key.K3())
-		if err != nil {
+		if err := k.applySingleServiceKeyRotation(cache, key, nextHeight, length); err != nil {
 			return err
 		}
-		if pending.EffectiveHeight != key.K1() || key.K1() != nextHeight {
-			return fmt.Errorf("service key activation index does not match its fixed height")
-		}
-		identity, err := k.loadParticipantIdentity(cache, pending.ParticipantType, pending.OperatorAddress)
-		if err != nil {
-			return err
-		}
-		if err := pending.Validate(length, identity.AuthorizationNonce, identity.ServiceAddress); err != nil {
-			return err
-		}
-		oldAddress, oldNonce := identity.ServiceAddress, identity.AuthorizationNonce
-		identity.retireServiceKey(nextHeight)
-		identity.ServiceAddress, err = k.pendingServiceAddress(pending)
-		if err != nil {
-			return err
-		}
-		identity.ServicePubkey = bytes.Clone(pending.NewServicePubkey)
-		identity.AuthorizationNonce = pending.NextServiceAuthorizationNonce
-		identity.ServiceKeyStatus = types.ServiceKeyStatusActive
-		identity.UpdatedHeight = nextHeight
-		if err := k.cancelPendingServiceKeyRotation(cache, pending.ParticipantType, pending.OperatorAddress); err != nil {
-			return err
-		}
-		if err := k.persistParticipantIdentity(cache, identity, oldAddress, oldNonce); err != nil {
-			return err
-		}
-		mustEmitHubEvent(cache, &types.EventServiceKeyRotated{ParticipantType: identity.ParticipantType, Operator: identity.OperatorAddress, OldServiceAddress: oldAddress, NewServiceAddress: identity.ServiceAddress, AuthorizationNonce: identity.AuthorizationNonce})
 	}
 	commit()
 	return nil
@@ -473,6 +445,9 @@ func (k Keeper) applySingleServiceKeyRotation(
 		return err
 	}
 	if err := k.persistParticipantIdentity(cache, identity, oldAddress, oldNonce); err != nil {
+		return err
+	}
+	if err := k.ensureServiceAccount(cache, identity.ServiceAddress); err != nil {
 		return err
 	}
 	mustEmitHubEvent(cache, &types.EventServiceKeyRotated{

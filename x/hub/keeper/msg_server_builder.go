@@ -75,6 +75,9 @@ func (m msgServer) RegisterBuilder(ctx context.Context, req *types.MsgRegisterBu
 	if err != nil {
 		return nil, err
 	}
+	if err := m.k.ensureServiceAccount(cache, identity.ServiceAddress); err != nil {
+		return nil, err
+	}
 	if err := m.k.StoreServiceDescriptor(cache, types.NewParticipantKey(participantType, builder), descriptor); err != nil {
 		return nil, err
 	}

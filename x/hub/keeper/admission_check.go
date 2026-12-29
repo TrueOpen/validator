@@ -447,8 +447,10 @@ func (k Keeper) exportAdmissionChecks(ctx context.Context) ([]types.AdmissionChe
 	return iter.Values()
 }
 
-// ensureServiceAccount gives the service address of a new node an account, because the
-// messages it sends carry no fee and nobody would send it money otherwise.
+// ensureServiceAccount gives a service address that comes into use an account, because the
+// messages it sends carry no fee and nobody would send it money otherwise. An operator pays
+// for each: a registration happens once, and a rotation has to wait until the previous key
+// is no longer protected.
 func (k Keeper) ensureServiceAccount(ctx context.Context, address string) error {
 	waived, err := k.waivedBond(ctx)
 	if err != nil || waived == 0 {
