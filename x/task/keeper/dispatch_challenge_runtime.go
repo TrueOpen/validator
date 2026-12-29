@@ -180,6 +180,12 @@ func (k Keeper) upholdDispatchChallenge(ctx context.Context, row types.DispatchC
 	if err != nil || !found {
 		return row, 0, fmt.Errorf("dispatch fault penalty policy is unavailable")
 	}
+	charge := omissionCharge{penalty: penalty, compensation: compensation}
+	if row.Kind == shared.DispatchChallengeKindV1_DISPATCH_CHALLENGE_KIND_V1_OMISSION {
+		if charge, err = k.limitOmissionCharge(ctx, row, charge, params.Dispatch); err != nil {
+			return row, 0, err
+		}
+	}
 	if row.Status == types.DispatchChallengeStatusV1_DISPATCH_CHALLENGE_STATUS_V1_UNSPECIFIED {
 		if err := emitDispatchChallengeOpened(ctx, row); err != nil {
 			return row, 0, err
@@ -189,10 +195,10 @@ func (k Keeper) upholdDispatchChallenge(ctx context.Context, row types.DispatchC
 	if row.XChallengedTicketHash != nil {
 		fault.ChallengedTicketHashOrZero32 = bytes.Clone(row.GetChallengedTicketHash())
 	}
-	if compensation != 0 {
+	if charge.compensation != 0 {
 		fault.XCompensatedWorker = &hubtypes.DispatchFaultState_CompensatedWorker{CompensatedWorker: row.GetVictimOperatorAddress()}
 	}
-	fault, applied, err := k.hubKeeper.ApplyDispatchFault(ctx, hubtypes.DispatchFaultRequest{Fault: fault, SessionID: sessionID, Penalty: penalty, Compensation: compensation, RetentionBlocks: params.Dispatch.DispatchRecordRetentionBlocks})
+	fault, applied, err := k.hubKeeper.ApplyDispatchFault(ctx, hubtypes.DispatchFaultRequest{Fault: fault, SessionID: sessionID, Penalty: charge.penalty, Compensation: charge.compensation, RetentionBlocks: params.Dispatch.DispatchRecordRetentionBlocks})
 	if err != nil {
 		return row, 0, err
 	}
@@ -205,7 +211,8 @@ func (k Keeper) upholdDispatchChallenge(ctx context.Context, row types.DispatchC
 	if err := k.writeDispatchChallenge(ctx, row); err != nil {
 		return row, 0, err
 	}
-	event := &types.EventBuilderDispatchFaultRecorded{Builder: fault.BuilderAddress, FaultId: fault.FaultId, Kind: fault.Kind, TaskId: fault.TaskId, PenaltyAmount: fault.PenaltyAmount, UnfilledAmount: fault.UnfilledAmount, CompensatedAmount: fault.CompensatedAmount}
+	event := &types.EventBuilderDispatchFaultRecorded{Builder: fault.BuilderAddress, FaultId: fault.FaultId, Kind: fault.Kind, TaskId: fault.TaskId, PenaltyAmount: fault.PenaltyAmount, UnfilledAmount: fault.UnfilledAmount, CompensatedAmount: fault.CompensatedAmount,
+		PenaltyCapped: charge.penaltyCapped, CompensationCapped: charge.compensationCapped}
 	if worker := fault.GetCompensatedWorker(); worker != "" {
 		event.XCompensatedWorkerOrEmpty = &types.EventBuilderDispatchFaultRecorded_CompensatedWorkerOrEmpty{CompensatedWorkerOrEmpty: worker}
 	}

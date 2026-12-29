@@ -87,6 +87,7 @@ func TestOptionalDispatchFieldsNeverShareAHash(t *testing.T) {
 	require.Equal(t, []string{
 		"AcceptExpiryBlocks", "WorkerRecordWindowBlocks", "FullWalkHeight", "InputAttestationSchedule",
 		"UnbondingClaimExclusionHeight", "WorkerClaimWindowBlocks", "MaxWorkerClaimsPerWindow",
+		"MaxOmissionPenaltiesPerOrder", "MaxOmissionCompensationsPerOrder",
 	}, names)
 	seen := map[string][]string{}
 	for choice := 0; choice < 1<<len(optional); choice++ {
@@ -103,4 +104,26 @@ func TestOptionalDispatchFieldsNeverShareAHash(t *testing.T) {
 		seen[hash] = chosen
 	}
 	require.Len(t, seen, 1<<len(optional))
+}
+
+func TestOmissionLimitsHaveAnUpperBound(t *testing.T) {
+	for _, tc := range []struct {
+		penalties, compensations uint32
+		valid                    bool
+	}{
+		{0, 0, true},
+		{1, 0, true},
+		{0, 1, true},
+		{MaxOmissionChargesPerOrderLimit, MaxOmissionChargesPerOrderLimit, true},
+		{MaxOmissionChargesPerOrderLimit + 1, 0, false},
+		{0, MaxOmissionChargesPerOrderLimit + 1, false},
+	} {
+		params := DefaultTaskParams()
+		params.Dispatch.MaxOmissionPenaltiesPerOrder, params.Dispatch.MaxOmissionCompensationsPerOrder = tc.penalties, tc.compensations
+		if err := params.Validate(); tc.valid {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "max_omission_penalties_per_order")
+		}
+	}
 }

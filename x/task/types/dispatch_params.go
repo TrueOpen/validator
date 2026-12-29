@@ -101,6 +101,9 @@ func validateDispatchParams(p DispatchParamsV1, session SessionParamsV1) error {
 	if err := p.validateClaimLimits(); err != nil {
 		return err
 	}
+	if err := p.validateOmissionLimits(); err != nil {
+		return err
+	}
 	if p.MaxSkips > MaxCandidateUnionMembersLimit {
 		return fmt.Errorf("dispatch.max_skips exceeds %d", MaxCandidateUnionMembersLimit)
 	}
@@ -201,7 +204,8 @@ func canonicalDispatchParamsFields(p DispatchParamsV1) []shared.CanonicalFieldV1
 		fields = append(fields, shared.RawCanonicalFieldV1(shared.Uint64BE(p.FullWalkHeight)))
 	}
 	fields = append(fields, inputAttestationCanonicalFields(p)...)
-	return append(fields, claimLimitCanonicalFields(p)...)
+	fields = append(fields, claimLimitCanonicalFields(p)...)
+	return append(fields, omissionLimitCanonicalFields(p)...)
 }
 
 func canonicalDispatchAmountEntry(key uint32, amount shared.Amount) shared.CanonicalFieldV1 {

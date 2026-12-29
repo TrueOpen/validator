@@ -104,9 +104,11 @@ type dispatchTestHub struct {
 	reserveFailure  bool
 	fatalBucketTask []byte
 	faultFailure    bool
-	queryMaxBytes   uint64
-	bondStatus      hubtypes.ServiceBondStatus
-	availableBond   *uint64
+	// faultBalance, when set, is what the Builder account can still pay for faults.
+	faultBalance  *uint64
+	queryMaxBytes uint64
+	bondStatus    hubtypes.ServiceBondStatus
+	availableBond *uint64
 	// Worker bond rules: pause reasons of the winner's bond, the terms the
 	// Hub parameters carry, and the quota ledger a reservation is booked in.
 	pauseReasons uint32
@@ -274,9 +276,9 @@ type dispatchFixture struct {
 	sessionID   []byte
 }
 
-func newDispatchFixture(t *testing.T) *dispatchFixture {
+func newDispatchFixture(t *testing.T, configure ...func(*types.TaskParamsV1)) *dispatchFixture {
 	t.Helper()
-	return newDispatchFixtureAtHeight(t, 121)
+	return newDispatchFixtureAtHeight(t, 121, configure...)
 }
 
 func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*types.TaskParamsV1)) *dispatchFixture {
@@ -415,12 +417,26 @@ func (h *dispatchTestHub) ApplyDispatchFault(ctx context.Context, req hubtypes.D
 		return req.Fault, false, err
 	}
 	row := req.Fault
-	row.PenaltyAmount, row.CompensatedAmount = shared.NewAmount(req.Penalty), shared.NewAmount(req.Compensation)
+	paid, penalized := req.Compensation, req.Penalty
+	if h.faultBalance != nil {
+		paid = min(paid, *h.faultBalance)
+		penalized = min(penalized, *h.faultBalance-paid)
+		*h.faultBalance -= paid + penalized
+	}
+	row.PenaltyAmount, row.CompensatedAmount, row.UnfilledAmount = shared.NewAmount(penalized), shared.NewAmount(paid), shared.NewAmount(req.Penalty-penalized)
 	raw, err := row.Marshal()
 	if err == nil {
 		err = h.store.OpenKVStore(ctx).Set(key, raw)
 	}
 	return row, true, err
+}
+func (h *dispatchTestHub) GetDispatchFault(ctx context.Context, _ string, faultID []byte) (hubtypes.DispatchFaultState, bool, error) {
+	var row hubtypes.DispatchFaultState
+	raw, err := h.store.OpenKVStore(ctx).Get(append([]byte("dispatch-test/fault/"), faultID...))
+	if err != nil || raw == nil {
+		return row, false, err
+	}
+	return row, true, row.Unmarshal(raw)
 }
 func (h *dispatchTestHub) PayDispatchCompensation(ctx context.Context, builder, worker string, sessionID, taskID []byte, requested, height uint64) (uint64, error) {
 	if h.faultFailure {
