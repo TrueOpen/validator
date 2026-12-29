@@ -52,7 +52,15 @@ noded tx gov submit-proposal add.json --from <key> --chain-id <chain-id> \
   --gas 600000 --fees 6000uusdc
 ```
 
-**4. The validators vote.** It needs a yes from more than half of all of them.
+**4. The validators vote.** It needs a yes from more than half of all of them. Before
+voting, compare the operator address and the consensus key of the proposal with what the
+operator of the new machine reads out over another channel. The chain cannot tell whose
+consensus key it is: the signature in `candidate.json` covers only the bridge signer.
+
+```bash
+noded comet show-validator --home <home>        # on the new machine
+noded query gov proposal <proposal> -o json     # consensus_pubkey must be the same key
+```
 
 ```bash
 noded tx gov vote <proposal> yes --from <key> --chain-id <chain-id> --gas 300000 --fees 3000uusdc

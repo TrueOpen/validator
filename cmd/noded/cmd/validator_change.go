@@ -11,13 +11,13 @@ import (
 	"os"
 	"path/filepath"
 
+	"cosmossdk.io/collections"
 	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/privval"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	"github.com/cosmos/cosmos-sdk/types/query"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
@@ -134,7 +134,7 @@ func makeValidatorCandidate(home, chainID, operator string) (validatorCandidate,
 	}, nil
 }
 
-// writeNewFile never replaces a file.
+// writeNewFile never replaces a file, and leaves none when it fails.
 func writeNewFile(path, content string) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -143,7 +143,10 @@ func writeNewFile(path, content string) error {
 	if _, err = file.WriteString(content); err == nil {
 		err = file.Sync()
 	}
-	return errors.Join(err, file.Close())
+	if err = errors.Join(err, file.Close()); err != nil {
+		return errors.Join(err, os.Remove(path)) // half a key must not look like a key
+	}
+	return nil
 }
 
 func readValidatorCandidate(path string) (validatorCandidate, error) {
@@ -260,12 +263,14 @@ func writeValidatorProposal(cmd *cobra.Command, title string, content func(chain
 	}
 	node := govv1.NewQueryClient(clientCtx)
 	if id == 0 {
-		last, err := node.Proposals(cmd.Context(), &govv1.QueryProposalsRequest{Pagination: &query.PageRequest{Limit: 1, Reverse: true}})
+		// Read the counter itself: a proposal that was cancelled or got no deposit is
+		// deleted, so the last one in the list can be behind it.
+		raw, _, err := clientCtx.QueryStore(govtypes.ProposalIDKey.Bytes(), govtypes.StoreKey)
 		if err != nil {
-			return fmt.Errorf("ask the node for the last proposal: %w", err)
+			return fmt.Errorf("ask the node for the next proposal number: %w", err)
 		}
-		if id = 1; len(last.Proposals) != 0 {
-			id = last.Proposals[0].Id + 1
+		if id, err = nextProposalID(raw); err != nil {
+			return err
 		}
 	}
 	if deposit == "" {
@@ -291,6 +296,14 @@ func writeValidatorProposal(cmd *cobra.Command, title string, content func(chain
 	}
 	cmd.PrintErrf("This file is for proposal %d. If another proposal takes that number first, the chain refuses it: run the command again.\n", id)
 	return printJSON(cmd, file)
+}
+
+func nextProposalID(raw []byte) (uint64, error) {
+	id, err := collections.Uint64Value.Decode(raw)
+	if err != nil || id == 0 {
+		return 0, fmt.Errorf("the node gave no next proposal number; pass --proposal-id")
+	}
+	return id, nil
 }
 
 func validatorProposalFile(cdc codec.Codec, content govv1beta1.Content, deposit, title, summary string) (map[string]any, error) {

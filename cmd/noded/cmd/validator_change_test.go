@@ -12,6 +12,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module/testutil"
 	"github.com/cosmos/cosmos-sdk/x/gov"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/stretchr/testify/require"
 
@@ -91,4 +92,28 @@ func TestValidatorChangeFiles(t *testing.T) {
 	legacy, err = govv1.LegacyContentFromMessage(message.(*govv1.MsgExecLegacyContent))
 	require.NoError(t, err)
 	require.Equal(t, &hubtypes.BurnBondV1{ProposalId: 5, TargetOperator: operator}, legacy)
+}
+
+// The number of the next proposal is the counter of the chain, not the last proposal of the
+// list: a deleted one leaves a gap.
+func TestNextProposalID(t *testing.T) {
+	c := bootV1Chain(t)
+	c.run(1)
+	next := func() uint64 {
+		id, err := nextProposalID(c.ctx().KVStore(c.app.GetKey(govtypes.StoreKey)).Get(govtypes.ProposalIDKey.Bytes()))
+		require.NoError(t, err)
+		return id
+	}
+	submit := func() uint64 {
+		proposal, err := c.app.GovKeeper.SubmitProposal(c.ctx(), nil, "", "t", "s", sdk.MustAccAddressFromBech32(c.users[0].address), false)
+		require.NoError(t, err)
+		return proposal.Id
+	}
+	require.Equal(t, next(), submit())
+	last := submit()
+	require.NoError(t, c.app.GovKeeper.DeleteProposal(c.ctx(), last))
+	require.Equal(t, last+1, next())
+	require.Equal(t, last+1, submit())
+	_, err := nextProposalID(nil)
+	require.ErrorContains(t, err, "pass --proposal-id")
 }
