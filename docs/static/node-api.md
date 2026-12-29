@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 219 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 222 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -39,6 +39,7 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Msg` | [`RegisterModelProfile`](#rpc-hub-registermodelprofile) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`RegisterVrfKey`](#rpc-hub-registervrfkey) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`ReplaceBuilderSet`](#rpc-hub-replacebuilderset) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `hub` | `Msg` | [`RequestAdmissionCheck`](#rpc-hub-requestadmissioncheck) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`RevokeServiceKey`](#rpc-hub-revokeservicekey) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`RotateServiceKey`](#rpc-hub-rotateservicekey) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`RunBuilderTerm`](#rpc-hub-runbuilderterm) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
@@ -58,6 +59,8 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `hub` | `Msg` | [`UpdateTxPolicy`](#rpc-hub-updatetxpolicy) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`WithdrawModelSupport`](#rpc-hub-withdrawmodelsupport) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
 | `hub` | `Msg` | [`WithdrawServiceUnbonded`](#rpc-hub-withdrawserviceunbonded) | Broadcast a signed transaction through `/cosmos/tx/v1beta1/txs` |
+| `hub` | `Query` | [`AdmissionCheck`](#rpc-hub-admissioncheck) | `/TrueOpen/hub/v1/admission_check/{operator_address}/{model_id}` |
+| `hub` | `Query` | [`AdmissionChecks`](#rpc-hub-admissionchecks) | `/TrueOpen/hub/v1/admission_checks/{status}` |
 | `hub` | `Query` | [`Beacon`](#rpc-hub-beacon) | `/TrueOpen/hub/v1/beacon/{height}` |
 | `hub` | `Query` | [`BridgeStatus`](#rpc-hub-bridgestatus) | `/TrueOpen/hub/v1/bridge/status` |
 | `hub` | `Query` | [`Builder`](#rpc-hub-builder) | `/TrueOpen/hub/v1/builder/{builder_address}` |
@@ -636,6 +639,30 @@ Response fields:
 | `next_builder_set_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | next builder set hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `effective_height` | `uint64` / JSON decimal string | effective height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-hub-requestadmissioncheck"></a> `hub.RequestAdmissionCheck`
+
+- gRPC: `/hub.v1.Msg/RequestAdmissionCheck`
+- Transport: build the corresponding Msg and sign and broadcast it through `/cosmos/tx/v1beta1/txs` or the node CLI; a successful transaction only means execution succeeded at this height.
+- Request/response: `hub.v1.MsgRequestAdmissionCheck` -> `hub.v1.MsgRequestAdmissionCheckResponse`
+- Purpose: Performs the `RequestAdmissionCheck` state transition. The current state must be read before calling; a retry must not be treated as naturally idempotent.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: First validates the signer, the input format, the referenced state and the permitted state transition, then atomically writes Keeper state and emits events; any error rolls the message back.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `submitter_address` | `string` | The operator, or the operator's current Cortex service address. | Read from the corresponding account, from Assignment/VerifierAssignment/BuilderSelection, or from Hub registration state. | Must be a canonical Bech32 address, identical to the owner/role/operator in the referenced state. |
+| `operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+| `model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `admission_status` | `hub.v1.AdmissionCheckStatus` enum | admission status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-hub-revokeservicekey"></a> `hub.RevokeServiceKey`
 
 - gRPC: `/hub.v1.Msg/RevokeServiceKey`
@@ -1027,6 +1054,7 @@ Request parameters:
 | `params.dispatch_weight` | `hub.v1.DispatchWeightParamsV1` object | dispatch weight; this field is part of the protocol state or of the request. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
 | `params.economics` | `hub.v1.EconomicsParamsV1` object | Present exactly when schema_version is 4 or higher. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
 | `params.max_end_block_step_failure_seconds` | `uint64` / JSON decimal string | How long one Hub end-block step may fail in every block before the chain stops, in seconds of block time. The rows a failing step skips stay unpaid or unpruned, so a step that never recovers has to stop the chain in the end; the time lets operators replace the binary first. One block adds at most 60 seconds, so time in which the chain made no blocks does not count. Zero keeps the older rule: 100 failing blocks in a row. Otherwise the value is 3600 to 2592000. Intended genesis value 432000 (5 days). It must be zero when schema_version is below 4, and is framed in params_hash from version 4 on. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+| `params.no_bond` | `hub.v1.NoBondParamsV1` object | Service without a bond, and the admission check. Unset keeps the older rules: every Worker needs its bond and no check. It must be unset when schema_version is below 4 and when every field of it is zero. Framed in params_hash only when set. | Computed from on-chain parameters, from the quote/order, or from the local balance budget; integers travel as decimal strings in JSON. | Must be a legal non-negative Coin/uint64 with a consistent denom and no overflow, and must satisfy the minimum bond, the available balance, the outstanding liabilities and the module budget limits. |
 | `authority` | `string` | authority; this field is part of the protocol state or of the request. | Read the authority address from the on-chain governance module configuration; an ordinary account cannot choose its own. | Must be exactly the module authority, otherwise the governance parameter or state update is rejected. |
 
 Response fields:
@@ -1187,6 +1215,67 @@ Response fields:
 | `withdrawn_items` | `uint32` | withdrawn items; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `status` | `shared.v1.MutationStatusV1` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
+### <a id="rpc-hub-admissioncheck"></a> `hub.AdmissionCheck`
+
+- gRPC: `/hub.v1.Query/AdmissionCheck`
+- REST: `GET /TrueOpen/hub/v1/admission_check/{operator_address}/{model_id}`
+- Request/response: `hub.v1.QueryAdmissionCheckRequest` -> `hub.v1.QueryAdmissionCheckResponse`
+- Purpose: Reads the authoritative on-chain state behind `AdmissionCheck`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+| `model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read the canonical 0x-prefixed lowercase 64-hex value from the preceding Node REST response, Nexus response, event projection, or SDK Hash32 value; Msg/SDK and native gRPC adapters decode it to raw32. | Client REST/DTO values require a 0x prefix followed by exactly 64 lowercase hex characters, with no whitespace. The decoded value must be exactly 32 bytes; protobuf transactions, Keeper, Store, and hash preimages use those raw bytes. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `rule` | `uint32` | NoBondParamsV1.admission_check_rule in force. 0: the check is off, and a Worker needs none to get orders. A failed query never means that. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check` | `hub.v1.AdmissionCheckState` object | Absent when no check was asked for. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `check.operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.model_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The canonical identifier of a model registered with the Hub. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.env_class_id` | `string` | The environment class the Worker had declared when it asked. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.status` | `hub.v1.AdmissionCheckStatus` enum | status; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.requested_height` | `uint64` / JSON decimal string | requested height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.probe_task_id` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | The last check order; empty before the first one. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.deadline_height` | `uint64` / JSON decimal string | Only while TESTING: the height at which a check without a conclusion ends. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.retry_height` | `uint64` / JSON decimal string | Only when FAILED. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.attempts` | `uint32` | Check orders that ended PASSED or FAILED. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.reason` | `hub.v1.AdmissionCheckReason` enum | reason; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `check.updated_height` | `uint64` / JSON decimal string | updated height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-hub-admissionchecks"></a> `hub.AdmissionChecks`
+
+- gRPC: `/hub.v1.Query/AdmissionChecks`
+- REST: `GET /TrueOpen/hub/v1/admission_checks/{status}`
+- Request/response: `hub.v1.QueryAdmissionChecksRequest` -> `hub.v1.QueryAdmissionChecksResponse`
+- Purpose: Reads the authoritative on-chain state behind `AdmissionChecks`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `status` | `hub.v1.AdmissionCheckStatus` enum | status; this field is part of the protocol state or of the request. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+| `page` | `shared.v1.QueryPageRequestV1` object | The batch page or the pagination cursor. | Built according to the field rules of this nested message; amounts use a legal Coin denom and pagination uses QueryPageRequest. | The object must not be nil; type, amount, pagination ceiling and business consistency checks run recursively. |
+| `page.page_token` | `bytes` / base64 string | page_token is empty on the first page and otherwise a canonical PageTokenV1. It is an opaque variable-length cursor blob, not a Hash32, so REST projects it as ProtoJSON Base64. | Encoded deterministically according to the corresponding protocol structure; REST/JSON uses base64. | Checked for non-emptiness/length/ceiling, plus hash, signature, Merkle proof or canonical encoding verification where applicable. |
+| `page.limit` | `uint32` | The ceiling on a single query/processing pass, which prevents unbounded gas and responses. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `rule` | `uint32` | rule; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `checks` | array<`hub.v1.AdmissionCheckState` object> | checks list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `page` | `shared.v1.QueryPageResponseV1` object | The batch page or the pagination cursor. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `page.next_page_token` | `bytes` / base64 string | next_page_token is empty when the walk is complete. Same opaque PageTokenV1 blob as page_token, so REST projects it as ProtoJSON Base64. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
 ### <a id="rpc-hub-beacon"></a> `hub.Beacon`
 
 - gRPC: `/hub.v1.Query/Beacon`
@@ -1320,6 +1409,7 @@ Response fields:
 | `builder.previous_service_authorization_nonce` | `uint64` / JSON decimal string | previous service authorization nonce; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `builder.previous_retired_height` | `uint64` / JSON decimal string | previous retired height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `builder.revoked_height` | `uint64` / JSON decimal string | Explicit emergency-revoke height, present only for a REVOKED current key. On rotation, clip previous_retired_height to this height and clear it. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `builder.previous_key_revoked` | `bool` | How the previous generation ended: true when its key was REVOKED as the current one replaced it, false when an ordinary rotation retired it. Only set together with the previous fields. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-buildercompensationaccount"></a> `hub.BuilderCompensationAccount`
 
@@ -1619,6 +1709,7 @@ Response fields:
 | `node.previous_service_authorization_nonce` | `uint64` / JSON decimal string | previous service authorization nonce; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `node.previous_retired_height` | `uint64` / JSON decimal string | previous retired height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `node.revoked_height` | `uint64` / JSON decimal string | Only explicit emergency revoke sets this cutoff; terminal-state revocation alone does not. Rotation folds it into previous_retired_height and clears it. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `node.previous_key_revoked` | `bool` | How the previous generation ended: true when its key was REVOKED as the current one replaced it, false when an ordinary rotation retired it. Only set together with the previous fields. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-currentcandidatepool"></a> `hub.CurrentCandidatePool`
 
@@ -1692,6 +1783,7 @@ Response fields:
 | `binding.previous_service_authorization_nonce` | `uint64` / JSON decimal string | previous service authorization nonce; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `binding.previous_retired_height` | `uint64` / JSON decimal string | previous retired height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `binding.revoked_height` | `uint64` / JSON decimal string | Explicit current-key revoke cutoff, with presence matching its binding. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `binding.previous_key_revoked` | `bool` | How the previous generation ended, as stored in the participant's state. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-hub-dailysupport"></a> `hub.DailySupport`
 
@@ -2065,6 +2157,7 @@ Response fields:
 | `params.dispatch_weight` | `hub.v1.DispatchWeightParamsV1` object | dispatch weight; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `params.economics` | `hub.v1.EconomicsParamsV1` object | Present exactly when schema_version is 4 or higher. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `params.max_end_block_step_failure_seconds` | `uint64` / JSON decimal string | How long one Hub end-block step may fail in every block before the chain stops, in seconds of block time. The rows a failing step skips stay unpaid or unpruned, so a step that never recovers has to stop the chain in the end; the time lets operators replace the binary first. One block adds at most 60 seconds, so time in which the chain made no blocks does not count. Zero keeps the older rule: 100 failing blocks in a row. Otherwise the value is 3600 to 2592000. Intended genesis value 432000 (5 days). It must be zero when schema_version is below 4, and is framed in params_hash from version 4 on. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `params.no_bond` | `hub.v1.NoBondParamsV1` object | Service without a bond, and the admission check. Unset keeps the older rules: every Worker needs its bond and no check. It must be unset when schema_version is below 4 and when every field of it is zero. Framed in params_hash only when set. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `meta` | `hub.v1.HubParamsMetaState` object | meta carries this module's own params version/hash/updated height. Params ownership stays per module: a client that needs a joint view calls hub.v1.Query/Params and task.v1.Query/Params at the same x-cosmos-block-height. Wire adds no app-level package importing both. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `meta.params_version` | `uint64` / JSON decimal string | params version; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `meta.params_hash` | `Hash32` / 0x-prefixed lowercase 64-hex client value (raw 32-byte protobuf) | params hash; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
@@ -5615,6 +5708,7 @@ Response fields:
 | `record.claim_window_close_height` | `uint64` / JSON decimal string | claim window close height; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `record.service_authorization_nonce` | `uint64` / JSON decimal string | Frozen from the accepted record for proof-key selection after cutover. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `record.bound_change_height` | `uint64` / JSON decimal string | Frozen record anchor; later takeovers never move old-material windows. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `record.admission_check` | `bool` | The order is the admission check of its winner. Only the winner is chosen for it: no draw, order of ranks or missing member of this record can be challenged. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 
 ### <a id="rpc-task-dispatchwinnerineligible"></a> `task.DispatchWinnerIneligible`
 

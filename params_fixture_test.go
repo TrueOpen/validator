@@ -182,21 +182,21 @@ func (f paramsFixture) produced() []paramsVector {
 // whole of DomainRegistryV1[...].Fields: params is one of them, not 116.
 func TestParamsFixtureGoldenVectors(t *testing.T) {
 	fixture := loadParamsFixture(t)
-	// One vector per params domain, plus the economics and refund bodies of the Hub
-	// domain and the fee rule 2, isolated-session, fee rule 5, quota retry, accept
+	// One vector per params domain, plus the economics, refund and no-bond bodies of the
+	// Hub domain and the fee rule 2, isolated-session, fee rule 5, quota retry, accept
 	// window, full walk and input attestation bodies of the Task domain.
 	names := make([]string, 0, len(fixture.Vectors))
 	for _, vector := range fixture.Vectors {
 		names = append(names, vector.Name)
 	}
 	require.Equal(t, []string{
-		"hub_params_v2", "hub_params_v2_economics", "hub_params_v2_overcharge_refund", "task_params_v1", "task_params_v1_fee_rule_2",
+		"hub_params_v2", "hub_params_v2_economics", "hub_params_v2_overcharge_refund", "hub_params_v2_no_bond", "task_params_v1", "task_params_v1_fee_rule_2",
 		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_quota_retry", "task_params_v1_accept_window", "task_params_v1_full_walk", "shield_params_v1",
 		"task_params_v1_input_attestation", "task_params_v1_claim_limits",
 	}, names)
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[3]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[4]))
-	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[5]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[4]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[5]))
+	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[6]))
 
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.Name, func(t *testing.T) {
@@ -668,6 +668,7 @@ var paramsOptionalGroups = map[protoreflect.FullName][][]protoreflect.Name{
 	},
 	"task.v1.TaskFeeParamsV1":  {{"quota_retry_interval_blocks"}},
 	"hub.v1.EconomicsParamsV1": {{"overcharge_refund_daily_cap"}},
+	"hub.v1.HubParamsV2":       {{"no_bond"}},
 }
 
 func paramsOptionalFieldUnset(descriptor protoreflect.MessageDescriptor, message protoreflect.Message, field protoreflect.FieldDescriptor) bool {

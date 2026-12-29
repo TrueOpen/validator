@@ -137,8 +137,8 @@ func (m msgServer) StakeService(ctx context.Context, req *types.MsgStakeService)
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid amount is required")
 	}
 	_, registering := req.Action.Action.(*types.ServiceStakeActionV1_Register)
-	// Stakeless admission, or bootstrap funds, register a node without a bond; a
-	// top-up always moves a positive amount.
+	// Stakeless admission, bootstrap funds, or the waived bond register a node without
+	// a bond; a top-up always moves a positive amount.
 	zeroAllowed, err := m.k.zeroBondAllowed(ctx, operator)
 	if err != nil {
 		return nil, err
@@ -180,6 +180,9 @@ func (m msgServer) StakeService(ctx context.Context, req *types.MsgStakeService)
 		return nil, err
 	}
 	if registering {
+		if err := m.k.ensureServiceAccount(cache, result.Node.CurrentServiceAddress); err != nil {
+			return nil, err
+		}
 		// Registration starts the inactivity clock of a node without a bond.
 		if err := m.k.touchOperatorActivity(cache, operator, height); err != nil {
 			return nil, err
@@ -279,6 +282,9 @@ func (m msgServer) BeginServiceUnstake(ctx context.Context, req *types.MsgBeginS
 		}
 		if !zeroAllowed {
 			return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid positive amount is required")
+		}
+		if err := m.k.requireNoOpenWorkerObligations(ctx, operator); err != nil {
+			return nil, err
 		}
 		exited, err := m.k.exitZeroBondService(sdk.WrapSDKContext(cacheCtx), operator, sdkContextHeight(cacheCtx))
 		if err != nil {
