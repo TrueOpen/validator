@@ -79,9 +79,10 @@ var GatewayQuotaMsgTypeURLs = []string{
 	"/task.v1.MsgSubmitInferReceipt",
 }
 
-// ChallengeQuotaMsgTypeURLs are the dispatch challenges a GPU node sends from
-// its allowance.
+// ChallengeQuotaMsgTypeURLs are what a GPU node sends from its allowance: the
+// dispatch challenges, and its request for an admission check.
 var ChallengeQuotaMsgTypeURLs = []string{
+	"/hub.v1.MsgRequestAdmissionCheck",
 	"/task.v1.MsgChallengeDispatchDoubleDispatch",
 	"/task.v1.MsgChallengeDispatchDraw",
 	"/task.v1.MsgChallengeDispatchOmission",

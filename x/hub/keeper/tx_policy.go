@@ -141,7 +141,7 @@ func (k Keeper) ChallengeQuotaHolder(ctx context.Context, signer string) (string
 	if !ok {
 		var exists bool
 		var err error
-		if bond, exists, err = k.loadServiceBond(ctx, signer); err != nil || !exists || !types.IsLiveServiceBondStatus(bond.Status) {
+		if bond, exists, err = k.loadServiceBond(ctx, signer); err != nil || !exists || !types.IsCandidateEligibleBondStatus(bond.Status) {
 			return "", false
 		}
 	}

@@ -51,6 +51,10 @@ type HubParamsSnapshot struct {
 	MinValidatorSeparation bool
 	// WorkerQuota carries the Worker bond rules a dispatch record applies.
 	WorkerQuota WorkerQuotaTerms
+	// WaivedBond is no_bond.waived_bond, zero on a chain where every node needs a bond.
+	WaivedBond uint64
+	// AdmissionCheckRule is no_bond.admission_check_rule.
+	AdmissionCheckRule uint32
 }
 
 type EndBlockBudgetSnapshot struct {

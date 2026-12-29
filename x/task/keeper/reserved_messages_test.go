@@ -22,10 +22,6 @@ func TestReservedMessagesAreRefused(t *testing.T) {
 	require.ErrorContains(t, err, "not enabled")
 	_, err = queries.PenaltyHoldCount(t.Context(), &types.QueryPenaltyHoldCountRequest{})
 	require.ErrorContains(t, err, "not enabled")
-	_, err = queries.RecheckOrder(t.Context(), &types.QueryRecheckOrderRequest{})
-	require.ErrorContains(t, err, "not enabled")
-	_, err = queries.WorkerRecheck(t.Context(), &types.QueryWorkerRecheckRequest{})
-	require.ErrorContains(t, err, "not enabled")
 	_, err = queries.WorkerRefusedReceipts(t.Context(), &types.QueryWorkerRefusedReceiptsRequest{})
 	require.ErrorContains(t, err, "not enabled")
 }

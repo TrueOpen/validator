@@ -142,6 +142,18 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}},
 				},
 				{
+					RpcMethod:      "AdmissionCheck",
+					Use:            "admission-check [operator-address] [model-id]",
+					Short:          "Shows the admission check of one Worker and model",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}, {ProtoField: "model_id"}},
+				},
+				{
+					RpcMethod:      "AdmissionChecks",
+					Use:            "admission-checks [status]",
+					Short:          "Lists the admission checks of one status",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "status"}},
+				},
+				{
 					RpcMethod:      "ServiceLifecycle",
 					Use:            "service-lifecycle [operator-address]",
 					Short:          "Shows one operator's identity and bond lifecycle",
