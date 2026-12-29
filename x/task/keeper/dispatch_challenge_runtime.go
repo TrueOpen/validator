@@ -83,6 +83,9 @@ func (k Keeper) recordedDispatchChallenge(ctx context.Context, taskID []byte, ch
 	if err != nil {
 		return record, core, row, err
 	}
+	if err := refuseAdmissionCheckChallenge(record, kind); err != nil {
+		return record, core, row, err
+	}
 	closeHeight, overflow := checkedHeightAdd(record.RecordedHeight, params.Dispatch.DispatchChallengeWindowBlocks)
 	if overflow || height > closeHeight {
 		return record, core, row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CHALLENGE_WINDOW_CLOSED, fmt.Errorf("dispatch challenge window is closed"))

@@ -50,6 +50,9 @@ func (k Keeper) v1ForgetAuditOfTask(ctx context.Context, taskKey types.TaskKey) 
 	if err := k.v1ForgetOpenAudit(ctx, meta.Worker, taskKey); err != nil {
 		return err
 	}
+	if err := k.v1ForgetRecheckOrder(ctx, taskKey, meta); err != nil {
+		return err
+	}
 	return k.V1C2.MaterialLock.Remove(ctx, taskKey)
 }
 
@@ -131,6 +134,10 @@ func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKe
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil {
 		return err
+	}
+	if meta.RecheckOpen {
+		// Settled long ago: only the audit has to end.
+		return k.v1RecheckForceClose(ctx, taskKey)
 	}
 	// A concluded audit has had its conclusion hook (escalation and panel)
 	// already; C1's close runs it again only for such an audit.
@@ -225,7 +232,8 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			if err != nil {
 				return err
 			}
-			if !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 || hasMembers || pending {
+			if !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 ||
+				batch.RecheckHeldCount != 0 || batch.RecheckSelectingCount != 0 || hasMembers || pending {
 				later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
 				if overflow {
 					return nil

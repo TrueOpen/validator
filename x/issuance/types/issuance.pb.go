@@ -32,12 +32,14 @@ const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 type IssuanceParamsV1 struct {
 	// Parameter body schema version; 1 for this contract.
 	SchemaVersion uint32 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
-	// The largest amount one mint may create. A larger one is refused, also when it
-	// waited. Zero allows no mint. A remint has the amount of its burn whatever this says.
+	// The largest amount one mint may create. A larger one is refused.
+	// Zero allows no mint. A remint has the amount of its burn whatever this says.
 	MintLimit types.Amount `protobuf:"bytes,2,opt,name=mint_limit,json=mintLimit,proto3" json:"mint_limit"`
-	// The most that is created on one UTC day without waiting. A mint or remint that
-	// would go above it waits for CustodyLimits.delay_seconds, at least 48 hours, after it
-	// is approved. What waited counts on the day it is created. Zero makes every one wait.
+	// The most that is created on one UTC day without waiting, mints and remints together.
+	// A mint that would go above it is refused: when it is proposed, at its last approval
+	// and when it is executed. A remint that would go above it waits for
+	// CustodyLimits.delay_seconds, at least 48 hours, after it is approved, and counts on
+	// the day it is created. Zero allows no mint and makes every remint wait.
 	DailyMintLimit types.Amount `protobuf:"bytes,3,opt,name=daily_mint_limit,json=dailyMintLimit,proto3" json:"daily_mint_limit"`
 	// The smallest amount one MsgBurn takes. Zero sets no such limit.
 	MinBurnAmount types.Amount `protobuf:"bytes,4,opt,name=min_burn_amount,json=minBurnAmount,proto3" json:"min_burn_amount"`

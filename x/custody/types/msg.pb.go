@@ -2249,7 +2249,7 @@ func (m *MsgCustodySetIssuanceParamsResponse) GetStatus() CustodyProposalStatus 
 }
 
 // MsgCustodyPauseIssuance stops every mint and remint at once. It is no proposal: one
-// member is enough. Burns go on.
+// member of the issuer's account is enough, and no other account can. Burns go on.
 type MsgCustodyPauseIssuance struct {
 	MemberAddress string `protobuf:"bytes,1,opt,name=member_address,json=memberAddress,proto3" json:"member_address,omitempty"`
 	CustodyId     uint64 `protobuf:"varint,2,opt,name=custody_id,json=custodyId,proto3" json:"custody_id,omitempty"`

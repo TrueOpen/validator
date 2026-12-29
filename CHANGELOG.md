@@ -3,15 +3,52 @@
 ## Unreleased
 
 - **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
-  any address against a deposit reference, which counts once. A mint above
-  `mint_limit` is refused; one that would go above `daily_mint_limit` waits for the delay
-  of the account, 48 hours or more. Any member stops the mints alone, and the threshold
-  of members resumes them. Any holder burns with a withdrawal reference, also while mints
-  are stopped, and the members can mint the amount of a burn again once when its payment
-  failed. New limits always wait. Both limits are 0 by default, which allows no mint, and
-  the genesis of a mainnet must set them. A chain with a bridge route neither mints nor
-  burns here. The supply is checked against the records in
-  every block.
+  any address against a deposit reference, which counts once. A mint above `mint_limit`,
+  or above what is left of `daily_mint_limit` on the UTC day, is refused: when it is
+  proposed, at its last approval and when it runs. Any member stops the mints alone, and
+  the threshold of members resumes them. Any holder burns with a withdrawal reference, a
+  UUID in lower case, also while mints are stopped, and the members can mint the amount
+  of a burn again once when its payment failed. Such a remint waits for the delay of the
+  account, 48 hours or more, when it goes above `daily_mint_limit`. New limits always
+  wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
+  must set them. A chain with a bridge route neither mints nor burns here. The supply is
+  checked against the records in every block.
+
+- **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
+  the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
+  is signed by the service address, which holds no funds. It is free only alone in its
+  transaction and while the chain would register it; an unfounded, repeated or late
+  claim is refused before it runs. Under the transaction policy it also draws on the
+  Worker's challenge allowance. A running chain also adds it to
+  `fee_bypass_type_urls`. Consensus-breaking where the transaction policy is on.
+
+- **Service bond query reports the amounts dispatch admission uses.**
+  `Query/ServiceBond` returns `admission`: the effective bond, the available bond
+  and the bond floor by resource tier of the operator, from the same functions
+  dispatch admission calls, a waived bond included, and the bootstrap funds in it
+  with the time from which they no longer count. Query only; no change to state,
+  parameters or consensus.
+- **GPU nodes without a bond, as a parameter.** New Hub parameter group `no_bond`
+  (schema version 4). While `waived_bond` is set the chain credits every registered GPU
+  node with it: registration, membership, support, weight, liability and tier floors
+  count it like a bond. It belongs to nobody, so no slash base, no voting power and no
+  seat on a verification panel counts it. It is set in a genesis or by an upgrade
+  handler only, excludes `dispatch_weight.stakeless_admission`, and is refused by the
+  check of a mainnet genesis. While it is set, an omission claim needs a member that is
+  still in service. A node without a bond that has unfinished tasks cannot leave where
+  `service.unbond_requires_no_open_tasks` is on. With `no_bond.admission_check_rule` 1 a
+  Worker gets orders of a model only after a check order of it was verified
+  (`MsgRequestAdmissionCheck`, queries `AdmissionCheck` and `AdmissionChecks`); a check
+  order brings no penalty. A jailed node keeps its checks and may ask for one with its
+  service address, whose protocol messages now carry no fee during a jail either.
+  `previous_key_revoked` of a genesis is refused: this version does not have that rule.
+  Consensus-breaking; a chain without the group keeps its parameter hash.
+  Pinned wire 0e00282a.
+
+- **The version of a Builder set is kept with the task.** The terminal summary
+  takes it from the task instead of the Hub. New store row
+  `task_builder_set_version`, removed with the task. Consensus-breaking; not in
+  the genesis file, which is unchanged.
 
 - **The program for a chain without the native token.** Upgrade plan `usdc-modules`.
   `x/emission` and `x/stakebook` are not part of the program, and a genesis or an
@@ -20,6 +57,16 @@
   `x/timelock` and puts Hub parameter schema
   version 4 in force. The `economics` section of a genesis seed writes the values of a
   mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
+  The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
+  with another price is refused.
+
+- **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
+  and messages of rules that this version does not have yet are refused: Task
+  verification 232-237, 246-249 and 251, dispatch 33-35, fee 16
+  and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
+  `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
+  enabled. The params hash frames every one of these groups and is compared with
+  wire's vectors; no existing hash changes.
 
 - **Consensus-breaking: input attestation on an accept.** Upgrade plan
   `v0.6.20-task-lifecycle`; no migration, store or module version change. Off
@@ -35,6 +82,21 @@
   - Under mode 1 the chain accepts `DispatchTicketV1.issue_height` and
     `answer_by_ms` and `DispatchAcceptV1.input_held`, and stores them with the
     task. An order under mode 0 with one of these fields is refused.
+- **Consensus-breaking: audits of unpaid orders.** Upgrade plan
+  `v0.6.20-task-lifecycle`. Nine Task parameters under `verification`, all 0 in every
+  existing parameter body, which changes nothing.
+  - `recheck_unpaid_orders`: when the audit of an order ends without its material, up to
+    this many unpaid orders of the same Worker that were not sampled are audited too.
+    Their earnings wait outside the batch meanwhile. An order that passes is paid, one
+    that ends without its material is refunded to the user, and the stake of the Worker
+    is not touched for it.
+  - `must_audit_orders`: the next orders of that Worker are audited whatever the draw
+    says. The count grows with further such orders and decays.
+  - `material_lock_rule` 1 needs both parameters.
+  - New queries `RecheckOrder` and `WorkerRecheck`; `recheck_possible` in the audit
+    material query says whether an order that was not sampled can still be audited.
+  - A refund after a recheck does not change what x/emission recorded for the order.
+    This has to be added before the native token is turned on.
 - **A receipt the Worker submits itself waits for the Task Builder.** Upgrade
   plan `v0.6.20-task-lifecycle`. Task parameter `verification.receipt_pending_blocks`, set together with
   `receipt_worker_window_blocks`; 0, the value of every existing parameter body,

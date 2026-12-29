@@ -120,7 +120,7 @@
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Retired: the emergency upgrade replaced it. Every proposal of it is refused.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY: Propose an emergency upgrade; for the foundation's account. It has no delay.\n - CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY: Take back the foundation's emergency upgrade. It has no delay.\n - CUSTODY_ACTION_KIND_VETO_EMERGENCY: Refuse an emergency upgrade as the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_MINT: Create coins of the business denom against a deposit; for the issuer's account.\nIt has a delay above IssuanceParamsV1.daily_mint_limit of issuance.v1.\n - CUSTODY_ACTION_KIND_REMINT: Create the amount of one burn again for its burner, because the payout failed. The\ndelay is that of MINT.\n - CUSTODY_ACTION_KIND_RESUME_ISSUANCE: Allow mints again after a member stopped them. It has no delay.\n - CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS: Replace the limits of issuance.v1.IssuanceParamsV1. It always has the delay.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Retired: the emergency upgrade replaced it. Every proposal of it is refused.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY: Propose an emergency upgrade; for the foundation's account. It has no delay.\n - CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY: Take back the foundation's emergency upgrade. It has no delay.\n - CUSTODY_ACTION_KIND_VETO_EMERGENCY: Refuse an emergency upgrade as the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_MINT: Create coins of the business denom against a deposit; for the issuer's account.\nIt has no delay. Above IssuanceParamsV1.daily_mint_limit of issuance.v1 it is refused.\n - CUSTODY_ACTION_KIND_REMINT: Create the amount of one burn again for its burner, because the payout failed. It\nhas a delay above IssuanceParamsV1.daily_mint_limit.\n - CUSTODY_ACTION_KIND_RESUME_ISSUANCE: Allow mints again after a member stopped them. It has no delay.\n - CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS: Replace the limits of issuance.v1.IssuanceParamsV1. It always has the delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -725,6 +725,89 @@
       },
       "type": "object"
     },
+    "hub.v1.AdmissionCheckReason": {
+      "default": "ADMISSION_CHECK_REASON_UNSPECIFIED",
+      "description": "AdmissionCheckReason says why the last change was made. Values are frozen.\n\n - ADMISSION_CHECK_REASON_UNSPECIFIED: The change needs no reason: asked for, started or passed.\n - ADMISSION_CHECK_REASON_RESULT_REFUSED: The panel refused the result of the check order.\n - ADMISSION_CHECK_REASON_NO_RESULT: The Worker accepted the check order and delivered no result in time.\n - ADMISSION_CHECK_REASON_INCONCLUSIVE: The check order ended without a conclusion about the Worker.\n - ADMISSION_CHECK_REASON_EXPIRED: The check order had no conclusion at deadline_height.\n - ADMISSION_CHECK_REASON_ENV_CLASS_CHANGED: The Worker declared another environment class.\n - ADMISSION_CHECK_REASON_SERVICE_ENDED: The Worker left the service.",
+      "enum": [
+        "ADMISSION_CHECK_REASON_UNSPECIFIED",
+        "ADMISSION_CHECK_REASON_RESULT_REFUSED",
+        "ADMISSION_CHECK_REASON_NO_RESULT",
+        "ADMISSION_CHECK_REASON_INCONCLUSIVE",
+        "ADMISSION_CHECK_REASON_EXPIRED",
+        "ADMISSION_CHECK_REASON_ENV_CLASS_CHANGED",
+        "ADMISSION_CHECK_REASON_SERVICE_ENDED"
+      ],
+      "type": "string"
+    },
+    "hub.v1.AdmissionCheckState": {
+      "description": "AdmissionCheckState is the check of one Worker and model, key (operator_address,\nmodel_id). It is deleted when the Worker declares another environment class or\nleaves the service, and has to be asked for again.\n\nA check that is not passed costs the Worker nothing: no bond, no pause and no\nfault. An order that ends without a conclusion about the Worker, or not in time,\nputs the row back to PENDING.",
+      "properties": {
+        "attempts": {
+          "description": "Check orders that ended PASSED or FAILED.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "deadline_height": {
+          "description": "Only while TESTING: the height at which a check without a conclusion ends.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "env_class_id": {
+          "description": "The environment class the Worker had declared when it asked.",
+          "type": "string"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "operator_address": {
+          "type": "string"
+        },
+        "probe_task_id": {
+          "description": "The last check order; empty before the first one.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/definitions/hub.v1.AdmissionCheckReason"
+        },
+        "requested_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "retry_height": {
+          "description": "Only when FAILED.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/hub.v1.AdmissionCheckStatus"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.AdmissionCheckStatus": {
+      "default": "ADMISSION_CHECK_STATUS_UNSPECIFIED",
+      "description": "AdmissionCheckStatus is where a Worker and a model stand in the admission check:\none order that a gateway sends and pays for, and that is always verified. Values\nare frozen.\n\n - ADMISSION_CHECK_STATUS_UNSPECIFIED: No check was asked for. Never stored.\n - ADMISSION_CHECK_STATUS_PENDING: Asked for. The Worker gets no order of the model but the check order.\n - ADMISSION_CHECK_STATUS_TESTING: A check order is recorded and has no conclusion yet.\n - ADMISSION_CHECK_STATUS_PASSED: Passed: the Worker takes part in the dispatch of the model.\n - ADMISSION_CHECK_STATUS_FAILED: Not passed. The Worker may ask again from retry_height on.",
+      "enum": [
+        "ADMISSION_CHECK_STATUS_UNSPECIFIED",
+        "ADMISSION_CHECK_STATUS_PENDING",
+        "ADMISSION_CHECK_STATUS_TESTING",
+        "ADMISSION_CHECK_STATUS_PASSED",
+        "ADMISSION_CHECK_STATUS_FAILED"
+      ],
+      "type": "string"
+    },
     "hub.v1.BeaconParamsV1": {
       "description": "BeaconParamsV1 controls retained beacon history and VRF activation policy.",
       "properties": {
@@ -1248,6 +1331,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "previous_key_revoked": {
+          "description": "How the previous generation ended: true when its key was REVOKED as the\ncurrent one replaced it, false when an ordinary rotation retired it. Only\nset together with the previous fields.",
+          "type": "boolean"
+        },
         "previous_retired_height": {
           "format": "uint64",
           "type": "string"
@@ -1635,6 +1722,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "previous_key_revoked": {
+          "description": "How the previous generation ended: true when its key was REVOKED as the\ncurrent one replaced it, false when an ordinary rotation retired it. Only\nset together with the previous fields.",
+          "type": "boolean"
+        },
         "previous_retired_height": {
           "format": "uint64",
           "type": "string"
@@ -1697,6 +1788,10 @@
         "pending_rotation": {
           "$ref": "#/definitions/hub.v1.PendingServiceKeyRotationState",
           "description": "A proposal never changes the current fields above until activation."
+        },
+        "previous_key_revoked": {
+          "description": "How the previous generation ended, as stored in the participant's state.",
+          "type": "boolean"
         },
         "previous_retired_height": {
           "format": "uint64",
@@ -1968,6 +2063,10 @@
         "model_registration_deposit": {
           "$ref": "#/definitions/shared.v1.Amount",
           "description": "Refundable deposit of a model registration. It is separate from\nmodel_profile_registration_fee, which may be zero."
+        },
+        "overcharge_refund_daily_cap": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Most the treasury refunds per UTC day for fees charged above a channel quota that\ncould not be read. It counts neither as a MsgTreasurySpend nor against\ntreasury_annual_spend_cap; what is over it waits for the next day. Zero refunds\nnothing. Framed in the params hash only when set."
         },
         "role_fault_retention_seconds": {
           "description": "Least time a role fault receipt is kept, in seconds, next to\nServiceParamsV1.record_retention_blocks: a receipt is pruned only when both\nhave passed. It must be at least service_unbonding_seconds, so a bond cannot\nleave after the receipt a slash needs is gone.",
@@ -2283,6 +2382,10 @@
         },
         "model": {
           "$ref": "#/definitions/hub.v1.ModelParamsV1"
+        },
+        "no_bond": {
+          "$ref": "#/definitions/hub.v1.NoBondParamsV1",
+          "description": "Service without a bond, and the admission check. Unset keeps the older rules:\nevery Worker needs its bond and no check. It must be unset when schema_version\nis below 4 and when every field of it is zero. Framed in params_hash only when\nset."
         },
         "phase0": {
           "$ref": "#/definitions/hub.v1.Phase0ParamsV1"
@@ -2614,6 +2717,31 @@
         "MODEL_SUPPORT_SUSPEND_REASON_MIN_STAKE_RAISED"
       ],
       "type": "string"
+    },
+    "hub.v1.NoBondParamsV1": {
+      "description": "NoBondParamsV1 lets GPU nodes serve without a bond, and checks a Worker with one\norder before it takes part in dispatch.",
+      "properties": {
+        "admission_check_deadline_blocks": {
+          "description": "Blocks from the record of the check order to its deadline.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "admission_check_retry_blocks": {
+          "description": "Blocks a Worker waits after a failed check before it may ask again.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "admission_check_rule": {
+          "description": "0: off. 1: a Worker gets orders of a model only once its admission check\n(AdmissionCheckState) has passed, with or without a bond. Set at genesis or by a\nsoftware upgrade, because Workers already in service have no check yet.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "waived_bond": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Credited to every registered GPU node on top of its own bond wherever a bond\nadmits it: registration, model support, candidate pool, stake score, liability\nand quota. Nobody owns it, it cannot be withdrawn or slashed, and no penalty is\ncomputed from it. It gives no seat on a verification panel. Set it to at least\nthe bond at which the stake score is full, so that every node weighs the same.\nZero: a node needs its own bond. Set at genesis or by a software upgrade, because\nthe stored support of every model counts it."
+        }
+      },
+      "type": "object"
     },
     "hub.v1.ParameterBucketParamsV1": {
       "description": "ParameterBucketParamsV1 groups versioned bucket caps and retention.",
@@ -3137,6 +3265,41 @@
         "PROTOCOL_QUOTA_BUCKET_KIND_CUSTODY"
       ],
       "type": "string"
+    },
+    "hub.v1.QueryAdmissionCheckResponse": {
+      "description": "QueryAdmissionCheckResponse returns the check.",
+      "properties": {
+        "check": {
+          "$ref": "#/definitions/hub.v1.AdmissionCheckState",
+          "description": "Absent when no check was asked for."
+        },
+        "rule": {
+          "description": "NoBondParamsV1.admission_check_rule in force. 0: the check is off, and a Worker\nneeds none to get orders. A failed query never means that.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "hub.v1.QueryAdmissionChecksResponse": {
+      "description": "QueryAdmissionChecksResponse returns one page of checks.",
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/definitions/hub.v1.AdmissionCheckState",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/definitions/shared.v1.QueryPageResponseV1"
+        },
+        "rule": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
     },
     "hub.v1.QueryBeaconResponse": {
       "description": "QueryBeaconResponse is response type for Query/Beacon.",
@@ -5018,7 +5181,7 @@
       "properties": {
         "daily_mint_limit": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "The most that is created on one UTC day without waiting. A mint or remint that\nwould go above it waits for CustodyLimits.delay_seconds, at least 48 hours, after it\nis approved. What waited counts on the day it is created. Zero makes every one wait."
+          "description": "The most that is created on one UTC day without waiting, mints and remints together.\nA mint that would go above it is refused: when it is proposed, at its last approval\nand when it is executed. A remint that would go above it waits for\nCustodyLimits.delay_seconds, at least 48 hours, after it is approved, and counts on\nthe day it is created. Zero allows no mint and makes every remint wait."
         },
         "min_burn_amount": {
           "$ref": "#/definitions/shared.v1.Amount",
@@ -5026,7 +5189,7 @@
         },
         "mint_limit": {
           "$ref": "#/definitions/shared.v1.Amount",
-          "description": "The largest amount one mint may create. A larger one is refused, also when it\nwaited. Zero allows no mint. A remint has the amount of its burn whatever this says."
+          "description": "The largest amount one mint may create. A larger one is refused.\nZero allows no mint. A remint has the amount of its burn whatever this says."
         },
         "schema_version": {
           "description": "Parameter body schema version; 1 for this contract.",
@@ -5310,14 +5473,15 @@
     },
     "shared.v1.DispatchChallengeKindV1": {
       "default": "DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED",
-      "description": "DispatchChallengeKindV1 is the closed DispatchChallengeKindV1 registry.\n\n - DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_CHALLENGE_KIND_V1_OMISSION: OMISSION is the omission value.\n - DISPATCH_CHALLENGE_KIND_V1_DRAW: DRAW is the draw value.\n - DISPATCH_CHALLENGE_KIND_V1_SKIP: SKIP is the skip value.\n - DISPATCH_CHALLENGE_KIND_V1_ROSTER_UNAVAILABLE: ROSTER_UNAVAILABLE is the roster unavailable value.\n - DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH: DOUBLE_DISPATCH is the double dispatch value.",
+      "description": "DispatchChallengeKindV1 is the closed DispatchChallengeKindV1 registry.\n\n - DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_CHALLENGE_KIND_V1_OMISSION: OMISSION is the omission value.\n - DISPATCH_CHALLENGE_KIND_V1_DRAW: DRAW is the draw value.\n - DISPATCH_CHALLENGE_KIND_V1_SKIP: SKIP is the skip value.\n - DISPATCH_CHALLENGE_KIND_V1_ROSTER_UNAVAILABLE: ROSTER_UNAVAILABLE is the roster unavailable value.\n - DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH: DOUBLE_DISPATCH is the double dispatch value.\n - DISPATCH_CHALLENGE_KIND_V1_INPUT_MISMATCH: INPUT_MISMATCH: a signed ticket names another input hash than its order.",
       "enum": [
         "DISPATCH_CHALLENGE_KIND_V1_UNSPECIFIED",
         "DISPATCH_CHALLENGE_KIND_V1_OMISSION",
         "DISPATCH_CHALLENGE_KIND_V1_DRAW",
         "DISPATCH_CHALLENGE_KIND_V1_SKIP",
         "DISPATCH_CHALLENGE_KIND_V1_ROSTER_UNAVAILABLE",
-        "DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH"
+        "DISPATCH_CHALLENGE_KIND_V1_DOUBLE_DISPATCH",
+        "DISPATCH_CHALLENGE_KIND_V1_INPUT_MISMATCH"
       ],
       "type": "string"
     },
@@ -7541,6 +7705,11 @@
     "task.v1.DispatchCompensationClaimState": {
       "description": "DispatchCompensationClaimState is keyed by (session_id, order_sequence).\nA derived ticket index serves replay, rebuttal and Query. Replacing a\nDISMISSED claim atomically removes the old ticket and prune indexes.",
       "properties": {
+        "accept_height": {
+          "description": "accept_height of the Worker's signed acceptance; zero when it had none.\nWritten only while objective_fault_ladder_kinds has DISPATCH_CONTRADICTION.",
+          "format": "uint64",
+          "type": "string"
+        },
         "amount": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -7739,6 +7908,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "max_worker_claims_per_window": {
+          "format": "int64",
+          "type": "integer"
+        },
         "order_freshness_margin_blocks": {
           "format": "uint64",
           "type": "string"
@@ -7759,6 +7932,16 @@
           "type": "integer"
         },
         "sticky_window_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "unbonding_claim_exclusion_height": {
+          "description": "From this height on, a record that the chain refuses because its winner is\nunbonding, or would meet the bond rules but for the bond it is unbonding,\nleaves a DispatchWinnerIneligibleState with reason UNBONDING, and the ticket\ncarries no dispatch compensation. It is no fault of the Worker. From the same\nheight on, a record past its deadline leaves no such state of any reason and no\nfault: where it would have, it is RECORD_LATE. Another refusal that comes before\nthe check of the deadline keeps its own code. The chain\ncompares it with the height of the record transaction and reads the current\nvalue, never the one a Session froze. Zero: never. Fields 33-35 are framed\ntogether in the params hash, only when at least one of them is set.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker_claim_window_blocks": {
+          "description": "One Worker may register at most max_worker_claims_per_window compensation\nclaims in any worker_claim_window_blocks consecutive blocks. A claim above it\nis refused with COMPENSATION_CLAIM_LIMIT, changes nothing and may be sent\nagain within its claim window. Both are zero (no limit) or both positive; the\nchain reads the current values.",
           "format": "uint64",
           "type": "string"
         },
@@ -7810,6 +7993,10 @@
           "minLength": 66,
           "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
+        },
+        "admission_check": {
+          "description": "The order is the admission check of its winner. Only the winner is chosen for it:\nno draw, order of ranks or missing member of this record can be challenged.",
+          "type": "boolean"
         },
         "bound_change_height": {
           "description": "Frozen record anchor; later takeovers never move old-material windows.",
@@ -8282,12 +8469,14 @@
     },
     "task.v1.GatewayLapseReasonV1": {
       "default": "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
-      "description": "GatewayLapseReasonV1 is why a gateway lost its standing. When several apply\nat once the lowest number is recorded.\n\n - GATEWAY_LAPSE_REASON_V1_UNSPECIFIED: Never written.\n - GATEWAY_LAPSE_REASON_V1_NOT_IN_SET: It is not in the BuilderSet in force, or its admission was revoked.\n - GATEWAY_LAPSE_REASON_V1_SERVICE_KEY: Its service key is not active.\n - GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE: Its compensation account is below builder_compensation_account_min_balance.",
+      "description": "GatewayLapseReasonV1 is why a gateway lost its standing. When several apply\nat once the lowest number is recorded.\n\n - GATEWAY_LAPSE_REASON_V1_UNSPECIFIED: Never written.\n - GATEWAY_LAPSE_REASON_V1_NOT_IN_SET: It is not in the BuilderSet in force, or its admission was revoked.\n - GATEWAY_LAPSE_REASON_V1_SERVICE_KEY: Its service key is not active.\n - GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE: Its compensation account is below builder_compensation_account_min_balance.\n - GATEWAY_LAPSE_REASON_V1_STAKE: Its stake does not allow it to dispatch.\n - GATEWAY_LAPSE_REASON_V1_PENALTY: A penalty stopped it.",
       "enum": [
         "GATEWAY_LAPSE_REASON_V1_UNSPECIFIED",
         "GATEWAY_LAPSE_REASON_V1_NOT_IN_SET",
         "GATEWAY_LAPSE_REASON_V1_SERVICE_KEY",
-        "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE"
+        "GATEWAY_LAPSE_REASON_V1_COMPENSATION_BALANCE",
+        "GATEWAY_LAPSE_REASON_V1_STAKE",
+        "GATEWAY_LAPSE_REASON_V1_PENALTY"
       ],
       "type": "string"
     },
@@ -8868,6 +9057,19 @@
       ],
       "type": "string"
     },
+    "task.v1.PenaltyHoldCountState": {
+      "description": "PenaltyHoldCountState counts the holds an account set that nobody decided in\ntime (key authority_address).",
+      "properties": {
+        "authority_address": {
+          "type": "string"
+        },
+        "expired_total": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.PendingSessionKeyChangeV1": {
       "description": "PendingSessionKeyChangeV1 defines the canonical PendingSessionKeyChangeV1 fields.",
       "properties": {
@@ -9250,6 +9452,33 @@
       "properties": {
         "sequence": {
           "$ref": "#/definitions/task.v1.OrderSequenceState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryPenaltyHoldCountResponse": {
+      "description": "QueryPenaltyHoldCountResponse has a zero count for an account without a row.",
+      "properties": {
+        "count": {
+          "$ref": "#/definitions/task.v1.PenaltyHoldCountState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryQuotaOverchargeResponse": {
+      "description": "QueryQuotaOverchargeResponse returns the row of the task.",
+      "properties": {
+        "overcharge": {
+          "$ref": "#/definitions/task.v1.QuotaOverchargeState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryRecheckOrderResponse": {
+      "description": "QueryRecheckOrderResponse returns its recheck row.",
+      "properties": {
+        "order": {
+          "$ref": "#/definitions/task.v1.RecheckOrderState"
         }
       },
       "type": "object"
@@ -9875,6 +10104,107 @@
       },
       "type": "object"
     },
+    "task.v1.QueryWorkerRecheckResponse": {
+      "description": "QueryWorkerRecheckResponse returns the Worker's forced audits and its open\nrechecks.",
+      "properties": {
+        "must_audit": {
+          "$ref": "#/definitions/task.v1.WorkerMustAuditState",
+          "description": "Unset when the chain keeps no row for the Worker."
+        },
+        "next": {
+          "description": "Pass as start_after for the next page; empty on the last one.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "rechecks": {
+          "items": {
+            "$ref": "#/definitions/task.v1.RecheckTriggerState",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryWorkerRefusedReceiptsResponse": {
+      "description": "QueryWorkerRefusedReceiptsResponse returns the periods the chain still keeps.",
+      "properties": {
+        "counts": {
+          "items": {
+            "$ref": "#/definitions/task.v1.WorkerRefusedReceiptCountState",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QuotaOverchargeState": {
+      "description": "QuotaOverchargeState is one task whose channel quota could not be read when it\nwas admitted (key task_id). It is refunded at most once.",
+      "properties": {
+        "channel_address": {
+          "type": "string"
+        },
+        "channel_quota": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "channel_used": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "evidence_read": {
+          "description": "What was readable when the row became MANUAL, for governance to decide on.\nThe quota rows of a day are kept for two days only. evidence_read is false\nwhen nothing could be read.",
+          "type": "boolean"
+        },
+        "max_refund_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "next_attempt_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "over_quota_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Net compute amount charged above the quota, and the most that can be\nrefunded for it at the rates the order froze; zero until it settles."
+        },
+        "payer_address": {
+          "type": "string"
+        },
+        "quota_day": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "refund_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.QuotaOverchargeStatusV1"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QuotaOverchargeStatusV1": {
+      "default": "QUOTA_OVERCHARGE_STATUS_V1_UNSPECIFIED",
+      "description": "QuotaOverchargeStatusV1 is where the refund of an over-quota fee stands.\n\n - QUOTA_OVERCHARGE_STATUS_V1_UNSPECIFIED: Never written.\n - QUOTA_OVERCHARGE_STATUS_V1_RETRYING: The quota is asked for again while the day of the order lasts.\n - QUOTA_OVERCHARGE_STATUS_V1_DUE: refund_amount is due and waits for the daily cap or the treasury balance.\n - QUOTA_OVERCHARGE_STATUS_V1_MANUAL: The day ended before the quota could be read. Governance decides; there is\nno time limit.\n - QUOTA_OVERCHARGE_STATUS_V1_REFUNDED: refund_amount was paid.\n - QUOTA_OVERCHARGE_STATUS_V1_NOT_DUE: The payer had no channel, or its quota was used up.",
+      "enum": [
+        "QUOTA_OVERCHARGE_STATUS_V1_UNSPECIFIED",
+        "QUOTA_OVERCHARGE_STATUS_V1_RETRYING",
+        "QUOTA_OVERCHARGE_STATUS_V1_DUE",
+        "QUOTA_OVERCHARGE_STATUS_V1_MANUAL",
+        "QUOTA_OVERCHARGE_STATUS_V1_REFUNDED",
+        "QUOTA_OVERCHARGE_STATUS_V1_NOT_DUE"
+      ],
+      "type": "string"
+    },
     "task.v1.ReceiptConfirmationV1": {
       "default": "RECEIPT_CONFIRMATION_V1_UNSPECIFIED",
       "description": "ReceiptConfirmationV1 is where a receipt stands that the Worker submitted\nitself under receipt_pending_blocks.\n\n - RECEIPT_CONFIRMATION_V1_UNSPECIFIED: The rule does not apply to this receipt.\n - RECEIPT_CONFIRMATION_V1_PENDING: Waiting for the recording Task Builder, until slow_due_height.\n - RECEIPT_CONFIRMATION_V1_CONFIRMED: It checked the receipt against the output it holds: the task goes on to the\ndraw like any other.\n - RECEIPT_CONFIRMATION_V1_NOT_RECEIVED: It says that no output reached it. A record, never a ground for a penalty.\n - RECEIPT_CONFIRMATION_V1_LAPSED: It said nothing in time.",
@@ -9895,6 +10225,234 @@
         "RECEIPT_STATUS_NONE",
         "RECEIPT_STATUS_RECEIPT_ACCEPTED",
         "RECEIPT_STATUS_RECEIPT_TIMEOUT"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckCountReasonV1": {
+      "default": "RECHECK_COUNT_REASON_V1_UNSPECIFIED",
+      "description": "RecheckCountReasonV1 is why a recheck counted towards the Worker's\nmust_audit_orders, at most once per recheck.\n\n - RECHECK_COUNT_REASON_V1_UNSPECIFIED: Not counted.\n - RECHECK_COUNT_REASON_V1_NOT_REGISTERED: The bundle was never registered.\n - RECHECK_COUNT_REASON_V1_REPORTED: No verdict, and at least three distinct Verifiers reported the bundle: two\npanel seats BUILDER_UNAVAILABLE and one more seat or reference Verifier\neither that or WORKER_EVIDENCE_INVALID.\n - RECHECK_COUNT_REASON_V1_RECHECK_FAILED: An order of the recheck failed: a hard reject, no bundle, or no verdict with\ntwo seats reporting BUILDER_UNAVAILABLE.",
+      "enum": [
+        "RECHECK_COUNT_REASON_V1_UNSPECIFIED",
+        "RECHECK_COUNT_REASON_V1_NOT_REGISTERED",
+        "RECHECK_COUNT_REASON_V1_REPORTED",
+        "RECHECK_COUNT_REASON_V1_RECHECK_FAILED"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckOrderState": {
+      "description": "RecheckOrderState is an order that was not drawn and is, or was, part of a\nrecheck. A held order that is released unaudited has no row any more; one that\nwas audited keeps its row and is never a candidate again.",
+      "properties": {
+        "audit_height": {
+          "description": "Height the audit started at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "due_height": {
+          "description": "End of the current step under recheck_hold_max_blocks: the wait for a place,\nor the audit.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "held_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The Worker's net taken out of the batch; zero once it left the holding."
+        },
+        "holds": {
+          "description": "Rechecks that hold it.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "holds_place": {
+          "description": "It takes a place under must_audit_network_max_open.",
+          "type": "boolean"
+        },
+        "period": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "queued_height": {
+          "description": "Height it entered the queue at; zero while it is not queued.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.RecheckOrderStatusV1"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "trigger_task_id": {
+          "description": "The recheck that audits it.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.RecheckOrderStatusV1": {
+      "default": "RECHECK_ORDER_STATUS_V1_UNSPECIFIED",
+      "description": "RecheckOrderStatusV1 is where an order of a recheck stands.\n\n - RECHECK_ORDER_STATUS_V1_UNSPECIFIED: Never written.\n - RECHECK_ORDER_STATUS_V1_HELD: Its net is out of the batch; nothing is audited yet.\n - RECHECK_ORDER_STATUS_V1_AUDITING: Being audited like a drawn order.\n - RECHECK_ORDER_STATUS_V1_QUEUED: Its bundle is registered and waits for a place under\nmust_audit_network_max_open.\n - RECHECK_ORDER_STATUS_V1_RELEASED: Ended: the net went back to the batch, or was paid when the batch was.\n - RECHECK_ORDER_STATUS_V1_REFUNDED: Ended: the net was refunded to the user.\n - RECHECK_ORDER_STATUS_V1_FORFEITED: Ended: the batch was forfeited and the net went with it.\n - RECHECK_ORDER_STATUS_V1_RELEASE_WAIT: Decided in the Worker's favour, but the batch waits for a pending cheat\neffect.",
+      "enum": [
+        "RECHECK_ORDER_STATUS_V1_UNSPECIFIED",
+        "RECHECK_ORDER_STATUS_V1_HELD",
+        "RECHECK_ORDER_STATUS_V1_AUDITING",
+        "RECHECK_ORDER_STATUS_V1_QUEUED",
+        "RECHECK_ORDER_STATUS_V1_RELEASED",
+        "RECHECK_ORDER_STATUS_V1_REFUNDED",
+        "RECHECK_ORDER_STATUS_V1_FORFEITED",
+        "RECHECK_ORDER_STATUS_V1_RELEASE_WAIT"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckPeriodV1": {
+      "description": "RecheckPeriodV1 is one settlement period whose orders are candidates.",
+      "properties": {
+        "orders": {
+          "description": "Orders the Worker had recorded in the period at trigger_height. A candidate\nis named by its dispatch_seq, 1..orders.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "period": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.RecheckReasonV1": {
+      "default": "RECHECK_REASON_V1_UNSPECIFIED",
+      "description": "RecheckReasonV1 is what started a recheck.\n\n - RECHECK_REASON_V1_UNSPECIFIED: Never written.\n - RECHECK_REASON_V1_NOT_REGISTERED: No bundle was registered before the upload window ended.\n - RECHECK_REASON_V1_UNREACHABLE: Two distinct Verifiers of the panel reported BUILDER_UNAVAILABLE.\n - RECHECK_REASON_V1_REFERENCE_REPORTS: The panel has no seat, and recheck_unseated_reference_reports different\nreference Verifiers reported BUILDER_UNAVAILABLE. No new order is audited\nbecause of it, and it does not count towards must_audit_orders.",
+      "enum": [
+        "RECHECK_REASON_V1_UNSPECIFIED",
+        "RECHECK_REASON_V1_NOT_REGISTERED",
+        "RECHECK_REASON_V1_UNREACHABLE",
+        "RECHECK_REASON_V1_REFERENCE_REPORTS"
+      ],
+      "type": "string"
+    },
+    "task.v1.RecheckTriggerState": {
+      "description": "RecheckTriggerState is one recheck, keyed by the order whose material could not\nbe had.",
+      "properties": {
+        "audit_orders": {
+          "description": "With origin_closed: whether the held orders are audited or released.",
+          "type": "boolean"
+        },
+        "audited_orders": {
+          "description": "Orders this recheck started to audit, ended ones included.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "count_reason": {
+          "$ref": "#/definitions/task.v1.RecheckCountReasonV1"
+        },
+        "cursor": {
+          "description": "Candidates visited so far.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "h1": {
+          "description": "The first two verified proposer beacons, of different validators, from\ntrigger_height + 2 on.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "held_orders": {
+          "description": "Orders this recheck holds, and how many of them no other one held before.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "must_audit_active": {
+          "description": "Every new order of the Worker is audited because of this recheck.",
+          "type": "boolean"
+        },
+        "newly_held_orders": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "open_orders": {
+          "description": "Orders this recheck started to audit that have not ended.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "origin_closed": {
+          "description": "Set when the audit of task_id ended before the selection did.",
+          "type": "boolean"
+        },
+        "periods": {
+          "items": {
+            "$ref": "#/definitions/task.v1.RecheckPeriodV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "proposer1": {
+          "type": "string"
+        },
+        "rand1": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/definitions/task.v1.RecheckReasonV1"
+        },
+        "receipt_height_max": {
+          "description": "Draw height of task_id. A candidate's receipt is not younger.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "seed": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "seed_height": {
+          "description": "Last height whose beacon was looked at while SEED_WAIT.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/task.v1.RecheckTriggerStatusV1"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "trigger_height": {
+          "description": "The candidates are fixed here: every condition and age is read as of this\nheight.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.RecheckTriggerStatusV1": {
+      "default": "RECHECK_TRIGGER_STATUS_V1_UNSPECIFIED",
+      "description": "RecheckTriggerStatusV1 is where a recheck stands.\n\n - RECHECK_TRIGGER_STATUS_V1_UNSPECIFIED: Never written.\n - RECHECK_TRIGGER_STATUS_V1_SEED_WAIT: Waiting for the proposer beacons of two different validators. The batches\nthat may hold a candidate are not paid meanwhile.\n - RECHECK_TRIGGER_STATUS_V1_SELECTING: Walking the candidates in the order the seed gives, a bounded number of them\nper block; the batches still wait.\n - RECHECK_TRIGGER_STATUS_V1_HELD: The selected orders are held until the audit that started the recheck ends.\n - RECHECK_TRIGGER_STATUS_V1_AUDITING: The held orders are being audited.",
+      "enum": [
+        "RECHECK_TRIGGER_STATUS_V1_UNSPECIFIED",
+        "RECHECK_TRIGGER_STATUS_V1_SEED_WAIT",
+        "RECHECK_TRIGGER_STATUS_V1_SELECTING",
+        "RECHECK_TRIGGER_STATUS_V1_HELD",
+        "RECHECK_TRIGGER_STATUS_V1_AUDITING"
       ],
       "type": "string"
     },
@@ -10985,6 +11543,10 @@
           "format": "uint64",
           "type": "string"
         },
+        "quota_read_failed": {
+          "description": "The channel quota could not be read at admission. channel_address and\nquota_reserved are empty then without telling whether the payer has a channel.",
+          "type": "boolean"
+        },
         "quota_reserved": {
           "$ref": "#/definitions/shared.v1.Amount"
         },
@@ -11509,6 +12071,11 @@
           "description": "Share of the inference charge, in basis points (at most 10000), paid on top\nof the order to the address that registered the model. Fee rule 3 only;\nzero in a version 2 body.",
           "format": "int64",
           "type": "integer"
+        },
+        "quota_retry_interval_blocks": {
+          "description": "Blocks between two attempts to read a channel quota that could not be read\nwhen an order was admitted, on the day of the order. 0: no further attempt\nand no refund. Framed in the params hash only when set.",
+          "format": "uint64",
+          "type": "string"
         },
         "renewal_max_amount": {
           "$ref": "#/definitions/shared.v1.Amount"
@@ -12386,6 +12953,10 @@
           "$ref": "#/definitions/task.v1.V1PanelAssignmentState",
           "description": "The C3 Verifier panel of a sampled task, once drawn. The Task Builder\nserves a version-pinned download only to a current seat occupant, or to an\nactive reference Verifier of the model and environment class while the\nreference stage is open."
         },
+        "recheck_possible": {
+          "description": "The order is not sampled and a recheck can still audit it, or already holds\nit: the Worker keeps what the bundle is built from. False for good once the\norder's earnings are paid or lost, and always while recheck_unpaid_orders is\nzero in the parameters of the order.",
+          "type": "boolean"
+        },
         "reference_verifiers": {
           "description": "Active reference Verifiers registered for the panel's model and\nenvironment class (at most 64), when a panel exists.",
           "items": {
@@ -13144,6 +13715,19 @@
           "format": "int64",
           "type": "integer"
         },
+        "infer_timeout_pause_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "infer_timeout_pause_free": {
+          "description": "Accepted orders without a result, from at least two gateways, that a GPU node\nmay have within the window before it is paused. 233-235 are all zero (no\npause) or 234 and 235 are positive.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "infer_timeout_pause_window_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
         "inline_input_max_bytes": {
           "description": "Largest input (bytes) pushed inline with the dispatch instead of through\npresigned storage. Read by Nexus and Cortex; the chain only checks its range.",
           "format": "uint64",
@@ -13222,6 +13806,19 @@
           "format": "uint64",
           "type": "string"
         },
+        "material_pause_blocks": {
+          "description": "Under rule 1: how long a Worker gets no new orders after audit material that\ncame late or not at all. A further one within material_pause_window_blocks\nof the end of a stop doubles the next stop, up to material_pause_max_blocks.\n247-249 are all zero (no stop) or all positive.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "material_pause_max_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "material_pause_window_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
         "max_audit_lifecycle_blocks": {
           "description": "Hard cap on the life of one audit, counted from its draw height.",
           "format": "uint64",
@@ -13234,6 +13831,11 @@
         },
         "max_gray_false_trigger_ppm": {
           "description": "Bound on the false trigger probability of one gray window, in ppm.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_refused_receipt_records_per_period": {
+          "description": "Receipts of one Worker and settlement period that are refused and recorded.\nA valid receipt that the chain does not take from the Worker itself, because\nmax_unattested_slow_receipts_per_period is used up or because it names an image\nor video file, is refused and recorded while receipt_worker_window_blocks is 0.\nWhen nobody submits it by the inference deadline, the user is refunded and the\nWorker is neither paid nor faulted. A receipt above this number is refused and\nnot recorded: the deadline then counts as missed. Framed in the params hash\nafter every other optional group, led by the uint32 251, only when it is set;\nfrozen per task. 0: nothing is recorded, as before. At most 1000.",
           "format": "int64",
           "type": "integer"
         },
@@ -13272,6 +13874,30 @@
           "format": "int64",
           "type": "integer"
         },
+        "must_audit_decay_blocks": {
+          "description": "Blocks without a further count after which must_audit_orders applies again\nfrom the start, provided the Worker delivered at least as many orders as the\nlast count added.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "must_audit_network_max_open": {
+          "description": "Rechecked orders with a registered bundle that may be audited at a time, all\nWorkers together; further ones wait in a queue. 0: no limit.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "must_audit_orders": {
+          "description": "V1 protocol: what follows when the audit material of a drawn order cannot be\nhad. Fields 209, 211, 212, 213 and 240-244 are framed in the params hash only\nwhen at least one of them is set, and frozen per task. They need\nmaterial_lock_rule 1, and must_audit_orders and recheck_unpaid_orders are set\ntogether. recheck_unpaid_orders excludes immediate settlement.\nThe Worker's next orders that are all audited. Every further time in\nmust_audit_decay_blocks doubles the number, up to must_audit_orders_max.\n0: none.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "must_audit_orders_max": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "objective_fault_ladder_kinds": {
+          "description": "Penalties and pending withdrawals. Fields 232-237 are framed in the params\nhash only when at least one of them is set.\nObjective faults that go on the Worker's cheat ladder with its confirmed\ncheats, as bits: 1 two signed outputs of one task, 2 a ticket both accepted\nand rejected, 4 an accepted order without a result. A fault whose bit is not\nset keeps its earlier rule. Bit 4 is rejected until gateways prove what they\ndelivered.",
+          "format": "int64",
+          "type": "integer"
+        },
         "outage_extension_max_blocks": {
           "description": "Cap on the outage extension one task may use, shared by C1, C2 and C3.",
           "format": "uint64",
@@ -13279,6 +13905,11 @@
         },
         "pause_propagation_grace_blocks": {
           "description": "Propagation grace of a dispatch pause, against the order's\nearliest_submit_height.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "penalty_lock_max_blocks": {
+          "description": "Longest time a penalty of the whole bond holds it. Positive exactly when 236 is.",
           "format": "uint64",
           "type": "string"
         },
@@ -13316,6 +13947,31 @@
           "description": "V1 protocol: receipts that the winner Worker submits itself. Each of 230\nand 231 set to 0 keeps the earlier rule. They are framed in the params hash\nonly when at least one of them is set, and frozen per task.\nThe Task Builders' receipt window ends this many blocks before\ninfer_deadline_height, that height included. After it the Worker may submit\nthe receipt of every task class; a Task Builder still may as well. 0: no\nsuch window.",
           "format": "uint64",
           "type": "string"
+        },
+        "recheck_count_reference_reports": {
+          "description": "1: the reports of reference Verifiers together count as one Verifier when the\ntwo reports that start a recheck are counted; one panel seat is still needed.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "recheck_hold_max_blocks": {
+          "description": "Longest a picked order waits for a place, and longest its audit takes; each\nis counted on its own. At least max_audit_lifecycle_blocks.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "recheck_max_order_age_blocks": {
+          "description": "Largest age, from the receipt, of an order that can be picked.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "recheck_unpaid_orders": {
+          "description": "The Worker's orders that were not drawn and are not paid yet, of which this\nmany are picked at random and audited. 0: none.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "recheck_unseated_reference_reports": {
+          "description": "An order whose panel has no seat (every Verifier is busy, say) is reported by\nreference Verifiers only: this many different ones that report its material\nunavailable start a recheck. Such a recheck never counts towards\nmust_audit_orders. 0: none does; otherwise at least 3.",
+          "format": "int64",
+          "type": "integer"
         },
         "reference_arb_fee_bps_of_panel": {
           "description": "Reference arbitration fee as a share of the three-seat panel fee.",
@@ -13358,6 +14014,11 @@
         },
         "tier3_audit_rate_bps": {
           "description": "Steady-state audit rate.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "timeout_fault_rule": {
+          "description": "Faults of being late. Fields 246-249 are framed in the params hash as one group\nthat the uint32 246 leads, only when at least one of them is set. The group comes\nlast, after the one of fields 209, 211-213 and 240-244. Frozen per task.\n0: as before. 1: an accepted order without a result, a ticket both accepted\nand rejected, and a Verifier seat that was missed are only recorded. They take\nnothing from the bond, stop nobody and change neither the fault counters nor\nthe dispatch weight. It needs late_unsubmitted_rule 1 with every consequence\nzero. The bits 2 and 4 of objective_fault_ladder_kinds and fields 233-235 have to\nbe 0 with it: they charge or stop for the same faults. It cannot be set back\nto 0.",
           "format": "int64",
           "type": "integer"
         },
@@ -13439,6 +14100,11 @@
         },
         "verify_window_blocks": {
           "description": "Whole verification window after the material is locked.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "withdraw_hold_max_blocks": {
+          "description": "Longest time a penalty that nobody decides on holds a withdrawal. A manual\nhold then ends with the penalty withdrawn; one that a brake froze or that\nfailed to execute then holds only its own amount. 0: no limit, and the slash\nis computed at execution as before.",
           "format": "uint64",
           "type": "string"
         },
@@ -14038,6 +14704,22 @@
           "format": "uint64",
           "type": "string"
         },
+        "recheck_held_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "V1 protocol: Worker net of member tasks that a recheck holds (not part of\nworker_due), how many tasks that is, and what rechecks refunded to users.\nUnset until a recheck holds a member. worker_due (paid_amount once paid),\nheld, refunded and forfeited amounts add up to the worker_net of the members."
+        },
+        "recheck_held_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "recheck_refunded_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "recheck_selecting_count": {
+          "description": "Rechecks that still pick orders of this batch; while non-zero the batch is\nnot paid.",
+          "format": "int64",
+          "type": "integer"
+        },
         "settled_height": {
           "format": "uint64",
           "type": "string"
@@ -14183,6 +14865,63 @@
         },
         "timeout_recorded_height": {
           "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.WorkerMustAuditState": {
+      "description": "WorkerMustAuditState is a Worker's forced audits under must_audit_orders.",
+      "properties": {
+        "active_rechecks": {
+          "description": "Rechecks with must_audit_active. While there is one, every order is audited\nand remaining does not go down.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "delivered": {
+          "description": "Orders paid since the last count.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "last_counted_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "level": {
+          "description": "Orders the last count added; the next one adds twice as many, up to\nmust_audit_orders_max.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "remaining": {
+          "description": "Orders still to be audited.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.WorkerRefusedReceiptCountState": {
+      "description": "WorkerRefusedReceiptCountState counts the receipts of one Worker and settlement\nperiod that were refused and recorded (max_refused_receipt_records_per_period).",
+      "properties": {
+        "expired": {
+          "description": "Of these, the inference deadline passed: refunded, without a fault.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "period": {
+          "description": "Settlement period of the dispatch records.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "recorded": {
+          "description": "Recorded, and not accepted since. This is what the limit applies to.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "worker": {
           "type": "string"
         }
       },
@@ -14767,6 +15506,101 @@
           }
         },
         "summary": "CustodyProposals pages over the proposals, newest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/admission_check/{operator_address}/{model_id}": {
+      "get": {
+        "operationId": "Query_AdmissionCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operator_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryAdmissionCheckResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "AdmissionCheck returns the admission check of one Worker and model.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/hub/v1/admission_checks/{status}": {
+      "get": {
+        "operationId": "Query_AdmissionChecks",
+        "parameters": [
+          {
+            "enum": [
+              "ADMISSION_CHECK_STATUS_UNSPECIFIED",
+              "ADMISSION_CHECK_STATUS_PENDING",
+              "ADMISSION_CHECK_STATUS_TESTING",
+              "ADMISSION_CHECK_STATUS_PASSED",
+              "ADMISSION_CHECK_STATUS_FAILED"
+            ],
+            "in": "path",
+            "name": "status",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Empty on the first page. Otherwise the opaque next_page_token returned by the preceding page: it is bound to this RPC, chain, selectors and query height, and must be replayed byte for byte.\n\nREST input accepts the standard or URL-safe Base64 alphabet, padded or unpadded; REST output is always the canonical padded standard-alphabet form.",
+            "format": "byte",
+            "in": "query",
+            "name": "page.page_token",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Optional page size. 0 uses max_query_page_limit; a non-zero value above that cap is rejected with InvalidArgument and is never silently clamped.",
+            "format": "int64",
+            "in": "query",
+            "name": "page.limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/hub.v1.QueryAdmissionChecksResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "AdmissionChecks pages the admission checks of one status.",
         "tags": [
           "Query"
         ]
@@ -17833,6 +18667,72 @@
         ]
       }
     },
+    "/TrueOpen/task/v1/penalty_hold_count/{authority_address}": {
+      "get": {
+        "operationId": "Query_PenaltyHoldCount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "authority_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryPenaltyHoldCountResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PenaltyHoldCount returns how many holds of an account ran out undecided.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/quota_overcharge/{task_id}": {
+      "get": {
+        "operationId": "Query_QuotaOvercharge",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryQuotaOverchargeResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "QuotaOvercharge returns the refund state of one task whose channel quota could\nnot be read.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
     "/TrueOpen/task/v1/role/{operator_address}/{duty}/active_tasks": {
       "get": {
         "operationId": "Query_RoleActiveTasks",
@@ -18674,6 +19574,41 @@
           }
         },
         "summary": "TaskFrozenParams returns the parameters frozen when one task was accepted.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/task/{task_id}/recheck": {
+      "get": {
+        "operationId": "Query_RecheckOrder",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "task_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryRecheckOrderResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "RecheckOrder returns the recheck row of one order. NotFound when the chain\nkeeps none.",
         "tags": [
           "Query"
         ]
@@ -19579,6 +20514,86 @@
           }
         },
         "summary": "WorkerLateSubmissions lists a Worker's audits that await or carry a late submission.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/worker_recheck/{worker}": {
+      "get": {
+        "operationId": "Query_WorkerRecheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Order of the last recheck of the previous page; empty for the first page.",
+            "format": "trueopen-hash32",
+            "in": "query",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "start_after",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryWorkerRecheckResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "WorkerRecheck returns a Worker's forced audits and its open rechecks.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/worker_refused_receipts/{worker}": {
+      "get": {
+        "operationId": "Query_WorkerRefusedReceipts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryWorkerRefusedReceiptsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "WorkerRefusedReceipts returns how many receipts of a Worker were refused and\nrecorded, by settlement period in ascending order.",
         "tags": [
           "Query"
         ]

@@ -174,9 +174,6 @@ func (k Keeper) EnsureV1SwitchConsistent(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !params.Verification.V1ProtocolEnabled {
-		return nil
-	}
 	return k.validateV1SwitchFacts(ctx, params, false)
 }
 
@@ -184,7 +181,7 @@ func (k Keeper) EnsureV1SwitchConsistent(ctx context.Context) error {
 // bonded-validator rule.
 func (k Keeper) validateV1SwitchFacts(ctx context.Context, params types.TaskParamsV1, countValidators bool) error {
 	if !params.Verification.V1ProtocolEnabled {
-		return nil
+		return k.requireV1ForNoBond(ctx)
 	}
 	if !k.V1AuditWired() {
 		return errorsmod.Wrap(types.ErrV1AuditNotWired, "the V1 protocol cannot be enabled before the audit conclusion hooks (C2, C3) are bound")

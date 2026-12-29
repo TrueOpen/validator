@@ -106,20 +106,83 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 	}
 }
 
-// The other tests of a mainnet genesis are about the chain that may start.
-var materialLockShipped = materialLockReady
-
-func init() { materialLockReady = true }
-
-func TestNoMainnetStartsBeforeTheRecheckOfUnpaidOrders(t *testing.T) {
-	require.False(t, materialLockShipped, "set it only together with the recheck")
+// A mainnet starts with the rule for material the Worker commits to and with the rechecks
+// it needs. Without the rechecks it does not.
+func TestMainnetNeedsTheRecheckOfUnpaidOrders(t *testing.T) {
 	cdc := newTestApp(t).appCodec
-	raw, err := json.Marshal(newMainnetGenesis().sections(cdc))
+	check := func(change func(*tasktypes.VerificationParamsV1)) error {
+		g := newMainnetGenesis()
+		change(&g.task.Params.Verification)
+		raw, err := json.Marshal(g.sections(cdc))
+		require.NoError(t, err)
+		return CheckMainnetGenesis(cdc, "trueopen-1", 1, raw)
+	}
+	require.NoError(t, check(func(*tasktypes.VerificationParamsV1) {}))
+	require.ErrorContains(t, check(func(v *tasktypes.VerificationParamsV1) { v.RecheckUnpaidOrders = 0 }), "recheck_unpaid_orders")
+	require.ErrorContains(t, check(func(v *tasktypes.VerificationParamsV1) { v.MustAuditOrders = 0 }), "must_audit_orders")
+	require.ErrorContains(t, check(func(v *tasktypes.VerificationParamsV1) { v.MaterialLockRule = tasktypes.MaterialLockRuleBuilder }), "material_lock_rule")
+}
+
+func TestMainnetGenesisNodesKeepTheMaterialOfUnsampledOrders(t *testing.T) {
+	const (
+		none     = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_UNSPECIFIED
+		worker   = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
+		verifier = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+	)
+	add := func(hub *hubtypes.GenesisState, operator string, role hubtypes.ServiceRoleLockV1, material string) {
+		// Every node has another endpoint first, whose version does not count.
+		endpoints := []hubtypes.ServiceEndpointV1{{EndpointKind: hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_HEALTH_HTTPS, ProtocolVersion: "v1"}}
+		if material != "" {
+			endpoints = append(endpoints, hubtypes.ServiceEndpointV1{EndpointKind: hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL, ProtocolVersion: material})
+		}
+		hub.CortexNodes = append(hub.CortexNodes, hubtypes.CortexNodeState{OperatorAddress: operator})
+		hub.ServiceBonds = append(hub.ServiceBonds, hubtypes.ServiceBondState{OperatorAddress: operator, RoleLock: role})
+		hub.ServiceDescriptors = append(hub.ServiceDescriptors, hubtypes.ServiceDescriptorState{
+			ParticipantType: shared.ParticipantType_PARTICIPANT_TYPE_CORTEX, OperatorAddress: operator, Endpoints: endpoints,
+		})
+	}
+	require.NoError(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{}))
+	for _, c := range []struct {
+		role     hubtypes.ServiceRoleLockV1
+		material string
+		ok       bool
+	}{
+		{worker, "v2", true}, {worker, "v1", false}, {worker, "", false},
+		{verifier, "v2", true}, {verifier, "v1", true}, {verifier, "", true},
+		{none, "v2", true}, {none, "v1", false}, {none, "", true},
+	} {
+		var hub hubtypes.GenesisState
+		add(&hub, "good", worker, "v2")
+		add(&hub, "node", c.role, c.material)
+		err := checkMainnetMaterialEndpoints(hub)
+		if c.ok {
+			require.NoError(t, err, "%s %q", c.role, c.material)
+		} else {
+			require.ErrorContains(t, err, "GPU node node needs a material endpoint with protocol_version v2", "%s %q", c.role, c.material)
+		}
+	}
+	// A Worker without any descriptor, and a gateway, whose endpoints do not matter here.
+	require.ErrorContains(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{
+		CortexNodes:  []hubtypes.CortexNodeState{{OperatorAddress: "node"}},
+		ServiceBonds: []hubtypes.ServiceBondState{{OperatorAddress: "node", RoleLock: worker}},
+	}), "GPU node node needs a material endpoint")
+	require.NoError(t, checkMainnetMaterialEndpoints(hubtypes.GenesisState{ServiceDescriptors: []hubtypes.ServiceDescriptorState{{
+		ParticipantType: shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, OperatorAddress: "gateway",
+	}}}))
+	// The endpoint of a gateway does not stand in for that of a GPU node with the same address.
+	var both hubtypes.GenesisState
+	add(&both, "node", worker, "")
+	add(&both, "node", worker, "v2")
+	both.ServiceDescriptors[1].ParticipantType = shared.ParticipantType_PARTICIPANT_TYPE_BUILDER
+	require.ErrorContains(t, checkMainnetMaterialEndpoints(both), "GPU node node needs a material endpoint")
+
+	// The check is part of that of the whole genesis.
+	cdc := newTestApp(t).appCodec
+	g := newMainnetGenesis()
+	add(g.hub, "node", none, "v1")
+	raw, err := json.Marshal(g.sections(cdc))
 	require.NoError(t, err)
-	require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw))
-	materialLockReady = false
-	t.Cleanup(func() { materialLockReady = true })
-	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "until this program has the parameters for the recheck of unpaid orders")
+	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "GPU node node needs a material endpoint")
 }
 
 func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
@@ -183,7 +246,10 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
 		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
-		"business_denom must be uusdc":  func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
+		"the gas price must be 1/200, got 21/4": func(g *mainnetGenesis) {
+			g.hub.TxPolicy.Params.MinGasPriceNumerator, g.hub.TxPolicy.Params.MinGasPriceDenominator = 21, 4
+		},
+		"business_denom must be uusdc": func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"bridge must be left as in a default genesis": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},
@@ -386,4 +452,17 @@ func TestNoMainnetGenesisWithATestnetCustodyKey(t *testing.T) {
 		require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "contains the development address "+key)
 		require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-testnet-2", 1, raw))
 	}
+}
+
+func TestNoMainnetWaivesTheBondBeforeTheRulesOnUnpaidOrders(t *testing.T) {
+	require.False(t, waivedBondReady, "set it only together with those rules")
+	cdc := newTestApp(t).appCodec
+	genesis := newMainnetGenesis()
+	genesis.hub.Params.NoBond = &hubtypes.NoBondParamsV1{WaivedBond: shared.NewAmount(1_000_000_000)}
+	raw, err := json.Marshal(genesis.sections(cdc))
+	require.NoError(t, err)
+	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "no_bond must be left out")
+	waivedBondReady = true
+	t.Cleanup(func() { waivedBondReady = false })
+	require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw))
 }

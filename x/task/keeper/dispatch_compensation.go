@@ -62,6 +62,36 @@ func (m msgServer) ClaimDispatchCompensation(ctx context.Context, req *types.Msg
 	return claimDispatchResponse(row, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED), nil
 }
 
+// DispatchClaimDue reports whether the claim would be registered at the height of ctx:
+// the signed order, ticket and acceptance are the submitter's own, the order was not
+// recorded with that ticket, the claim window is open, and neither the ticket nor its
+// sequence has a claim already. Only such a claim is admitted without a fee.
+func (k Keeper) DispatchClaimDue(ctx context.Context, req *types.MsgClaimDispatchCompensation) bool {
+	if req == nil || req.Order == nil || req.Ticket == nil || req.Accept == nil || req.Accept.Member == nil {
+		return false
+	}
+	if k.RequireCurrentServiceSubmitter(ctx, shared.ParticipantTypeCortexNode, req.Accept.Member.OperatorAddress, req.SubmitterAddress) != nil {
+		return false
+	}
+	params, err := k.Params.Get(ctx)
+	if err != nil || uint64(req.Size()) > params.Dispatch.MaxDispatchRecordBytes {
+		return false
+	}
+	ticketHash, err := dispatchMaterialDigest(dispatchTicketMessageName, req.Ticket)
+	if err != nil {
+		return false
+	}
+	if _, err := k.readDispatchClaim(ctx, ticketHash[:]); !errors.Is(err, collections.ErrNotFound) {
+		return false
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return false
+	}
+	_, err = k.prepareDispatchClaim(ctx, req, ticketHash[:], params, height)
+	return err == nil
+}
+
 func claimDispatchResponse(row types.DispatchCompensationClaimState, status shared.MutationStatusV1) *types.MsgClaimDispatchCompensationResponse {
 	return &types.MsgClaimDispatchCompensationResponse{DispatchTicketHash: bytes.Clone(row.DispatchTicketHash), Amount: row.Amount, RebuttalDeadlineHeight: row.RebuttalDeadlineHeight, Status: status}
 }
@@ -138,6 +168,13 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 	}
 	if excluded {
 		return row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE, fmt.Errorf("recorded or ineligible winner cannot claim"))
+	}
+	// A Worker is offered one check order at a time, and one that is not recorded, such as
+	// a second one, leaves nobody owing anything.
+	if check, err := k.isAdmissionCheckTicket(ctx, order, ticket); err != nil {
+		return row, err
+	} else if check {
+		return row, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_COMPENSATION_NOT_CLAIMABLE, fmt.Errorf("the order of an admission check carries no compensation"))
 	}
 	if paused, err := k.dispatchClaimWorkerCheatPaused(ctx, ticket.Target.OperatorAddress, max(order.EarliestSubmitHeight, ticket.BoundChangeHeight), deadline, params); err != nil {
 		return row, err

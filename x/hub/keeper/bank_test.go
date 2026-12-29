@@ -28,6 +28,14 @@ func (a *hubMockAuthKeeper) GetAccount(_ context.Context, address sdk.AccAddress
 	return a.accounts[address.String()]
 }
 
+func (a *hubMockAuthKeeper) NewAccountWithAddress(_ context.Context, address sdk.AccAddress) sdk.AccountI {
+	return authtypes.NewBaseAccountWithAddress(address)
+}
+
+func (a *hubMockAuthKeeper) SetAccount(_ context.Context, account sdk.AccountI) {
+	a.accounts[account.GetAddress().String()] = account
+}
+
 func newHubMockBankKeeper() *hubMockBankKeeper {
 	return &hubMockBankKeeper{balances: map[string]map[string]uint64{}}
 }

@@ -63,10 +63,10 @@ const (
 	// Refuse an emergency upgrade as the timelock's canceller. It has no delay.
 	CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY CustodyActionKind = 15
 	// Create coins of the business denom against a deposit; for the issuer's account.
-	// It has a delay above IssuanceParamsV1.daily_mint_limit of issuance.v1.
+	// It has no delay. Above IssuanceParamsV1.daily_mint_limit of issuance.v1 it is refused.
 	CustodyActionKind_CUSTODY_ACTION_KIND_MINT CustodyActionKind = 16
-	// Create the amount of one burn again for its burner, because the payout failed. The
-	// delay is that of MINT.
+	// Create the amount of one burn again for its burner, because the payout failed. It
+	// has a delay above IssuanceParamsV1.daily_mint_limit.
 	CustodyActionKind_CUSTODY_ACTION_KIND_REMINT CustodyActionKind = 17
 	// Allow mints again after a member stopped them. It has no delay.
 	CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE CustodyActionKind = 18

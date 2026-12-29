@@ -67,10 +67,10 @@ var (
 	MainnetMinDoubleSignSlash = sdkmath.LegacyMustNewDecFromStr("0.20")
 )
 
-// materialLockReady says whether a chain with real value may start with
-// tasktypes.MaterialLockRuleWorker, the only rule it may have. The rule needs the recheck
-// of unpaid orders first, so until then no such chain starts. Only tests set it.
-var materialLockReady = false
+// waivedBondReady says whether a chain with real value may admit GPU nodes without a
+// bond. Such a node has only its unpaid orders to lose, so this program first needs the
+// rules that freeze and take them. Only tests set it.
+var waivedBondReady = false
 
 // checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the parameters of
 // the modules and about who may move money or decide penalties.
@@ -103,6 +103,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		{tasktypes.ModuleName, &task, func() error { return checkMainnetTaskParams(task.Params) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetTxPolicy(hub) }},
+		{hubtypes.ModuleName, nil, func() error { return checkMainnetMaterialEndpoints(hub) }},
 		{banktypes.ModuleName, &bank, func() error { return checkMainnetSupply(bank) }},
 		{authtypes.ModuleName, &auth, func() error { return checkMainnetNodeSigners(auth, hub) }},
 		{custodytypes.ModuleName, &custody, func() error {
@@ -133,10 +134,6 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 		if err := section.check(); err != nil {
 			return fmt.Errorf("%s genesis of chain %q: %w", section.name, chainID, err)
 		}
-	}
-	// Last, so that whoever gets this answer knows that nothing else is wrong.
-	if !materialLockReady {
-		return fmt.Errorf("verification.material_lock_rule %d is not ready: no mainnet can start until this program has the parameters for the recheck of unpaid orders", tasktypes.MaterialLockRuleWorker)
 	}
 	return nil
 }
@@ -209,6 +206,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
 		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
 	}
+	if !params.Verification.MustAuditOn() || !params.Verification.RecheckOn() {
+		return fmt.Errorf("verification.must_audit_orders and verification.recheck_unpaid_orders must be set")
+	}
 	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
 		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
 	}
@@ -246,6 +246,9 @@ func checkMainnetCompensation(dispatch tasktypes.DispatchParamsV1) error {
 }
 
 func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
+	if params.NoBond != nil && !waivedBondReady {
+		return fmt.Errorf("no_bond must be left out until this program has the rules that freeze and take the unpaid orders of a GPU node")
+	}
 	if params.Phase0.NativeTokenEnabled {
 		return fmt.Errorf("phase0.native_token_enabled must be false: this program has no native token")
 	}
@@ -282,6 +285,11 @@ func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
 func checkMainnetTxPolicy(hub hubtypes.GenesisState) error {
 	if hub.TxPolicy == nil || !hub.TxPolicy.Params.Enabled() {
 		return fmt.Errorf("tx_policy.params.rule_version must be %d, or blocks take transactions without a fee", hubtypes.TxPolicyRuleVersionV1)
+	}
+	price, want := hub.TxPolicy.Params, hubtypes.RecommendedTxPolicyParams()
+	if price.MinGasPriceNumerator != want.MinGasPriceNumerator || price.MinGasPriceDenominator != want.MinGasPriceDenominator {
+		return fmt.Errorf("tx_policy.params: the gas price must be %d/%d, got %d/%d",
+			want.MinGasPriceNumerator, want.MinGasPriceDenominator, price.MinGasPriceNumerator, price.MinGasPriceDenominator)
 	}
 	if denom := hub.Params.Phase0.BusinessDenom; denom != hubtypes.DefaultBusinessDenom {
 		return fmt.Errorf("phase0.business_denom must be %s, the denom of the fees, got %q", hubtypes.DefaultBusinessDenom, denom)
@@ -323,6 +331,49 @@ func checkMainnetNoWarpTokens(modules map[string]json.RawMessage, cdc codec.JSON
 	}
 	if len(warp.Tokens)+len(warp.RemoteRouters) != 0 {
 		return fmt.Errorf("warp genesis must have no tokens and no remote routers: this chain has no bridge")
+	}
+	return nil
+}
+
+// mainnetMaterialProtocolVersion is the version of the material endpoint of a GPU node
+// that keeps the material of the orders that were not sampled, until they are paid.
+const mainnetMaterialProtocolVersion = "v2"
+
+// checkMainnetMaterialEndpoints requires that the GPU nodes of the genesis which take orders
+// keep the material of the orders that were not sampled. A recheck of such orders, which a
+// mainnet always has, refunds those whose material is gone. Nodes that register after the
+// start do not pass here.
+func checkMainnetMaterialEndpoints(hub hubtypes.GenesisState) error {
+	versions := map[string]string{}
+	for _, descriptor := range hub.ServiceDescriptors {
+		if descriptor.ParticipantType != shared.ParticipantType_PARTICIPANT_TYPE_CORTEX {
+			continue
+		}
+		for _, endpoint := range descriptor.Endpoints {
+			if endpoint.EndpointKind == hubtypes.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_WORKER_MATERIAL {
+				versions[descriptor.OperatorAddress] = endpoint.ProtocolVersion
+			}
+		}
+	}
+	roles := make(map[string]hubtypes.ServiceRoleLockV1, len(hub.ServiceBonds))
+	for _, bond := range hub.ServiceBonds {
+		roles[bond.OperatorAddress] = bond.RoleLock
+	}
+	for _, node := range hub.CortexNodes {
+		role := roles[node.OperatorAddress]
+		if role == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER {
+			continue
+		}
+		version, published := versions[node.OperatorAddress]
+		if !published && role != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER {
+			// Let through on purpose: a node without a role may be going to verify only,
+			// and a node takes no orders under this rule before it has the endpoint.
+			continue
+		}
+		if version != mainnetMaterialProtocolVersion {
+			return fmt.Errorf("GPU node %s needs a material endpoint with protocol_version %s, got %q",
+				node.OperatorAddress, mainnetMaterialProtocolVersion, version)
+		}
 	}
 	return nil
 }

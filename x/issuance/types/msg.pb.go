@@ -33,10 +33,10 @@ const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 type MsgBurn struct {
 	BurnerAddress string       `protobuf:"bytes,1,opt,name=burner_address,json=burnerAddress,proto3" json:"burner_address,omitempty"`
 	Amount        types.Amount `protobuf:"bytes,2,opt,name=amount,proto3" json:"amount"`
-	// Random number of the withdrawal request: 1-36 of A-Z, a-z, 0-9, '-', '.' and '_'.
-	// It is public. It must not say anything about the person or the bank account, nor be
-	// a hash of it. A second burn of the same address with the same number is refused, so
-	// sending a request again burns nothing more.
+	// Random UUID of the withdrawal request, in the form 8-4-4-4-12 of 0-9 and a-f. Any
+	// other text is refused, upper case included. It is public. It must not say anything
+	// about the person or the bank account, nor be a hash of it. A second burn of the same
+	// address with the same UUID is refused, so sending a request again burns nothing more.
 	WithdrawalReference string `protobuf:"bytes,3,opt,name=withdrawal_reference,json=withdrawalReference,proto3" json:"withdrawal_reference,omitempty"`
 }
 
