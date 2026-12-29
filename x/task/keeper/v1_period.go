@@ -142,9 +142,14 @@ func (k Keeper) v1OnDispatchRecorded(ctx context.Context, taskKey types.TaskKey,
 	if err := k.v1EnsureClock(ctx, height); err != nil {
 		return err
 	}
+	watched, err := k.watchDispatch(ctx, workerKey, worker, params)
+	if err != nil {
+		return err
+	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, types.TaskAuditMetaState{
 		TaskId: append([]byte(nil), taskKey...), DispatchPeriod: period, DispatchSeq: seq, RecordHeight: height,
 		ReceiptGrossAmount: shared.NewAmount(0), FenwickRevenue: shared.NewAmount(0), Worker: worker,
+		FreezeAuditRequired: watched, Watched: watched,
 	}); err != nil {
 		return err
 	}

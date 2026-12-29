@@ -50,6 +50,11 @@ func (k Keeper) v1ForgetAuditOfTask(ctx context.Context, taskKey types.TaskKey) 
 	if err := k.v1ForgetOpenAudit(ctx, meta.Worker, taskKey); err != nil {
 		return err
 	}
+	if meta.Watched {
+		if err := k.unwatchTask(ctx, taskKey); err != nil {
+			return err
+		}
+	}
 	if err := k.v1ForgetRecheckOrder(ctx, taskKey, meta); err != nil {
 		return err
 	}
@@ -161,7 +166,7 @@ func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKe
 	if !unconcluded {
 		return nil
 	}
-	if meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION && meta.EscalationId != 0 && meta.Worker != "" {
+	if meta.EscalationId != 0 && meta.Worker != "" {
 		workerKey, err := k.v1WorkerKey(meta.Worker)
 		if err != nil {
 			return err
@@ -175,7 +180,12 @@ func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKe
 			if err != nil {
 				return err
 			}
-			if err := k.v1EscalationUnverified(ctx, workerKey, escalation, params, height); err != nil {
+			if freezeRuleEscalation(escalation) {
+				err = k.returnFreezeSlot(ctx, workerKey, escalation, height)
+			} else {
+				err = k.v1EscalationUnverified(ctx, workerKey, escalation, params, height)
+			}
+			if err != nil {
 				return err
 			}
 		}

@@ -109,10 +109,11 @@ func (k Keeper) v1ConfirmCheat(ctx context.Context, params types.TaskParamsV1, w
 	if err := k.v1ScheduleFaultLedgerPrune(ctx, workerKey, height, v.CheatRollingWindowBlocks); err != nil {
 		return err
 	}
-	// The escalation ends with the confirmation.
+	// The escalation ends with the confirmation. Under freeze_rule 1 it stands still until
+	// the penalty is executed or withdrawn (v1CreatePendingEffect).
 	if escalation, active, err := k.v1Escalation(ctx, workerKey); err != nil {
 		return err
-	} else if active {
+	} else if active && !v.FreezeOn() {
 		if err := k.v1ClearEscalation(ctx, workerKey); err != nil {
 			return err
 		}
@@ -213,6 +214,7 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 	if overflow {
 		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "pending effect height overflows")
 	}
+	freezes := params.Verification.FreezeOn()
 	batchKey := collections.Join(workerKey, effect.TriggerPeriod)
 	batch, err := k.WorkerBatch.Get(ctx, batchKey)
 	if err != nil && !errIsNotFound(err) {
@@ -221,12 +223,17 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 	if err == nil {
 		publicationEnd := batch.PublicationEndHeight
 		if publicationEnd == 0 && batch.CloseHeight != 0 && !workerBatchEnded(batch.Status) {
-			if publicationEnd, overflow = checkedHeightAdd(batch.CloseHeight, params.Verification.BatchPublicationWindowBlocks); overflow {
+			window := params.Verification.BatchPublicationWindowBlocks
+			if freezes {
+				window = batch.PublicationWindowBlocks
+			}
+			if publicationEnd, overflow = checkedHeightAdd(batch.CloseHeight, window); overflow {
 				return 0, errorsmod.Wrap(types.ErrInvariantBroken, "publication end overflows")
 			}
 		}
 		execute = max(execute, publicationEnd)
-		if !effect.KeepBatch && !workerBatchEnded(batch.Status) {
+		// Under freeze_rule 1 the penalty holds every batch of the Worker, not this one.
+		if !freezes && !effect.KeepBatch && !workerBatchEnded(batch.Status) {
 			if batch.PendingCheatHoldCount < ^uint32(0) {
 				batch.PendingCheatHoldCount++
 			}
@@ -244,7 +251,7 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 		}
 	}
 	effect.ExecuteAtHeight = execute
-	if penaltyWaitLimited(params.Verification) {
+	if penaltyWaitLimited(params.Verification) && !freezes {
 		if err := k.v1FixPenalty(ctx, effect); err != nil {
 			return 0, err
 		}
@@ -273,6 +280,14 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 	}
 	if err := k.v1RefreshPendingCheatPause(ctx, effect.Worker, workerKey, height); err != nil {
 		return 0, err
+	}
+	if freezes {
+		if err := k.addFreezeCause(ctx, effect.Worker, types.FreezeCauseV1{Kind: freezePenalty, EffectId: id}, height); err != nil {
+			return 0, err
+		}
+		if err := k.suspendEscalation(ctx, workerKey, height); err != nil {
+			return 0, err
+		}
 	}
 	return id, emitTypedEvent(ctx, &types.EventPendingCheatConfirmed{
 		EffectId: id, Worker: effect.Worker, EffectKind: effect.EffectKind, TriggerPeriod: effect.TriggerPeriod,
@@ -865,7 +880,19 @@ func (k Keeper) v1CancelEffect(ctx context.Context, effect types.PendingCheatEff
 	if err := k.v1RemovePendingEffect(ctx, effect, height); err != nil {
 		return err
 	}
-	return k.v1RefreshPendingCheatPause(ctx, effect.Worker, workerKey, height)
+	if err := k.v1RefreshPendingCheatPause(ctx, effect.Worker, workerKey, height); err != nil {
+		return err
+	}
+	params, err := k.Params.Get(withoutGas(ctx))
+	if err != nil || !params.Verification.FreezeOn() {
+		return err
+	}
+	if err := k.resumeEscalation(ctx, params, workerKey, height); err != nil {
+		return err
+	}
+	return k.closeCauses(ctx, workerKey, freezeWithdrawn, height, func(cause types.FreezeCauseV1) bool {
+		return cause.Kind == freezePenalty && cause.EffectId == effect.EffectId
+	})
 }
 
 // ResolvePendingCheatEffect acts on pending effects (§2.1 第 4 条): x/gov may
@@ -902,6 +929,9 @@ func (m msgServer) ResolvePendingCheatEffect(ctx context.Context, req *types.Msg
 	case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY:
 		if !governance {
 			return nil, status.Error(codes.PermissionDenied, "only x/gov may apply a pending cheat effect")
+		}
+		if params.Verification.FreezeOn() {
+			return nil, status.Error(codes.FailedPrecondition, "this version executes no penalty under freeze_rule 1")
 		}
 	case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND:
 		if !governance {
@@ -979,6 +1009,11 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 	if err := iter.Close(); err != nil {
 		return 0, err
 	}
+	params, err := k.Params.Get(withoutGas(ctx))
+	if err != nil {
+		return 0, err
+	}
+	freezes := params.Verification.FreezeOn()
 	for _, key := range keys {
 		effect, err := k.V1C2.PendingEffect.Get(ctx, key.K3())
 		if errIsNotFound(err) {
@@ -1000,7 +1035,7 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 			return 0, err
 		}
 		effect.BrakeWithheld, effect.BrakeReleased = false, true
-		if effect.ManualHold || effect.ExecuteAtHeight > height {
+		if effect.ManualHold || effect.ExecuteAtHeight > height || freezes {
 			if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
 				return 0, err
 			}

@@ -490,6 +490,9 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 		sdkCtx.Logger().Error("V1 quarantined task could not be refunded; it is only taken out of its batch",
 			"task_id", hex.EncodeToString(taskKey), "error", settleErr.Error())
 		meta.SettlementHeldForBilling = false
+		if err := k.unwatchOrder(ctx, &meta); err != nil {
+			return err
+		}
 		if err := blockstep.Run(ctx, func(ctx context.Context) error {
 			return k.closeWorkerBatchTask(ctx, taskKey, 0, false,
 				types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED, false, height)

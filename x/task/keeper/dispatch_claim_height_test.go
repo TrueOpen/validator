@@ -46,6 +46,7 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 		{name: "current"},
 		{name: "on the ladder"},
 		{name: "recorded only"},
+		{name: "recorded and frozen"},
 		{name: "previous Builder", builderRetired: 240},
 		{name: "previous Cortex", workerRetired: 245},
 		{name: "both previous", builderRetired: 240, workerRetired: 245},
@@ -83,11 +84,15 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 				params.Verification.ObjectiveFaultLadderKinds = 2
 				require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 			}
-			recordOnly := tc.name == "recorded only"
+			freezes := tc.name == "recorded and frozen"
+			recordOnly := tc.name == "recorded only" || freezes
 			if recordOnly {
 				params, err := f.keeper.Params.Get(f.ctx)
 				require.NoError(t, err)
 				params.Verification.TimeoutFaultRule = types.TimeoutFaultRuleRecord
+				if freezes {
+					freezeOn(&params.Verification)
+				}
 				require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 			}
 			server := NewMsgServerImpl(f.keeper)
@@ -160,6 +165,14 @@ func TestClaimRebuttalRetainsIndependentKeyBoundaries(t *testing.T) {
 			} else {
 				require.Zero(t, after.AcceptHeight)
 				require.Empty(t, effects)
+			}
+			frozen := allDispatchFreezes(t, f)
+			if freezes {
+				require.Len(t, frozen, 1)
+				require.Equal(t, freezeDispatch, frozen[0].Causes[0].Kind)
+				require.Equal(t, entry.Record.TaskId, frozen[0].Causes[0].TaskId)
+			} else {
+				require.Empty(t, frozen)
 			}
 			_, err = server.RebutDispatchCompensation(f.ctx, request)
 			require.Error(t, err)

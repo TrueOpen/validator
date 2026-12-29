@@ -147,7 +147,44 @@ func (k Keeper) initFreezeGenesis(ctx context.Context, genesis types.GenesisStat
 	if err := k.checkPayQueued(ctx); err != nil {
 		return err
 	}
+	if err := k.checkEscalations(ctx, genesis); err != nil {
+		return err
+	}
 	return k.checkHeldFunds(ctx, genesis, *rows)
+}
+
+// checkEscalations checks that an escalation stands still as long as a penalty of its
+// Worker is pending, and that the causes that wait for one name the one there is.
+func (k Keeper) checkEscalations(ctx context.Context, genesis types.GenesisState) error {
+	ids := make(map[string]uint64)
+	for _, escalation := range genesis.GetV1Consequences().GetMinerEscalations() {
+		if !escalation.Active {
+			continue
+		}
+		ids[escalation.Worker] = escalation.EscalationId
+		worker, err := k.v1WorkerKey(escalation.Worker)
+		if err != nil {
+			return err
+		}
+		pending, err := k.hasPendingPenalty(ctx, worker)
+		if err != nil {
+			return err
+		}
+		if !freezeRuleEscalation(escalation) || escalation.Suspended != pending {
+			return fmt.Errorf("the escalation %d disagrees with freeze_rule 1 or with the penalties of its Worker", escalation.EscalationId)
+		}
+		if (escalation.Suspended && escalation.PhaseDeadlineHeight != 0) || (!escalation.Suspended && escalation.SuspendedPhaseBlocks != 0) {
+			return fmt.Errorf("the escalation %d stands still and runs at once", escalation.EscalationId)
+		}
+	}
+	for _, freeze := range genesis.GetFreeze().GetFreezes() {
+		for _, cause := range freeze.Causes {
+			if cause.EscalationId != 0 && (!escalatedCause(cause) || cause.EscalationId != ids[freeze.Worker]) {
+				return fmt.Errorf("a cause of the freeze of %s names the escalation %d, which is not open", freeze.Worker, cause.EscalationId)
+			}
+		}
+	}
+	return nil
 }
 
 func (k Keeper) importFreeze(ctx context.Context, row types.WorkerFreezeState, clock types.FreezeClockReadingV1) error {

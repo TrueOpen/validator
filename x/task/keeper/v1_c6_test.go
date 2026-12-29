@@ -153,6 +153,60 @@ func (h *tc601RealSettlementHub) GetParameterBucketVersion(context.Context, shar
 	}, nil
 }
 
+// coverWorkerEnvClass is what the merged C3 admission needs: a reference Verifier covers
+// the class and the Worker declares it.
+func coverWorkerEnvClass(t *testing.T, f *dispatchFixture, modelID []byte) {
+	t.Helper()
+	msgSrv := NewMsgServerImpl(f.keeper)
+	authority, err := f.keeper.addressCodec.BytesToString(f.keeper.authority)
+	require.NoError(t, err)
+	_, err = msgSrv.SetReferenceVerifiers(f.ctx, &types.MsgSetReferenceVerifiers{Authority: authority, Entries: []types.ReferenceVerifierEntry{{
+		OperatorAddress: v1TestAddress(0xe7), Active: true, ModelIds: [][]byte{modelID}, EnvClassIds: []string{tc601EnvClass},
+	}}})
+	require.NoError(t, err)
+	_, err = msgSrv.DeclareOperatorEnvClass(f.ctx, &types.MsgDeclareOperatorEnvClass{OperatorAddress: f.worker, EnvClassId: tc601EnvClass, ModelId: modelID})
+	require.NoError(t, err)
+}
+
+// useRealSettlementHub gives a dispatch fixture the Hub and the profile that a V1 task
+// needs.
+func useRealSettlementHub(t *testing.T, f *dispatchFixture) (*tc601RealSettlementHub, []byte) {
+	t.Helper()
+	realHub := &tc601RealSettlementHub{
+		dispatchTestHub: f.hub,
+		beacons:         map[uint64]hubtypes.BeaconState{},
+	}
+	modelID := bytes.Repeat([]byte{0x55}, types.Hash32Len)
+	baseProfile, _ := f.hub.GetProfileState(sdk.UnwrapSDKContext(f.ctx), modelID, 1)
+	baseProfile.ModelID = modelID
+	baseProfile.ProfileVersion = 1
+	baseProfile.ExecutionSnapshot.TokenizerHash = bytes32(0x41)
+	baseProfile.ExecutionSnapshot.SchemaHash = bytes32(0x42)
+	baseProfile.ExecutionSnapshot.RequiredTopK = 16
+	baseProfile.ExecutionSnapshot.GenerationType = shared.GenerationType_GENERATION_TYPE_SAMPLED
+	vp := baseProfile.ExecutionSnapshot.VerificationProfile
+	vp.EvidenceSchema = shared.NewPhase0WorkerEvidenceSchemaV1(1<<30, 1<<26)
+	vp.EvidenceSchemaHash = nil
+	evSchemaHash, err := hubtypes.EvidenceSchemaHash(shared.ModelProfileProjection{
+		ModelId:             modelID,
+		ProfileVersion:      1,
+		TokenizerHash:       baseProfile.ExecutionSnapshot.TokenizerHash,
+		RequiredTopK:        baseProfile.ExecutionSnapshot.RequiredTopK,
+		GenerationType:      baseProfile.ExecutionSnapshot.GenerationType,
+		VerificationProfile: vp,
+		SchemaHash:          baseProfile.ExecutionSnapshot.SchemaHash,
+	})
+	require.NoError(t, err)
+	vp.EvidenceSchemaHash = evSchemaHash
+	baseProfile.ExecutionSnapshot.VerificationProfile = vp
+	execSnapHash, err := hubtypes.ProfileExecutionSnapshotHash(baseProfile.ExecutionSnapshot)
+	require.NoError(t, err)
+	baseProfile.ExecutionSnapshotHash = execSnapHash
+	f.hub.profile = &baseProfile
+	f.keeper.hubKeeper = realHub
+	return realHub, modelID
+}
+
 // TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation verifies Ruling 1
 // (C6-01) and Issue 13: StreamState max protobuf tag stays strictly 28 (no
 // field 29), Order A and Order B go through the 100% real x/task CreateSession
@@ -190,38 +244,7 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 		v1.Session.SessionMinPrefund = shared.NewAmount(1_000)
 		*p = v1
 	})
-	realHub := &tc601RealSettlementHub{
-		dispatchTestHub: f.hub,
-		beacons:         map[uint64]hubtypes.BeaconState{},
-	}
-	modelID := bytes.Repeat([]byte{0x55}, types.Hash32Len)
-	baseProfile, _ := f.hub.GetProfileState(sdk.UnwrapSDKContext(f.ctx), modelID, 1)
-	baseProfile.ModelID = modelID
-	baseProfile.ProfileVersion = 1
-	baseProfile.ExecutionSnapshot.TokenizerHash = bytes32(0x41)
-	baseProfile.ExecutionSnapshot.SchemaHash = bytes32(0x42)
-	baseProfile.ExecutionSnapshot.RequiredTopK = 16
-	baseProfile.ExecutionSnapshot.GenerationType = shared.GenerationType_GENERATION_TYPE_SAMPLED
-	vp := baseProfile.ExecutionSnapshot.VerificationProfile
-	vp.EvidenceSchema = shared.NewPhase0WorkerEvidenceSchemaV1(1<<30, 1<<26)
-	vp.EvidenceSchemaHash = nil
-	evSchemaHash, err := hubtypes.EvidenceSchemaHash(shared.ModelProfileProjection{
-		ModelId:             modelID,
-		ProfileVersion:      1,
-		TokenizerHash:       baseProfile.ExecutionSnapshot.TokenizerHash,
-		RequiredTopK:        baseProfile.ExecutionSnapshot.RequiredTopK,
-		GenerationType:      baseProfile.ExecutionSnapshot.GenerationType,
-		VerificationProfile: vp,
-		SchemaHash:          baseProfile.ExecutionSnapshot.SchemaHash,
-	})
-	require.NoError(t, err)
-	vp.EvidenceSchemaHash = evSchemaHash
-	baseProfile.ExecutionSnapshot.VerificationProfile = vp
-	execSnapHash, err := hubtypes.ProfileExecutionSnapshotHash(baseProfile.ExecutionSnapshot)
-	require.NoError(t, err)
-	baseProfile.ExecutionSnapshotHash = execSnapHash
-	f.hub.profile = &baseProfile
-	f.keeper.hubKeeper = realHub
+	realHub, modelID := useRealSettlementHub(t, f)
 	requireV1Wired(t, f.keeper)
 	params, err := f.keeper.Params.Get(f.ctx)
 	require.NoError(t, err)
@@ -349,16 +372,7 @@ func TestTC601StreamStateMaxTag28AndWithdrawalRaceConservation(t *testing.T) {
 
 	// At height 126 BOTH Order A and Order B are admitted through real MsgRecordDispatch.
 	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(126))
-	// The merged C3 admission: a reference Verifier covers the class and the
-	// Worker declares it.
-	authority, err := f.keeper.addressCodec.BytesToString(f.keeper.authority)
-	require.NoError(t, err)
-	_, err = msgSrv.SetReferenceVerifiers(f.ctx, &types.MsgSetReferenceVerifiers{Authority: authority, Entries: []types.ReferenceVerifierEntry{{
-		OperatorAddress: v1TestAddress(0xe7), Active: true, ModelIds: [][]byte{modelID}, EnvClassIds: []string{tc601EnvClass},
-	}}})
-	require.NoError(t, err)
-	_, err = msgSrv.DeclareOperatorEnvClass(f.ctx, &types.MsgDeclareOperatorEnvClass{OperatorAddress: f.worker, EnvClassId: tc601EnvClass, ModelId: modelID})
-	require.NoError(t, err)
+	coverWorkerEnvClass(t, f, modelID)
 	recResp, err := msgSrv.RecordDispatch(f.ctx, &types.MsgRecordDispatch{
 		SubmitterAddress: f.hub.builders[0],
 		Entries:          []*types.DispatchRecordEntryV1{dispatchEntryItem(entryA), dispatchEntryItem(entryB)},

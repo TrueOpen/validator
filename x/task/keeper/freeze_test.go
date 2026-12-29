@@ -18,8 +18,9 @@ import (
 // freeze_genesis.go).
 
 func freezeOn(v *types.VerificationParamsV1) {
-	params := types.TaskParamsV1{Verification: *v}.WithRecommendedFreeze(sdk.AccAddress(make([]byte, 20)).String())
+	params := types.TaskParamsV1{Verification: *v}.WithRecommendedFreeze(v1TestAddress(0xab))
 	*v = params.Verification
+	v.CheatReviewAuthority = v1TestAddress(0xab)
 }
 
 // newFreezeFixture is the recheck fixture under freeze_rule 1. A block takes a second.
@@ -51,7 +52,7 @@ func (f *rcFixture) pay(t *testing.T, id []byte) types.OrderPayStatusV1 {
 }
 
 func hardRejectCause(id []byte) types.FreezeCauseV1 {
-	return types.FreezeCauseV1{Kind: freezeHardReject, TaskId: id, EscalationId: 1}
+	return types.FreezeCauseV1{Kind: freezeHardReject, TaskId: id}
 }
 
 func (f *rcFixture) closeCauses(t *testing.T, end types.FreezeCauseEndV1) {

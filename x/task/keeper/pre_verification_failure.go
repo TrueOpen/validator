@@ -486,6 +486,9 @@ func (k Keeper) applyPreVerificationFailure(
 	}
 	// A task that ends here earned its Worker nothing; its batch only has to
 	// know that it is final.
+	if err := k.unwatchTask(ctx, taskKey); err != nil {
+		return preVerificationFailureResult{}, err
+	}
 	if err := k.closeWorkerBatchTask(ctx, taskKey, 0, false, types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED, false, currentHeight); err != nil {
 		return preVerificationFailureResult{}, err
 	}

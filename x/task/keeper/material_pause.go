@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 
 	"cosmossdk.io/collections"
@@ -54,6 +55,10 @@ func (k Keeper) noteLateMaterial(ctx context.Context, params types.TaskParamsV1,
 		}
 	}
 	next := types.MaterialPauseState{WorkerAddress: meta.Worker, PausedUntilHeight: until, LastPauseBlocks: blocks, RepeatUntilHeight: repeat}
+	if v.FreezeOn() {
+		next.TaskId, next.PausedHeight = v1CloneBytes(meta.TaskId), height
+		next.PreviousPauseBlocks, next.PreviousRepeatUntilHeight = last.LastPauseBlocks, last.RepeatUntilHeight
+	}
 	if err := k.setMaterialPause(ctx, worker, next); err != nil {
 		return err
 	}
@@ -63,6 +68,33 @@ func (k Keeper) noteLateMaterial(ctx context.Context, params types.TaskParamsV1,
 	return emitTypedEvent(ctx, &types.EventMaterialPaused{
 		WorkerAddress: meta.Worker, TaskId: append([]byte(nil), meta.TaskId...), Height: height, PausedUntilHeight: until, Undelivered: undelivered,
 	})
+}
+
+// undoMaterialPause takes the last stop back when it came from taskKey. The next one is
+// as long as if it had never been.
+func (k Keeper) undoMaterialPause(ctx context.Context, worker types.AddrKey, taskKey types.TaskKey, height uint64) error {
+	row, err := k.Penalty.MaterialPauses.Get(ctx, worker)
+	if errIsNotFound(err) || (err == nil && !bytes.Equal(row.TaskId, taskKey)) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := k.Penalty.MaterialPauseDue.Remove(ctx, collections.Join(materialPauseDue(row), worker)); err != nil {
+		return err
+	}
+	before := types.MaterialPauseState{
+		WorkerAddress: row.WorkerAddress, LastPauseBlocks: row.PreviousPauseBlocks, RepeatUntilHeight: row.PreviousRepeatUntilHeight,
+	}
+	if before.RepeatUntilHeight < height {
+		err = k.Penalty.MaterialPauses.Remove(ctx, worker)
+	} else {
+		err = k.setMaterialPause(ctx, worker, before)
+	}
+	if err != nil {
+		return err
+	}
+	return k.refreshTimeoutPause(ctx, row.WorkerAddress, worker, height)
 }
 
 // materialPauseDue is the height the row is looked at next: the end of the stop, then

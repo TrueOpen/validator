@@ -47,6 +47,16 @@ func (g PenaltyRulesGenesisState) Validate() error {
 		if row.LastPauseBlocks == 0 || row.LastPauseBlocks > materialPauseMaximum || !shared.IsBlockHeightV1(row.RepeatUntilHeight) || row.PausedUntilHeight > row.RepeatUntilHeight {
 			return fmt.Errorf("material_pauses[%d] is invalid", i)
 		}
+		// Only under freeze_rule 1, and gone once the stop was undone.
+		if len(row.TaskId) == 0 {
+			if row.PausedHeight != 0 || row.PreviousPauseBlocks != 0 || row.PreviousRepeatUntilHeight != 0 {
+				return fmt.Errorf("material_pauses[%d] names no order", i)
+			}
+		} else if len(row.TaskId) != Hash32Len || row.PausedHeight == 0 || row.PausedHeight >= row.RepeatUntilHeight ||
+			row.PreviousPauseBlocks > materialPauseMaximum || row.PreviousRepeatUntilHeight > row.RepeatUntilHeight ||
+			(row.PreviousPauseBlocks == 0) != (row.PreviousRepeatUntilHeight == 0) {
+			return fmt.Errorf("material_pauses[%d] has a malformed stop", i)
+		}
 	}
 	return nil
 }

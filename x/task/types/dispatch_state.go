@@ -179,7 +179,7 @@ func ValidateDispatchClaimSessionScope(row DispatchCompensationClaimState, strea
 
 // ValidateDispatchWinnerIneligible checks the authenticated exclusion receipt.
 func ValidateDispatchWinnerIneligible(row DispatchWinnerIneligibleState) error {
-	if len(row.DispatchTicketHash) != Hash32Len || len(row.TaskId) != Hash32Len || row.RejectedHeight == 0 || row.ClaimWindowCloseHeight == 0 || row.Reason < DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT || row.Reason > DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED {
+	if len(row.DispatchTicketHash) != Hash32Len || len(row.TaskId) != Hash32Len || row.RejectedHeight == 0 || row.ClaimWindowCloseHeight == 0 || row.Reason < DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT || row.Reason > DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED && row.Reason != DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT {
 		return fmt.Errorf("winner ineligibility receipt is invalid")
 	}
 	_, err := requireCanonicalNonEmpty("dispatch Worker", row.WorkerOperatorAddress)

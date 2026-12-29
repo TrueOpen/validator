@@ -90,7 +90,9 @@ func (k Keeper) initV1RecheckGenesis(ctx context.Context, genesis types.GenesisS
 		period uint64
 	}
 	totals := make(map[batchKey]v1RecheckBatchTotals)
+	audits := make(map[string]bool)
 	for _, row := range in.Triggers {
+		audits[string(row.TaskId)] = row.Status == rcAuditing
 		if err := k.importRecheckTrigger(ctx, row); err != nil {
 			return err
 		}
@@ -106,6 +108,14 @@ func (k Keeper) initV1RecheckGenesis(ctx context.Context, genesis types.GenesisS
 	for _, row := range in.Holds {
 		if err := k.V1RC.Hold.Set(ctx, collections.Join(types.NewTaskKey(row.TriggerTaskId), row.Position), row); err != nil {
 			return err
+		}
+		if audits[string(row.TriggerTaskId)] {
+			if !open[string(row.TaskId)] {
+				return fmt.Errorf("a recheck waits for the order %X, which is not audited", row.TaskId)
+			}
+			if err := k.Freeze.RecheckWaiting.Set(ctx, waitingHoldKey(row)); err != nil {
+				return err
+			}
 		}
 	}
 	places := uint64(0)

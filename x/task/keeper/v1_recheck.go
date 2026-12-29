@@ -231,7 +231,13 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 		TriggerHeight: height, ReceiptHeightMax: meta.DrawHeight, MustAuditActive: mustAudit,
 		SeedHeight: height + 1,
 	}
-	if trigger.Periods, err = k.v1RecheckPeriods(ctx, worker); err != nil {
+	freezes := params.Verification.FreezeOn()
+	open := k.WorkerOpenBatchIndex
+	if freezes {
+		// A paid batch can still have orders that wait for a payment of their own.
+		open = k.Freeze.FundsBatch
+	}
+	if trigger.Periods, err = k.v1RecheckPeriods(ctx, worker, open); err != nil {
 		return err
 	}
 	if v1RecheckCandidates(trigger) == 0 {
@@ -255,15 +261,20 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 			return err
 		}
 	}
+	if freezes {
+		if err := k.addFreezeCause(ctx, meta.Worker, types.FreezeCauseV1{Kind: freezeMaterial, TaskId: v1CloneBytes(taskKey)}, height); err != nil {
+			return err
+		}
+	}
 	return emitTypedEvent(ctx, &types.EventRecheckTriggered{
 		TaskId: v1CloneBytes(taskKey), Worker: meta.Worker, Reason: reason, Candidates: v1RecheckCandidates(trigger),
 	})
 }
 
-// v1RecheckPeriods lists the periods whose batch is not over, the latest first
+// v1RecheckPeriods lists the periods in open, whose batch is not over, the latest first
 // if there were more than rcPeriodsPerTrigger, with the orders recorded so far.
-func (k Keeper) v1RecheckPeriods(ctx context.Context, worker types.AddrKey) ([]types.RecheckPeriodV1, error) {
-	iter, err := k.WorkerOpenBatchIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker).Descending())
+func (k Keeper) v1RecheckPeriods(ctx context.Context, worker types.AddrKey, open collections.KeySet[collections.Pair[types.AddrKey, uint64]]) ([]types.RecheckPeriodV1, error) {
+	iter, err := open.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker).Descending())
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +442,10 @@ func (k Keeper) v1RecheckOriginConcluded(ctx context.Context, meta types.TaskAud
 		// Never counts.
 		audit = reports.unseatedUnreachable(params.Verification)
 	}
-	return k.v1RecheckCloseOrigin(ctx, taskKey, audit, count, reports, params, height)
+	if err := k.v1RecheckCloseOrigin(ctx, taskKey, audit, count, reports, params, height); err != nil || !params.Verification.FreezeOn() {
+		return err
+	}
+	return k.settleMaterialCause(ctx, meta, audit, height)
 }
 
 // v1RecheckCloseOrigin closes the recheck's origin: its orders are audited, or
@@ -486,7 +500,14 @@ func (k Keeper) v1RecheckCancel(ctx context.Context, taskKey types.TaskKey, heig
 	if err != nil {
 		return err
 	}
-	return k.v1RecheckCloseOrigin(ctx, taskKey, false, rcCountNone, v1RecheckReports{}, params, height)
+	if err := k.v1RecheckCloseOrigin(ctx, taskKey, false, rcCountNone, v1RecheckReports{}, params, height); err != nil || !params.Verification.FreezeOn() {
+		return err
+	}
+	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	return k.settleMaterialCause(ctx, meta, false, height)
 }
 
 // ---- seed and selection --------------------------------------------------------------
@@ -783,7 +804,10 @@ func (k Keeper) v1RecheckPossible(ctx context.Context, taskKey types.TaskKey, me
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED: // not drawn yet
 		return true, nil
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS:
-		_, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey)
+		member, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey)
+		if err == nil && found && freezeRuleBatch(batch) {
+			return !types.OrderPayFinal(orderPayStatus(member, batch)), nil
+		}
 		return err == nil && found && !workerBatchEnded(batch.Status), err
 	default:
 		return false, nil
@@ -804,6 +828,10 @@ func (k Keeper) v1RecheckCloseHolds(ctx context.Context, due types.DeadlineIndex
 	params, err := k.ParamsForTask(ctx, taskKey)
 	if err != nil {
 		return err
+	}
+	freezes := params.Verification.FreezeOn()
+	if freezes {
+		return k.closeSharedHolds(ctx, due, trigger, params, height, budget)
 	}
 	for visits := 0; visits < rcClosesPerTrigger && *budget > 0; visits++ {
 		hold, found, err := k.v1RecheckFirstHold(ctx, taskKey)
@@ -827,17 +855,27 @@ func (k Keeper) v1RecheckCloseHolds(ctx context.Context, due types.DeadlineIndex
 		return err
 	}
 	trigger.Status = rcAuditing
-	return k.v1RecheckSaveTrigger(ctx, taskKey, trigger)
+	return k.v1RecheckSaveTrigger(ctx, taskKey, trigger, freezes)
 }
 
 // v1RecheckSaveTrigger stores a recheck, or removes one with nothing left to do.
-func (k Keeper) v1RecheckSaveTrigger(ctx context.Context, taskKey types.TaskKey, trigger types.RecheckTriggerState) error {
+func (k Keeper) v1RecheckSaveTrigger(ctx context.Context, taskKey types.TaskKey, trigger types.RecheckTriggerState, freezes bool) error {
 	if trigger.Status != rcAuditing || trigger.OpenOrders != 0 {
 		return k.V1RC.Trigger.Set(ctx, taskKey, trigger)
 	}
 	worker, err := k.v1WorkerKey(trigger.Worker)
 	if err != nil {
 		return err
+	}
+	if freezes {
+		if _, waits, err := k.v1RecheckFirstHold(ctx, taskKey); err != nil {
+			return err
+		} else if waits {
+			return k.V1RC.Trigger.Set(ctx, taskKey, trigger)
+		}
+		if err := k.recheckCleared(ctx, worker, trigger); err != nil {
+			return err
+		}
 	}
 	if err := k.V1RC.WorkerTrigger.Remove(ctx, collections.Join(worker, types.Hash32Key(taskKey))); err != nil {
 		return err

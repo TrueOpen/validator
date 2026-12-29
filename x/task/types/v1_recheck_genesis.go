@@ -34,8 +34,8 @@ func ValidateRecheckGenesis(gs RecheckGenesisState) error {
 				return fmt.Errorf("recheck.triggers[%d] audits orders before its own audit ended", i)
 			}
 		case RecheckTriggerStatusV1_RECHECK_TRIGGER_STATUS_V1_AUDITING:
-			if !row.OriginClosed || row.OpenOrders == 0 {
-				return fmt.Errorf("recheck.triggers[%d] audits no order", i)
+			if !row.OriginClosed {
+				return fmt.Errorf("recheck.triggers[%d] audits orders before its own audit ended", i)
 			}
 		default:
 			return fmt.Errorf("recheck.triggers[%d].status is not registered", i)
@@ -43,7 +43,8 @@ func ValidateRecheckGenesis(gs RecheckGenesisState) error {
 		if row.OriginClosed && row.MustAuditActive {
 			return fmt.Errorf("recheck.triggers[%d] forces audits after its own audit ended", i)
 		}
-		if row.OpenOrders > row.AuditedOrders || row.NewlyHeldOrders > row.HeldOrders {
+		if row.OpenOrders > row.AuditedOrders || row.NewlyHeldOrders > row.HeldOrders ||
+			row.EndedOrders > row.HeldOrders || row.FailedOrders > row.EndedOrders {
 			return fmt.Errorf("recheck.triggers[%d] counts more orders than it picked", i)
 		}
 		seen := make(map[uint64]struct{}, len(row.Periods))
@@ -56,6 +57,7 @@ func ValidateRecheckGenesis(gs RecheckGenesisState) error {
 		triggers[string(row.TaskId)] = row
 	}
 	holds := make(map[string]uint32, len(gs.Orders))
+	waits := make(map[string]bool)
 	positions := make(map[string]struct{}, len(gs.Holds))
 	for i, row := range gs.Holds {
 		trigger, known := triggers[string(row.TriggerTaskId)]
@@ -64,6 +66,7 @@ func ValidateRecheckGenesis(gs RecheckGenesisState) error {
 			return fmt.Errorf("recheck.holds[%d] is malformed, a duplicate, or names no recheck", i)
 		}
 		positions[position] = struct{}{}
+		waits[string(row.TriggerTaskId)] = true
 		holds[string(row.TaskId)]++
 	}
 	orders := make(map[string]struct{}, len(gs.Orders))
@@ -120,6 +123,10 @@ func ValidateRecheckGenesis(gs RecheckGenesisState) error {
 	for i, row := range gs.Triggers {
 		if row.OpenOrders != open[string(row.TaskId)] {
 			return fmt.Errorf("recheck.triggers[%d].open_orders disagrees with recheck.orders", i)
+		}
+		// Under freeze_rule 1 it also waits for orders that another recheck audits.
+		if row.Status == RecheckTriggerStatusV1_RECHECK_TRIGGER_STATUS_V1_AUDITING && row.OpenOrders == 0 && !waits[string(row.TaskId)] {
+			return fmt.Errorf("recheck.triggers[%d] audits no order", i)
 		}
 		if row.MustAuditActive {
 			active[row.Worker]++

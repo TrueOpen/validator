@@ -1553,7 +1553,8 @@ type TaskSettlementState struct {
 	// held for the batch settlement instead of being credited with the task
 	// (the held amount may be zero). It is not part of the plan; it lets
 	// QuerySettlement derive the same SettlementItemV1 list as the settled
-	// event. Rows written before the field existed read false.
+	// event. Rows written before the field existed read false. Under freeze_rule 1 it is
+	// true for every task with a Worker, in a batch or not: nothing is paid with the task.
 	WorkerNetHeldForBatch bool `protobuf:"varint,38,opt,name=worker_net_held_for_batch,json=workerNetHeldForBatch,proto3" json:"worker_net_held_for_batch,omitempty"`
 	// Fields 39-52 copy SettlementPlanV1 fields 29-42; they are zero or empty
 	// under fee rules 2 and 3.

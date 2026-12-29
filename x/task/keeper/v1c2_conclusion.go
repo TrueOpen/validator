@@ -121,6 +121,12 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 				return err
 			}
 		}
+		if params.Verification.FreezeOn() {
+			if err := k.v1OnHardFault(ctx, params, worker, meta, sessionID, modelID, escalation, escalationActive, freezeHardReject, height); err != nil {
+				return err
+			}
+			return k.closeCauses(ctx, worker, freezeBecameHardReject, height, materialCauseOf(taskKey))
+		}
 		return k.v1OnHardReject(ctx, params, worker, meta, sessionID, modelID, escalation, escalationActive, height)
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED:
 		if err := k.v1RecordMaterialExpired(ctx, params, meta, modelID, height); err != nil {
@@ -132,10 +138,16 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 				escalation.EscalationId != meta.EscalationId {
 				return err
 			}
+			if freezeRuleEscalation(escalation) {
+				return k.returnFreezeSlot(ctx, worker, escalation, height)
+			}
 			return k.v1AdvanceEscalation(ctx, worker, escalation, params, height)
 		}
 		return nil
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
+		if bound && freezeRuleEscalation(escalation) {
+			return k.returnFreezeSlot(ctx, worker, escalation, height)
+		}
 		if bound && meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION {
 			return k.v1EscalationUnverified(ctx, worker, escalation, params, height)
 		}
@@ -146,6 +158,9 @@ func (k Keeper) v1OnConclusion(ctx context.Context, meta types.TaskAuditMetaStat
 			if err := k.noteLateMaterial(ctx, params, meta, true, height); err != nil {
 				return err
 			}
+		}
+		if bound && freezeRuleEscalation(escalation) {
+			return k.returnFreezeSlot(ctx, worker, escalation, height)
 		}
 		if bound {
 			return k.v1EscalationReturnSlot(ctx, worker, escalation, params, height)
@@ -184,7 +199,7 @@ func (k Keeper) v1ConsumeEscalationSlot(ctx context.Context, meta types.TaskAudi
 	if err != nil || !active {
 		return 0, false, err
 	}
-	if escalation.Phase == types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN ||
+	if escalation.Suspended || escalation.Phase == types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN ||
 		escalation.DrawnOrders >= escalation.TargetOrders || meta.RecordHeight < escalation.StartedHeight {
 		return 0, false, nil
 	}
@@ -217,33 +232,7 @@ func (k Keeper) v1OnHardReject(ctx context.Context, params types.TaskParamsV1, w
 		return nil
 	case !active:
 		// Branch B: open the escalation.
-		incident, err := k.v1NextSeq(ctx, func(s *types.V1ConsequenceSeqState) *uint64 { return &s.NextIncidentSeq })
-		if err != nil {
-			return err
-		}
-		id, err := k.v1NextSeq(ctx, func(s *types.V1ConsequenceSeqState) *uint64 { return &s.NextEscalationSeq })
-		if err != nil {
-			return err
-		}
-		deadline, overflow := checkedHeightAdd(height, params.Verification.EscalationWindowBlocks)
-		if overflow {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "escalation deadline overflows")
-		}
-		if err := k.v1ClearEscalation(ctx, worker); err != nil {
-			return err
-		}
-		escalation = types.MinerEscalationState{
-			Worker: meta.Worker, Active: true, EscalationId: id, IncidentId: incident,
-			Phase: types.EscalationPhaseV1_ESCALATION_PHASE_V1_NATURAL, OriginTaskId: append([]byte(nil), meta.TaskId...),
-			OriginSessionId: append([]byte(nil), sessionID...), TriggerPeriod: meta.DispatchPeriod, StartedHeight: height,
-			PhaseDeadlineHeight: deadline, TargetOrders: params.Verification.EscalationOrders, ModelId: append([]byte(nil), modelID...),
-		}
-		if err := k.v1SetEscalation(ctx, worker, escalation); err != nil {
-			return err
-		}
-		return emitTypedEvent(ctx, &types.EventMinerEscalationOpened{
-			Worker: meta.Worker, EscalationId: id, IncidentId: incident, TargetOrders: escalation.TargetOrders, PhaseDeadlineHeight: deadline,
-		})
+		return k.v1OpenEscalation(ctx, params, worker, meta, sessionID, modelID, height)
 	case !bytes.Equal(sessionID, escalation.OriginSessionId):
 		// Branch C, another session: a second, independent hard reject.
 		return k.v1ConfirmCheat(ctx, params, meta.Worker, modelID, meta.DispatchPeriod, taskKey, height)
@@ -274,6 +263,97 @@ func (k Keeper) v1OnHardReject(ctx context.Context, params types.TaskParamsV1, w
 			Worker: meta.Worker, EscalationId: escalation.EscalationId, TaskId: append([]byte(nil), meta.TaskId...), SlotReturned: returned,
 		})
 	}
+}
+
+// v1OpenEscalation opens the escalation of a first hard reject.
+func (k Keeper) v1OpenEscalation(ctx context.Context, params types.TaskParamsV1, worker types.AddrKey, meta types.TaskAuditMetaState,
+	sessionID, modelID []byte, height uint64,
+) error {
+	incident, err := k.v1NextSeq(ctx, func(s *types.V1ConsequenceSeqState) *uint64 { return &s.NextIncidentSeq })
+	if err != nil {
+		return err
+	}
+	id, err := k.v1NextSeq(ctx, func(s *types.V1ConsequenceSeqState) *uint64 { return &s.NextEscalationSeq })
+	if err != nil {
+		return err
+	}
+	deadline, overflow := checkedHeightAdd(height, params.Verification.EscalationWindowBlocks)
+	if overflow {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "escalation deadline overflows")
+	}
+	if err := k.v1ClearEscalation(ctx, worker); err != nil {
+		return err
+	}
+	escalation := types.MinerEscalationState{
+		Worker: meta.Worker, Active: true, EscalationId: id, IncidentId: incident,
+		Phase: types.EscalationPhaseV1_ESCALATION_PHASE_V1_NATURAL, OriginTaskId: append([]byte(nil), meta.TaskId...),
+		OriginSessionId: append([]byte(nil), sessionID...), TriggerPeriod: meta.DispatchPeriod, StartedHeight: height,
+		PhaseDeadlineHeight: deadline, TargetOrders: params.Verification.EscalationOrders, ModelId: append([]byte(nil), modelID...),
+	}
+	if params.Verification.FreezeOn() {
+		escalation.WindowBlocks, escalation.SupplementBlocks = params.Verification.EscalationWindowBlocks, params.Verification.EscalationSupplementBlocks
+		escalation.ExtensionsMax = params.Verification.EscalationExtensionsMax
+	}
+	if err := k.v1SetEscalation(ctx, worker, escalation); err != nil {
+		return err
+	}
+	return emitTypedEvent(ctx, &types.EventMinerEscalationOpened{
+		Worker: meta.Worker, EscalationId: id, IncidentId: incident, TargetOrders: escalation.TargetOrders, PhaseDeadlineHeight: deadline,
+	})
+}
+
+// v1OnHardFault is v1OnHardReject under freeze_rule 1, for a hard reject or two signed
+// outputs. Every one of them holds the pay until the escalation it belongs to is over.
+// One that is older than a confirmed cheat adds nothing: that penalty holds the pay.
+func (k Keeper) v1OnHardFault(ctx context.Context, params types.TaskParamsV1, worker types.AddrKey, meta types.TaskAuditMetaState,
+	sessionID, modelID []byte, escalation types.MinerEscalationState, active bool, kind types.FreezeCauseKindV1, height uint64,
+) error {
+	taskKey := types.NewTaskKey(meta.TaskId)
+	if confirmed, err := k.v1LastCheatConfirmedHeight(ctx, worker); err != nil {
+		return err
+	} else if confirmed != 0 && meta.RecordHeight <= confirmed {
+		return nil
+	}
+	// A hard reject ends the audit of its order, which then proves nothing in favour of
+	// the Worker. Two outputs can be shown while the audit runs.
+	bound := active && kind == freezeHardReject && meta.EscalationId == escalation.EscalationId
+	switch {
+	case !active:
+		if err := k.v1OpenEscalation(ctx, params, worker, meta, sessionID, modelID, height); err != nil {
+			return err
+		}
+		if pending, err := k.hasPendingPenalty(ctx, worker); err != nil {
+			return err
+		} else if pending {
+			if err := k.suspendEscalation(ctx, worker, height); err != nil {
+				return err
+			}
+		}
+	case meta.RecordHeight < escalation.StartedHeight:
+		// Part of the first hit.
+	case !bytes.Equal(sessionID, escalation.OriginSessionId) && !bytes.Equal(meta.TaskId, escalation.OriginTaskId):
+		if bound {
+			if err := k.returnFreezeSlot(ctx, worker, escalation, height); err != nil {
+				return err
+			}
+		}
+		if err := k.freezeForHardFault(ctx, worker, meta, kind, height); err != nil {
+			return err
+		}
+		return k.v1ConfirmCheat(ctx, params, meta.Worker, modelID, meta.DispatchPeriod, taskKey, height)
+	default:
+		if bound {
+			if err := k.returnFreezeSlot(ctx, worker, escalation, height); err != nil {
+				return err
+			}
+		}
+		if err := emitTypedEvent(ctx, &types.EventMinerEscalationSameSessionHardReject{
+			Worker: meta.Worker, EscalationId: escalation.EscalationId, TaskId: v1CloneBytes(meta.TaskId), SlotReturned: bound,
+		}); err != nil {
+			return err
+		}
+	}
+	return k.freezeForHardFault(ctx, worker, meta, kind, height)
 }
 
 // v1LastCheatConfirmedHeight is the height of the Worker's latest confirmed
@@ -330,7 +410,7 @@ func (k Keeper) v1AdvanceEscalation(ctx context.Context, worker types.AddrKey, e
 	if escalation.ResolvedOrders < ^uint32(0) {
 		escalation.ResolvedOrders++
 	}
-	if escalation.ResolvedOrders < escalation.TargetOrders {
+	if escalation.ResolvedOrders < escalation.TargetOrders || escalation.Suspended {
 		return k.V1C2.Escalation.Set(ctx, worker, escalation)
 	}
 	return k.v1CloseEscalationSafely(ctx, worker, escalation, params, height)
@@ -347,8 +427,13 @@ func (k Keeper) v1CloseEscalationSafely(ctx context.Context, worker types.AddrKe
 	}); err != nil {
 		return err
 	}
-	return k.v1RecordSporadicHit(ctx, params, escalation.Worker, escalation.IncidentId, escalation.OriginTaskId,
-		escalation.TriggerPeriod, escalation.ModelId, height)
+	if err := k.v1RecordSporadicHit(ctx, params, escalation.Worker, escalation.IncidentId, escalation.OriginTaskId,
+		escalation.TriggerPeriod, escalation.ModelId, height); err != nil || !freezeRuleEscalation(escalation) {
+		return err
+	}
+	return k.closeCauses(ctx, worker, freezeCleared, height, func(cause types.FreezeCauseV1) bool {
+		return escalatedCause(cause) && cause.EscalationId == escalation.EscalationId
+	})
 }
 
 // v1EscalationDeadline moves an escalation past a phase deadline (§3.1 第 6
@@ -366,7 +451,11 @@ func (k Keeper) v1EscalationDeadline(ctx context.Context, worker types.AddrKey, 
 	switch escalation.Phase {
 	case types.EscalationPhaseV1_ESCALATION_PHASE_V1_NATURAL:
 		if escalation.DrawnOrders < escalation.TargetOrders {
-			deadline, overflow := checkedHeightAdd(height, params.Verification.EscalationSupplementBlocks)
+			supplement := params.Verification.EscalationSupplementBlocks
+			if freezeRuleEscalation(escalation) {
+				supplement = escalation.SupplementBlocks
+			}
+			deadline, overflow := checkedHeightAdd(height, supplement)
 			if overflow {
 				return errorsmod.Wrap(types.ErrInvariantBroken, "escalation deadline overflows")
 			}
@@ -382,9 +471,12 @@ func (k Keeper) v1EscalationDeadline(ctx context.Context, worker types.AddrKey, 
 		escalation.Phase, escalation.PhaseDeadlineHeight = types.EscalationPhaseV1_ESCALATION_PHASE_V1_DRAIN, 0
 		return k.V1C2.Escalation.Set(ctx, worker, escalation)
 	case types.EscalationPhaseV1_ESCALATION_PHASE_V1_SUPPLEMENT:
+		if freezeRuleEscalation(escalation) && escalation.DrawnOrders < escalation.TargetOrders {
+			return k.askForMoreOrders(ctx, worker, escalation, height)
+		}
 		if params.Verification.MaterialLockedByWorker() && escalation.DrawnOrders < escalation.TargetOrders &&
 			escalation.Extensions < params.Verification.EscalationExtensionsMax {
-			return k.v1ExtendEscalation(ctx, worker, escalation, params, height)
+			return k.v1ExtendEscalation(ctx, worker, escalation, params.Verification.EscalationSupplementBlocks, height)
 		}
 		escalation.TargetOrders = escalation.DrawnOrders
 		if escalation.ResolvedOrders >= escalation.TargetOrders {

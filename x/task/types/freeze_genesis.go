@@ -122,6 +122,29 @@ func validateNoFreezeRows(gs GenesisState) error {
 			return fmt.Errorf("worker_batch_tasks[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
 		}
 	}
+	audits := make(map[string]bool)
+	for i, trigger := range gs.GetRecheck().GetTriggers() {
+		if trigger.EndedOrders != 0 || trigger.FailedOrders != 0 {
+			return fmt.Errorf("recheck.triggers[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
+		}
+		audits[string(trigger.TaskId)] = trigger.Status == RecheckTriggerStatusV1_RECHECK_TRIGGER_STATUS_V1_AUDITING
+	}
+	for i, hold := range gs.GetRecheck().GetHolds() {
+		if audits[string(hold.TriggerTaskId)] {
+			return fmt.Errorf("recheck.holds[%d] waits as under freeze_rule %d", i, FreezeRuleHold)
+		}
+	}
+	for i, escalation := range gs.GetV1Consequences().GetMinerEscalations() {
+		if escalation.Suspended || escalation.SuspendedPhaseBlocks != 0 || escalation.Incomplete || escalation.WindowBlocks != 0 ||
+			escalation.SupplementBlocks != 0 || escalation.ExtensionsMax != 0 {
+			return fmt.Errorf("miner_escalations[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
+		}
+	}
+	for i, pause := range gs.GetPenaltyRules().GetMaterialPauses() {
+		if len(pause.TaskId) != 0 {
+			return fmt.Errorf("material_pauses[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
+		}
+	}
 	for i, meta := range gs.TaskAuditMetas {
 		if meta.FreezeAuditRequired || meta.Watched {
 			return fmt.Errorf("task_audit_metas[%d] has fields of freeze_rule %d", i, FreezeRuleHold)

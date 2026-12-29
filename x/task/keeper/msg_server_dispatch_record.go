@@ -115,6 +115,13 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 					return nil, err
 				}
 			}
+			var limit *freezeLimitError
+			if branch, ok := entry.Entry.(*types.DispatchRecordEntryV1_Dispatch); ok && errors.As(err, &limit) {
+				if _, _, err := m.k.excludeDispatchTicket(sdk.WrapSDKContext(batchCtx), branch.Dispatch,
+					types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT, height); err != nil {
+					return nil, err
+				}
+			}
 			code, business := dispatchRejectionCode(err)
 			if !business {
 				return nil, err

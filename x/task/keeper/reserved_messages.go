@@ -52,11 +52,6 @@ func (m msgServer) SetWorkerServicePause(context.Context, *types.MsgSetWorkerSer
 	return nil, status.Error(codes.Unimplemented, "SetWorkerServicePause is not enabled in this version")
 }
 
-// DismissFreezeCause refuses every request.
-func (m msgServer) DismissFreezeCause(context.Context, *types.MsgDismissFreezeCause) (*types.MsgDismissFreezeCauseResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "DismissFreezeCause is not enabled in this version")
-}
-
 // OperatorPauses refuses every request.
 func (q *queryServer) OperatorPauses(context.Context, *types.QueryOperatorPausesRequest) (*types.QueryOperatorPausesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "OperatorPauses is not enabled in this version")

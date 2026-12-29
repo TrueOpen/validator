@@ -2093,12 +2093,13 @@ func (m *V1PenaltySummaryPruneState) GetSourceId() []byte {
 // (kind, item key)); the item is retried with the C1 quarantine backoff.
 type V1DeadlineRetryState struct {
 	// 1 material window, 2 audit life cap, 3 escalation, 4 gray review,
-	// 5 gray watch. Under freeze_rule 1 also 6 a freeze, 7 an executed penalty, 8 a
-	// review case, 9 the payment of a Worker.
+	// 5 gray watch, 6 review and watch gate. Under freeze_rule 1 also 7 a freeze, 8 an
+	// executed penalty, 9 a review case, 10 the payment of a Worker.
 	Kind     uint32 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	ItemKey  []byte `protobuf:"bytes,2,opt,name=item_key,json=itemKey,proto3" json:"item_key,omitempty"`
 	Failures uint32 `protobuf:"varint,3,opt,name=failures,proto3" json:"failures,omitempty"`
-	// Height of the next try. Written for the kinds 6-9 only.
+	// Height of the next try, zero when it does not wait at the moment. Written for the
+	// kinds 7-10 only.
 	RetryHeight uint64 `protobuf:"varint,4,opt,name=retry_height,json=retryHeight,proto3" json:"retry_height,omitempty"`
 }
 

@@ -151,8 +151,18 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	if outcome.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS && !meta.Sampled {
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task was not sampled")
 	}
+	equivocal, err := k.orderIsEquivocal(ctx, taskKey, meta.Worker, params)
+	if err != nil {
+		return err
+	}
+	if equivocal {
+		pay, hold = false, false
+	}
+	if err := k.unwatchOrder(ctx, &meta); err != nil {
+		return err
+	}
 	meta.Conclusion, meta.UnavailableReason = outcome.Conclusion, outcome.UnavailableReason
-	if !v1ConclusionPaysWorker(outcome.Conclusion) {
+	if equivocal || !v1ConclusionPaysWorker(outcome.Conclusion) {
 		// C4: the Worker's material self-rescue gas is paid by the user only
 		// when the Worker is paid; otherwise it goes back to the user.
 		if err := k.v1ReverseSelfRescueGas(ctx, taskKey); err != nil {
@@ -259,6 +269,9 @@ func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, me
 // round and the settlement carry the payable units v1CloseRoundOne derives
 // from it, and SettledUnits keeps the billing quantity.
 func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
+	if err := k.unwatchOrder(ctx, meta); err != nil {
+		return err
+	}
 	payable, err := k.v1CloseRoundOne(ctx, taskKey, *meta, pay, units, height)
 	if err != nil {
 		return err
@@ -503,6 +516,18 @@ func (k Keeper) v1ReleaseBillingHold(ctx context.Context, taskKey types.TaskKey,
 	// A late check may release a hold whose expiry was quarantined.
 	if err := k.v1LeaveTaskQueue(ctx, taskKey, meta, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD); err != nil {
 		return err
+	}
+	params, err := k.ParamsForTask(withoutGas(ctx), taskKey)
+	if err != nil {
+		return err
+	}
+	if equivocal, err := k.orderIsEquivocal(ctx, taskKey, meta.Worker, params); err != nil {
+		return err
+	} else if equivocal {
+		units = 0
+		if err := k.v1ReverseSelfRescueGas(ctx, taskKey); err != nil {
+			return err
+		}
 	}
 	// The Verifiers are paid. Their fees count for emission only with an order that is
 	// billed; a failure to list them does not hold up the settlement.
