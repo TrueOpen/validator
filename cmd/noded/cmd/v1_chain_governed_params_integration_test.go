@@ -47,6 +47,21 @@ func (c *v1Chain) pass(message sdk.Msg) uint64 {
 	return operation
 }
 
+// dispatchPeriod is the settlement period the order was recorded in: its number, the
+// number of blocks it has, and the height it closes at.
+func (c *v1Chain) dispatchPeriod(task *v1Task) (number, blocks, closes uint64) {
+	c.t.Helper()
+	schedule, err := c.app.TaskKeeper.V1.PeriodBase.Get(c.ctx())
+	require.NoError(c.t, err)
+	number = c.meta(task).DispatchPeriod
+	for _, epoch := range schedule.Epochs {
+		if number >= epoch.BasePeriod {
+			blocks, closes = epoch.PeriodBlocks, epoch.BaseHeight+(number-epoch.BasePeriod+1)*epoch.PeriodBlocks
+		}
+	}
+	return number, blocks, closes
+}
+
 func (c *v1Chain) operationStatus(id uint64) (timelocktypes.OperationStatus, string) {
 	c.t.Helper()
 	operation, err := c.app.TimelockKeeper.Operations.Get(c.ctx(), id)
@@ -67,7 +82,8 @@ func (c *v1Chain) purse(session []byte) v1Purse {
 }
 
 // requireSplit checks that the settled order paid the network fee at rateBps out of what
-// the Worker earned, and nothing else. It returns what the Worker keeps.
+// the Worker earned, and the user the verify share on top, and nothing else. It returns
+// what the Worker keeps, what goes to the audit pool and what goes to the Treasury.
 func (c *v1Chain) requireSplit(task *v1Task, rateBps uint64) (net, pooled, treasury uint64) {
 	t := c.t
 	t.Helper()
@@ -86,8 +102,10 @@ func (c *v1Chain) requireSplit(task *v1Task, rateBps uint64) (net, pooled, treas
 	require.Zero(t, amount(settlement.RoutingFee))
 	require.Zero(t, amount(settlement.ModelRevenue))
 	require.Zero(t, amount(settlement.GasReimbursedTotal))
+	share := gross / 10 // verify_ratio_bps of the model in the seed is 1,000
+	require.Equal(t, share, amount(settlement.UnpaidSeatTotal), "the user pays the verify share, audited or not")
 	toPool := fee * uint64(tasktypes.RecommendedAuditPoolNetworkFeeShareBps) / 10_000
-	return gross - fee, amount(settlement.UnpaidSeatTotal) + toPool, fee - toPool
+	return gross - fee, share + toPool, fee - toPool
 }
 
 // Governance changes the network fee, the audit rate and the settlement period. Nothing
@@ -95,6 +113,7 @@ func (c *v1Chain) requireSplit(task *v1Task, rateBps uint64) (net, pooled, treas
 // rate, one dispatched after has the new ones, and the money of both adds up.
 func TestV1ChainGovernedParametersReachNewOrdersOnly(t *testing.T) {
 	const oldFee, newFee, oldRate, newRate = uint64(333), uint64(1_000), uint32(1), uint32(10_000)
+	const newPeriod = v1cPeriod - 100
 	c, err := bootV1ChainWith(t, func(task *tasktypes.GenesisState, _ *hubtypes.GenesisState) {
 		task.Params.Fee.MaintenanceRateBps = uint32(oldFee)
 	})
@@ -120,7 +139,7 @@ func TestV1ChainGovernedParametersReachNewOrdersOnly(t *testing.T) {
 	next := params
 	next.Fee.MaintenanceRateBps = uint32(newFee)
 	next.Verification.Tier2AuditRateBps, next.Verification.Tier3AuditRateBps = newRate, newRate
-	next.Verification.BatchSettlementPeriodBlocks = v1cPeriod - 100
+	next.Verification.BatchSettlementPeriodBlocks = newPeriod
 	c.now = time.Unix(1_800_000_000, 0).UTC()
 	c.run(1)
 	operation := c.pass(&tasktypes.MsgUpdateTaskParams{Authority: c.authority, ExpectedVersion: meta.ParamsVersion, Params: next})
@@ -154,10 +173,18 @@ func TestV1ChainGovernedParametersReachNewOrdersOnly(t *testing.T) {
 		c.purse(session), "the user pays the Worker, the audit pool and the Treasury, and nobody else")
 	c.requireConserved(session)
 
+	oldNumber, blocks, _ := c.dispatchPeriod(before)
+	require.Equal(t, v1cPeriod, blocks)
+
 	// After: a new period, so the first order is audited anyway; the second shows the rate.
+	closes := uint64(0)
 	for i := range 2 {
 		purse = c.purse(session)
 		after := c.sampledWithPanel(session, worker, false)
+		number, blocks, height := c.dispatchPeriod(after)
+		require.Equal(t, newPeriod, blocks)
+		require.Greater(t, number, oldNumber, "the order is in a batch of its own")
+		closes = height
 		if i == 1 {
 			require.Equal(t, newRate, c.meta(after).AuditRateBps)
 			require.Equal(t, tasktypes.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RANDOM_TIER, c.meta(after).TriggerKind)
@@ -169,11 +196,18 @@ func TestV1ChainGovernedParametersReachNewOrdersOnly(t *testing.T) {
 		earned += net
 		now := c.purse(session)
 		require.Equal(t, purse.user-net-pooled-treasury, now.user)
-		require.Equal(t, purse.treasury+purse.pool+purse.verifiers+pooled+treasury, now.treasury+now.pool+now.verifiers,
-			"the Verifiers are paid out of the pool, less the network fee")
+		// Three seats share the panel fee; each pays the network fee of the order.
+		seat := v1cGenerated * v1cPriceBid / 1_000_000 * uint64(v1cPanelRatio) / 10_000 / 3
+		seatFee := seat * newFee / 10_000
+		require.Equal(t, purse.verifiers+3*(seat-seatFee), now.verifiers, "every Verifier has its fee less the network fee")
+		require.Equal(t, purse.pool+pooled-3*seat, now.pool, "the pool pays the Verifiers")
+		require.Equal(t, purse.treasury+treasury+3*seatFee, now.treasury)
 		c.requireConserved(session)
 	}
 	c.runUntil(int(2*v1cPeriod), "the payout of every batch", func() bool { return c.earned(worker.address) >= earned })
+	paid := uint64(c.height)
+	require.GreaterOrEqual(t, paid, closes+v1cPublication, "the last batch is paid when its period and the publication window are over")
+	require.Less(t, paid, closes+v1cPublication+v1cPeriod-newPeriod, "by the new length: the old one ends later")
 	require.Equal(t, earned, c.earned(worker.address), "the Worker is paid the net of its four orders")
 	c.requireConserved(session)
 }
