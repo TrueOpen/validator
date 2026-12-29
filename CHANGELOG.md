@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Upgrade plan `v0.7.1-version-only` for a chain that started with v0.7: it changes the
+  program at one height and migrates nothing. All validators change at that height.
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
   is signed by the service address, which holds no funds. It is free only alone in its

@@ -207,8 +207,16 @@ func (app *App) plannedUpgrades() []upgrade {
 		//
 		// The policy needs mempool.recheck = true on every node.
 		{name: TxPolicyUpgradeName},
+		// v0.7.1: changes the version of the program and nothing else. No module
+		// version, store or parameter changes with it.
+		{name: VersionOnlyUpgradeName},
 	}
 }
+
+// VersionOnlyUpgradeName is the governance plan name of the first upgrade of a
+// chain that started with v0.7. It moves every node to the next release at one
+// height and migrates nothing.
+const VersionOnlyUpgradeName = "v0.7.1-version-only"
 
 // TxPolicyUpgradeName is the governance plan name of the upgrade to the binary
 // whose blocks can enforce a lowest gas price and the allowances of the protocol

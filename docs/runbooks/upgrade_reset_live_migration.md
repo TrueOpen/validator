@@ -95,6 +95,21 @@ noded query task params
 
 ### Halted upgrade
 
+#### The proposal
+
+Where the chain has `x/timelock`, `MsgSoftwareUpgrade` is accepted only inside
+`MsgQueueTimelocked`: the proposal passes, then its message waits for
+`delay_seconds`, and only then the plan is stored. The plan height therefore has to
+be later than the end of the vote plus the delay, at the measured block time, with
+room to spare. A plan whose height has passed when the wait ends is not stored.
+
+Start the new binary on no node before the plan is stored. A node whose binary has the
+handler refuses to queue the plan while the others queue it, so its app hash differs from
+theirs and it stops. When every validator runs the new binary the plan is not queued at all.
+
+`v0.7.1-version-only` migrates nothing. It rehearses the procedure on a chain that
+started with v0.7.
+
 #### Before the halt
 
 | When | Action | Owner |
