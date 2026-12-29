@@ -607,3 +607,27 @@ func TestFreezeEquivocationAndHardRejectOfOneOrder(t *testing.T) {
 	require.Equal(t, causeCount{freezeEquivocation: 1, freezeHardReject: 1}, f.causes(t))
 	require.Empty(t, f.pendingEffects(t))
 }
+
+// A hard reject of an order older than the confirmed cheat adds no cause, but gives back
+// the slot it had: the escalation could not complete once the penalty is withdrawn.
+func TestFreezeEscalationGetsTheSlotOfAnOldHardRejectBack(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	escalation := f.escalate(t)
+	f.last = 130
+	f.concludeSynth(t, f.last, f.synth(t, 2, 0x53, 125, randomTier, 0, hardReject))
+	effects := f.pendingEffects(t)
+	require.Len(t, effects, 1)
+	f.concludeSynth(t, 131, f.synth(t, 3, 0x54, 101, escalTier, escalation.EscalationId, hardReject))
+	require.Len(t, f.pendingEffects(t), 1)
+	require.Equal(t, 2, f.causes(t)[freezeHardReject])
+	f.withdraw(t, effects[0])
+	row, active := f.escalation(t)
+	require.True(t, active)
+	require.Equal(t, escalation.TargetOrders-1, row.DrawnOrders)
+	_, consumed := f.drawEscalated(t, 132)
+	require.True(t, consumed)
+	for i := byte(0); i < byte(escalation.TargetOrders); i++ {
+		f.ends(t, 10+i, 140, escalation.EscalationId, pass)
+	}
+	require.Empty(t, f.causes(t))
+}

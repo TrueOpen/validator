@@ -309,14 +309,17 @@ func (k Keeper) v1OnHardFault(ctx context.Context, params types.TaskParamsV1, wo
 	sessionID, modelID []byte, escalation types.MinerEscalationState, active bool, kind types.FreezeCauseKindV1, height uint64,
 ) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
-	if confirmed, err := k.v1LastCheatConfirmedHeight(ctx, worker); err != nil {
-		return err
-	} else if confirmed != 0 && meta.RecordHeight <= confirmed {
-		return nil
-	}
 	// A hard reject ends the audit of its order, which then proves nothing in favour of
 	// the Worker. Two outputs can be shown while the audit runs.
 	bound := active && kind == freezeHardReject && meta.EscalationId == escalation.EscalationId
+	if confirmed, err := k.v1LastCheatConfirmedHeight(ctx, worker); err != nil {
+		return err
+	} else if confirmed != 0 && meta.RecordHeight <= confirmed {
+		if bound {
+			return k.returnFreezeSlot(ctx, worker, escalation, height)
+		}
+		return nil
+	}
 	switch {
 	case !active:
 		if err := k.v1OpenEscalation(ctx, params, worker, meta, sessionID, modelID, height); err != nil {
