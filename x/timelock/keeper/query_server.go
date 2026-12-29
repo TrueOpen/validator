@@ -32,7 +32,11 @@ func (q *queryServer) Params(ctx context.Context, _ *types.QueryParamsRequest) (
 	if err != nil {
 		return nil, err
 	}
-	return &types.QueryParamsResponse{Params: params, Meta: meta}, nil
+	pending, err := q.k.pendingCanceller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &types.QueryParamsResponse{Params: params, Meta: meta, PendingCancellerAddress: pending}, nil
 }
 
 func (q *queryServer) Operation(ctx context.Context, req *types.QueryOperationRequest) (*types.QueryOperationResponse, error) {

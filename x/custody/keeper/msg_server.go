@@ -97,6 +97,16 @@ func (m *msgServer) CustodyExpediteUpgrade(ctx context.Context, msg *types.MsgCu
 	return &types.MsgCustodyExpediteUpgradeResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
+func (m *msgServer) CustodyAcceptCanceller(ctx context.Context, msg *types.MsgCustodyAcceptCanceller) (*types.MsgCustodyAcceptCancellerResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_AcceptCanceller{
+		AcceptCanceller: &types.CustodyAcceptCanceller{Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyAcceptCancellerResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
 func (m *msgServer) CustodyReviewPenalties(ctx context.Context, msg *types.MsgCustodyReviewPenalties) (*types.MsgCustodyReviewPenaltiesResponse, error) {
 	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ReviewPenalties{
 		ReviewPenalties: &types.CustodyReviewPenalties{PenaltyKind: msg.PenaltyKind, Decision: msg.Decision, PenaltyIds: msg.PenaltyIds, Reason: msg.Reason},

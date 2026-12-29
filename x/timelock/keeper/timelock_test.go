@@ -2,6 +2,8 @@ package keeper
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"math"
 	"math/rand"
 	"sort"
@@ -346,12 +348,69 @@ func TestTheCancellerCannotKeepItsSeat(t *testing.T) {
 			f.block(1)
 			require.Equal(t, executed, f.status(id))
 			third := f.queue(spend("good", 1))
-			require.ErrorIs(t, f.cancel(brake, third), types.ErrInvalidCanceller)
-			if f.params().CancellerAddress != "" {
+			if name == "replace" {
+				require.ErrorIs(t, f.cancel(somebody, third), types.ErrInvalidCanceller, "it has not accepted")
+				require.NoError(t, f.accept(somebody))
 				require.NoError(t, f.cancel(somebody, third))
 			}
+			require.ErrorIs(t, f.cancel(brake, third), types.ErrInvalidCanceller)
 		})
 	}
+}
+
+// Governance names a canceller, and only that address can take the seat. Until then the
+// present one keeps it.
+func TestANewCancellerAccepts(t *testing.T) {
+	f := newFixture(t)
+	pending := func() string {
+		response, err := f.query.Params(f.ctx, &types.QueryParamsRequest{})
+		require.NoError(t, err)
+		return response.PendingCancellerAddress
+	}
+	require.ErrorIs(t, f.accept(somebody), types.ErrNotPendingCanceller)
+	_, err := f.server.AcceptTimelockCanceller(f.ctx, &types.MsgAcceptTimelockCanceller{})
+	require.ErrorIs(t, err, types.ErrNotPendingCanceller, "nobody is named and nobody signs")
+
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	update := f.paramsUpdate(func(p *types.TimelockParamsV1) { p.CancellerAddress, p.MaxMessagesPerOperation = somebody.String(), 3 })
+	_, err = f.server.UpdateTimelockParams(f.ctx, update)
+	require.NoError(t, err)
+	require.Equal(t, []string{"timelock.v1.EventCancellerProposed", "timelock.v1.EventTimelockParamsUpdated"}, f.eventTypes())
+	require.Equal(t, somebody.String(), pending())
+	require.Equal(t, brake.String(), f.params().CancellerAddress)
+	require.Equal(t, uint32(3), f.params().MaxMessagesPerOperation, "the rest of the update applies")
+	require.ErrorIs(t, f.accept(brake), types.ErrNotPendingCanceller)
+	require.NoError(t, f.cancel(brake, f.queue(spend("good", 1))))
+
+	require.NoError(t, f.name(brake.String()))
+	require.Empty(t, pending(), "naming the present one withdraws the other")
+	require.ErrorIs(t, f.accept(somebody), types.ErrNotPendingCanceller)
+
+	require.NoError(t, f.name(somebody.String()))
+	refused := errors.New("not fit any more")
+	f.k.SetCancellerCheck(func(context.Context, string) error { return refused })
+	require.ErrorContains(t, f.accept(somebody), refused.Error(), "it is checked again")
+	f.k.SetCancellerCheck(func(context.Context, string) error { return nil })
+	f.ctx = f.ctx.WithEventManager(sdk.NewEventManager())
+	before, err := f.k.ParamsMeta.Get(f.ctx)
+	require.NoError(t, err)
+	require.NoError(t, f.accept(somebody))
+	after, err := f.k.ParamsMeta.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, before.ParamsVersion+1, after.ParamsVersion)
+	require.Equal(t, []string{"timelock.v1.EventTimelockParamsUpdated", "timelock.v1.EventCancellerAccepted"}, f.eventTypes())
+	require.Empty(t, pending())
+	require.Equal(t, somebody.String(), f.params().CancellerAddress)
+	require.ErrorIs(t, f.accept(somebody), types.ErrNotPendingCanceller, "once")
+	require.NoError(t, f.cancel(somebody, f.queue(spend("good", 1))))
+	require.ErrorIs(t, f.cancel(brake, f.queue(spend("good", 1))), types.ErrInvalidCanceller)
+
+	require.NoError(t, f.name(brake.String()))
+	require.NoError(t, f.name(""))
+	require.Empty(t, pending(), "removing the canceller withdraws the choice too")
+	require.Empty(t, f.params().CancellerAddress)
+	require.NoError(t, f.name(brake.String()))
+	require.NoError(t, f.accept(brake), "an empty seat is taken the same way")
 }
 
 // A protected update cannot turn into a wider one while it waits: when the
@@ -444,6 +503,7 @@ func TestExportAndImportKeepTheQueueOrder(t *testing.T) {
 	f.queue(spend("good", 4))
 	gone := f.queue(spend("good", 5))
 	require.NoError(t, f.cancel(brake, gone))
+	require.NoError(t, f.name(somebody.String()))
 	f.queue(f.paramsUpdate(func(p *types.TimelockParamsV1) { p.CancellerAddress = "" }))
 	f.queue(spend("good", 6))
 	f.block(hour / 2)

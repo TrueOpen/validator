@@ -47,6 +47,8 @@ func actionCases(f *fixture) map[string]actionCase {
 			OperationId: 7, Reason: "wrong"}}}, fmt.Sprintf("cancel %s 7 wrong", f.self), false, 0},
 		"expedite upgrade": {types.CustodyAction{Content: &types.CustodyAction_ExpediteUpgrade{ExpediteUpgrade: &types.CustodyExpediteUpgrade{
 			OperationId: 7, Reason: "fault"}}}, fmt.Sprintf("expedite %s 7 fault", f.self), false, 0},
+		"accept canceller": {types.CustodyAction{Content: &types.CustodyAction_AcceptCanceller{AcceptCanceller: &types.CustodyAcceptCanceller{
+			Reason: "takes over"}}}, fmt.Sprintf("accept canceller %s", f.self), false, 0},
 		"review penalties": {types.CustodyAction{Content: &types.CustodyAction_ReviewPenalties{ReviewPenalties: &types.CustodyReviewPenalties{
 			PenaltyKind: types.CustodyPenaltyKind_CUSTODY_PENALTY_KIND_VERIFIER, Decision: types.CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
 			PenaltyIds: []uint64{5, 8}, Reason: "faulty"}}}, fmt.Sprintf("review %s 2 1 [5 8] faulty", f.self), false, 0},
@@ -81,6 +83,8 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 	case *types.CustodyAction_ExpediteUpgrade:
 		c := content.ExpediteUpgrade
 		_, err = f.msg.CustodyExpediteUpgrade(f.ctx, &types.MsgCustodyExpediteUpgrade{MemberAddress: member, CustodyId: 1, OperationId: c.OperationId, Reason: c.Reason})
+	case *types.CustodyAction_AcceptCanceller:
+		_, err = f.msg.CustodyAcceptCanceller(f.ctx, &types.MsgCustodyAcceptCanceller{MemberAddress: member, CustodyId: 1, Reason: content.AcceptCanceller.Reason})
 	case *types.CustodyAction_ReviewPenalties:
 		c := content.ReviewPenalties
 		_, err = f.msg.CustodyReviewPenalties(f.ctx, &types.MsgCustodyReviewPenalties{MemberAddress: member, CustodyId: 1, PenaltyKind: c.PenaltyKind, Decision: c.Decision, PenaltyIds: c.PenaltyIds, Reason: c.Reason})

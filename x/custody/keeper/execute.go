@@ -127,6 +127,9 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 		content := p.Action.GetExpediteUpgrade()
 		return still, k.deps.Timelock.ExpediteUpgradeFor(ctx, custody.Address, content.OperationId, content.Reason)
 
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
+		return still, k.deps.Timelock.AcceptCancellerFor(ctx, custody.Address)
+
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return still, k.late.penalties.ReviewPenaltiesFor(ctx, custody.Address, *p.Action.GetReviewPenalties())
 
