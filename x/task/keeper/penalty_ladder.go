@@ -6,6 +6,7 @@ import (
 
 	"cosmossdk.io/collections"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -388,13 +389,24 @@ func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1,
 	if err := k.Penalty.InferPauseDue.Set(ctx, collections.Join(state.PausedUntilHeight, worker)); err != nil {
 		return err
 	}
-	if err := k.v1RefreshPendingCheatPause(ctx, operator, worker, height); err != nil {
+	if err := k.refreshTimeoutPause(ctx, operator, worker, height); err != nil {
 		return err
 	}
 	slices.Reverse(kept)
 	return emitTypedEvent(ctx, &types.EventInferTimeoutPaused{
 		WorkerAddress: operator, Height: height, PausedUntilHeight: state.PausedUntilHeight, Timeouts: kept,
 	})
+}
+
+// refreshTimeoutPause keeps the timeout reason set exactly while one of the stops after
+// faults of being late has not run out. Every one of them is asked: the end of one does
+// not lift another.
+func (k Keeper) refreshTimeoutPause(ctx context.Context, worker string, workerKey types.AddrKey, height uint64) error {
+	paused, err := k.inferTimeoutPaused(withoutGas(ctx), workerKey, height)
+	if err != nil {
+		return err
+	}
+	return k.setDispatchPause(ctx, worker, hubtypes.WorkerPauseReasonTimeout, paused)
 }
 
 // inferTimeoutPaused reports a stop of noteInferTimeout that has not run out.
@@ -427,6 +439,6 @@ func (k Keeper) endInferTimeoutPauses(ctx context.Context, height uint64, limit 
 		if err != nil {
 			return err
 		}
-		return k.v1RefreshPendingCheatPause(ctx, state.WorkerAddress, key.K2(), height)
+		return k.refreshTimeoutPause(ctx, state.WorkerAddress, key.K2(), height)
 	}, nil)
 }

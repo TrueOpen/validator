@@ -359,16 +359,16 @@ func (k Keeper) v1RefreshPendingCheatPause(ctx context.Context, worker string, w
 		}
 		pending = err == nil && until > height
 	}
-	if !pending {
-		if pending, err = k.inferTimeoutPaused(withoutGas(ctx), workerKey, height); err != nil {
-			return err
-		}
-	}
-	reasons, changed, err := k.hubKeeper.SetWorkerDispatchPause(ctx, worker, hubtypes.WorkerPauseReasonPendingCheat, pending)
+	return k.setDispatchPause(ctx, worker, hubtypes.WorkerPauseReasonPendingCheat, pending)
+}
+
+// setDispatchPause sets or clears one pause reason of a Worker and reports a change.
+func (k Keeper) setDispatchPause(ctx context.Context, worker string, reason uint32, paused bool) error {
+	reasons, changed, err := k.hubKeeper.SetWorkerDispatchPause(ctx, worker, reason, paused)
 	if err != nil || !changed {
 		return err
 	}
-	if pending {
+	if paused {
 		return emitTypedEvent(ctx, &types.EventWorkerDispatchPaused{OperatorAddress: worker, PauseReasons: reasons})
 	}
 	return emitTypedEvent(ctx, &types.EventWorkerDispatchResumed{OperatorAddress: worker, PauseReasons: reasons})

@@ -109,9 +109,12 @@ const (
 	// undelivered audit material of the Worker waits for its publication
 	// window, or the stop it was charged with has not run out.
 	WorkerPauseReasonPendingCheat = uint32(8)
+	// WorkerPauseReasonTimeout: the Worker is stopped for a while after faults of
+	// being late. No penalty waits for it.
+	WorkerPauseReasonTimeout = uint32(16)
 	// WorkerPauseReasonsMask covers every defined reason (late submission,
-	// unbonding, jailed, pending cheat).
-	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8)
+	// unbonding, jailed, pending cheat, timeout).
+	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8 | 16)
 )
 
 type ServiceBondSnapshot struct {

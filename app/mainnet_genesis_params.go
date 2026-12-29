@@ -205,6 +205,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if v := params.Verification; v.InferTimeoutPauseFree != 0 || v.InferTimeoutPauseWindowBlocks != 0 || v.InferTimeoutPauseBlocks != 0 {
 		return fmt.Errorf("the verification.infer_timeout_pause fields must be zero: governance sets them once acceptances attest the input")
 	}
+	if kinds := params.Verification.ObjectiveFaultLadderKinds; kinds != 0 {
+		return fmt.Errorf("verification.objective_fault_ladder_kinds must be 0, got %d", kinds)
+	}
 	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
 		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
 	}

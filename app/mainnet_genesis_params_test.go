@@ -236,6 +236,7 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 			v := &g.task.Params.Verification
 			v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 9_000, 1_500
 		},
+		"objective_fault_ladder_kinds must be 0": func(g *mainnetGenesis) { g.task.Params.Verification.ObjectiveFaultLadderKinds = 1 },
 		"penalty_rules must be empty": func(g *mainnetGenesis) {
 			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
 		},
