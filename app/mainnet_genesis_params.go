@@ -178,6 +178,11 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if err := checkFeeRuleReady(params); err != nil {
 		return err
 	}
+	// The network fee, maintenance_rate_bps, comes out of what a node earns and is the only
+	// fee of the protocol. The other two would come on top of the price of an order.
+	if fee := params.Fee; fee.RoutingFeeBps != 0 || fee.ModelRevenueBps != 0 {
+		return fmt.Errorf("fee.routing_fee_bps and fee.model_revenue_bps must be 0, got %d and %d", fee.RoutingFeeBps, fee.ModelRevenueBps)
+	}
 	if params.SchemaVersion < tasktypes.TaskParamsSchemaVersionV3 {
 		return fmt.Errorf("task schema_version must be at least %d, got %d", tasktypes.TaskParamsSchemaVersionV3, params.SchemaVersion)
 	}
