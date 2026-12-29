@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The panel fee of a speech order follows its price.** The seats and the reference were
+  paid for the milliseconds of the receipt at the price of a work unit, many times the
+  configured share. They are now paid for the work units of the whole receipt.
+  Orders of other types are paid as before. Consensus-breaking.
+
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
   is signed by the service address, which holds no funds. It is free only alone in its
