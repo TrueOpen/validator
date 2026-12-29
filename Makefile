@@ -44,7 +44,7 @@ RELEASE_DIR ?= $(BUILD_DIR)/release/$(RELEASE_GOOS)-$(RELEASE_GOARCH)
 # cortex.v1; Nexus output follows its own go_package and is discarded after
 # generation because Node does not implement that service.
 WIRE_IMAGE := wire/wire.binpb
-WIRE_EXCLUDE := --exclude-path cortex
+WIRE_EXCLUDE := --exclude-path cortex --exclude-path issuance
 
 .PHONY: all help build release-binary install test test-unit test-race test-cover bench vet lint lint-fix proto-go proto-gen proto-deps proto-event-check proto-wire-check clean version check-split
 

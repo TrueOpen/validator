@@ -81,7 +81,10 @@ type ServiceBondState struct {
 	// finish tasks already assigned and may still be drawn as a Verifier.
 	DispatchPaused bool `protobuf:"varint,14,opt,name=dispatch_paused,json=dispatchPaused,proto3" json:"dispatch_paused,omitempty"`
 	// Why dispatch is paused, as a bit set: 1 = an anchor audit awaits a late
-	// submission, 2 = a service unbonding was requested, 4 = jailed.
+	// submission, 2 = a service unbonding was requested, 4 = jailed, 8 = a penalty
+	// waits for its execution, 16 = paused after faults of being late, 32 = the pay of
+	// the Worker is frozen and the end of the freeze is near, 64 = stopped by the Worker
+	// itself.
 	PauseReasons uint32 `protobuf:"varint,15,opt,name=pause_reasons,json=pauseReasons,proto3" json:"pause_reasons,omitempty"`
 	// V1 protocol, C3. Every field below is written only while the V1 protocol
 	// is on; a bond that never saw it keeps them all at zero.

@@ -66,6 +66,9 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if err := types.CheckTimeoutFaultRuleChange(current.Verification, req.Params.Verification); err != nil {
 		return nil, errorsmod.Wrap(types.ErrTaskParamsRuntimeImmutable, err.Error())
 	}
+	if err := types.CheckFreezeRuleChange(current.Verification, req.Params.Verification); err != nil {
+		return nil, errorsmod.Wrap(types.ErrTaskParamsGenesisOnly, err.Error())
+	}
 	if err := m.k.checkInputAttestationUpdate(ctx, current.Dispatch, req.Params.Dispatch, height); err != nil {
 		return nil, err
 	}

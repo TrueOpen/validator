@@ -1519,7 +1519,6 @@ type TaskSettlementState struct {
 	GeneratedTokenCount         uint64           `protobuf:"varint,10,opt,name=generated_token_count,json=generatedTokenCount,proto3" json:"generated_token_count,omitempty"`
 	WorkUnit                    uint64           `protobuf:"varint,11,opt,name=work_unit,json=workUnit,proto3" json:"work_unit,omitempty"`
 	// Types that are valid to be assigned to XWorkerOperatorAddress:
-	//
 	//	*TaskSettlementState_WorkerOperatorAddress
 	XWorkerOperatorAddress     isTaskSettlementState_XWorkerOperatorAddress `protobuf_oneof:"_worker_operator_address"`
 	InferReceiptRefOrZero32    []byte                                       `protobuf:"bytes,13,opt,name=infer_receipt_ref_or_zero32,json=inferReceiptRefOrZero32,proto3" json:"infer_receipt_ref_or_zero32,omitempty"`

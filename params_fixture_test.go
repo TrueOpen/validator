@@ -665,6 +665,10 @@ var paramsOptionalGroups = map[protoreflect.FullName][][]protoreflect.Name{
 		{"must_audit_orders", "must_audit_orders_max", "recheck_unpaid_orders", "must_audit_network_max_open", "recheck_max_order_age_blocks", "recheck_hold_max_blocks", "recheck_count_reference_reports", "must_audit_decay_blocks", "recheck_unseated_reference_reports"},
 		{"timeout_fault_rule", "material_pause_blocks", "material_pause_window_blocks", "material_pause_max_blocks"},
 		{"max_refused_receipt_records_per_period"},
+		{"fault_pause_rules"},
+		{"freeze_rule", "freeze_min_seconds", "freeze_max_seconds", "freeze_stop_dispatch_lead_seconds", "freeze_inflight_cap", "freeze_block_gap_max_seconds",
+			"freeze_outage_credit_max_seconds", "freeze_sweep_orders_per_block", "cheat_tombstone_at", "settlement_review_seconds", "settlement_review_warning_seconds",
+			"settlement_review_authority"},
 	},
 	"task.v1.TaskFeeParamsV1":  {{"quota_retry_interval_blocks"}},
 	"hub.v1.EconomicsParamsV1": {{"overcharge_refund_daily_cap"}},
@@ -882,7 +886,7 @@ func TestParamsGroupsMatchThePublishedVectors(t *testing.T) {
 		}
 		require.Equal(t, vector.DigestHex, paramsProducerDigest(t, message, vector.ChainID, vector.ParamsVersion), vector.Name)
 	}
-	require.Len(t, fixture.Vectors, 7)
+	require.Len(t, fixture.Vectors, 10)
 }
 
 func loadParamsFixture(t *testing.T) paramsFixture {

@@ -17,13 +17,13 @@
   "release_commit": "0e00282a9ee04dcf0ea6539508443e0ed01a2c52",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 2318131,
-    "sha256": "775ded1c5b0f49567ebf34bc07537cc704332d9461cdb5b0517f347ecf104b4c"
+    "bytes": 2438846,
+    "sha256": "b8756057430c35b6461f3a6923f04e2f01943353c2bc60fe6bc102e186b4f8bf"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 232029,
-    "sha256": "9b254f6c602458666dff299d6f242843ef4bcc3bbe569ab795816c1abfaa4b2a"
+    "bytes": 232653,
+    "sha256": "a875f28ac27f41874eefd7793c8dae40aaf4360231f8be86ff64e9704c8aaf58"
   },
   "released_packages": [
     "custody.v1",
@@ -43,6 +43,10 @@
     {
       "package": "cortex.v1",
       "reason": "Fields are not frozen. An open design decision still assigns Cortex further changes to chat_input - an output_decoding block, a tool_calling block, and manifest_version 3 - so a release that promised compatibility here would have to break it. Release once those fields have landed."
+    },
+    {
+      "package": "issuance.v1",
+      "reason": "This repository does not implement it yet."
     }
   ]
 }
