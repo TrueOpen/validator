@@ -216,7 +216,7 @@ func newValidatorRemoveCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remove [operator-address]",
 		Short: "Write the proposal that removes a validator",
-		Long: "Write the proposal that removes a validator. Its whole stake is released and its consensus key can\n" +
+		Long: "Write the proposal that removes a validator. Its whole stake is destroyed and its consensus key can\n" +
 			"never be used again on this chain. The chain refuses to go below three validators.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
