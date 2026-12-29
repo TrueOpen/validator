@@ -188,7 +188,9 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 		if admission.admissionCheck {
 			return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("the Worker cannot take its check order: %s", reason))
 		}
-		return empty, &dispatchWinnerIneligibleError{reason: reason}
+		// Being at the in-flight cap is no fault of the Worker.
+		full := reason == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL
+		return empty, &dispatchWinnerIneligibleError{reason: reason, receiptOnly: full}
 	}
 	if !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, fmt.Errorf("winner bond cannot cover this task"))
