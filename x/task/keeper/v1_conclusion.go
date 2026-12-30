@@ -19,7 +19,9 @@ import (
 // round 1 has no Verifier, like an anchor-only round, and is closed by the
 // conclusion instead of by a Verifier cluster:
 //
-//	UNSELECTED_PASS, PASS, UNVERIFIED_TIMEOUT        -> round PASS: the Worker is paid
+//	UNSELECTED_PASS, PASS, UNVERIFIED_TIMEOUT        -> round PASS: the Worker is paid;
+//	                                                    after UNVERIFIED_TIMEOUT the user
+//	                                                    keeps the verify share
 //	GRAY, HARD_REJECT, WORKER_MATERIAL_EXPIRED,
 //	MATERIAL_UNAVAILABLE, RECEIPT_UNCONFIRMED        -> round NO_CONSENSUS: the user is refunded
 //
@@ -185,9 +187,10 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		return err
 	}
 	// C2: what the pool paid for this audit beyond the user's verify share is
-	// the period's subsidy, which a later cheat slash pays back.
+	// the period's subsidy, which a later cheat slash pays back. A waived share
+	// did not reach the pool.
 	verifyIn := uint64(0)
-	if pay && units > 0 {
+	if pay && units > 0 && !v1WaivesVerifyShare(meta) {
 		payable, err := v1PayableUnits(core.TaskType, budget, infer.GeneratedTokenCount, units)
 		if err != nil {
 			return err
@@ -237,6 +240,13 @@ func (k Keeper) v1RecordAuditSubsidy(ctx context.Context, meta types.TaskAuditMe
 	return k.V1C2.AuditSubsidy.Set(ctx, key, subsidy)
 }
 
+// v1WaivesVerifyShare reports whether the user of a task keeps its verify share:
+// nobody could verify it. The conclusion of a held settlement is kept until the hold
+// is released, so a task paid only then keeps it too.
+func v1WaivesVerifyShare(meta types.TaskAuditMetaState) bool {
+	return meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT
+}
+
 // v1SettleConcluded closes round 1 on the conclusion, settles the task in
 // this block, finishes the audit record and hands the conclusion to the hooks.
 func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
@@ -268,6 +278,7 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 		return err
 	}
 	inputs.CheckerFees = fees
+	inputs.WaiveVerifyShare = pay && v1WaivesVerifyShare(*meta)
 	if _, err := k.executeLoadedTaskSettlement(ctx, inputs, height); err != nil {
 		return err
 	}
