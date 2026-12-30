@@ -4,11 +4,13 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -410,4 +412,110 @@ func TestReviewQueries(t *testing.T) {
 	page, err := q.SettlementReviewOrders(f.ctx, &types.QuerySettlementReviewOrdersRequest{CaseId: 1, UndecidedOnly: true})
 	require.NoError(t, err)
 	require.Len(t, page.Orders, 3)
+}
+
+// proves has the billing check of the fixture's order come while a case holds it.
+func (f *rcFixture) proves(t *testing.T, units uint64) {
+	t.Helper()
+	f.changeMeta(t, f.origin, func(meta *types.TaskAuditMetaState) {
+		meta.HasBuilderAttestation, meta.AttestedBillingUnits = true, units
+	})
+	require.NoError(t, f.keeper.attestReviewed(f.at(int64(f.last)), f.taskKey, f.meta(t), f.last))
+}
+
+// A billing check of nothing refunds the order, although its audit is still running.
+func TestReviewOfAnOrderWithoutUnits(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+	f.unproven(t, f.origin)
+	f.expire(t)
+	f.proves(t, 0)
+	_, err := f.tryResolve(nil, reviewPay, f.origin)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	f.requireFreezeRoundTrip(t, "nothing to be billed")
+	f.judged(t, f.origin, c3Pass())
+	f.run(t, f.last+3)
+	require.Equal(t, payRefunded, f.pay(t, f.origin))
+}
+
+// The time limit counts from the clock, not from the block that gets to the case.
+func TestReviewTimeLimitBeforeItsTurn(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+	f.unproven(t, f.origin)
+	f.expire(t)
+	f.auditTimesOut(t)
+	f.moveClock(t, types.RecommendedSettlementReviewSeconds)
+	require.False(t, reviewTimeOver(f.review(t, 1)))
+	f.proves(t, anchorOnlyGenerated)
+	require.Equal(t, reviewRefund, f.reviewOrder(t, f.origin).Decision)
+	require.Equal(t, uint32(3), f.review(t, 1).WarningsSent)
+	f.requireFreezeRoundTrip(t, "over")
+	f.run(t, f.last+3)
+	require.Equal(t, payRefunded, f.pay(t, f.origin))
+	require.Equal(t, payPaid, f.pay(t, f.orders[0]))
+}
+
+// A decision to pay outlives a receipt that cannot be read when the audit is closed.
+func TestReviewClosedWithoutItsReceipt(t *testing.T) {
+	f := newFreezeFixture(t, 0, nil)
+	require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+	f.expire(t)
+	f.decide(t, reviewPay, f.origin)
+	receipt, err := f.keeper.InferReceipt.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.NoError(t, f.keeper.InferReceipt.Remove(f.ctx, f.taskKey))
+	require.NoError(t, f.keeper.v1ForceCloseStuckAudit(f.at(int64(f.last)), f.taskKey, f.last))
+	require.False(t, f.reviewOrder(t, f.origin).Executed)
+	f.run(t, f.last+3)
+	require.Equal(t, reviewExecuting, f.review(t, 1).Status)
+	refunds, err := v1AnyRow(f.ctx, f.keeper.Sweep.UnrefundedTasks, nil)
+	require.NoError(t, err)
+	require.False(t, refunds)
+	require.NoError(t, f.keeper.InferReceipt.Set(f.ctx, f.taskKey, receipt))
+	f.until(t, "not paid", func() bool { return f.pay(t, f.origin) == payPaid })
+	require.Equal(t, reviewClosed, f.review(t, 1).Status)
+}
+
+// A forfeited order pays the audit pool back for its own audit first.
+func TestReviewForfeitPaysForTheAudit(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		f := newFreezeFixture(t, 2, nil)
+		id, before := f.origin, uint64(0)
+		if held {
+			f.auditing(t, 2)
+			id = f.orders[0]
+		} else {
+			require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		}
+		f.expire(t)
+		f.decide(t, reviewForfeit, id)
+		key := collections.Join(f.workerKey(t), uint64(0))
+		if subsidy, err := f.keeper.V1C2.AuditSubsidy.Get(f.ctx, key); err == nil {
+			before = mustAmount(subsidy.PoolSubsidyPaid)
+		}
+		fund := f.bank.module(hubtypes.SecurityFundModuleName)
+		if held {
+			f.passes(t, id, c3Pass())
+		} else {
+			f.judged(t, id, c3Pass())
+		}
+		f.run(t, f.last+3)
+		require.Equal(t, payForfeited, f.pay(t, id))
+		subsidy, err := f.keeper.V1C2.AuditSubsidy.Get(f.ctx, key)
+		require.NoError(t, err)
+		paid, back := mustAmount(subsidy.PoolSubsidyPaid), mustAmount(subsidy.PoolSubsidyReimbursed)
+		require.Greater(t, paid, before, "the audit cost the pool something")
+		require.Equal(t, min(paid, v1WorkerNet), back)
+		require.EqualValues(t, v1WorkerNet-back, f.bank.module(hubtypes.SecurityFundModuleName)-fund)
+	}
+}
+
+// Under freeze_rule 0 the message is refused as it was, and costs nothing more.
+func TestReviewMessageWithoutTheRule(t *testing.T) {
+	f := newRCFixture(t, 1, nil)
+	ctx := sdk.UnwrapSDKContext(f.at(int64(f.last))).WithGasMeter(storetypes.NewInfiniteGasMeter())
+	_, err := f.server.ResolveSettlementReview(ctx, &types.MsgResolveSettlementReview{})
+	require.Equal(t, codes.Unimplemented, status.Code(err))
+	require.Zero(t, ctx.GasMeter().GasConsumed())
 }

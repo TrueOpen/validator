@@ -98,6 +98,23 @@ func (k Keeper) reviewOf(ctx context.Context, taskKey types.TaskKey) (types.Addr
 	return worker, review, order, err
 }
 
+// reviewInTime is reviewOf for something that is about to change the order. The time limit
+// comes first, when it is over and wakeReviews has not got to the case.
+func (k Keeper) reviewInTime(ctx context.Context, taskKey types.TaskKey, height uint64) (types.AddrKey, types.SettlementReviewCaseState, types.SettlementReviewOrderState, error) {
+	worker, review, order, err := k.reviewOf(ctx, taskKey)
+	if err != nil || review.Status != reviewOpen || reviewTimeOver(review) {
+		return worker, review, order, err
+	}
+	clock, err := k.freezeClock(ctx)
+	if err != nil || reviewLasted(review, clock) < review.ReviewSeconds*freezeMillisecondsPerSecond {
+		return worker, review, order, err
+	}
+	if err := k.wakeReview(ctx, review, clock, height); err != nil {
+		return worker, review, order, err
+	}
+	return k.reviewOf(ctx, taskKey)
+}
+
 // countReviewOrder puts an order into the totals of its case, or takes it out.
 func countReviewOrder(review *types.SettlementReviewCaseState, order types.SettlementReviewOrderState, add bool) error {
 	count := func(number *uint64) error {
@@ -390,7 +407,7 @@ func emitReviewDecided(ctx context.Context, review types.SettlementReviewCaseSta
 // decideReviewed decides one order of a case that nobody has decided. It is carried out by
 // the sweep, or when its audit ends.
 func (k Keeper) decideReviewed(ctx context.Context, taskKey types.TaskKey, decision types.SettlementReviewDecisionV1, source types.SettlementReviewSourceV1, height uint64) error {
-	worker, review, order, err := k.reviewOf(ctx, taskKey)
+	worker, review, order, err := k.reviewInTime(ctx, taskKey, height)
 	if err != nil {
 		return err
 	}
@@ -424,9 +441,10 @@ func rulingOfAudit(conclusion types.AuditConclusionV1, pay bool, height uint64) 
 }
 
 // concludeReviewed is the end of the audit of an order that is not settled. If somebody
-// has decided, or the conclusion does, the order is settled now.
+// has decided, or the conclusion does, the order is settled now. What the audit pool pays
+// for the audit is recorded before: a forfeited order pays it back.
 func (k Keeper) concludeReviewed(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
-	worker, review, order, err := k.reviewOf(ctx, taskKey)
+	worker, review, order, err := k.reviewInTime(ctx, taskKey, height)
 	if err != nil {
 		return err
 	}
@@ -461,6 +479,17 @@ func (k Keeper) concludeReviewed(ctx context.Context, taskKey types.TaskKey, met
 			}
 		}
 	}
+	settled := uint64(0)
+	if ruling.made() && ruling.decision != reviewRefund {
+		settled = units
+	}
+	share, err := k.v1VerifyShare(ctx, taskKey, settled)
+	if err != nil {
+		return err
+	}
+	if err := k.v1RecordAuditSubsidy(ctx, *meta, fees, share); err != nil {
+		return err
+	}
 	if ruling.made() {
 		order = ruling.on(order)
 		if err := k.settleReviewed(ctx, taskKey, meta, order, units, fees, height); err != nil {
@@ -483,7 +512,7 @@ func (k Keeper) concludeRecheckedReview(ctx context.Context, taskKey types.TaskK
 	if err != nil {
 		return 0, err
 	}
-	worker, review, order, err := k.reviewOf(ctx, taskKey)
+	worker, review, order, err := k.reviewInTime(ctx, taskKey, height)
 	if err != nil {
 		return 0, err
 	}
@@ -530,17 +559,16 @@ func (k Keeper) concludeRecheckedReview(ctx context.Context, taskKey types.TaskK
 // attestReviewed takes the billing check of an order in a case. What was decided about it
 // before does not change; a decision to pay that is being carried out has left it out.
 func (k Keeper) attestReviewed(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, height uint64) error {
-	worker, review, order, err := k.reviewOf(ctx, taskKey)
+	worker, review, order, err := k.reviewInTime(ctx, taskKey, height)
 	if err != nil || !order.BillingUnproven {
 		return err
 	}
 	old := order
 	ruling := decisionOn(review, order, height)
 	order.BillingUnproven = false
-	switch {
-	case ruling.made():
+	if ruling.made() {
 		order = ruling.on(order)
-	case order.Reason != reviewAuditOpen:
+	} else {
 		units, err := k.provenUnits(ctx, taskKey, meta)
 		if err != nil {
 			return err
@@ -651,15 +679,15 @@ func (k Keeper) settleLater(ctx context.Context, taskKey types.TaskKey, order ty
 	if err != nil {
 		return err
 	}
-	units, err := k.provenUnits(ctx, taskKey, meta)
-	if err != nil {
-		return err
-	}
 	if order.Decision != reviewRefund {
+		units, err := k.provenUnits(ctx, taskKey, meta)
+		if err != nil {
+			return err
+		}
 		return k.settleReviewed(ctx, taskKey, &meta, order, units, nil, height)
 	}
 	cause := blockstep.Run(ctx, func(ctx context.Context) error {
-		return k.settleReviewed(ctx, taskKey, &meta, order, units, nil, height)
+		return k.settleReviewed(ctx, taskKey, &meta, order, 0, nil, height)
 	})
 	if cause == nil {
 		return nil
@@ -670,7 +698,7 @@ func (k Keeper) settleLater(ctx context.Context, taskKey types.TaskKey, order ty
 // closeReviewed ends an order whose audit is closed without a conclusion. It is refunded,
 // unless somebody has decided otherwise. The caller stores meta.
 func (k Keeper) closeReviewed(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, height uint64) error {
-	worker, review, order, err := k.reviewOf(ctx, taskKey)
+	worker, review, order, err := k.reviewInTime(ctx, taskKey, height)
 	if err != nil {
 		return err
 	}
@@ -683,12 +711,12 @@ func (k Keeper) closeReviewed(ctx context.Context, taskKey types.TaskKey, meta *
 		}
 	}
 	order = ruling.on(order)
-	units, err := k.provenUnits(ctx, taskKey, *meta)
-	if err != nil {
-		return err
-	}
 	settled := *meta
 	cause := blockstep.Run(ctx, func(ctx context.Context) error {
+		units, err := k.provenUnits(ctx, taskKey, settled)
+		if err != nil && order.Decision != reviewRefund {
+			return err
+		}
 		return k.settleReviewed(ctx, taskKey, &settled, order, units, nil, height)
 	})
 	switch {

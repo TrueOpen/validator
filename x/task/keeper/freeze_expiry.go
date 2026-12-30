@@ -277,12 +277,15 @@ func (k Keeper) sortIfDueNow(ctx context.Context, taskKey types.TaskKey) (bool, 
 		return false, err
 	}
 	for _, sweep := range []freezeSweep{carriedSweep, mainSweep} {
-		if _, _, runs := sweepOf(&freeze, sweep); !runs {
+		_, through, runs := sweepOf(&freeze, sweep)
+		if !runs {
 			continue
 		}
-		if penalty, err := k.hasPendingPenalty(ctx, worker); err != nil || penalty {
-			return false, err
+		if !sweepCovers(through, meta) {
+			continue
 		}
+		// A pending penalty stops the sweep, not this: what is changed now cannot be sorted
+		// by what was known at the limit once the penalty is withdrawn.
 		takes, err := k.sweepTakes(ctx, worker, freeze, sweep)
 		if err != nil {
 			return false, err
@@ -296,6 +299,11 @@ func (k Keeper) sortIfDueNow(ctx context.Context, taskKey types.TaskKey) (bool, 
 		}
 	}
 	return false, nil
+}
+
+// sweepCovers reports an order that was dispatched and had its receipt when a sweep began.
+func sweepCovers(through uint64, meta types.TaskAuditMetaState) bool {
+	return meta.RecordHeight <= through && meta.ReceiptHeight != 0 && meta.ReceiptHeight <= through
 }
 
 // orderPayCreated is the reading of the clock from which the money of an order counts as
@@ -343,18 +351,33 @@ func (k Keeper) sortOrder(ctx context.Context, worker types.AddrKey, taskKey typ
 	if err != nil {
 		return err
 	}
-	if meta.RecordHeight > through || meta.ReceiptHeight == 0 || meta.ReceiptHeight > through {
+	if !sweepCovers(through, meta) {
 		return nil
 	}
+	to := payReviewHeld
 	order := types.SettlementReviewOrderState{TaskId: v1CloneBytes(taskKey), Settled: true, Amount: money.amount}
 	switch {
 	case money.status == payOpen:
 		if meta.ForceClosedHeight != 0 {
 			return nil // closed: only its refund is still to be paid out
 		}
-		return k.sortOpenOrder(ctx, worker, money, meta, sweep)
+		return k.sortOpenOrder(ctx, worker, money, meta, sweep, through)
 	case money.status == payRecheckHeld:
 		order.Reason = reviewAuditOpen
+		// Evidence of two signed outputs that came during the recheck has waited for its end.
+		params, err := k.ParamsForTask(ctx, taskKey)
+		if err != nil {
+			return err
+		}
+		if refund, err := k.orderIsEquivocal(ctx, taskKey, meta.Worker, params); err != nil {
+			return err
+		} else if refund {
+			height, err := currentBlockHeight(ctx)
+			if err != nil {
+				return err
+			}
+			order.Decision, order.Source, order.DecidedHeight, to = reviewRefund, reviewByAudit, height, payRefunded
+		}
 	case money.reviewPaid || meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS:
 		if err := k.moveOrderMoney(ctx, money, payReleased, money.reviewPaid, 0); err != nil {
 			return err
@@ -376,12 +399,12 @@ func (k Keeper) sortOrder(ctx context.Context, worker types.AddrKey, taskKey typ
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return err
 	}
-	return k.countSorted(ctx, worker, sweep, payReviewHeld, money.amount)
+	return k.countSorted(ctx, worker, sweep, to, money.amount)
 }
 
 // sortOpenOrder takes an order that is not settled out of its batch and into a review
 // case. Its session keeps the reservation.
-func (k Keeper) sortOpenOrder(ctx context.Context, worker types.AddrKey, money orderMoney, meta types.TaskAuditMetaState, sweep freezeSweep) error {
+func (k Keeper) sortOpenOrder(ctx context.Context, worker types.AddrKey, money orderMoney, meta types.TaskAuditMetaState, sweep freezeSweep, through uint64) error {
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
 		return err
@@ -402,7 +425,7 @@ func (k Keeper) sortOpenOrder(ctx context.Context, worker types.AddrKey, money o
 		return err
 	}
 	if !refund {
-		if refund, err = k.materialIsOverdue(ctx, money.taskKey, meta, params, height); err != nil {
+		if refund, err = k.materialIsOverdue(ctx, money.taskKey, meta, params, through); err != nil {
 			return err
 		}
 	}
@@ -454,7 +477,8 @@ func (k Keeper) sortOpenOrder(ctx context.Context, worker types.AddrKey, money o
 }
 
 // materialIsOverdue reports an audited order whose last window to register its material is
-// over. The step that concludes it can have been too busy in this block.
+// was over at a height, that of the limit. The step that concludes it can have been too
+// busy. A window that was open then ends as it always does.
 func (k Keeper) materialIsOverdue(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, params types.TaskParamsV1, height uint64) (bool, error) {
 	if !meta.Sampled || meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
 		return false, nil
@@ -684,7 +708,7 @@ func (k Keeper) sweepStep(ctx context.Context, worker types.AddrKey, sweep freez
 		return 0, err
 	}
 	at, _, _ := sweepOf(&freeze, sweep)
-	cursor := *at
+	cursor, read := *at, 0
 	takes, err := k.sweepTakes(ctx, worker, freeze, sweep)
 	if err != nil {
 		return 0, err
@@ -713,6 +737,7 @@ func (k Keeper) sweepStep(ctx context.Context, worker types.AddrKey, sweep freez
 		} else {
 			cursor.Period, cursor.TaskId = period+1, nil
 		}
+		read = len(tasks)
 		k.sortOrders(ctx, worker, tasks, sweep)
 		if cursor.Period != period {
 			key := collections.Join(worker, period)
@@ -729,6 +754,7 @@ func (k Keeper) sweepStep(ctx context.Context, worker types.AddrKey, sweep freez
 		if err != nil {
 			return 0, err
 		}
+		read = len(rows)
 		for _, row := range rows {
 			if takes(row.Created) {
 				tasks = append(tasks, types.NewTaskKey(row.TaskId))
@@ -751,7 +777,7 @@ func (k Keeper) sweepStep(ctx context.Context, worker types.AddrKey, sweep freez
 	}
 	at, _, _ = sweepOf(&freeze, sweep)
 	*at = cursor
-	return max(len(tasks), 1), k.Freeze.Row.Set(ctx, worker, freeze)
+	return max(read, 1), k.Freeze.Row.Set(ctx, worker, freeze)
 }
 
 func (k Keeper) sortOrders(ctx context.Context, worker types.AddrKey, tasks []types.TaskKey, sweep freezeSweep) {

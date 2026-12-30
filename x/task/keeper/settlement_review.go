@@ -22,6 +22,14 @@ const (
 // ones it names, or of every one that is undecided. What is decided is carried out at the
 // end of blocks. A message is accepted as a whole or not at all.
 func (m msgServer) ResolveSettlementReview(ctx context.Context, req *types.MsgResolveSettlementReview) (*types.MsgResolveSettlementReviewResponse, error) {
+	// The read is free: under freeze_rule 0 the message costs what it did.
+	params, err := m.k.Params.Get(withoutGas(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if !params.Verification.FreezeOn() {
+		return nil, status.Error(codes.Unimplemented, "ResolveSettlementReview is not enabled in this version")
+	}
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")
 	}
@@ -38,13 +46,6 @@ func (m msgServer) ResolveSettlementReview(ctx context.Context, req *types.MsgRe
 		if len(taskID) != types.Hash32Len || (i > 0 && bytes.Compare(req.TaskIds[i-1], taskID) >= 0) {
 			return nil, status.Error(codes.InvalidArgument, "task_ids are Hash32 values in ascending order")
 		}
-	}
-	params, err := m.k.Params.Get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !params.Verification.FreezeOn() {
-		return nil, status.Error(codes.FailedPrecondition, "there are no review cases under freeze_rule 0")
 	}
 	if authority := params.Verification.SettlementReviewAuthority; authority == "" || authority != req.Authority {
 		return nil, status.Error(codes.PermissionDenied, "signer is not the settlement review authority")

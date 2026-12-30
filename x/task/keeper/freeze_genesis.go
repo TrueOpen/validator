@@ -347,8 +347,19 @@ func (k Keeper) importReviews(ctx context.Context, genesis types.GenesisState, r
 		if member.PayStatus != payOpenReview {
 			continue
 		}
-		if meta, err := k.V1.AuditMeta.Get(ctx, types.NewTaskKey(member.TaskId)); err != nil || meta.ReviewCaseId == 0 {
-			return fmt.Errorf("the order %X is in review and its audit record names no case: %w", member.TaskId, err)
+		taskKey := types.NewTaskKey(member.TaskId)
+		meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+		if err != nil || meta.ReviewCaseId == 0 || meta.Worker != member.OperatorAddress {
+			return fmt.Errorf("the order %X is in review and its audit record names no case of its Worker: %w", member.TaskId, err)
+		}
+		// The row in the case goes before that of the member, but never before the order is settled.
+		if has, err := k.Freeze.ReviewOrder.Has(ctx, collections.Join(meta.ReviewCaseId, types.Hash32Key(taskKey))); err != nil {
+			return err
+		} else if has {
+			continue
+		}
+		if open, err := k.v1RefundIsOpen(ctx, taskKey); err != nil || open {
+			return fmt.Errorf("the order %X is in review, is not settled, and the case %d does not have it: %w", member.TaskId, meta.ReviewCaseId, err)
 		}
 	}
 	for _, row := range rows.HeldOrderPays {

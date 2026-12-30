@@ -322,6 +322,10 @@ func (k Keeper) v1ApplyRecheckConclusion(ctx context.Context, taskKey types.Task
 			return err
 		}
 	}
+	// Before the pay moves: an order that a review forfeits pays the audit pool back.
+	if err := k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0); err != nil {
+		return err
+	}
 	if refund {
 		err = k.v1RecheckRefund(ctx, taskKey, order)
 	} else {
@@ -331,9 +335,6 @@ func (k Keeper) v1ApplyRecheckConclusion(ctx context.Context, taskKey types.Task
 		return err
 	}
 	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, budget.MaintenanceRateBpsSnapshot, height); err != nil {
-		return err
-	}
-	if err := k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0); err != nil {
 		return err
 	}
 	if err := emitTypedEvent(ctx, &types.EventTaskAuditConcluded{

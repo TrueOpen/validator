@@ -480,3 +480,76 @@ func TestExpiryLeavesNothingBehind(t *testing.T) {
 		require.False(t, left, name)
 	}
 }
+
+// Evidence that waits for the end of a recheck decides the order when a case takes it.
+func TestExpiryOfAnEquivocalOrderInARecheck(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.auditing(t, 2)
+	id := f.orders[0]
+	f.equivocate(t, id)
+	require.Equal(t, payRecheckHeld, f.pay(t, id))
+	f.beginExpiry(t)
+	require.NoError(t, f.keeper.sortIfDue(f.at(int64(f.last)), types.NewTaskKey(id)))
+	freeze, _ := f.freeze(t)
+	require.Equal(t, uint64(1), freeze.SortedRefunded.Orders)
+	f.thaw(t)
+	_, err := f.tryResolve(nil, reviewPay, id)
+	require.Error(t, err)
+	f.requireFreezeRoundTrip(t, "decided by the evidence")
+	f.passes(t, id, c3Pass())
+	f.run(t, f.last+3)
+	require.Equal(t, payRefunded, f.pay(t, id))
+}
+
+// A penalty stops the sweep, but not the sorting of an order that is about to change.
+func TestExpirySortsAChangedOrderUnderAPenalty(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.beginExpiry(t)
+	f.cheat(t, f.orders[0])
+	require.NoError(t, f.keeper.sortIfDue(f.at(int64(f.last)), types.NewTaskKey(f.orders[1])))
+	require.Equal(t, payReviewHeld, f.pay(t, f.orders[1]))
+	require.Equal(t, payBatchDue, f.pay(t, f.orders[0]))
+	f.requireFreezeRoundTrip(t, "one is sorted")
+}
+
+// A window for the material that was open at the limit is not over because the sweep
+// comes later.
+func TestExpiryWithTheMaterialWindowOpen(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	f.beginExpiry(t)
+	freeze, _ := f.freeze(t)
+	lock := f.lock(t)
+	lock.Phase, lock.DueHeight = types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE, freeze.ExpiredHeight+1
+	require.NoError(t, f.keeper.V1C2.MaterialLock.Set(f.ctx, f.taskKey, lock))
+	require.NoError(t, f.keeper.sortIfDue(f.at(int64(freeze.ExpiredHeight+5)), f.taskKey))
+	require.Equal(t, reviewUndecided, f.reviewOrder(t, f.origin).Decision)
+}
+
+// With both sweeps running, one that does not cover an order leaves it to the other.
+func TestExpiryWithBothSweeps(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	f.beginExpiry(t)
+	freeze, _ := f.freeze(t)
+	key := types.NewTaskKey(f.orders[0])
+	meta, err := f.keeper.V1.AuditMeta.Get(f.ctx, key)
+	require.NoError(t, err)
+	freeze.CarriedCursor, freeze.CarriedExpiredHeight = &types.SettlementSweepCursorV1{Stage: sweepBatches}, meta.ReceiptHeight-1
+	freeze.CarriedSortedPaid, freeze.CarriedSortedRefunded, freeze.CarriedSortedReviewed = noOrders(), noOrders(), noOrders()
+	require.NoError(t, f.keeper.Freeze.Row.Set(f.ctx, f.workerKey(t), freeze))
+	require.NoError(t, f.keeper.Freeze.Carry.Set(f.ctx, f.workerKey(t), types.WorkerFreezeCarryState{
+		Worker: f.worker, FrozenMs: types.RecommendedFreezeMaxSeconds * freezeMillisecondsPerSecond, Ended: freeze.Started,
+	}))
+	require.NoError(t, f.keeper.sortIfDue(f.at(int64(f.last)), key))
+	require.Equal(t, payReviewHeld, f.pay(t, f.orders[0]))
+}
+
+// An import does not take an order in review that no case has.
+func TestExpiryImportWithoutTheCase(t *testing.T) {
+	f := newFreezeFixture(t, 0, nil)
+	require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+	f.expire(t)
+	genesis := f.requireFreezeRoundTrip(t, "in review")
+	genesis.Freeze.ReviewCases, genesis.Freeze.ReviewOrders = nil, nil
+	f.clearFreeze(t)
+	require.ErrorContains(t, f.keeper.initFreezeGenesis(f.ctx, genesis), "is not settled")
+}

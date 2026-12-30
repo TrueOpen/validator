@@ -196,31 +196,58 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, outcome.Fees, height); err != nil {
 		return err
 	}
-	if inReview {
-		pay, units = meta.SettledUnits != 0, meta.SettledUnits
-	}
 	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
 		return err
+	}
+	if inReview {
+		return nil // concludeReviewed has recorded the subsidy
 	}
 	// C2: what the pool paid for this audit beyond the user's verify share is
 	// the period's subsidy, which a later cheat slash pays back.
 	verifyIn := uint64(0)
 	if pay && units > 0 {
-		payable, err := v1PayableUnits(core.TaskType, budget, infer.GeneratedTokenCount, units)
-		if err != nil {
+		if verifyIn, err = v1VerifyShareOf(core.TaskType, budget, infer.GeneratedTokenCount, units); err != nil {
 			return err
 		}
-		gross, err := v1ReceiptGross(payable, budget)
-		if err != nil {
-			return err
-		}
-		share, ok := mulDivFloorRound(gross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
-		if !ok {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "verify share overflows")
-		}
-		verifyIn = share
 	}
 	return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, verifyIn)
+}
+
+// v1VerifyShareOf is what the user of a task that is billed for units pays towards its
+// verification.
+func v1VerifyShareOf(taskType shared.TaskType, budget types.TaskBudgetState, generated, units uint64) (uint64, error) {
+	payable, err := v1PayableUnits(taskType, budget, generated, units)
+	if err != nil {
+		return 0, err
+	}
+	gross, err := v1ReceiptGross(payable, budget)
+	if err != nil {
+		return 0, err
+	}
+	share, ok := mulDivFloorRound(gross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
+	if !ok {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "verify share overflows")
+	}
+	return share, nil
+}
+
+func (k Keeper) v1VerifyShare(ctx context.Context, taskKey types.TaskKey, units uint64) (uint64, error) {
+	if units == 0 {
+		return 0, nil
+	}
+	core, err := k.TaskCore.Get(ctx, taskKey)
+	if err != nil {
+		return 0, err
+	}
+	budget, err := k.TaskBudget.Get(ctx, taskKey)
+	if err != nil {
+		return 0, err
+	}
+	infer, err := k.ReadInferReceipt(ctx, taskKey)
+	if err != nil {
+		return 0, err
+	}
+	return v1VerifyShareOf(core.TaskType, budget, infer.GeneratedTokenCount, units)
 }
 
 // v1RecordAuditSubsidy adds max(0, fees paid - verify share in) to the
