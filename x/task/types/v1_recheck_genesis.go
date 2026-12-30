@@ -6,6 +6,43 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+// validateVerifyFeeOfOrder checks what a row says about the verification fee its user
+// gets back. The fee is decided when the audit of the order ends.
+func validateVerifyFeeOfOrder(row RecheckOrderState) error {
+	if row.VerificationFeeRefundStatus == VerificationFeeRefundStatusV1_VERIFICATION_FEE_REFUND_STATUS_V1_UNSPECIFIED {
+		if row.VerificationFeeRefund != nil || row.VerificationFeeArrearsSeq != 0 {
+			return fmt.Errorf("a verification fee that is not decided has an amount or an arrears row")
+		}
+		return nil
+	}
+	if row.VerificationFeeRefund == nil {
+		return fmt.Errorf("a decided verification fee has no amount")
+	}
+	amount, err := shared.ParseAmount(*row.VerificationFeeRefund)
+	if err != nil {
+		return fmt.Errorf("verification_fee_refund: %w", err)
+	}
+	switch row.Status {
+	case RecheckOrderStatusV1_RECHECK_ORDER_STATUS_V1_HELD, RecheckOrderStatusV1_RECHECK_ORDER_STATUS_V1_AUDITING,
+		RecheckOrderStatusV1_RECHECK_ORDER_STATUS_V1_QUEUED:
+		return fmt.Errorf("the verification fee is decided before the audit ended")
+	}
+	switch row.VerificationFeeRefundStatus {
+	case VerificationFeeRefundStatusV1_VERIFICATION_FEE_REFUND_STATUS_V1_PAID:
+		if amount == 0 && row.VerificationFeeArrearsSeq != 0 {
+			return fmt.Errorf("a verification fee of zero has an arrears row")
+		}
+		return nil
+	case VerificationFeeRefundStatusV1_VERIFICATION_FEE_REFUND_STATUS_V1_OWED:
+		if amount == 0 || row.VerificationFeeArrearsSeq == 0 {
+			return fmt.Errorf("an owed verification fee has no amount or no arrears row")
+		}
+		return nil
+	default:
+		return fmt.Errorf("verification_fee_refund_status is not registered")
+	}
+}
+
 // ValidateRecheckGenesis checks the recheck rows of a genesis on their own. The
 // import compares them with the batches and audit records they belong to.
 func ValidateRecheckGenesis(gs RecheckGenesisState) error {
@@ -79,6 +116,9 @@ func ValidateRecheckGenesis(gs RecheckGenesisState) error {
 		}
 		if row.Holds != holds[string(row.TaskId)] {
 			return fmt.Errorf("recheck.orders[%d].holds disagrees with recheck.holds", i)
+		}
+		if err := validateVerifyFeeOfOrder(row); err != nil {
+			return fmt.Errorf("recheck.orders[%d]: %w", i, err)
 		}
 		auditing, queued, held := false, false, true
 		switch row.Status {
