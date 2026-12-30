@@ -101,6 +101,14 @@ func (s v1HubStub) CreditSecurityFund(_ context.Context, amount uint64) error {
 	return nil
 }
 
+func (s v1HubStub) DebitSecurityFund(_ context.Context, amount uint64) (bool, error) {
+	if s.st.c2.securityFund < amount {
+		return false, nil
+	}
+	s.st.c2.securityFund -= amount
+	return true, nil
+}
+
 func (s v1HubStub) V1ServiceFacts(context.Context) (uint64, bool, bool, bool, error) {
 	c := s.st.c2
 	return c.unbonding, c.serviceFlags, c.serviceFlags, c.serviceFlags, nil

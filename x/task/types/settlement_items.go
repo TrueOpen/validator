@@ -237,12 +237,16 @@ func ValidateTaskSettlementFeeRule(state TaskSettlementState) error {
 	if err := requireNoFeeRule5Settlement(state); err != nil {
 		return err
 	}
+	if err := validateWaivedVerifyShare(state); err != nil {
+		return err
+	}
 	plan := SettlementPlanV1{
 		FeeRuleVersion: state.FeeRuleVersion, WorkerGross: state.WorkerGross, WorkerMaintenance: state.WorkerMaintenance,
 		WorkerVerifyShareGross: state.WorkerVerifyShareGross, WorkerVerifyShareMaintenance: state.WorkerVerifyShareMaintenance,
 		UnpaidSeatTotal: state.UnpaidSeatTotal, MaintenanceFee: state.MaintenanceFee,
 		RoutingFeeBps: state.RoutingFeeBps, RoutingFeePayee: state.RoutingFeePayee, RoutingFee: state.RoutingFee,
 		ModelRevenueBps: state.ModelRevenueBps, ModelRevenuePayee: state.ModelRevenuePayee, ModelRevenue: state.ModelRevenue,
+		WaivedVerifyShare: state.WaivedVerifyShare,
 	}
 	switch state.FeeRuleVersion {
 	case TaskFeeRuleVersionV2:

@@ -310,6 +310,11 @@ func (k Keeper) v1ApplyRecheckConclusion(ctx context.Context, taskKey types.Task
 	}
 	meta.RecheckOpen = false
 	meta.Conclusion, meta.ConclusionHeight, meta.UnavailableReason = outcome.Conclusion, height, outcome.UnavailableReason
+	if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT {
+		if err := k.v1TakeBackRevenue(ctx, &meta); err != nil {
+			return err
+		}
+	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return err
 	}

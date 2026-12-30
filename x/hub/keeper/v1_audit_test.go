@@ -99,6 +99,28 @@ func TestSetModelAuditConfig(t *testing.T) {
 		"an override of zero means no floor tier")
 }
 
+// The ledger of the security fund gives what it has, all of it or nothing.
+func TestV1SecurityFundDebit(t *testing.T) {
+	f := initFixture(t)
+	debit := func(amount uint64, want bool) {
+		t.Helper()
+		got, err := f.keeper.DebitSecurityFund(f.ctx, amount)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	debit(1, false)
+	debit(0, true)
+	require.NoError(t, f.keeper.CreditSecurityFund(f.ctx, 40))
+	debit(41, false)
+	debit(15, true)
+	fund, err := f.keeper.SecurityFund.Get(f.ctx)
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(25), fund.Balance)
+	require.Equal(t, uint64(2), fund.Version)
+	debit(25, true)
+	debit(1, false)
+}
+
 // The audit configuration and the security fund survive an export and an
 // import; a chain without them exports neither.
 func TestV1HubStateGenesisRoundTrip(t *testing.T) {
