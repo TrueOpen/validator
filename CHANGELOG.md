@@ -15,9 +15,8 @@
   checked against the records in every block.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
-  states and parameter hashes. This version accepts 1 in tests only: the end of a freeze
-  that reaches `freeze_max_seconds` and the execution of penalties under the rule are not
-  in it. At 1:
+  states and parameter hashes. This version accepts 1 in tests only: the execution of
+  penalties under the rule is not in it. At 1:
   - A hard reject, two signed outputs, a ticket both accepted and refused, missing audit
     material and a pending penalty each freeze the pay of the Worker, in every batch and
     also for orders settled later. It is paid on when every cause is closed, after
@@ -28,6 +27,17 @@
   - Orders taken during a freeze are audited, and at most `freeze_inflight_cap` can be
     open. New orders stop `freeze_stop_dispatch_lead_seconds` before the maximum. Time in
     which the chain stood still does not count, and only so much of an outage.
+  - A freeze that reaches `freeze_max_seconds` with a cause open sorts its orders, at most
+    `freeze_sweep_orders_per_block` in a block, and ends. Audited orders are paid. An order
+    whose material never came is refunded. The rest goes to a review case, and its batch
+    goes on without it. A pending penalty goes first. Orders that several freezes held for
+    `freeze_max_seconds` in all are sorted while the last one goes on.
+  - `MsgResolveSettlementReview` lets `settlement_review_authority` pay, refund or forfeit
+    orders of a case, by name or all that are left. The end of an audit decides an order
+    that nobody has decided. After `settlement_review_seconds` what is undecided is paid,
+    or refunded when nobody but the Worker says how much is billed. Events warn at every
+    one of `settlement_review_warning_seconds` and at the end. `SettlementReview`,
+    `SettlementReviews` and `SettlementReviewOrders` are the queries.
   - `MsgDismissFreezeCause` lets `cheat_review_authority` close a cause as a mistake.
     `WorkerFreeze` and `OrderPay` are the queries.
   - Governance cannot switch the rule. Genesis sets it, or an upgrade does and converts
