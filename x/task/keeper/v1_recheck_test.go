@@ -750,22 +750,6 @@ func TestRecheckReferenceReports(t *testing.T) {
 	}
 }
 
-// busy takes n places of every Verifier, or gives them back.
-func (f *rcFixture) busy(t *testing.T, n int) {
-	t.Helper()
-	step := 1
-	if n < 0 {
-		step, n = -1, -n
-	}
-	for _, tag := range []byte{0xb1, 0xe1, 0xe2, 0xe3} {
-		raw, err := f.keeper.addressCodec.StringToBytes(c3Addr(tag))
-		require.NoError(t, err)
-		for i := 0; i < n; i++ {
-			require.NoError(t, f.keeper.v1AddInflight(f.ctx, raw, step))
-		}
-	}
-}
-
 // ---- counting ---------------------------------------------------------------------------------
 
 // possible is what the Worker reads to decide whether to keep an order's material.

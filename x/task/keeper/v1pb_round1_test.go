@@ -15,16 +15,6 @@ import (
 
 // Tests of the package B audit round 1 fixes (round-01/FINDINGS.md).
 
-func (f *v1C3Fixture) pbPauseBacklog(t *testing.T) {
-	t.Helper()
-	panel := f.panel(t)
-	backlog, err := f.keeper.v1Backlog(f.ctx, panel.ModelId, panel.RequiredEnvClassId)
-	require.NoError(t, err)
-	backlog.PauseSeq++
-	backlog.PausedNewDispatch = true
-	require.NoError(t, f.keeper.v1SetBacklog(f.ctx, backlog))
-}
-
 func (f *v1C3Fixture) pbReferencePass(t *testing.T, height uint64) {
 	t.Helper()
 	ref := c3Pass()
