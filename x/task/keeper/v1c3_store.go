@@ -12,11 +12,11 @@ import (
 // that never enabled the V1 protocol.
 type v1C3Stores struct {
 	// Panel is the panel of a sampled task; PanelDue indexes its
-	// next_due_height; AssignQueue holds the sampled tasks whose panel is
-	// drawn in a later block (sampled_height, task).
+	// next_due_height; AssignQueue holds the sampled tasks that have no
+	// panel yet, by (model, environment class).
 	Panel       collections.Map[types.TaskKey, types.V1PanelAssignmentState]
 	PanelDue    collections.KeySet[types.DeadlineIndexKey]
-	AssignQueue collections.KeySet[types.DeadlineIndexKey]
+	AssignQueue collections.KeySet[types.V1PanelQueueKey]
 	// Vote is one seat (task, verifier). Inflight counts a Verifier's seats
 	// that hold an in-flight slot; VerifierTaskIdx lists a Verifier's seats on
 	// panels not concluded, and (CHAINFIX1) the panels on which it stands as a
@@ -57,7 +57,7 @@ func newV1C3Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C3Stores {
 	return v1C3Stores{
 		Panel:              collections.NewMap(sb, types.V1C3PanelKey, "v1_panel_assign", types.Hash32KeyCodec, codec.CollValue[types.V1PanelAssignmentState](cdc)),
 		PanelDue:           collections.NewKeySet(sb, types.V1C3PanelDueKey, "v1_panel_due", heightTask),
-		AssignQueue:        collections.NewKeySet(sb, types.V1C3AssignQueueKey, "v1_panel_assign_queue", heightTask),
+		AssignQueue:        collections.NewKeySet(sb, types.V1C3AssignQueueKey, "v1_panel_pair_queue", collections.TripleKeyCodec(types.Hash32KeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
 		Vote:               collections.NewMap(sb, types.V1C3VoteKey, "v1_panel_vote", collections.PairKeyCodec(types.Hash32KeyCodec, types.AddrKeyCodec), codec.CollValue[types.V1PanelVoteState](cdc)),
 		Inflight:           collections.NewMap(sb, types.V1C3InflightKey, "verifier_inflight_cnt", types.AddrKeyCodec, collections.Uint64Value),
 		VerifierTaskIdx:    collections.NewKeySet(sb, types.V1C3VerifierTaskIdxKey, "v1_verifier_task_idx", collections.PairKeyCodec(types.AddrKeyCodec, types.Hash32KeyCodec)),

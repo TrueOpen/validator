@@ -21,6 +21,7 @@ func c3Pool(idle, busy, refs int) v1Pool {
 	pool := v1Pool{entities: v1GroupEntities(candidates, []string{"worker"})}
 	for i := 0; i < refs; i++ {
 		pool.refsIdle = append(pool.refsIdle, fmt.Sprintf("ref-%d", i))
+		pool.refs = append(pool.refs, fmt.Sprintf("ref-%d", i))
 	}
 	return pool
 }
@@ -56,12 +57,12 @@ func TestV1C3PanelDrawIsDeterministic(t *testing.T) {
 	require.Equal(t, a, b)
 	require.False(t, a.refMajority)
 	seen := map[string]bool{}
-	for _, operator := range append(append([]string(nil), a.primaries...), a.backupsInd...) {
+	for _, operator := range append(append([]string(nil), a.primaries...), a.backups...) {
 		require.False(t, seen[operator], "an entity sits at most once")
 		seen[operator] = true
 	}
 	require.Len(t, a.primaries, 3)
-	require.Len(t, a.backupsInd, int(types.RecommendedBackupVerifierCount))
+	require.Len(t, a.backups, int(types.RecommendedBackupVerifierCount))
 	require.NotEqual(t, a, c3Plan(pool, c3Params(), c3Seed(2)))
 }
 
@@ -146,13 +147,13 @@ func TestV1C3ScoreDrawIsMonotone(t *testing.T) {
 		chosen := plan.primaries[2]
 		for _, entity := range pool.entities {
 			gone := entity.nodes[0].operator
-			if gone == chosen || (len(plan.backupsInd) > 0 && gone == plan.backupsInd[0]) {
+			if gone == chosen || (len(plan.backups) > 0 && gone == plan.backups[0]) {
 				continue
 			}
 			without := func(c v1Candidate) bool { return c.idle && c.operator != gone }
 			again := v1PlanPanel(pool, params, seed, without)
 			require.Equal(t, chosen, again.primaries[2], "removing %s moved the independent seat", gone)
-			require.Equal(t, plan.backupsInd, again.backupsInd)
+			require.Equal(t, plan.backups, again.backups)
 		}
 	}
 }
