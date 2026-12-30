@@ -17,6 +17,8 @@
     paid in their order. The Worker's earnings do not wait for it. New event
     `EventVerificationFeeRefunded`.
   - Seats that voted are paid as before.
+  - The revenue of an order that stays unverified no longer counts toward the lower
+    audit rates. Its receipt still counts.
   - Genesis import checks the new kind of arrears row and refuses a rechecked order
     whose owed fee has no row.
 - **The panel fee of a speech order follows its price.** The seats and the reference were

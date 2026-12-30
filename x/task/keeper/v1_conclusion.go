@@ -296,16 +296,20 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	meta.SettlementHeldForBilling = false
 	if pay {
 		meta.SettledUnits = units
-		if err := k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable); err != nil {
-			return err
-		}
+	}
+	if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT {
+		err = k.v1TakeBackRevenue(ctx, meta)
+	} else if pay {
+		err = k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable)
+	}
+	if err != nil {
+		return err
 	}
 	return k.V1.AuditMeta.Set(ctx, taskKey, *meta)
 }
 
 // v1BackfillRevenue enters the verified revenue of a billing-pending task in
-// the period's tree once the task is paid. A receipt that was entered as
-// verified is never taken back out: the tree only grows.
+// the period's tree once the task is paid.
 func (k Keeper) v1BackfillRevenue(ctx context.Context, meta *types.TaskAuditMetaState, budget types.TaskBudgetState, units uint64) error {
 	already, err := shared.ParseAmount(meta.FenwickRevenue)
 	if err != nil || already != 0 || !meta.FenwickCounted {
@@ -330,6 +334,31 @@ func (k Keeper) v1BackfillRevenue(ctx context.Context, meta *types.TaskAuditMeta
 		return err
 	}
 	meta.FenwickRevenue = shared.NewAmount(gross)
+	return nil
+}
+
+// v1TakeBackRevenue takes the revenue of a task that nobody could verify out of the
+// period's tree: it does not lower the audit rate of the Worker's later tasks. The
+// record keeps no revenue, so a second call finds nothing. The caller writes meta.
+func (k Keeper) v1TakeBackRevenue(ctx context.Context, meta *types.TaskAuditMetaState) error {
+	revenue, err := shared.ParseAmount(meta.FenwickRevenue)
+	if err != nil || revenue == 0 {
+		return err
+	}
+	workerKey, err := k.v1WorkerKey(meta.Worker)
+	if err != nil {
+		return err
+	}
+	live, err := k.v1PeriodCountersLive(ctx, workerKey, meta.DispatchPeriod)
+	if err != nil {
+		return err
+	}
+	if live {
+		if err := k.v1FenwickTakeBack(ctx, workerKey, meta.DispatchPeriod, meta.DispatchSeq, revenue); err != nil {
+			return err
+		}
+	}
+	meta.FenwickRevenue = shared.NewAmount(0)
 	return nil
 }
 

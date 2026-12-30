@@ -239,6 +239,31 @@ func (k Keeper) v1FenwickAdd(ctx context.Context, worker types.AddrKey, period, 
 	return nil
 }
 
+// v1FenwickTakeBack takes revenue that was added at dispatch sequence seq out of the
+// tree again. The receipt stays counted. A node the pruning of the period already
+// removed is not made again, a saturated one no longer tells what it holds and
+// stays as it is.
+func (k Keeper) v1FenwickTakeBack(ctx context.Context, worker types.AddrKey, period, seq, revenue uint64) error {
+	if seq == 0 || seq >= uint64(types.V1FenwickCapacity) {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "dispatch sequence is outside the revenue tree")
+	}
+	for index := uint32(seq); index < types.V1FenwickCapacity; index += index & (^index + 1) {
+		key := collections.Join3(worker, period, index)
+		node, err := k.V1.Fenwick.Get(ctx, key)
+		if errIsNotFound(err) || (err == nil && node.GrossRevenue == math.MaxUint64) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		node.GrossRevenue -= min(node.GrossRevenue, revenue)
+		if err := k.V1.Fenwick.Set(ctx, key, node); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // v1FenwickPrefix sums the receipts and revenue of dispatch sequences 1..seq:
 // at most V1FenwickLevels reads.
 func (k Keeper) v1FenwickPrefix(ctx context.Context, worker types.AddrKey, period, seq uint64) (count uint64, revenue uint64, err error) {
