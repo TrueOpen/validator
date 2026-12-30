@@ -2,17 +2,6 @@
 
 ## Unreleased
 
-- **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
-  any address against a deposit reference, which counts once. A mint above `mint_limit`,
-  or above what is left of `daily_mint_limit` on the UTC day, is refused: when it is
-  proposed, at its last approval and when it runs. Any member stops the mints alone, and
-  the threshold of members resumes them. Any holder burns with a withdrawal reference, a
-  UUID in lower case, also while mints are stopped, and the members can mint the amount
-  of a burn again once when its payment failed. Such a remint waits for the delay of the
-  account, 48 hours or more, when it goes above `daily_mint_limit`. New limits always
-  wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
-  must set them. A chain with a bridge route neither mints nor burns here. The supply is
-  checked against the records in every block.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. This version accepts 1 in tests only: the end of a freeze
@@ -157,6 +146,18 @@
 - **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
   `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
   what a node earns and stays a parameter of the genesis and of governance.
+
+- **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
+  any address against a deposit reference, which counts once. A mint above `mint_limit`,
+  or above what is left of `daily_mint_limit` on the UTC day, is refused: when it is
+  proposed, at its last approval and when it runs. Any member stops the mints alone, and
+  the threshold of members resumes them. Any holder burns with a withdrawal reference, a
+  UUID in lower case, also while mints are stopped, and the members can mint the amount
+  of a burn again once when its payment failed. Such a remint waits for the delay of the
+  account, 48 hours or more, when it goes above `daily_mint_limit`. New limits always
+  wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
+  must set them. A chain with a bridge route neither mints nor burns here. The supply is
+  checked against the records in every block.
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
