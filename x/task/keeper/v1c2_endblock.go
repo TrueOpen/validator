@@ -69,6 +69,10 @@ func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.Ta
 			})
 	})
 	k.v1Step(ctx, "c2_gates", func(c context.Context) error { return k.v1ProcessGates(c, height, limit) })
+	k.v1Step(ctx, "penalty_days", func(c context.Context) error { return k.notePenaltyDay(c, params, height) })
+	k.v1Step(ctx, "infer_timeout_pauses", func(c context.Context) error { return k.endInferTimeoutPauses(c, height, limit) })
+	k.v1Step(ctx, "penalty_waits", func(c context.Context) error { return k.endPenaltyWaits(c, params, height, limit) })
+	k.v1Step(ctx, "verifier_penalty_waits", func(c context.Context) error { return k.endVerifierWaits(c, params, height, limit) })
 	k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {
 		return k.v1ProcessPendingEffects(c, height, types.V1MaxPendingEffectsPerBlock)
 	})
@@ -252,15 +256,20 @@ func (k Keeper) v1RescheduleGrayDeadline(ctx context.Context, kind uint32, worke
 
 // v1WorkerHasOpenObligations is the C2 part of WorkerHasOpenObligations.
 func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
+	iter, err := k.V1C2.WorkerPendingIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
+	if err != nil {
+		return false, err
+	}
+	pending := iter.Valid()
+	if err := iter.Close(); err != nil || pending {
+		return pending, err
+	}
+	return k.v1WorkerOpenObligations(ctx, worker, withdrawalLimit{})
+}
+
+// v1WorkerOpenObligations is v1WorkerHasOpenObligations without the pending effects.
+func (k Keeper) v1WorkerOpenObligations(ctx context.Context, worker types.AddrKey, limit withdrawalLimit) (bool, error) {
 	for _, iterate := range []func() (bool, error){
-		func() (bool, error) {
-			iter, err := k.V1C2.WorkerPendingIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
-			if err != nil {
-				return false, err
-			}
-			defer iter.Close()
-			return iter.Valid(), nil
-		},
 		func() (bool, error) {
 			// Every V1 audit not concluded yet: a conviction may still come.
 			iter, err := k.V1C2.OpenAudit.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
@@ -280,8 +289,8 @@ func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.Add
 		},
 		func() (bool, error) { return k.v1WorkerHasRecheck(ctx, worker) },
 		func() (bool, error) {
-			_, active, err := k.v1Escalation(ctx, worker)
-			return active, err
+			escalation, active, err := k.v1Escalation(ctx, worker)
+			return active && !limit.over(escalation.StartedHeight), err
 		},
 		func() (bool, error) {
 			// A gray review (gate released or not) or a gray watch holds the
@@ -293,20 +302,20 @@ func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.Add
 			}
 			for _, rows := range []func() (bool, error){
 				func() (bool, error) {
-					iter, err := k.V1C2.GrayReview.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
-					if err != nil {
-						return false, err
-					}
-					defer iter.Close()
-					return iter.Valid(), nil
+					open := false
+					err := k.V1C2.GrayReview.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker), func(_ collections.Pair[types.AddrKey, types.Hash32Key], review types.MinerGrayReviewState) (bool, error) {
+						open = !limit.over(review.OpenedHeight)
+						return open, nil
+					})
+					return open, err
 				},
 				func() (bool, error) {
-					iter, err := k.V1C2.GrayWatch.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
-					if err != nil {
-						return false, err
-					}
-					defer iter.Close()
-					return iter.Valid(), nil
+					open := false
+					err := k.V1C2.GrayWatch.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker), func(_ collections.Pair[types.AddrKey, types.Hash32Key], watch types.MinerGrayWatchState) (bool, error) {
+						open = !limit.over(watch.BatchStartHeight)
+						return open, nil
+					})
+					return open, err
 				},
 			} {
 				if has, err := rows(); err != nil || has {

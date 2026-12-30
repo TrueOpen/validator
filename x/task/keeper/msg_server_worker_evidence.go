@@ -130,10 +130,21 @@ func (m msgServer) SubmitWorkerEvidence(ctx context.Context, req *types.MsgSubmi
 	if found {
 		faultID = append([]byte(nil), first.FaultId...)
 	} else {
-		fault, err := m.k.hubKeeper.ApplyWorkerObjectiveEvidence(cache, shared.WorkerObjectiveEvidenceFactV1{
-			SessionId: core.SessionId, TaskId: core.TaskId, WorkerOperatorAddress: worker,
-			EvidenceDigest: evidenceDigest[:], FrozenSlashBps: core.ObjectiveForgerySlashBpsSnapshot,
-		})
+		var fault hubtypes.RoleFaultState
+		if params.Verification.FaultOnLadder(types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION) {
+			if fault, err = m.k.hubKeeper.ApplyTaskRoleFault(cache, hubtypes.TaskRoleFaultFact{
+				SessionID: core.SessionId, TaskID: core.TaskId, OperatorAddress: worker, Duty: shared.Duty_DUTY_WORKER,
+				FaultType: hubtypes.FaultTypeObjectiveForgery, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE,
+				EvidenceDigest: evidenceDigest[:], CountOnly: true, Height: currentHeight,
+			}); err == nil {
+				err = m.k.recordOutputEquivocation(cache, params, core, worker, currentHeight)
+			}
+		} else {
+			fault, err = m.k.hubKeeper.ApplyWorkerObjectiveEvidence(cache, shared.WorkerObjectiveEvidenceFactV1{
+				SessionId: core.SessionId, TaskId: core.TaskId, WorkerOperatorAddress: worker,
+				EvidenceDigest: evidenceDigest[:], FrozenSlashBps: core.ObjectiveForgerySlashBpsSnapshot,
+			})
+		}
 		if err != nil {
 			return nil, errorsmod.Wrap(types.ErrInvalidAssignment, err.Error())
 		}

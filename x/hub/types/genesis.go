@@ -56,16 +56,6 @@ func (gs GenesisState) Validate() error {
 	if err := validateAdmissionCheckGenesis(gs); err != nil {
 		return err
 	}
-	for _, node := range gs.CortexNodes {
-		if node.PreviousKeyRevoked {
-			return fmt.Errorf("cortex node %s: previous_key_revoked is not supported by this version", node.OperatorAddress)
-		}
-	}
-	for _, builder := range gs.Builders {
-		if builder.PreviousKeyRevoked {
-			return fmt.Errorf("builder %s: previous_key_revoked is not supported by this version", builder.BuilderAddress)
-		}
-	}
 	models, profiles, err := validateModelProfileGenesis(gs.Models, gs.Profiles)
 	if err != nil {
 		return err

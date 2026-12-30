@@ -32,11 +32,6 @@ func (q *queryServer) QuotaOvercharge(context.Context, *types.QueryQuotaOverchar
 	return nil, status.Error(codes.Unimplemented, "QuotaOvercharge is not enabled in this version")
 }
 
-// PenaltyHoldCount refuses every request.
-func (q *queryServer) PenaltyHoldCount(context.Context, *types.QueryPenaltyHoldCountRequest) (*types.QueryPenaltyHoldCountResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "PenaltyHoldCount is not enabled in this version")
-}
-
 // WorkerRefusedReceipts refuses every request.
 func (q *queryServer) WorkerRefusedReceipts(context.Context, *types.QueryWorkerRefusedReceiptsRequest) (*types.QueryWorkerRefusedReceiptsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "WorkerRefusedReceipts is not enabled in this version")

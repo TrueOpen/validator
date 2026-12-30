@@ -548,6 +548,36 @@ func TestV1C3FixTheDerivedPanelFeeRatioIsCapped(t *testing.T) {
 	require.Equal(t, capped/types.V1PanelPrimarySeats, slot, fmt.Sprintf("gross %d", gross))
 }
 
+// A speech receipt counts milliseconds while the bid prices the work units of the order:
+// the panel is paid for the work units of the whole receipt.
+func TestV1C3SpeechPanelFeeFollowsThePayableUnits(t *testing.T) {
+	f := newV1C3Fixture(t)
+	refPanel(t, f)
+	receipt, err := f.keeper.InferReceipt.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	core, err := f.keeper.TaskCore.Get(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	fees := func(task shared.TaskType, billed uint64) [2]uint64 {
+		core.TaskType, receipt.GeneratedTokenCount = task, billed
+		require.NoError(t, f.keeper.TaskCore.Set(f.ctx, f.taskKey, core))
+		require.NoError(t, f.keeper.InferReceipt.Set(f.ctx, f.taskKey, receipt))
+		slot, reference, err := f.keeper.v1PanelFees(f.ctx, f.panel(t))
+		require.NoError(t, err)
+		return [2]uint64{slot, reference}
+	}
+	units := budget.MaxOutputTokens
+	want := fees(core.TaskType, units)
+	require.NotZero(t, want[0])
+	require.NotZero(t, want[1])
+	for _, task := range []shared.TaskType{shared.TaskType_TASK_TYPE_SPEECH_GENERATION, shared.TaskType_TASK_TYPE_SPEECH_TRANSCRIPTION} {
+		for _, milliseconds := range []uint64{units / 2, units, 15 * units} {
+			require.Equal(t, want, fees(task, milliseconds), "%s of %d ms", task, milliseconds)
+		}
+	}
+}
+
 // ---- round 2 ------------------------------------------------------------------
 
 // N1: an outsider validator that points its audit vote address at an honest

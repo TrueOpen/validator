@@ -42,8 +42,6 @@ func (s v1HubStub) ApplyV1WorkerPenalty(ctx context.Context, req hubtypes.V1Work
 	if c.replays[string(req.SourceID)] {
 		return hubtypes.V1WorkerPenaltyResult{Replayed: true}, nil
 	}
-	c.replays[string(req.SourceID)] = true
-	c.penalties = append(c.penalties, req)
 	applied := min(req.Requested, c.bonds[req.OperatorAddress])
 	coins := func(amount uint64) sdk.Coins {
 		return sdk.NewCoins(sdk.NewCoin(v1TestDenom, sdkmath.NewIntFromUint64(amount)))
@@ -54,6 +52,9 @@ func (s v1HubStub) ApplyV1WorkerPenalty(ctx context.Context, req hubtypes.V1Work
 		}
 		c.bonds[req.OperatorAddress] -= applied
 	}
+	// A failed transfer leaves no row, as in the store of the Hub.
+	c.replays[string(req.SourceID)] = true
+	c.penalties = append(c.penalties, req)
 	result := hubtypes.V1WorkerPenaltyResult{Applied: applied, PayoutsPaid: make([]uint64, len(req.Payouts))}
 	remaining := applied
 	for index, payout := range req.Payouts {

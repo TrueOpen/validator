@@ -101,6 +101,13 @@ func (k Keeper) v1RetryPenalty(ctx context.Context, key collections.Pair[uint64,
 	if err := k.V1C3.PenaltyDue.Remove(ctx, key); err != nil {
 		return err
 	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return err
+	}
+	if err := k.v1BeginVerifierWait(ctx, params.Verification, &penalty, height); err != nil {
+		return err
+	}
 	penalty.FailedAttempts++
 	if penalty.FailedAttempts >= types.V1VerifierPenaltyMaxAttempts {
 		penalty.ManualHold = true

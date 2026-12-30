@@ -2,18 +2,10 @@
 
 ## Unreleased
 
-- **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
-  any address against a deposit reference, which counts once. A mint above `mint_limit`,
-  or above what is left of `daily_mint_limit` on the UTC day, is refused: when it is
-  proposed, at its last approval and when it runs. Any member stops the mints alone, and
-  the threshold of members resumes them. Any holder burns with a withdrawal reference, a
-  UUID in lower case, also while mints are stopped, and the members can mint the amount
-  of a burn again once when its payment failed. Such a remint waits for the delay of the
-  account, 48 hours or more, when it goes above `daily_mint_limit`. New limits always
-  wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
-  must set them. A chain with a bridge route neither mints nor burns here. The supply is
-  checked against the records in every block.
-
+- **The panel fee of a speech order follows its price.** The seats and the reference were
+  paid for the milliseconds of the receipt at the price of a work unit, many times the
+  configured share. They are now paid for the work units of the whole receipt.
+  Orders of other types are paid as before. Consensus-breaking.
 - **Consensus-breaking: limits of the omission charges of one order.** Task parameters
   `dispatch.max_omission_penalties_per_order` and
   `dispatch.max_omission_compensations_per_order` limit how many times the penalty of an
@@ -54,6 +46,28 @@
   - With `no_bond.waived_bond` set, the same holds for a winner whose bond would
     cover the order if nothing of it were reserved. A bond too small in itself,
     unbonding or tombstoned is still a fault. With the amount at 0 nothing changes.
+- **Consensus-breaking: one ladder for proven faults of a Worker, and penalties
+  that wait a limited time.** Same plan `v0.6.20-task-lifecycle`. Every parameter
+  is 0 by default, which keeps the current rules, states and parameter hashes.
+  - `verification.objective_fault_ladder_kinds`: two signatures over different
+    outputs (1), and a ticket both accepted and refused (2), are charged on the
+    steps of a confirmed cheat. An act counts for a further step only when it is
+    later than the last confirmation. Bit 4, inference timeouts, is refused by
+    the parameter validation.
+  - `infer_timeout_pause_free`, `infer_timeout_pause_window_blocks` and
+    `infer_timeout_pause_blocks`: more accepted orders without a result than the
+    first in a window, from two gateways at least, stop new orders for a Worker for
+    the last. No money is taken. An outage during an order leaves it out.
+    `EventInferTimeoutPaused` names the orders and their gateways. The
+    stop has its own bit of `pause_reasons`, 16; bit 8 stays with pending penalties
+    and their stops. A mainnet genesis has to start with the three, and with
+    `objective_fault_ladder_kinds`, at 0.
+  - `verification.withdraw_hold_max_blocks` and `penalty_lock_max_blocks`: a hold
+    nobody decides on is withdrawn after the first, once extended by governance.
+    A penalty that is frozen or could not be executed then locks its own amount
+    only, and nothing after the second. Both apply to Workers and Verifiers.
+  - An offence takes from the bond once, whichever of its faults is confirmed or
+    executed first.
 - **Consensus-breaking: every round of an order can start at the first rank of
   the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
   module version change. All validators have to change versions at the upgrade
@@ -90,6 +104,18 @@
   `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
   what a node earns and stays a parameter of the genesis and of governance.
 
+- **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
+  any address against a deposit reference, which counts once. A mint above `mint_limit`,
+  or above what is left of `daily_mint_limit` on the UTC day, is refused: when it is
+  proposed, at its last approval and when it runs. Any member stops the mints alone, and
+  the threshold of members resumes them. Any holder burns with a withdrawal reference, a
+  UUID in lower case, also while mints are stopped, and the members can mint the amount
+  of a burn again once when its payment failed. Such a remint waits for the delay of the
+  account, 48 hours or more, when it goes above `daily_mint_limit`. New limits always
+  wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
+  must set them. A chain with a bridge route neither mints nor burns here. The supply is
+  checked against the records in every block.
+
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
   is signed by the service address, which holds no funds. It is free only alone in its
@@ -119,7 +145,6 @@
   service address, whose protocol messages now carry no fee during a jail either.
   While `waived_bond` is set, the service address of a new GPU node or gateway, and the
   new one of a key rotation once it is in force, gets an account.
-  `previous_key_revoked` of a genesis is refused: this version does not have that rule.
   Consensus-breaking; a chain without the group keeps its parameter hash.
   Pinned wire 0e00282a.
 
@@ -143,7 +168,7 @@
 
 - **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
   and messages of rules that this version does not have yet are refused: Task
-  verification 232-237, 246-249 and 251, fee 16
+  verification 246-249 and 251, fee 16
   and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
   `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
   enabled. The params hash frames every one of these groups and is compared with
@@ -187,12 +212,18 @@
   and its dispatch is not counted (`RECEIPT_UNCONFIRMED`). Query
   `GatewayReceiptCounts` returns how receipts reached the chain.
 - **Parameters for the submission of audit material.** Upgrade plan
-  `v0.6.20-task-lifecycle`; no migration, store or module version change. Task
+  `v0.6.20-task-lifecycle`; no store or module version change. Task
   parameters `verification.late_unsubmitted_rule`,
   `late_unsubmitted_slash_tier2_bps`, `late_unsubmitted_tombstone_count`,
   `late_unsubmitted_forfeit_batch`, `late_unsubmitted_jail_blocks` and
   `late_submission_slash_bps`. Rule 0, the value of every existing parameter
   body, keeps the current rules and every parameter hash.
+- **How a replaced service key ended.** Same plan. The state of a Builder and of
+  a Cortex node records whether its previous service key was revoked or retired
+  by an ordinary rotation (`previous_key_revoked`, also in
+  `Query/CurrentServiceKey`). The plan fills it in the rows that already have a
+  previous key: a Builder's counts as revoked, a Cortex node's when it did not
+  retire at an epoch start.
 - **Audit material committed by the Worker.** Same plan. Task parameters
   `verification.material_lock_rule`, `material_no_progress_blocks`,
   `escalation_extensions_max` and `material_fault_min_references`; rule 0, the

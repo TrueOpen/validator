@@ -168,10 +168,14 @@ func (internalStubHubKeeper) ApplyTaskRoleFault(_ context.Context, fact hubtypes
 func stubAppliedRoleFault(fact hubtypes.TaskRoleFaultFact) hubtypes.RoleFaultState {
 	faultID := sha256.Sum256(append(append([]byte(nil), fact.TaskID...),
 		[]byte(fact.OperatorAddress+"|"+fact.FaultType+"|"+fact.Duty.String())...))
+	class := shared.FaultKind_FAULT_KIND_TIMEOUT
+	if fact.FaultType == hubtypes.FaultTypeObjectiveForgery {
+		class = shared.FaultKind_FAULT_KIND_EQUIVOCATION
+	}
 	return hubtypes.RoleFaultState{
 		FaultId: faultID[:], TaskId: append([]byte(nil), fact.TaskID...),
 		OperatorAddress: fact.OperatorAddress, Duty: fact.Duty,
-		FaultClass:           shared.FaultKind_FAULT_KIND_TIMEOUT,
+		FaultClass:           class,
 		ClassificationSource: fact.ClassificationSource,
 		EvidenceDigest:       append([]byte(nil), fact.EvidenceDigest...),
 		RecordedHeight:       fact.Height,
