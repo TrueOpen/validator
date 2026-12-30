@@ -13,6 +13,26 @@
   wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
   must set them. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
+- **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
+  into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
+  states and parameter hashes. This version accepts 1 in tests only: the end of a freeze
+  that reaches `freeze_max_seconds` and the execution of penalties under the rule are not
+  in it. At 1:
+  - A hard reject, two signed outputs, a ticket both accepted and refused, missing audit
+    material and a pending penalty each freeze the pay of the Worker, in every batch and
+    also for orders settled later. It is paid on when every cause is closed, after
+    `freeze_min_seconds` if one was looked into, and at once if all were withdrawn.
+  - Orders have a pay status of their own. A Worker with something ready waits in one
+    payment queue and is paid at the end of the block. A refund that cannot be paid out
+    is owed to the user and tried again.
+  - Orders taken during a freeze are audited, and at most `freeze_inflight_cap` can be
+    open. New orders stop `freeze_stop_dispatch_lead_seconds` before the maximum. Time in
+    which the chain stood still does not count, and only so much of an outage.
+  - `MsgDismissFreezeCause` lets `cheat_review_authority` close a cause as a mistake.
+    `WorkerFreeze` and `OrderPay` are the queries.
+  - Governance cannot switch the rule. Genesis sets it, or an upgrade does and converts
+    the batches, penalties, escalations and rechecks there are; it then also holds for the
+    orders and sessions of before.
 - **Consensus-breaking: a rule that only records the faults of being late.** Plan
   `v0.6.20-task-lifecycle`. `verification.timeout_fault_rule` is 0 by default, which
   keeps the current rules, states and parameter hashes. At 1:
