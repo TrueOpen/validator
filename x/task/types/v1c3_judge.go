@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -9,7 +10,7 @@ import (
 
 // V1 protocol, C3: the pure rules of a panel — the value root a reveal binds,
 // the single-sample judge (JudgeV1Sample), the metric deviation between two
-// samples, the two-thirds aggregation and the reference arbitration.
+// samples, the majority count and the reference arbitration.
 
 // V1PanelResultInput is what a V1 panel reveal binds into verifier_value_root.
 type V1PanelResultInput struct {
@@ -115,8 +116,7 @@ type V1JudgeConfig struct {
 
 // V1JudgeSnapshotOf freezes a model's judge configuration (M1). A model
 // without an audit or deviation configuration freezes as unconfigured: every
-// tolerance is zero, so any difference is a deviation and goes to the
-// reference group.
+// tolerance is zero, so any difference is a deviation.
 func V1JudgeSnapshotOf(config hubtypes.ModelAuditConfigState, found bool) V1JudgeSnapshotV1 {
 	snapshot := V1JudgeSnapshotV1{}
 	if !found {
@@ -170,6 +170,9 @@ type V1Sample struct {
 	BillingCheckVerdict    BillingCheckVerdictV1
 	VerifiedBillingUnits   uint64
 	IsReference            bool
+	// MaterialInvalid is a seat that found the material invalid: it votes
+	// HARD_REJECT and measured nothing.
+	MaterialInvalid bool
 }
 
 // BillingDiffers reports whether two samples' billing checks disagree: a
@@ -189,9 +192,9 @@ func (c V1JudgeConfig) BillingDiffers(a, b V1Sample) bool {
 func (c V1JudgeConfig) ValidateV1SampleShape(s V1Sample) error {
 	switch s.BillingCheckVerdict {
 	case BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_MISMATCH,
-		// C6 (N-11): a digest clue is a valid panel reveal; the panel sends it
-		// to the reference group (AggregateV1Panel), the reference group never
-		// rules with it (SubmitReferenceVerdict).
+		// C6 (N-11): a digest clue is a valid panel reveal, counted by its metrics
+		// (AggregateV1Panel); the reference group never rules with it
+		// (SubmitReferenceVerdict).
 		BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB:
 	default:
 		return fmt.Errorf("billing_check_verdict must be PASSED, MISMATCH or DIGEST_CLUE_REFER_ARB")
@@ -318,22 +321,22 @@ func (c V1JudgeConfig) MetricsDeviate(a, b V1Sample) bool {
 	return false
 }
 
-// V1PanelAggregate is the result of aggregating a panel's reveals.
+// V1PanelMajority is how many votes of a panel conclude the task.
+const V1PanelMajority = 2
+
+// V1PanelAggregate is the result of counting a panel's votes.
 type V1PanelAggregate struct {
-	// Conclude is set when the panel concludes on its own.
+	// Conclude is set when a conclusion has V1PanelMajority votes.
 	Conclude bool
 	Verdict  V1SampleVerdictV1
-	// ReferReason is set otherwise: the task goes to the reference group.
-	ReferReason ReferenceArbReasonV1
-	// WrongVoters lists, by index into the samples, the independent members
-	// a reference-majority panel finds wrong directly (§14).
-	WrongVoters []int
+	// Short is how many votes the leading side lacks for a majority.
+	Short int
 	// Disagree reports a metric deviation or a billing split among the
 	// reveals: the R3-01 (b) escalation condition for an unrevealed commit
 	// (R4-1: too few reveals alone is not one; a tier split alone is not one).
 	Disagree bool
-	// Units is the billed quantity the panel confirms: the reference reveals'
-	// on a reference-majority panel, the smallest agreeing reveal otherwise.
+	// Units is the billed quantity the panel confirms (AgreedUnits), zero when the
+	// passing votes confirm none.
 	Units uint64
 }
 
@@ -352,6 +355,10 @@ func (c V1JudgeConfig) RevealsDisagree(samples []V1Sample) bool {
 	}
 	for i := range samples {
 		for j := i + 1; j < len(samples); j++ {
+			if samples[i].MaterialInvalid || samples[j].MaterialInvalid {
+				// A vote on the material measured nothing.
+				continue
+			}
 			if c.MetricsDeviate(samples[i], samples[j]) {
 				return true
 			}
@@ -363,128 +370,74 @@ func (c V1JudgeConfig) RevealsDisagree(samples []V1Sample) bool {
 	return false
 }
 
-// AggregateV1Panel applies the panel rules (C3 §3.2 第 2 条, §3.3 第 1 条,
-// R3-04, §14) to the valid reveals and their single-sample verdicts.
+// AggregateV1Panel counts the votes of a panel, given the verdict of each. A task
+// passes or fails: GRAY and HARD_REJECT both count as failing. The side with
+// V1PanelMajority votes concludes the task; a failing majority is a HARD_REJECT when
+// V1PanelMajority of its votes are, GRAY otherwise. How far the measured values of the
+// votes are apart plays no part, nor does a digest clue, whose sample is counted by its
+// metrics. The votes of the minority are kept and nobody is charged for them, nor paid.
 //
-//   - Reference-majority panel: fewer than two reference reveals goes to the
-//     reference group (INSUFFICIENT_REVEALS). Reference reveals that agree
-//     (no deviation, one billing check within the units tolerance, one tier)
-//     conclude the task with the reference reveals' units; an independent
-//     reveal that deviates from every reference reveal or whose billing
-//     check or units differ is a wrong vote. Reference reveals that disagree
-//     go to the reference group.
-//   - Otherwise: fewer than two reveals -> INSUFFICIENT_REVEALS; a member
-//     that deviates from both others (or two reveals that deviate) ->
-//     OUTLIER_DETECTED; billing checks or units (beyond the tolerance) not
-//     unanimous -> SPLIT_VERDICTS (R3-04, H1);
-//     no tier with two votes -> SPLIT_VERDICTS; else that tier.
-func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleVerdictV1, referenceMajority bool) V1PanelAggregate {
+// With billed set the order is paid for the quantity the votes measured. A passing
+// majority then concludes only if its votes agree on one; until they do there is no
+// majority. A substitute can bring a fourth vote that way, and the side that concludes
+// must have more votes than the other.
+func (c V1JudgeConfig) AggregateV1Panel(samples []V1Sample, verdicts []V1SampleVerdictV1, billed bool) V1PanelAggregate {
 	out := V1PanelAggregate{Disagree: c.RevealsDisagree(samples)}
-	// C6 (N-11): any digest clue, even a unanimous one, goes to the reference
-	// group and never concludes the panel.
-	for _, sample := range samples {
-		if sample.BillingCheckVerdict == BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB {
-			out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
+	var units []uint64
+	fail, hard := 0, 0
+	for index, verdict := range verdicts {
+		switch verdict {
+		case V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS:
+			units = append(units, samples[index].VerifiedBillingUnits)
+		case V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT:
+			fail++
+			hard++
+		case V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY:
+			fail++
+		}
+	}
+	pass := len(units)
+	switch {
+	case pass >= V1PanelMajority && pass > fail:
+		agreed, ok := AgreedUnits(units, c.Deviation.TolVerifiedBillingUnits)
+		if billed && !ok {
+			out.Short = 1
 			return out
 		}
+		out.Conclude, out.Verdict, out.Units = true, V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, agreed
+	case fail >= V1PanelMajority && fail > pass:
+		out.Conclude, out.Verdict = true, V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY
+		if hard >= V1PanelMajority {
+			out.Verdict = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT
+		}
+	default:
+		out.Short = max(V1PanelMajority-max(pass, fail), 1)
 	}
-	if referenceMajority {
-		var refs []int
-		for index, sample := range samples {
-			if sample.IsReference {
-				refs = append(refs, index)
-			}
-		}
-		if len(refs) < 2 {
-			out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS
-			return out
-		}
-		for i := range refs {
-			for j := i + 1; j < len(refs); j++ {
-				a, b := refs[i], refs[j]
-				if c.MetricsDeviate(samples[a], samples[b]) {
-					out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED
-					return out
-				}
-				if c.BillingDiffers(samples[a], samples[b]) || verdicts[a] != verdicts[b] {
-					out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
-					return out
-				}
-			}
-		}
-		base := refs[0]
-		for index, sample := range samples {
-			if sample.IsReference {
-				continue
-			}
-			deviatesFromAll := true
-			for _, ref := range refs {
-				if !c.MetricsDeviate(sample, samples[ref]) {
-					deviatesFromAll = false
-					break
-				}
-			}
-			if deviatesFromAll || c.BillingDiffers(sample, samples[base]) {
-				out.WrongVoters = append(out.WrongVoters, index)
-			}
-		}
-		out.Conclude, out.Verdict = true, verdicts[base]
-		out.Units = samples[base].VerifiedBillingUnits
-		for _, ref := range refs {
-			out.Units = min(out.Units, samples[ref].VerifiedBillingUnits)
-		}
-		return out
-	}
-	if len(samples) < 2 {
-		out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS
-		return out
-	}
-	if len(samples) == 2 {
-		if c.MetricsDeviate(samples[0], samples[1]) {
-			out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED
-			return out
-		}
-	} else {
-		for i := range samples {
-			deviatesFromAll := true
-			for j := range samples {
-				if i != j && !c.MetricsDeviate(samples[i], samples[j]) {
-					deviatesFromAll = false
-					break
-				}
-			}
-			if deviatesFromAll {
-				out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED
-				return out
-			}
-		}
-	}
-	for i := range samples {
-		for j := i + 1; j < len(samples); j++ {
-			if c.BillingDiffers(samples[i], samples[j]) {
-				out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
-				return out
-			}
-		}
-	}
-	for _, candidate := range verdicts {
-		votes := 0
-		for _, verdict := range verdicts {
-			if verdict == candidate {
-				votes++
-			}
-		}
-		if votes >= 2 {
-			out.Conclude, out.Verdict = true, candidate
-			out.Units = samples[0].VerifiedBillingUnits
-			for _, sample := range samples {
-				out.Units = min(out.Units, sample.VerifiedBillingUnits)
-			}
-			return out
-		}
-	}
-	out.ReferReason = ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS
 	return out
+}
+
+// AgreedUnits is the quantity that votes agree on: the smallest of the largest group
+// whose members are all within tolerance of each other. There is none if no two votes
+// are, or if two groups are equally large.
+func AgreedUnits(units []uint64, tolerance uint64) (uint64, bool) {
+	units = slices.Sorted(slices.Values(units))
+	agreed, size, tied := uint64(0), 0, false
+	for low := range units {
+		high := low
+		for high < len(units) && units[high]-units[low] <= tolerance {
+			high++
+		}
+		switch n := high - low; {
+		case n > size:
+			agreed, size, tied = units[low], n, false
+		case n == size:
+			tied = true
+		}
+	}
+	if size < V1PanelMajority || tied {
+		return 0, false
+	}
+	return agreed, true
 }
 
 // V1ReferenceWrongVote reports whether a revealed member is a wrong voter

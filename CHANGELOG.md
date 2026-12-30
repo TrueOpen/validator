@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **Consensus-breaking: two equal votes of a panel conclude an audit, and a substitute
+  decides when there are none.** Pinned wire daf1c9b5. No new parameter and no state
+  field. All validators change versions at the same height.
+  - A vote is for or against the order: `GRAY` and `HARD_REJECT` both count against it.
+    Two votes for one side conclude the task; two `HARD_REJECT` votes make the result
+    `HARD_REJECT`, otherwise it is `GRAY`. How far the measured values are apart no
+    longer matters, and the vote of the minority costs nothing.
+  - Only the votes on the side of the conclusion are paid, three at most: the first panel
+    by seat, then the substitute.
+  - One substitute at most votes for a task, within `backup_commit_window_blocks`: for a
+    seat that did not commit, or once the reveals ended without a conclusion. It is woken
+    only if one more vote could give one. The second substitute stands in if the first
+    cannot serve when it is reached. Without a conclusion after that the order ends as
+    `UNVERIFIED_TIMEOUT`.
+  - An order that is paid for the quantity the audit measured passes only if two passing
+    votes are within `tol_verified_billing_units` of each other. The smallest figure of
+    the largest such group is billed. If there is none, the substitute is asked for.
+  - `WORKER_EVIDENCE_INVALID` from a seat is its vote against the order. It no longer
+    ends the panel, and is no miss if the majority passes the order.
+  - A task that finds too few free seats waits for them, for at most
+    `reference_window_blocks` from the lock of its material. Tasks of one (model,
+    environment class) are seated in the order they were sampled, and those of different
+    ones take turns. Waiting tasks count toward the pause of new dispatches.
+  - No panel is sent to the reference group any more. Its messages and queries still
+    serve a task that is already with it.
+  - New event `EventV1PanelUnresolved`, for an order that got no seats in time or no
+    majority. An order that ends at its lifecycle cap or at the limit of outage
+    extensions does not have it.
+  - The recommended `max_audit_lifecycle_blocks` with `material_lock_rule` 1 is 200,000.
+  - The queue of tasks without a panel has a new store prefix. A chain that upgrades in
+    place needs that queue to be empty.
 - **Consensus-breaking: the verification fee is charged only for a verification.**
   Pinned wire 456e764c. No new parameter; all validators change versions at the same
   height.

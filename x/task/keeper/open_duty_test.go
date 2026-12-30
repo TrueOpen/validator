@@ -70,13 +70,15 @@ func TestOpenDutyOfAPanelSeat(t *testing.T) {
 		require.False(t, f.commitDuty(verifier, uint64(20+i)), "done")
 	}
 	deadline := f.panel(t).VerifyDeadlineHeight
+	release := f.holdPanel(t)
 	for i, verifier := range primaries {
 		require.True(t, f.revealDuty(verifier, 30))
 		require.False(t, f.revealDuty(verifier, deadline+1))
 		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
 		require.False(t, f.revealDuty(verifier, uint64(30+i)), "done")
 	}
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	release()
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED, 33)
 	require.True(t, f.referenceDuty(c3Addr(0xe1), 40))
 	require.False(t, f.referenceDuty(primaries[0], 40))
 	f.pbReferencePass(t, 40)

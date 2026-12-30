@@ -89,7 +89,7 @@ func (k Keeper) commitDue(ctx context.Context, taskID []byte, round uint32, oper
 			return false
 		}
 		vote, found, err := k.v1GetVote(ctx, taskID, operator)
-		return err == nil && found && len(vote.CommitHash) == 0 && !vote.Missed && v1IsOccupant(panel, vote) && height <= vote.CommitDeadlineHeight
+		return err == nil && found && len(vote.CommitHash) == 0 && !vote.Missed && !vote.Revealed && v1IsOccupant(panel, vote) && height <= vote.CommitDeadlineHeight
 	}
 	if audit, index, ok := k.anchorPanelRoundOf(ctx, taskID, round); ok {
 		clock, open := k.anchorRoundClockFor(ctx, audit, index, taskID, operator, height)

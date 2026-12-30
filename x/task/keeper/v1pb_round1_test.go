@@ -36,62 +36,6 @@ func (f *v1C3Fixture) pbReferencePass(t *testing.T, height uint64) {
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
 }
 
-// 问题 1 and round 2 N2: a backlog pause never spares a false evidence
-// report, whether it arose after it (as a flood of such reports would cause)
-// or was already in force when it was made.
-func TestV1PBR1APauseAfterTheEvidenceReportIsNoExcuse(t *testing.T) {
-	for _, before := range []bool{false, true} {
-		f := newV1C3Fixture(t)
-		primaries := pbPurePanel(t, f)
-		reporter := primaries[0]
-		if before {
-			f.pbPauseBacklog(t)
-		}
-		_, _, err := f.pbReport(20, reporter, pbEvidence)
-		require.NoError(t, err)
-		report, _ := f.pbStored(t, reporter, pbPanel)
-		require.Equal(t, before, report.PanelExcusedAtReport)
-		if !before {
-			f.pbPauseBacklog(t)
-			excused, err := f.keeper.v1PanelExcused(f.ctx, f.panel(t))
-			require.NoError(t, err)
-			require.True(t, excused, "the panel is excused now")
-		}
-		f.pbReferencePass(t, 30)
-		require.Len(t, f.standing(t, reporter).MissedPeriods_30D, 1, "a backlog pause is no excuse (before: %v)", before)
-	}
-}
-
-// 问题 1: the evidence reporter keeps its in-flight slot until the reference
-// group concludes; the genesis accepts that slot and only that one.
-func TestV1PBR1TheEvidenceReporterKeepsItsSlot(t *testing.T) {
-	f := newV1C3Fixture(t)
-	primaries := pbPurePanel(t, f)
-	reporter := primaries[0]
-	require.Equal(t, uint64(1), f.inflight(t, reporter))
-	_, _, err := f.pbReport(20, reporter, pbEvidence)
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), f.inflight(t, reporter))
-	vote, found, err := f.keeper.v1GetVote(f.ctx, f.taskID, reporter)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.True(t, vote.HoldsInflight)
-
-	var exported types.GenesisState
-	require.NoError(t, f.keeper.exportV1C3Genesis(f.ctx, &exported))
-	require.NoError(t, types.ValidateV1C3Genesis(*exported.V1Consequences.V1Panel))
-	// A second held seat on a reference-stage panel is refused.
-	bad := *exported.V1Consequences.V1Panel
-	bad.Votes = append([]types.V1PanelVoteState(nil), bad.Votes...)
-	for i := range bad.Votes {
-		bad.Votes[i].HoldsInflight = !bad.Votes[i].Missed && !bad.Votes[i].Revealed
-	}
-	require.Error(t, types.ValidateV1C3Genesis(bad))
-
-	f.pbReferencePass(t, 30)
-	require.Zero(t, f.inflight(t, reporter))
-}
-
 // 问题 2: a corrupt-material ruling freezes the panel; a commit deadline that
 // falls in the re-upload window charges nobody, and the re-upload reopens a
 // full commit window for the seats.
@@ -152,12 +96,10 @@ func TestV1PBR1ADeferredMissIsChargedInTheReferenceStage(t *testing.T) {
 	f.quietBlocks(t, 23, deadline)
 	report, _ := f.pbStored(t, reporter, pbPanel)
 	require.True(t, report.MissDeferred)
-	// The substitute in seat 0 sends the task to the reference group.
+	// The task is with the reference group when the ruling comes.
 	substitute := f.panel(t).SeatOccupants[0]
 	require.NotEqual(t, reporter, substitute)
-	_, _, err = f.pbReport(deadline+1, substitute, pbEvidence)
-	require.NoError(t, err)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, deadline+1)
 	require.Empty(t, f.standing(t, reporter).MissedPeriods_30D)
 
 	require.NoError(t, f.pbRule(deadline+2, f.builders[0], reporter, pbFalse))
@@ -178,13 +120,14 @@ func TestV1PBR1HolderDisputeCounts(t *testing.T) {
 	_, _, err := f.pbReport(20, primaries[0], pbUnavailable)
 	require.NoError(t, err)
 	require.NoError(t, f.pbRule(21, holder, primaries[0], pbFalse))
-	// Seat 1 reports and is never ruled on; seat 2 sends the task to the
-	// reference group, which concludes.
+	// Seat 1 reports and is never ruled on; seat 2 votes on the material; the
+	// reference group concludes.
 	_, _, err = f.pbReport(22, primaries[1], pbUnavailable)
 	require.NoError(t, err)
 	_, events, err := f.pbReport(23, primaries[2], pbEvidence)
 	require.NoError(t, err)
 	require.False(t, hasEvent(events, "task.v1.EventV1HolderDisputeCounted"))
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, 24)
 	q := &queryServer{k: f.keeper}
 	got, err := q.V1MaterialHolderStats(f.ctx, &types.QueryV1MaterialHolderStatsRequest{HolderBuilder: holder})
 	require.NoError(t, err)
@@ -403,6 +346,7 @@ func TestV1PBR2RecallVoidsTheOpenReportsOnTheOldMaterial(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = f.pbReport(24, primaries[1], pbEvidence)
 	require.NoError(t, err)
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, 25)
 	f.pbReferencePass(t, 100)
 	got, err := (&queryServer{k: f.keeper}).V1MaterialHolderStats(f.ctx, &types.QueryV1MaterialHolderStatsRequest{HolderBuilder: f.builders[0]})
 	require.NoError(t, err)
@@ -468,21 +412,4 @@ func TestV1PBR2AFrozenPanelReleasesItsSlotsAtTheConclusion(t *testing.T) {
 		}
 		require.Zero(t, f.pbRows(t))
 	}
-}
-
-// N3: the evidence reporter's held slot is released when the reference group
-// times out (UNVERIFIED_TIMEOUT), and it is not charged.
-func TestV1PBR2TheHeldSlotIsReleasedAtTheReferenceTimeout(t *testing.T) {
-	f := newV1C3Fixture(t)
-	primaries := pbPurePanel(t, f)
-	reporter := primaries[0]
-	_, _, err := f.pbReport(20, reporter, pbEvidence)
-	require.NoError(t, err)
-	require.Equal(t, uint64(1), f.inflight(t, reporter))
-	deadline := f.panel(t).ReferenceArbDeadlineHeight
-	f.quietBlocks(t, 21, deadline+1)
-	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, f.meta(t).Conclusion)
-	require.Zero(t, f.inflight(t, reporter))
-	require.Empty(t, f.standing(t, reporter).MissedPeriods_30D)
-	require.Zero(t, f.pbRows(t))
 }

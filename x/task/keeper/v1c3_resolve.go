@@ -1,8 +1,10 @@
 package keeper
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	errorsmod "cosmossdk.io/errors"
 	storetypes "cosmossdk.io/store/types"
@@ -13,8 +15,8 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-// V1 protocol, C3: deadlines, the two-thirds aggregation, the reference
-// arbitration and the verification fees of a panel.
+// V1 protocol, C3: deadlines, the majority count and the verification fees of a
+// panel.
 
 // v1JudgeSnapshot freezes the judge configuration of a model (M1).
 func (k Keeper) v1JudgeSnapshot(ctx context.Context, modelID []byte) (types.V1JudgeSnapshotV1, error) {
@@ -56,6 +58,7 @@ func v1SampleOf(vote types.V1PanelVoteState) types.V1Sample {
 		MetricSummary: vote.MetricSummary, PrimaryMetrics: vote.PrimaryMetricsFp_1E6,
 		IsolatedPositionBreach: vote.IsolatedPositionBreach, BillingCheckVerdict: vote.BillingCheckVerdict,
 		VerifiedBillingUnits: vote.VerifiedBillingUnits, IsReference: vote.IsReference,
+		MaterialInvalid: types.V1VoteOnMaterial(vote),
 	}
 }
 
@@ -98,6 +101,8 @@ func (k Keeper) v1PanelDue(ctx context.Context, taskKey types.TaskKey, dueHeight
 		return k.v1PanelConcludeUnverified(ctx, panel, false)
 	}
 	switch panel.Stage {
+	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT:
+		return k.v1PanelUnresolved(ctx, panel, types.V1PanelUnresolvedReasonV1_V1_PANEL_UNRESOLVED_REASON_V1_NO_SEATS)
 	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE:
 		return k.v1PanelConcludeUnverified(ctx, panel, true)
 	case types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING:
@@ -111,7 +116,7 @@ func (k Keeper) v1PanelDue(ctx context.Context, taskKey types.TaskKey, dueHeight
 			return err
 		}
 		for _, vote := range votes {
-			if v1IsOccupant(panel, vote) && len(vote.CommitHash) == 0 && vote.CommitDeadlineHeight <= height {
+			if v1IsOccupant(panel, vote) && len(vote.CommitHash) == 0 && !vote.Revealed && vote.CommitDeadlineHeight <= height {
 				if err := k.v1MissSeat(ctx, &panel, vote, params, height); err != nil {
 					return err
 				}
@@ -206,7 +211,7 @@ func (k Keeper) v1PanelMaybeResolve(ctx context.Context, taskKey types.TaskKey, 
 		return nil
 	}
 	// I4 item 4: the reveal that completes the panel (or the verify deadline)
-	// concludes the audit: aggregation, faults, the reference hand-off or the
+	// concludes the audit: aggregation, faults, waking substitutes or the
 	// settlement and the seat fees. That work is bounded (at most 5 vote rows,
 	// 6 fees, ledgers trimmed to 64) and runs under an infinite gas meter, so
 	// the closing reveal does not pay for the whole panel and no reveal has to
@@ -231,7 +236,12 @@ func (k Keeper) v1PanelResolve(ctx context.Context, panel types.V1PanelAssignmen
 	for i, vote := range revealed {
 		samples[i], verdicts[i] = v1SampleOf(vote), vote.SampleVerdict
 	}
-	agg := cfg.AggregateV1Panel(samples, verdicts, panel.IsReferenceMajority)
+	meta, err := k.V1.AuditMeta.Get(ctx, types.NewTaskKey(panel.TaskId))
+	if err != nil {
+		return err
+	}
+	billed := meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING && !meta.RecheckOpen
+	agg := cfg.AggregateV1Panel(samples, verdicts, billed)
 	excused, err := k.v1PanelExcused(ctx, panel)
 	if err != nil {
 		return err
@@ -243,6 +253,9 @@ func (k Keeper) v1PanelResolve(ctx context.Context, panel types.V1PanelAssignmen
 	// reveals alone, or a tier split alone, is a miss.
 	for _, vote := range unrevealed {
 		vote.Missed = true
+		if v1IsOccupant(panel, vote) {
+			panel.SeatOccupants[vote.SeatIndex] = ""
+		}
 		if err := k.v1ReleaseSeat(ctx, &vote); err != nil {
 			return err
 		}
@@ -257,38 +270,65 @@ func (k Keeper) v1PanelResolve(ctx context.Context, panel types.V1PanelAssignmen
 		}
 	}
 	if !agg.Conclude {
-		oldDue := panel.NextDueHeight
-		if err := k.v1PanelToReference(ctx, &panel, agg.ReferReason, params, height); err != nil {
-			return err
-		}
-		return k.v1SavePanel(ctx, panel, oldDue)
+		return k.v1PanelNoMajority(ctx, panel, params, agg.Short, height)
 	}
-	wrong := make(map[int]bool, len(agg.WrongVoters))
-	for _, index := range agg.WrongVoters {
-		wrong[index] = true
-		if revealed[index].IsReference {
-			continue
-		}
-		if err := k.v1FaultWrongVote(ctx, revealed[index].Verifier, panel.TaskId, revealed[index].CommitHeight, params, height); err != nil {
-			return err
-		}
-	}
-	var paid []types.V1PanelVoteState
-	for index, vote := range revealed {
-		if !wrong[index] {
-			paid = append(paid, vote)
-		}
-	}
-	// H1: the units the agreeing reveals measured (the reference reveals' on
-	// a reference-majority panel); a reveal off by more than the tolerance
-	// sent the task to the reference group or was a wrong vote.
-	return k.v1PanelConclude(ctx, panel, types.V1ConclusionOf(agg.Verdict), paid, "", agg.Units)
+	return k.v1PanelConclude(ctx, panel, types.V1ConclusionOf(agg.Verdict), v1VotesPaid(revealed, agg.Verdict), "", agg.Units)
 }
 
-// v1PanelConcludeUnverified closes a task as UNVERIFIED_TIMEOUT: the
-// reference group did not arbitrate in time (fromReference), or the outage
-// outran the extension allowance. Nobody is judged a wrong voter; every
-// revealed seat is paid (§14). Under material_lock_rule 1 it may conclude
+// v1VotesPaid is the votes that earn the seat fee: those on the side of the verdict. GRAY
+// and HARD_REJECT are one side.
+func v1VotesPaid(votes []types.V1PanelVoteState, verdict types.V1SampleVerdictV1) []types.V1PanelVoteState {
+	const pass = types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS
+	return v1SeatsPaid(slices.DeleteFunc(slices.Clone(votes), func(vote types.V1PanelVoteState) bool {
+		return (vote.SampleVerdict == pass) != (verdict == pass)
+	}))
+}
+
+// v1SeatsPaid is the votes that are paid when there are more than the panel fee has
+// parts: the first panel by seat, then the substitute.
+func v1SeatsPaid(votes []types.V1PanelVoteState) []types.V1PanelVoteState {
+	slices.SortStableFunc(votes, func(a, b types.V1PanelVoteState) int {
+		if a.IsBackup != b.IsBackup {
+			if b.IsBackup {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.SeatIndex, b.SeatIndex)
+	})
+	return votes[:min(len(votes), types.V1PanelPrimarySeats)]
+}
+
+// v1PanelUnresolved ends a task that got no seats in time, or whose votes gave no
+// majority with the substitute heard. The Worker is paid as for any task that nobody
+// could verify, and the seats that voted are paid.
+func (k Keeper) v1PanelUnresolved(ctx context.Context, panel types.V1PanelAssignmentState, reason types.V1PanelUnresolvedReasonV1) error {
+	votes, err := k.v1PanelVotes(ctx, panel.TaskId)
+	if err != nil {
+		return err
+	}
+	valid := uint32(0)
+	for _, vote := range votes {
+		if vote.Revealed {
+			valid++
+		}
+	}
+	if err := k.v1BacklogReferenceTimeout(ctx, panel.ModelId, panel.RequiredEnvClassId); err != nil {
+		return err
+	}
+	if err := emitTypedEvent(ctx, &types.EventV1PanelUnresolved{
+		TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker, ModelId: v1CloneBytes(panel.ModelId), EnvClassId: panel.RequiredEnvClassId,
+		ValidVotes: valid, Reason: reason,
+	}); err != nil {
+		return err
+	}
+	return k.v1PanelConcludeUnverified(ctx, panel, false)
+}
+
+// v1PanelConcludeUnverified closes a task as UNVERIFIED_TIMEOUT: the panel came to no
+// result, a task of the reference stage was not arbitrated in time (fromReference),
+// or the outage outran the extension allowance. Nobody is judged a wrong voter; the
+// revealed seats are paid, three at most. Under material_lock_rule 1 it may conclude
 // MATERIAL_UNAVAILABLE instead, which pays nobody (v1UnresolvedOutcome).
 func (k Keeper) v1PanelConcludeUnverified(ctx context.Context, panel types.V1PanelAssignmentState, fromReference bool) error {
 	outcome, refReported, err := k.v1UnresolvedOutcome(ctx, types.NewTaskKey(panel.TaskId))
@@ -318,7 +358,7 @@ func (k Keeper) v1PanelConcludeUnverified(ctx context.Context, panel types.V1Pan
 		}
 		return k.ApplyV1AuditConclusion(ctx, panel.TaskId, outcome)
 	}
-	return k.v1PanelConclude(ctx, panel, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, paid, "", 0)
+	return k.v1PanelConclude(ctx, panel, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, v1SeatsPaid(paid), "", 0)
 }
 
 // v1PanelConclude pays the seats and, when referenceOperator is set, the

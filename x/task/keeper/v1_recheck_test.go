@@ -715,24 +715,29 @@ func TestRecheckReferenceReports(t *testing.T) {
 		"off: a seat and a reference": {on: 0, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbUnavailable, seats[0])
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats))
 		}},
 		"off: two references": {on: 0, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats), seats[0])
 		}},
 		"on: a seat and a reference": {on: 1, want: true, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbUnavailable, seats[0])
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats))
 		}},
 		"on: two references": {on: 1, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats), seats[0])
 		}},
 		"on: one Verifier twice": {on: 1, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbUnavailable, seats[0])
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, seats[0])
 		}},
 	} {
@@ -771,6 +776,8 @@ func newUnseatedFixture(t *testing.T, n int, change func(*types.VerificationPara
 		draw()
 		f.busy(t, -places)
 	})
+	require.Equal(t, stageAwaitingSeats, f.panel(t).Stage)
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL, 13)
 	require.Empty(t, f.panelOfOrigin(t))
 	require.True(t, f.panel(t).AwaitingReferenceArb)
 	return f

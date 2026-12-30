@@ -805,6 +805,55 @@ func (c *v1Chain) votePanel(task *v1Task, votes map[string]v1Vote) {
 	}
 }
 
+// splitPanel has the three seats commit and two of them reveal, first and then second. A
+// reference seat stays silent, so that substitutes are asked once the reveals end. It
+// returns the two that voted.
+func (c *v1Chain) splitPanel(task *v1Task, first, second v1Vote) []string {
+	t := c.t
+	t.Helper()
+	panel := c.panel(task)
+	var voters []string
+	silent := ""
+	for i, member := range panel.PrimaryVerifiers {
+		vote := first
+		if silent == "" && panel.PrimaryIsReference[i] {
+			silent = member
+		} else {
+			if len(voters) == 1 {
+				vote = second
+			}
+			voters = append(voters, member)
+		}
+		require.NoErrorf(t, c.commitVote(task, c.operatorByAddress(member), vote), "commit of %s", member)
+	}
+	require.Len(t, voters, 2)
+	c.run(1)
+	require.True(t, c.panel(task).EarlyRevealOpen, "the third commitment opens the reveal")
+	require.NoError(t, c.revealVote(task, c.operatorByAddress(voters[0]), first))
+	require.NoError(t, c.revealVote(task, c.operatorByAddress(voters[1]), second))
+	c.runUntil(int(v1cVerify)+5, "the end of the reveals", func() bool {
+		return c.concluded(task) || !c.panel(task).EarlyRevealOpen
+	})
+	return voters
+}
+
+// wokenSubstitute is the substitute that holds a seat of the panel.
+func (c *v1Chain) wokenSubstitute(task *v1Task) realOperator {
+	c.t.Helper()
+	panel := c.panel(task)
+	for _, seat := range panel.SeatOccupants {
+		primary := seat == ""
+		for _, member := range panel.PrimaryVerifiers {
+			primary = primary || seat == member
+		}
+		if !primary {
+			return c.operatorByAddress(seat)
+		}
+	}
+	c.t.Fatalf("no substitute has a seat")
+	return realOperator{}
+}
+
 // ---- money --------------------------------------------------------------------------
 
 func (c *v1Chain) moduleBalance(module string) uint64 {
@@ -929,94 +978,65 @@ func TestV1ChainIntegration(t *testing.T) {
 	require.True(t, settled, "an unsampled task settles in its draw block")
 	c.requireConserved(sessionA, sessionB)
 
-	// ---- 3. the reference group times out: closed unverified, paid as usual ----
+	// ---- 3. the votes give no majority and no substitute votes: closed unverified, paid as usual ----
 	timeout := c.dispatchTask(c.users[0], sessionA, c.workers[1])
 	c.run(1)
 	c.receipt(timeout)
 	require.True(t, c.drawn(timeout).Sampled)
 	c.runUntil(10, "the panel", func() bool { return c.hasPanel(timeout) })
-	panel = c.panel(timeout)
 	c.attest(timeout)
-	// The two reference seats disagree beyond the deviation tolerance: no
-	// two-thirds agreement, so the reference group must arbitrate.
-	votes := map[string]v1Vote{}
-	for i, member := range panel.PrimaryVerifiers {
-		votes[member] = v1PassVote()
-		if i == 1 {
-			votes[member] = v1Vote{mean: 200_000, billing: tasktypes.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, units: v1cGenerated}
-		}
-	}
-	c.votePanel(timeout, votes)
-	c.run(1)
-	require.False(t, c.concluded(timeout))
-	arb := c.panel(timeout)
-	require.True(t, arb.AwaitingReferenceArb, "a split panel goes to the reference group")
-	t.Logf("reference arbitration requested at %d, reason %s, deadline %d", arb.ReferenceRequestedHeight, arb.ReferenceArbReason, arb.ReferenceArbDeadlineHeight)
-	backlog := c.backlog()
-	require.Equal(t, uint64(1), backlog.RefArbInflight)
-	c.runUntil(int(v1cReference)+20, "the reference timeout", func() bool { return c.concluded(timeout) })
+	c.splitPanel(timeout, v1PassVote(), v1HardRejectVote())
+	require.False(t, c.concluded(timeout), "one vote to one goes on with a substitute")
+	t.Logf("substitute %s woken at %d", c.wokenSubstitute(timeout).address, c.height)
+	require.Equal(t, uint64(1), c.backlog().RefArbInflight)
+	c.runUntil(int(v1cBackupCommit+tasktypes.V1RevealMarginBlocks)+10, "the end of the substitute's window", func() bool { return c.concluded(timeout) })
 	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, c.meta(timeout).Conclusion)
 	_, settled = c.settlement(timeout.realTask)
-	require.True(t, settled, "a reference timeout settles the task as usual")
+	require.True(t, settled, "an unverified order settles as usual")
 	require.Zero(t, c.backlog().RefArbInflight)
-	require.Empty(t, c.pendingVerifierPenalties(), "a reference timeout judges nobody")
+	require.Empty(t, c.pendingVerifierPenalties(), "nobody is judged")
 	t.Logf("backlog after the timeout %+v", c.backlog())
 	c.requireConserved(sessionA, sessionB)
-	timeoutPanel := panel
 
-	// ---- 3b. an independent seat votes against both references: PASS, and the wrong vote is slashed after the publication window ----
-	wrong := c.dispatchTask(c.users[0], sessionA, c.workers[1])
+	// ---- 3b. one seat votes against the two others: PASS, and its vote costs nothing ----
+	minority := c.dispatchTask(c.users[0], sessionA, c.workers[1])
 	c.run(1)
-	c.receiptWith(wrong, true)
-	wrongMeta := c.drawn(wrong)
-	require.True(t, wrongMeta.Sampled, "an operations-forced audit is always drawn")
-	require.Equal(t, tasktypes.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_OPS_FORCE, wrongMeta.TriggerKind)
-	c.runUntil(10, "the panel", func() bool { return c.hasPanel(wrong) })
-	panel = c.panel(wrong)
-	c.attest(wrong)
-	votes = c.allVotes(wrong, v1PassVote())
-	var wrongVoter string
-	for i, member := range panel.PrimaryVerifiers {
-		if !panel.PrimaryIsReference[i] {
-			wrongVoter = member
-			votes[member] = v1HardRejectVote()
-		}
-	}
-	require.NotEmpty(t, wrongVoter)
-	wrongBondBefore := c.bond(wrongVoter)
-	c.votePanel(wrong, votes)
-	c.runUntil(20, "the conclusion", func() bool { return c.concluded(wrong) })
-	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(wrong).Conclusion, "the two agreeing references conclude")
-	penalties := c.pendingVerifierPenalties()
-	require.Len(t, penalties, 1, "the independent seat that deviated from both references voted wrongly")
-	require.Equal(t, wrongVoter, penalties[0].Verifier)
-	t.Logf("pending verifier penalty %+v", penalties[0])
-	require.Equal(t, wrongBondBefore.ActiveBond, c.bond(wrongVoter).ActiveBond, "the wrong-vote slash waits for the publication window")
+	c.receiptWith(minority, true)
+	minorityMeta := c.drawn(minority)
+	require.True(t, minorityMeta.Sampled, "an operations-forced audit is always drawn")
+	require.Equal(t, tasktypes.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_OPS_FORCE, minorityMeta.TriggerKind)
+	c.runUntil(10, "the panel", func() bool { return c.hasPanel(minority) })
+	c.attest(minority)
+	votes := c.allVotes(minority, v1PassVote())
+	minorityVoter := c.independentSeat(minority)
+	votes[minorityVoter] = v1HardRejectVote()
+	minorityBond := c.bond(minorityVoter).ActiveBond
+	c.votePanel(minority, votes)
+	c.runUntil(20, "the conclusion", func() bool { return c.concluded(minority) })
+	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(minority).Conclusion, "two equal votes conclude")
+	require.Empty(t, c.pendingVerifierPenalties(), "the vote of the minority is not charged")
 	c.requireConserved(sessionA, sessionB)
 
-	// ---- 3c. the reference group arbitrates in time ----
-	arbitrated := c.dispatchTask(c.users[0], sessionA, c.workers[1])
+	// ---- 3c. a substitute decides ----
+	decided := c.dispatchTask(c.users[0], sessionA, c.workers[1])
 	c.run(1)
-	c.receiptWith(arbitrated, true)
-	require.True(t, c.drawn(arbitrated).Sampled)
-	c.runUntil(10, "the panel", func() bool { return c.hasPanel(arbitrated) })
-	panel = c.panel(arbitrated)
-	c.attest(arbitrated)
-	votes = c.allVotes(arbitrated, v1PassVote())
-	votes[panel.PrimaryVerifiers[1]] = v1Vote{mean: 200_000, billing: tasktypes.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, units: v1cGenerated}
-	c.votePanel(arbitrated, votes)
+	c.receiptWith(decided, true)
+	require.True(t, c.drawn(decided).Sampled)
+	c.runUntil(10, "the panel", func() bool { return c.hasPanel(decided) })
+	c.attest(decided)
+	c.splitPanel(decided, v1PassVote(), v1HardRejectVote())
+	substitute := c.wokenSubstitute(decided)
+	substituteEarned := c.earned(substitute.address)
+	require.NoError(t, c.commitVote(decided, substitute, v1PassVote()))
 	c.run(1)
-	require.True(t, c.panel(arbitrated).AwaitingReferenceArb)
-	referee := c.references[2]
-	refereeEarned := c.earned(referee.address)
-	c.mustExec(&tasktypes.MsgSubmitReferenceVerdict{TaskId: arbitrated.id, ReferenceOperator: referee.address,
-		MetricSummary: v1PassVote().summary(), BillingCheckVerdict: tasktypes.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED,
-		VerifiedBillingUnits: v1cGenerated, EvidenceDigest: realHash("reference-evidence", arbitrated.id)}, nil)
-	require.True(t, c.concluded(arbitrated), "the first valid reference verdict concludes")
-	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(arbitrated).Conclusion)
+	require.True(t, c.panel(decided).EarlyRevealOpen, "its commitment opens the reveals")
+	require.NoError(t, c.revealVote(decided, substitute, v1PassVote()))
+	c.runUntil(5, "the conclusion", func() bool { return c.concluded(decided) })
+	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(decided).Conclusion)
+	require.Zero(t, c.backlog().RefArbInflight)
 	c.run(2)
-	t.Logf("referee earned %d -> %d", refereeEarned, c.earned(referee.address))
-	require.Greater(t, c.earned(referee.address), refereeEarned, "the reference group is paid its arbitration fee")
+	t.Logf("substitute earned %d -> %d", substituteEarned, c.earned(substitute.address))
+	require.Greater(t, c.earned(substitute.address), substituteEarned, "the vote of a substitute is paid")
 	c.requireConserved(sessionA, sessionB)
 
 	// ---- 3d. a consistent gray verdict: refunded, not settled ----
@@ -1096,15 +1116,9 @@ func TestV1ChainIntegration(t *testing.T) {
 	c.runUntil(int(2*v1cPeriod), "the honest Worker's batch payout", func() bool { return c.earned(c.workers[0].address) > 0 })
 	t.Logf("honest Worker earned %d by height %d; verifier arrears rows left %d; audit pool %d",
 		c.earned(c.workers[0].address), c.height, c.arrearsCount(), c.moduleBalance(tasktypes.AuditPoolModuleName))
-	for _, member := range timeoutPanel.PrimaryVerifiers {
-		t.Logf("timed-out panel member %s earned %d", member, c.earned(member))
-		require.NotZero(t, c.earned(member), "a seat that revealed is paid even when the reference group times out")
-	}
-	require.Empty(t, c.pendingVerifierPenalties(), "the wrong-vote slash has run")
-	t.Logf("wrong voter %s bond %d -> %d", wrongVoter, wrongBondBefore.ActiveBond, c.bond(wrongVoter).ActiveBond)
-	require.Less(t, c.bond(wrongVoter).ActiveBond, wrongBondBefore.ActiveBond, "the wrong vote is slashed after the publication window")
-	// The user of the unverified order kept the verify share, so the pool pays the seats
-	// of that order out of what later orders bring in.
+	require.Empty(t, c.pendingVerifierPenalties())
+	require.Equal(t, minorityBond, c.bond(minorityVoter).ActiveBond, "the minority keeps its bond")
+	// The pool pays the seats it still owes out of what later orders bring in.
 	for i := 0; i < 4 && c.arrearsCount() > 0; i++ {
 		order := c.dispatchTask(c.users[0], sessionA, c.workers[0])
 		c.run(1)

@@ -184,7 +184,7 @@ func TestV1ChainAdmissionCheck(t *testing.T) {
 
 	for _, worker := range []realOperator{wrong, silent, lost} {
 		refused(worker, "no pass, no order")
-		require.NoError(t, c.requestCheck(worker), "it may try again")
+		c.runUntil(700, "the height from which it may try again", func() bool { return c.requestCheck(worker) == nil })
 	}
 
 	// ---- in the draw ----
