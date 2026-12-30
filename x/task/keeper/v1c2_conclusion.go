@@ -309,8 +309,7 @@ func (k Keeper) v1OpenEscalation(ctx context.Context, params types.TaskParamsV1,
 		PhaseDeadlineHeight: deadline, TargetOrders: params.Verification.EscalationOrders, ModelId: append([]byte(nil), modelID...),
 	}
 	if params.Verification.FreezeOn() {
-		escalation.WindowBlocks, escalation.SupplementBlocks = params.Verification.EscalationWindowBlocks, params.Verification.EscalationSupplementBlocks
-		escalation.ExtensionsMax = params.Verification.EscalationExtensionsMax
+		escalation = withFreezeTerms(escalation, params.Verification)
 	}
 	if err := k.v1SetEscalation(ctx, worker, escalation); err != nil {
 		return err

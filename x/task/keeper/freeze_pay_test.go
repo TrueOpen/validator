@@ -329,78 +329,83 @@ func TestFreezeRandomSteps(t *testing.T) {
 			random := rand.New(rand.NewSource(seed))
 			f := newFreezeFixture(t, 4, nil)
 			f.passes(t, f.origin, c3Pass())
-			kinds := []types.FreezeCauseKindV1{freezeHardReject, freezeMaterial, freezeDispatch, freezeEquivocation}
-			next, settled := byte(100), 0
-			for step := 0; step < 2_500; step++ {
-				_, frozen := f.freeze(t)
-				earned := f.st.earnings[f.worker]
-				held, err := f.keeper.workerPayHeld(f.ctx, f.workerKey(t))
-				require.NoError(t, err)
-				ran := false
-				switch random.Intn(12) {
-				case 0:
-					cause := types.FreezeCauseV1{Kind: kinds[random.Intn(len(kinds))], TaskId: bytes32(byte(random.Intn(20) + 1))}
-					require.NoError(t, f.keeper.addFreezeCause(f.at(int64(f.last)), f.worker, cause, f.last))
-				case 1, 2:
-					end := []types.FreezeCauseEndV1{freezeCleared, freezeWithdrawn}[random.Intn(2)]
-					kind := kinds[random.Intn(len(kinds))]
-					require.NoError(t, f.keeper.closeCauses(f.at(int64(f.last)), f.workerKey(t), end, f.last, func(c types.FreezeCauseV1) bool { return c.Kind == kind }))
-				case 3:
-					f.moveClock(t, uint64(random.Intn(100_000)))
-				case 4:
-					if effects := f.pendingEffects(t); len(effects) != 0 {
-						f.withdraw(t, effects[0])
-					} else if random.Intn(4) == 0 {
-						f.cheat(t, f.orders[0])
-					}
-				case 5:
-					if settled < 60 {
-						settled++
-						next++
-						f.settleLate(t, []byte{next, byte(settled)})
-					}
-				case 6:
-					id := f.orders[random.Intn(len(f.orders))]
-					if status := f.pay(t, id); random.Intn(8) == 0 && (status == payBatchDue || status == payLateDue) {
-						require.NoError(t, f.keeper.refundEquivocalOrder(f.at(int64(f.last)), types.NewTaskKey(id)))
-					}
-				case 7:
-					if step%10 == 0 {
-						f.requireFreezeRoundTrip(t, fmt.Sprint("step ", step))
-					}
-				default:
-					ran = true
-					f.run(t, f.last+1)
-				}
-				if !ran || (frozen || held) && f.stillHeld(t) {
-					require.Equal(t, earned, f.st.earnings[f.worker], "step %d", step)
-				}
-				require.NoError(t, types.ValidateFreezeGenesis(f.freezeGenesis(t)), "step %d", step)
-				f.requireSound(t)
-			}
-			for _, effect := range f.pendingEffects(t) {
-				f.withdraw(t, effect)
-			}
-			require.NoError(t, f.keeper.closeCauses(f.at(int64(f.last)), f.workerKey(t), freezeCleared, f.last, func(types.FreezeCauseV1) bool { return true }))
-			f.moveClock(t, types.RecommendedFreezeMinSeconds)
-			f.until(t, "not everything was paid", func() bool {
-				for _, id := range f.orders {
-					if !types.OrderPayFinal(f.pay(t, id)) {
-						return false
-					}
-				}
-				return true
-			})
-			paid := uint64(0)
-			for _, id := range append([][]byte{f.origin}, f.orders...) {
-				if f.pay(t, id) == payPaid {
-					paid += v1WorkerNet
-				}
-			}
-			require.Equal(t, paid, f.st.earnings[f.worker])
-			require.Zero(t, f.bank.module(shared.TaskChallengeEffectModuleName))
+			f.randomFreezeSteps(t, random, 2_500)
 		})
 	}
+}
+
+func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int) {
+	t.Helper()
+	kinds := []types.FreezeCauseKindV1{freezeHardReject, freezeMaterial, freezeDispatch, freezeEquivocation}
+	next, settled := byte(100), 0
+	for step := 0; step < steps; step++ {
+		_, frozen := f.freeze(t)
+		earned := f.st.earnings[f.worker]
+		held, err := f.keeper.workerPayHeld(f.ctx, f.workerKey(t))
+		require.NoError(t, err)
+		ran := false
+		switch random.Intn(12) {
+		case 0:
+			cause := types.FreezeCauseV1{Kind: kinds[random.Intn(len(kinds))], TaskId: bytes32(byte(random.Intn(20) + 1))}
+			require.NoError(t, f.keeper.addFreezeCause(f.at(int64(f.last)), f.worker, cause, f.last))
+		case 1, 2:
+			end := []types.FreezeCauseEndV1{freezeCleared, freezeWithdrawn}[random.Intn(2)]
+			kind := kinds[random.Intn(len(kinds))]
+			require.NoError(t, f.keeper.closeCauses(f.at(int64(f.last)), f.workerKey(t), end, f.last, func(c types.FreezeCauseV1) bool { return c.Kind == kind }))
+		case 3:
+			f.moveClock(t, uint64(random.Intn(100_000)))
+		case 4:
+			if effects := f.pendingEffects(t); len(effects) != 0 {
+				f.withdraw(t, effects[0])
+			} else if random.Intn(4) == 0 {
+				f.cheat(t, f.orders[0])
+			}
+		case 5:
+			if settled < 60 {
+				settled++
+				next++
+				f.settleLate(t, []byte{next, byte(settled)})
+			}
+		case 6:
+			id := f.orders[random.Intn(len(f.orders))]
+			if status := f.pay(t, id); random.Intn(8) == 0 && (status == payBatchDue || status == payLateDue) {
+				require.NoError(t, f.keeper.refundEquivocalOrder(f.at(int64(f.last)), types.NewTaskKey(id)))
+			}
+		case 7:
+			if step%10 == 0 {
+				f.requireFreezeRoundTrip(t, fmt.Sprint("step ", step))
+			}
+		default:
+			ran = true
+			f.run(t, f.last+1)
+		}
+		if !ran || (frozen || held) && f.stillHeld(t) {
+			require.Equal(t, earned, f.st.earnings[f.worker], "step %d", step)
+		}
+		require.NoError(t, types.ValidateFreezeGenesis(f.freezeGenesis(t)), "step %d", step)
+		f.requireSound(t)
+	}
+	for _, effect := range f.pendingEffects(t) {
+		f.withdraw(t, effect)
+	}
+	require.NoError(t, f.keeper.closeCauses(f.at(int64(f.last)), f.workerKey(t), freezeCleared, f.last, func(types.FreezeCauseV1) bool { return true }))
+	f.moveClock(t, types.RecommendedFreezeMinSeconds)
+	f.until(t, "not everything was paid", func() bool {
+		for _, id := range f.orders {
+			if !types.OrderPayFinal(f.pay(t, id)) {
+				return false
+			}
+		}
+		return true
+	})
+	paid := uint64(0)
+	for _, id := range append([][]byte{f.origin}, f.orders...) {
+		if f.pay(t, id) == payPaid {
+			paid += v1WorkerNet
+		}
+	}
+	require.Equal(t, paid, f.st.earnings[f.worker])
+	require.Zero(t, f.bank.module(shared.TaskChallengeEffectModuleName))
 }
 
 func (f *rcFixture) stillHeld(t *testing.T) bool {

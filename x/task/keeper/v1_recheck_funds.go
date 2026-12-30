@@ -100,7 +100,14 @@ func (k Keeper) v1RecheckBatch(ctx context.Context, order types.RecheckOrderStat
 	if errIsNotFound(err) {
 		return batch, key, false, nil
 	}
-	return batch, key, err == nil && batch.RecheckHeldCount != 0, err
+	if err != nil || !freezeRuleBatch(batch) {
+		return batch, key, err == nil && batch.RecheckHeldCount != 0, err
+	}
+	member, err := k.WorkerBatchTask.Get(ctx, types.NewTaskKey(order.TaskId))
+	if errIsNotFound(err) {
+		return batch, key, false, nil
+	}
+	return batch, key, err == nil && member.PayStatus == payRecheckHeld, err
 }
 
 func (k Keeper) v1RecheckHoldingLive(ctx context.Context, order types.RecheckOrderState) (bool, error) {

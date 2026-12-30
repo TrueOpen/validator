@@ -338,7 +338,6 @@ func TestFreezeEscalationStandsStillForAPenalty(t *testing.T) {
 func (f *rcFixture) escalationGenesis(t *testing.T) types.GenesisState {
 	t.Helper()
 	genesis := f.freezeGenesis(t)
-	genesis.V1Consequences.MinerEscalations = allValues(t, f, f.keeper.V1C2.Escalation)
 	require.NoError(t, f.keeper.checkEscalations(f.ctx, genesis))
 	return genesis
 }

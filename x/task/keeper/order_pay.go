@@ -33,12 +33,13 @@ const (
 	payRecheckHeld = types.OrderPayStatusV1_ORDER_PAY_STATUS_V1_RECHECK_HELD
 	payPaid        = types.OrderPayStatusV1_ORDER_PAY_STATUS_V1_PAID
 	payRefunded    = types.OrderPayStatusV1_ORDER_PAY_STATUS_V1_REFUNDED
+	payForfeited   = types.OrderPayStatusV1_ORDER_PAY_STATUS_V1_FORFEITED
 
 	workerOrderPayDomainV1 = "TRUEOPEN_WORKER_ORDER_PAY_V1"
 	refundsOwedPerBlock    = 16
 )
 
-// freezeRuleBatch reports a batch created under freeze_rule 1.
+// freezeRuleBatch reports a batch under freeze_rule 1.
 func freezeRuleBatch(batch types.WorkerBatchState) bool { return batch.Created != nil }
 
 // batchHoldsFunds reports money of a batch, or an order of it, that is not at its end.
@@ -83,7 +84,7 @@ func orderPayStatus(member types.WorkerBatchTaskState, batch types.WorkerBatchSt
 
 // orderPayMoves are the steps moveOrderPay takes.
 var orderPayMoves = map[types.OrderPayStatusV1][]types.OrderPayStatusV1{
-	payOpen:        {payBatchDue, payLateDue, payRefunded},
+	payOpen:        {payBatchDue, payLateDue, payRefunded, payForfeited},
 	payBatchDue:    {payRecheckHeld, payRefunded},
 	payLateDue:     {payRecheckHeld, payRefunded, payPaid},
 	payRecheckHeld: {payBatchDue, payLateDue, payRefunded},
@@ -146,6 +147,13 @@ func adjustBatchBucket(batch *types.WorkerBatchState, from, status types.OrderPa
 			return adjustAmount(&batch.RecheckRefundedAmount, net, add)
 		}
 		return adjustAmount(&batch.OtherRefundedAmount, net, add)
+	case payForfeited:
+		forfeited := &batch.ForfeitedAmount
+		if err := adjustAmount(&forfeited, net, add); err != nil {
+			return err
+		}
+		batch.ForfeitedAmount = *forfeited
+		return nil
 	default:
 		return nil
 	}
@@ -194,7 +202,8 @@ func emitOrderPay(ctx context.Context, taskKey types.TaskKey, worker string, per
 
 // closeOrderPay is closeWorkerBatchTask under freeze_rule 1: the order is settled and
 // what it earned waits in the batch, or for a payment of its own when the batch is paid
-// already. No batch is forfeited: that is up to the penalty of the Worker.
+// already. No batch is forfeited: that is up to the penalty of the Worker. An order of a
+// batch that was forfeited before the chain had the rule goes the same way as the batch.
 func (k Keeper) closeOrderPay(ctx context.Context, key collections.Pair[types.AddrKey, uint64], member types.WorkerBatchTaskState, batch types.WorkerBatchState, workerNet uint64, audited bool, height uint64) error {
 	if member.Final {
 		if member.PayStatus != payOpen {
@@ -220,8 +229,11 @@ func (k Keeper) closeOrderPay(ctx context.Context, key collections.Pair[types.Ad
 		to = payRefunded
 	case batch.Status == batchSettled:
 		to = payLateDue
-	case workerBatchEnded(batch.Status):
-		return errorsmod.Wrap(types.ErrInvariantBroken, "a batch is forfeited under freeze_rule 1")
+	case workerBatchForfeited(batch.Status):
+		to = payForfeited
+		if err := k.v1ForfeitToSecurityFund(ctx, workerNet); err != nil {
+			return err
+		}
 	}
 	if err := k.moveOrderPay(ctx, key, &member, &batch, to); err != nil {
 		return err

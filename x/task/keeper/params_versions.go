@@ -77,7 +77,10 @@ func (k Keeper) paramsAtHeight(ctx context.Context, height uint64) (types.TaskPa
 
 func (k Keeper) paramsOfRow(ctx context.Context, pointers collections.Map[types.Hash32Key, uint64], key types.Hash32Key) (types.TaskParamsV1, error) {
 	params, _, err := k.paramsOfRowVersion(ctx, pointers, key)
-	return params, err
+	if err != nil {
+		return params, err
+	}
+	return k.underFreezeRule(ctx, params)
 }
 
 func (k Keeper) paramsOfRowVersion(ctx context.Context, pointers collections.Map[types.Hash32Key, uint64], key types.Hash32Key) (types.TaskParamsV1, uint64, error) {
@@ -92,7 +95,8 @@ func (k Keeper) paramsOfRowVersion(ctx context.Context, pointers collections.Map
 	return params, version, err
 }
 
-// ParamsForTask returns the parameters frozen when a Task was accepted.
+// ParamsForTask returns the parameters frozen when a Task was accepted. The fields of
+// freeze_rule 1 are the exception: a chain that switches to it does so for every task.
 func (k Keeper) ParamsForTask(ctx context.Context, key types.TaskKey) (types.TaskParamsV1, error) {
 	return k.paramsOfRow(ctx, k.TaskParamsVersion, key)
 }

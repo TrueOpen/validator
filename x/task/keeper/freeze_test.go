@@ -283,6 +283,7 @@ func (f *rcFixture) freezeGenesis(t *testing.T) types.GenesisState {
 	genesis.WorkerBatches = allValues(t, f, f.keeper.WorkerBatch)
 	genesis.WorkerBatchTasks = allValues(t, f, f.keeper.WorkerBatchTask)
 	genesis.TaskAuditMetas = allValues(t, f, f.keeper.V1.AuditMeta)
+	genesis.V1Consequences.MinerEscalations = allValues(t, f, f.keeper.V1C2.Escalation)
 	genesis.V1Consequences.PendingCheatEffects, err = collectMapValues(f.ctx, f.keeper.V1C2.PendingEffect)
 	require.NoError(t, err)
 	return genesis

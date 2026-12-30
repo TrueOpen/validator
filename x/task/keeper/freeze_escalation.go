@@ -31,6 +31,13 @@ func freezeRuleEscalation(escalation types.MinerEscalationState) bool {
 	return escalation.WindowBlocks != 0
 }
 
+// withFreezeTerms gives an escalation the parameters it keeps to its end.
+func withFreezeTerms(escalation types.MinerEscalationState, v types.VerificationParamsV1) types.MinerEscalationState {
+	escalation.WindowBlocks, escalation.SupplementBlocks = v.EscalationWindowBlocks, v.EscalationSupplementBlocks
+	escalation.ExtensionsMax = v.EscalationExtensionsMax
+	return escalation
+}
+
 // returnFreezeSlot gives the slot of an order back that says nothing about the Worker.
 func (k Keeper) returnFreezeSlot(ctx context.Context, worker types.AddrKey, escalation types.MinerEscalationState, height uint64) error {
 	if escalation.DrawnOrders > 0 {

@@ -237,7 +237,8 @@ func validateBatchFunds(gs GenesisState) error {
 		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_RECHECK_HELD:
 			sum.held++
 			sum.recheck, overflow = shared.CheckedAddUint64(sum.recheck, net)
-		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_PAID, OrderPayStatusV1_ORDER_PAY_STATUS_V1_REFUNDED:
+		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_PAID, OrderPayStatusV1_ORDER_PAY_STATUS_V1_REFUNDED,
+			OrderPayStatusV1_ORDER_PAY_STATUS_V1_FORFEITED:
 		default:
 			return fmt.Errorf("worker_batch_tasks[%d].pay_status is not supported", i)
 		}
@@ -250,8 +251,9 @@ func validateBatchFunds(gs GenesisState) error {
 		funds[key] = sum
 	}
 	for i, batch := range gs.WorkerBatches {
-		if batch.Created == nil || batch.ReviewHeldAmount != nil || batch.PendingCheatHoldCount != 0 || len(batch.ForfeitingTaskId) != 0 ||
-			batch.Status == WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT || batch.Status == WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT {
+		// A batch can only have been forfeited before the chain had the rule.
+		forfeited := batch.Status == WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT || batch.Status == WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT
+		if batch.Created == nil || batch.ReviewHeldAmount != nil || batch.PendingCheatHoldCount != 0 || (len(batch.ForfeitingTaskId) != 0 && !forfeited) {
 			return fmt.Errorf("worker_batches[%d] is not one of freeze_rule %d", i, FreezeRuleHold)
 		}
 		total, amounts := uint64(0), [8]uint64{}

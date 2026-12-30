@@ -68,6 +68,17 @@ func (p TaskParamsV1) WithRecommendedFreeze(reviewAuthority string) TaskParamsV1
 	return p
 }
 
+// WithFreezeOf takes fields 253-264 from other.
+func (v VerificationParamsV1) WithFreezeOf(other VerificationParamsV1) VerificationParamsV1 {
+	v.FreezeRule, v.FreezeMinSeconds, v.FreezeMaxSeconds = other.FreezeRule, other.FreezeMinSeconds, other.FreezeMaxSeconds
+	v.FreezeStopDispatchLeadSeconds, v.FreezeInflightCap = other.FreezeStopDispatchLeadSeconds, other.FreezeInflightCap
+	v.FreezeBlockGapMaxSeconds, v.FreezeOutageCreditMaxSeconds = other.FreezeBlockGapMaxSeconds, other.FreezeOutageCreditMaxSeconds
+	v.FreezeSweepOrdersPerBlock, v.CheatTombstoneAt = other.FreezeSweepOrdersPerBlock, other.CheatTombstoneAt
+	v.SettlementReviewSeconds, v.SettlementReviewWarningSeconds = other.SettlementReviewSeconds, other.SettlementReviewWarningSeconds
+	v.SettlementReviewAuthority = other.SettlementReviewAuthority
+	return v
+}
+
 // FreezeTerms is the part of the parameters that a freeze keeps from its start.
 func (v VerificationParamsV1) FreezeTerms() FreezeTermsV1 {
 	return FreezeTermsV1{
@@ -156,15 +167,15 @@ func (v VerificationParamsV1) validateFreeze() error {
 	return err
 }
 
-// CheckFreezeRuleChange refuses a change of what only genesis sets: batches and
-// penalties of the other rule would have no way to their end, and one clock measures
-// every freeze.
+// CheckFreezeRuleChange refuses a change of what governance cannot set: only genesis, or
+// an upgrade that converts the batches and penalties of the other rule, switches the
+// rule, and one clock measures every freeze.
 func CheckFreezeRuleChange(current, next VerificationParamsV1) error {
 	if current.FreezeRule != next.FreezeRule {
-		return fmt.Errorf("verification.freeze_rule is set by genesis only")
+		return fmt.Errorf("verification.freeze_rule is set by genesis or an upgrade only")
 	}
 	if current.FreezeBlockGapMaxSeconds != next.FreezeBlockGapMaxSeconds {
-		return fmt.Errorf("verification.freeze_block_gap_max_seconds is set by genesis only")
+		return fmt.Errorf("verification.freeze_block_gap_max_seconds is set by genesis or an upgrade only")
 	}
 	return nil
 }
