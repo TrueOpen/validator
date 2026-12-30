@@ -103,6 +103,9 @@
 - **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
   `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
   what a node earns and stays a parameter of the genesis and of governance.
+- **A mainnet genesis gives five days to fix a failing end-block step.** The check refuses a
+  `max_end_block_step_failure_seconds` below 432000. At zero, the default, the chain stops
+  after 100 failing blocks. The values of a mainnet that a genesis seed fills in have it.
 
 - **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
   any address against a deposit reference, which counts once. A mint above `mint_limit`,
