@@ -46,8 +46,8 @@ import (
 //     for this block stays within Phase0ParamsV1.max_bypass_gas_per_block. The
 //     signers of custody accounts are counted apart, against a total of their own,
 //     and what is urgent for one of these accounts against a total of that account;
-//   - a compensation claim is alone in the transaction and would be registered in the
-//     next block (freeClaimsDue).
+//   - a compensation claim, or a request to stop or resume the orders of a Worker, is alone
+//     in the transaction and would change something in the next block (freeOnlyWhenDue).
 //
 // A near miss is never an error: the transaction is simply not exempt and the
 // ordinary fee rule applies (a zero-fee transaction is then refused in CheckTx
@@ -76,6 +76,7 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/task.v1.MsgClaimDispatchCompensation":   v1FeeRoleWorker,
 	"/task.v1.MsgSubmitSignedMaterialReceipt": v1FeeRoleWorker,
 	"/task.v1.MsgRegisterAuditMaterial":       v1FeeRoleWorker,
+	"/task.v1.MsgSetWorkerServicePause":       v1FeeRoleWorker,
 	"/task.v1.MsgSubmitInferReceipt":          v1FeeRoleWorker | v1FeeRoleBuilder,
 	// Verifier
 	"/task.v1.MsgSubmitVerifyCommit":     v1FeeRoleVerifier,
@@ -310,7 +311,7 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 	if candidate.gasWanted == 0 || candidate.gasWanted > maxGas {
 		return none, false
 	}
-	if !freeClaimsDue(policyContext(ctx), d.builder, tx) {
+	if !freeOnlyWhenDue(policyContext(ctx), d.builder, tx) {
 		return none, false
 	}
 	return candidate, true

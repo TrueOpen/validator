@@ -64,6 +64,7 @@ func TestWhichStopsExcludeCompensation(t *testing.T) {
 		{name: "late submission, rule", reasons: late, rule: true, wantReceipt: true},
 		{name: "timeout, rule", reasons: timeout, rule: true, wantReceipt: true},
 		{name: "end of a freeze, rule", reasons: hubtypes.WorkerPauseReasonFreezeEnding, rule: true, wantReceipt: true},
+		{name: "asked for by the Worker, rule", reasons: hubtypes.WorkerPauseReasonOperator, rule: true, wantReceipt: true},
 		{name: "with another stop", reasons: timeout | hubtypes.WorkerPauseReasonPendingCheat, rule: true, wantReceipt: true},
 		{name: "with a bond below the order multiple", reasons: timeout, rule: true, belowOrder: true, wantReceipt: true},
 		{name: "no bond of its own", reasons: late, rule: true, waived: 4_000_000, wantReceipt: true},

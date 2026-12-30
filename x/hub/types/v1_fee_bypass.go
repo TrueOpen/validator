@@ -38,6 +38,7 @@ var RecommendedV1FeeBypassTypeURLs = []string{
 	"/task.v1.MsgRespondDispatchChallenge",
 	"/task.v1.MsgRevealProbeTask",
 	"/task.v1.MsgSetInfraOutage",
+	"/task.v1.MsgSetWorkerServicePause",
 	"/task.v1.MsgSubmitInferReceipt",
 	"/task.v1.MsgSubmitReferenceVerdict",
 	"/task.v1.MsgSubmitSignedMaterialReceipt",

@@ -235,6 +235,29 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	seed.Economics.IssuanceParams = json.RawMessage(`{"mint_limit":{"atomic_units":"1"},"daily_mint_limit":{"atomic_units":"2"}}`)
 	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
 	require.NoError(t, err)
+
+	// The rule on frozen pay comes from the seed as well.
+	seed.HubParams = json.RawMessage(`{"no_bond":{"waived_bond":{"atomic_units":"1000000000"}}}`)
+	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
+	require.ErrorContains(t, err, "no_bond must be left out")
+	var group struct {
+		Verification map[string]any `json:"verification"`
+	}
+	require.NoError(t, json.Unmarshal(seed.TaskParams, &group))
+	freeze := nodeapp.MainnetFreezeParams(nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams())).Verification
+	for name, value := range map[string]any{
+		"withdraw_hold_max_blocks": fmt.Sprint(freeze.WithdrawHoldMaxBlocks), "penalty_lock_max_blocks": fmt.Sprint(freeze.PenaltyLockMaxBlocks),
+		"freeze_rule": 1, "freeze_min_seconds": "216000", "freeze_max_seconds": "604800", "freeze_stop_dispatch_lead_seconds": "216000",
+		"freeze_inflight_cap": 20, "freeze_block_gap_max_seconds": "60", "freeze_outage_credit_max_seconds": "172800",
+		"freeze_sweep_orders_per_block": 256, "cheat_tombstone_at": 1, "settlement_review_seconds": "2592000",
+		"settlement_review_warning_seconds": []string{"604800", "1814400"}, "settlement_review_authority": freeze.SettlementReviewAuthority,
+	} {
+		group.Verification[name] = value
+	}
+	seed.TaskParams, err = json.Marshal(group)
+	require.NoError(t, err)
+	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
+	require.NoError(t, err)
 }
 
 func TestGenesisSeedEconomicsRefusals(t *testing.T) {

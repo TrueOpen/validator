@@ -65,18 +65,38 @@ func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 	verification.AnchorPanelSize, verification.AnchorPanelThreshold = 3, 2
 	verification.AnchorPanelVoteWindowBlocks, verification.AnchorPublicationWindowBlocks = 1_200, 1_200
 	verification.AnchorListWindowBlocks, verification.AnchorPositionBeaconBlocks = 1_800, 8
-	params.Evidence.MaxEvidenceRetentionBlocks = mainnetEvidenceRetentionBlocks
-	params.Verification.BatchSettlementPeriodBlocks = mainnetMinSettlementBlocks
+	verification.BatchSettlementPeriodBlocks = mainnetMinSettlementBlocks
+	params.Evidence.MaxEvidenceRetentionBlocks = mainnetDayBlocks
+	verification.BatchPublicationWindowBlocks, verification.ProbeRefusalWindowBlocks = mainnetDayBlocks, mainnetDayBlocks
+	verification.CheatRollingWindowBlocks, verification.GrayWatchBlocks, verification.VerifierMissWindowBlocks = mainnetMonthBlocks, mainnetMonthBlocks, mainnetMonthBlocks
+	verification.VerifierWrongVoteWindowBlocks = mainnetWrongVoteWindowBlocks
+	verification.ReferenceWindowBlocks, verification.MinRefBacklogPauseFloor = mainnetReferenceWindowBlocks, 8
+	verification.MaxAuditLifecycleBlocks = mainnetAuditLifecycleBlocks
+	if verification.RecheckOn() {
+		// An order can be rechecked as long as its batch may be unpaid.
+		verification.RecheckMaxOrderAgeBlocks = mainnetMinSettlementBlocks + mainnetDayBlocks + mainnetAuditLifecycleBlocks
+		verification.RecheckHoldMaxBlocks = mainnetAuditLifecycleBlocks
+	}
 	dispatch := &params.Dispatch
 	dispatch.DispatchChallengeWindowBlocks = tasktypes.RecommendedDispatchChallengeWindowBlocks
 	dispatch.DispatchChallengeResponseBlocks = tasktypes.RecommendedDispatchChallengeResponseBlocks
 	dispatch.DispatchCompensationClaimWindowBlocks = mainnetCompensationClaimBlocks
 	dispatch.DispatchCompensationRebuttalBlocks = mainnetCompensationRebuttalBlocks
-	params.Verification.CheatRollingWindowBlocks = mainnetCheatWindowBlocks
 	params.Verification.TransitionCheatSlashTier1Bps = mainnetCheatSlashBps[0]
 	params.Verification.TransitionCheatSlashTier2Bps = mainnetCheatSlashBps[1]
 	params.Verification.TransitionCheatSlashTier3Bps = mainnetCheatSlashBps[2]
 	params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(custodytypes.FoundationCustodyID).String()
+	return params
+}
+
+// MainnetFreezeParams turns on the rule that freezes, reviews and forfeits the unpaid orders
+// of a Worker, and changes nothing else. params need the rules that it requires, which
+// WithTimeoutFaultsRecorded sets. Those who review the penalties of a Worker decide its
+// orders as well. MainnetTaskParams leaves the rule off.
+func MainnetFreezeParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
+	v := &params.Verification
+	*v = v.WithFreezeOf(params.WithRecommendedFreeze(v.CheatReviewAuthority).Verification)
+	v.WithdrawHoldMaxBlocks, v.PenaltyLockMaxBlocks = max(v.WithdrawHoldMaxBlocks, mainnetWithdrawHoldBlocks), max(v.PenaltyLockMaxBlocks, mainnetPenaltyLockBlocks)
 	return params
 }
 

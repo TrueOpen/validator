@@ -206,6 +206,10 @@ func (c claimsDue) DispatchClaimDue(context.Context, *tasktypes.MsgClaimDispatch
 	return c.due
 }
 
+func (c claimsDue) WorkerServicePauseDue(context.Context, *tasktypes.MsgSetWorkerServicePause) bool {
+	return c.due
+}
+
 // Even claims that are all due are bounded: each takes the gas it requests from the
 // node's allowance, none is returned, and one below minFreeClaimGas needs a fee.
 func TestTheAllowanceBoundsFreeCompensationClaims(t *testing.T) {

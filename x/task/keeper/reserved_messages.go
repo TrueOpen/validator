@@ -37,11 +37,6 @@ func (q *queryServer) WorkerRefusedReceipts(context.Context, *types.QueryWorkerR
 	return nil, status.Error(codes.Unimplemented, "WorkerRefusedReceipts is not enabled in this version")
 }
 
-// SetWorkerServicePause refuses every request.
-func (m msgServer) SetWorkerServicePause(context.Context, *types.MsgSetWorkerServicePause) (*types.MsgSetWorkerServicePauseResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "SetWorkerServicePause is not enabled in this version")
-}
-
 // OperatorPauses refuses every request.
 func (q *queryServer) OperatorPauses(context.Context, *types.QueryOperatorPausesRequest) (*types.QueryOperatorPausesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "OperatorPauses is not enabled in this version")

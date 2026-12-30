@@ -195,7 +195,7 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 	belowMultiple := func(bond hubtypes.ServiceBondSnapshot) error {
 		return dispatchWinnerOrderMultipleRefusal(bond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple)
 	}
-	paused := excludePaused && !stakeless && pausedForBeingLate(bond)
+	paused := excludePaused && !stakeless && pausedWithoutFault(bond)
 	if err := belowMultiple(bond); err != nil {
 		if excludeUnbonding && refusedForOwnUnbonding(bond, belowMultiple) {
 			return empty, unbondingWinnerRefusal()

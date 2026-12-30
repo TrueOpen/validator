@@ -115,9 +115,12 @@ const (
 	// WorkerPauseReasonFreezeEnding: the pay of the Worker is frozen and the end of
 	// the freeze is near.
 	WorkerPauseReasonFreezeEnding = uint32(32)
+	// WorkerPauseReasonOperator: the Worker asked for no more orders
+	// (MsgSetWorkerServicePause).
+	WorkerPauseReasonOperator = uint32(64)
 	// WorkerPauseReasonsMask covers every defined reason (late submission,
-	// unbonding, jailed, pending cheat, timeout, freeze).
-	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8 | 16 | 32)
+	// unbonding, jailed, pending cheat, timeout, freeze, own request).
+	WorkerPauseReasonsMask = uint32(1 | 2 | 4 | 8 | 16 | 32 | 64)
 )
 
 type ServiceBondSnapshot struct {

@@ -283,6 +283,9 @@ func (m msgServer) BeginServiceUnstake(ctx context.Context, req *types.MsgBeginS
 		if !zeroAllowed {
 			return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "valid positive amount is required")
 		}
+		if err := m.k.requireExitAllowed(ctx, operator, true); err != nil {
+			return nil, err
+		}
 		if err := m.k.requireNoOpenWorkerObligations(ctx, operator); err != nil {
 			return nil, err
 		}

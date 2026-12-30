@@ -44,12 +44,30 @@ const (
 	// mainnetFaultRetentionBlocks keeps the faults of a gateway as long as those of a
 	// GPU node.
 	mainnetFaultRetentionBlocks = uint64(3_628_800)
-	// mainnetCheatWindowBlocks is thirty days at two and a half blocks a second.
-	mainnetCheatWindowBlocks = uint64(6_480_000)
-	// mainnetMinSettlementBlocks is one day at two and a half blocks a second.
+	// mainnetMinSettlementBlocks is one day at two and a half blocks a second. It is how
+	// often a node is paid; nothing depends on it lasting a day.
 	mainnetMinSettlementBlocks = uint64(216_000)
-	// mainnetEvidenceRetentionBlocks is one day at two and a half blocks a second.
-	mainnetEvidenceRetentionBlocks = uint64(216_000)
+
+	// The windows below are times that the rules need, at three blocks a second. A slower
+	// chain has more time. A genesis may have more blocks, not fewer.
+	//
+	// mainnetDayBlocks is how long the orders of a batch stay open to a challenge, the
+	// evidence of a finished order is kept and refused probes are counted.
+	mainnetDayBlocks = uint64(259_200)
+	// mainnetMonthBlocks is how long cheats, missed verifications and a Worker with a
+	// suspicious audit are remembered: thirty days.
+	mainnetMonthBlocks = uint64(7_776_000)
+	// mainnetWrongVoteWindowBlocks is ninety days.
+	mainnetWrongVoteWindowBlocks = uint64(23_328_000)
+	// A reviewer can hold a penalty for seven days; one that a brake or a failure keeps from
+	// its execution waits for thirty.
+	mainnetWithdrawHoldBlocks = uint64(1_814_400)
+	mainnetPenaltyLockBlocks  = mainnetMonthBlocks
+
+	// mainnetAuditLifecycleBlocks is the longest an audit takes, with the reference window
+	// of mainnetReferenceWindowBlocks. A recheck holds an order no longer than that.
+	mainnetAuditLifecycleBlocks  = uint64(200_000)
+	mainnetReferenceWindowBlocks = uint64(2_400)
 	// A GPU node has mainnetCompensationClaimBlocks to ask for the compensation of a
 	// dispatch without a record, and the gateway mainnetCompensationRebuttalBlocks to
 	// object: forty and ten minutes at three blocks a second.
@@ -70,11 +88,6 @@ var (
 	// height loses of its bond.
 	MainnetMinDoubleSignSlash = sdkmath.LegacyMustNewDecFromStr("0.20")
 )
-
-// waivedBondReady says whether a chain with real value may admit GPU nodes without a
-// bond. Such a node has only its unpaid orders to lose, so this program first needs the
-// rules that freeze and take them. Only tests set it.
-var waivedBondReady = false
 
 // checkMainnetEconomicGenesis is the part of CheckMainnetGenesis about the parameters of
 // the modules and about who may move money or decide penalties.
@@ -112,6 +125,7 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 			return checkMainnetTaskParams(task.Params)
 		}},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},
+		{hubtypes.ModuleName, nil, func() error { return checkMainnetNoBond(hub.Params, task.Params.Verification) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetTxPolicy(hub) }},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetMaterialEndpoints(hub) }},
 		{banktypes.ModuleName, &bank, func() error { return checkMainnetSupply(bank) }},
@@ -230,19 +244,32 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if kinds := params.Verification.ObjectiveFaultLadderKinds; kinds != 0 {
 		return fmt.Errorf("verification.objective_fault_ladder_kinds must be 0, got %d", kinds)
 	}
-	if kept := params.Evidence.MaxEvidenceRetentionBlocks; kept != mainnetEvidenceRetentionBlocks {
-		return fmt.Errorf("evidence.max_evidence_retention_blocks must be %d, got %d", mainnetEvidenceRetentionBlocks, kept)
-	}
 	if rule := params.Verification.MaterialLockRule; rule != tasktypes.MaterialLockRuleWorker {
 		return fmt.Errorf("verification.material_lock_rule must be %d, got %d", tasktypes.MaterialLockRuleWorker, rule)
 	}
 	if !params.Verification.MustAuditOn() || !params.Verification.RecheckOn() {
 		return fmt.Errorf("verification.must_audit_orders and verification.recheck_unpaid_orders must be set")
 	}
-	if window := params.Verification.CheatRollingWindowBlocks; window != mainnetCheatWindowBlocks {
-		return fmt.Errorf("verification.cheat_rolling_window_blocks must be %d, got %d", mainnetCheatWindowBlocks, window)
-	}
 	verification := params.Verification
+	for _, window := range []struct {
+		name        string
+		blocks, min uint64
+	}{
+		{"evidence.max_evidence_retention_blocks", params.Evidence.MaxEvidenceRetentionBlocks, mainnetDayBlocks},
+		{"verification.batch_publication_window_blocks", verification.BatchPublicationWindowBlocks, mainnetDayBlocks},
+		{"verification.probe_refusal_window_blocks", verification.ProbeRefusalWindowBlocks, mainnetDayBlocks},
+		{"verification.cheat_rolling_window_blocks", verification.CheatRollingWindowBlocks, mainnetMonthBlocks},
+		{"verification.gray_watch_blocks", verification.GrayWatchBlocks, mainnetMonthBlocks},
+		{"verification.verifier_miss_window_blocks", verification.VerifierMissWindowBlocks, mainnetMonthBlocks},
+		{"verification.verifier_wrong_vote_window_blocks", verification.VerifierWrongVoteWindowBlocks, mainnetWrongVoteWindowBlocks},
+	} {
+		if window.blocks < window.min {
+			return fmt.Errorf("%s must be at least %d, got %d", window.name, window.min, window.blocks)
+		}
+	}
+	if err := checkMainnetFreeze(verification); err != nil {
+		return err
+	}
 	if verification.MinDistinctVrfProposers != mainnetVrfProposers {
 		return fmt.Errorf("verification.min_distinct_vrf_proposers must be %d, got %d", mainnetVrfProposers, verification.MinDistinctVrfProposers)
 	}
@@ -252,6 +279,48 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	tiers := [3]uint32{verification.TransitionCheatSlashTier1Bps, verification.TransitionCheatSlashTier2Bps, verification.TransitionCheatSlashTier3Bps}
 	if tiers != mainnetCheatSlashBps {
 		return fmt.Errorf("verification.transition_cheat_slash_tier1_bps to tier3 must be %v, got %v", mainnetCheatSlashBps, tiers)
+	}
+	return nil
+}
+
+// checkMainnetFreeze requires the times that MainnetFreezeParams sets when the rule that
+// freezes and forfeits the pay of a Worker is on. A chain may also start without it, and
+// turn it on with an upgrade (payFreezeUpgrade). Parts of the rule are no valid parameters.
+func checkMainnetFreeze(v tasktypes.VerificationParamsV1) error {
+	if !v.FreezeOn() {
+		return nil
+	}
+	want := MainnetFreezeParams(tasktypes.TaskParamsV1{Verification: v}).Verification
+	for _, field := range []struct {
+		name      string
+		got, want uint64
+	}{
+		{"freeze_min_seconds", v.FreezeMinSeconds, want.FreezeMinSeconds},
+		{"freeze_max_seconds", v.FreezeMaxSeconds, want.FreezeMaxSeconds},
+		{"freeze_stop_dispatch_lead_seconds", v.FreezeStopDispatchLeadSeconds, want.FreezeStopDispatchLeadSeconds},
+		{"freeze_block_gap_max_seconds", v.FreezeBlockGapMaxSeconds, want.FreezeBlockGapMaxSeconds},
+		{"freeze_outage_credit_max_seconds", v.FreezeOutageCreditMaxSeconds, want.FreezeOutageCreditMaxSeconds},
+		{"settlement_review_seconds", v.SettlementReviewSeconds, want.SettlementReviewSeconds},
+	} {
+		if field.got != field.want {
+			return fmt.Errorf("verification.%s must be %d, got %d", field.name, field.want, field.got)
+		}
+	}
+	if !slices.Equal(v.SettlementReviewWarningSeconds, want.SettlementReviewWarningSeconds) {
+		return fmt.Errorf("verification.settlement_review_warning_seconds must be %v, got %v", want.SettlementReviewWarningSeconds, v.SettlementReviewWarningSeconds)
+	}
+	if v.WithdrawHoldMaxBlocks < mainnetWithdrawHoldBlocks || v.PenaltyLockMaxBlocks < mainnetPenaltyLockBlocks {
+		return fmt.Errorf("verification.withdraw_hold_max_blocks must be at least %d and penalty_lock_max_blocks %d, got %d and %d",
+			mainnetWithdrawHoldBlocks, mainnetPenaltyLockBlocks, v.WithdrawHoldMaxBlocks, v.PenaltyLockMaxBlocks)
+	}
+	return nil
+}
+
+// checkMainnetNoBond lets GPU nodes in without a bond only when their unpaid orders are
+// frozen and taken instead, and the first cheat ends the node.
+func checkMainnetNoBond(hub hubtypes.HubParamsV2, v tasktypes.VerificationParamsV1) error {
+	if hub.NoBond != nil && (!v.FreezeOn() || v.CheatTombstoneAt != 1) {
+		return fmt.Errorf("no_bond must be left out unless verification.freeze_rule is %d and cheat_tombstone_at 1", tasktypes.FreezeRuleHold)
 	}
 	return nil
 }
@@ -282,9 +351,6 @@ func checkMainnetCompensation(dispatch tasktypes.DispatchParamsV1) error {
 }
 
 func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
-	if params.NoBond != nil && !waivedBondReady {
-		return fmt.Errorf("no_bond must be left out until this program has the rules that freeze and take the unpaid orders of a GPU node")
-	}
 	if params.Phase0.NativeTokenEnabled {
 		return fmt.Errorf("phase0.native_token_enabled must be false: this program has no native token")
 	}
@@ -511,6 +577,11 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER,
 		}},
+	}
+	if v := task.Params.Verification; v.FreezeOn() {
+		seats = append(seats, seat{name: "verification.settlement_review_authority", address: v.SettlementReviewAuthority, needs: []kind{
+			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		}})
 	}
 	accounts := map[string]custodytypes.Custody{}
 	for _, account := range custody.Custodies {

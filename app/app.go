@@ -304,7 +304,7 @@ func New(
 	}
 	app.scheduledUpgrade = scheduledUpgrade
 
-	if err := app.registerUpgrades(append(app.plannedUpgrades(), app.usdcModulesUpgrade())); err != nil {
+	if err := app.registerUpgrades(append(app.plannedUpgrades(), app.usdcModulesUpgrade(), app.payFreezeUpgrade())); err != nil {
 		panic(err)
 	}
 	if err := app.waitForEmergencyPlans(); err != nil {

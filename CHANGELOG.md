@@ -50,6 +50,21 @@
   - Governance cannot switch the rule. Genesis sets it, or an upgrade does and converts
     the batches, penalties, escalations and rechecks there are; it then also holds for the
     orders and sessions of before.
+  - A Worker cannot begin to take out bond while its pay is frozen, or a penalty, an
+    escalation, a review case or a gray review of it is open. It takes out all of it, or
+    leaves without one, only when its orders are paid and final. The refusal says why.
+  - The upgrade plan `pay-freeze` switches a chain to 1. The chain needs the rules that 1
+    requires and a `cheat_review_authority`, which then reviews the frozen orders as well.
+- **Consensus-breaking: a Worker can stop and resume its orders.** `MsgSetWorkerServicePause`
+  comes from the operator or its service address, and needs no fee when it is alone in a
+  transaction and changes something. A Worker cannot stop while a fault of it is looked
+  into. What it has accepted goes on; a record that comes too late is refused without a
+  fault and without a compensation.
+- **Mainnet genesis: longer windows, and the freeze rule whole or off.** The windows are
+  counted at three blocks a second: one day for the publication of a batch, the evidence
+  and refused probes, thirty days for cheats, missed verifications and gray watches,
+  ninety for wrong votes. More is allowed. `no_bond` needs `freeze_rule` 1 and
+  `cheat_tombstone_at` 1.
 - **Consensus-breaking: a rule that only records the faults of being late.** Plan
   `v0.6.20-task-lifecycle`. `verification.timeout_fault_rule` is 0 by default, which
   keeps the current rules, states and parameter hashes. At 1:

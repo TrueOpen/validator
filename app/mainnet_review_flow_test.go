@@ -43,7 +43,7 @@ func newMainnetTestApp(t *testing.T, members []feeExemptKey) *App {
 	genesis := newMainnetGenesis()
 	reviewer, period := genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks
 	genesis.task.Params = genesis.task.Params.WithV1Recommended(2).WithRecommendedMaterialLock().WithTimeoutFaultsRecorded()
-	genesis.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
+	setWindows(genesis.task)
 	genesis.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
 	genesis.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
 	genesis.task.Params.Verification.CheatReviewAuthority, genesis.task.Params.Verification.BatchSettlementPeriodBlocks = reviewer, period
