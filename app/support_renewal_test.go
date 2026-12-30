@@ -140,7 +140,7 @@ func (c *renewalChain) freshUntil(node feeExemptKey) uint64 {
 
 // A Worker and a Checker without money keep their model support fresh, once in an epoch.
 func TestANodeWithoutMoneyRenewsItsSupport(t *testing.T) {
-	const gas = uint64(500_000)
+	const gas = uint64(450_000)
 	for _, name := range []string{"worker", "checker"} {
 		t.Run(name, func(t *testing.T) {
 			c := newRenewalChain(t, 1)
@@ -200,7 +200,7 @@ func TestAGatewayStillConfirmsForManyNodes(t *testing.T) {
 
 // With its allowance used up a node pays for the renewal, and one without money cannot send it.
 func TestARenewalWithoutAllowancePays(t *testing.T) {
-	const gas = 500_000
+	const gas = 450_000
 	c := newRenewalChain(t, 1)
 	worker := c.worker.addr.String()
 	ok, err := c.app.HubKeeper.ChargeProtocolQuota(c.ctx, c.params, challengeQuota, worker, c.params.ChallengeQuotaGas)
@@ -223,11 +223,11 @@ func TestRenewalWhileThePolicyIsOff(t *testing.T) {
 	price := sdk.NewDecCoins(sdk.NewDecCoinFromDec(c.app.HubKeeper.GetHubParams(c.ctx).BusinessDenom, sdkmath.LegacyMustNewDecFromStr("0.005")))
 	mempool := c.ctx.WithIsCheckTx(true).WithExecMode(sdk.ExecModeCheck).WithMinGasPrices(price)
 	for _, node := range []feeExemptKey{c.worker, c.checker} {
-		require.NoError(t, c.admit(mempool, node, nil, 500_000, c.message(node, node)))
-		require.ErrorIs(t, c.admit(mempool, node, nil, 500_000, c.message(node, c.worker, c.checker)), sdkerrors.ErrInsufficientFee)
-		_, err := c.deliver(node, nil, 500_000, c.message(node, node))
+		require.NoError(t, c.admit(mempool, node, nil, 450_000, c.message(node, node)))
+		require.ErrorIs(t, c.admit(mempool, node, nil, 450_000, c.message(node, c.worker, c.checker)), sdkerrors.ErrInsufficientFee)
+		_, err := c.deliver(node, nil, 450_000, c.message(node, node))
 		require.NoError(t, err)
-		require.ErrorIs(t, c.admit(mempool, node, nil, 500_000, c.message(node, node)), sdkerrors.ErrInsufficientFee)
+		require.ErrorIs(t, c.admit(mempool, node, nil, 450_000, c.message(node, node)), sdkerrors.ErrInsufficientFee)
 	}
 }
 

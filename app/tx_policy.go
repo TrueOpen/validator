@@ -356,7 +356,7 @@ const maxFreePauseGas = 500_000
 func maxFreeRenewalGas(msg *hubtypes.MsgBatchConfirmModelSupport) uint64 {
 	gas := uint64(300_000)
 	for _, confirmation := range msg.Confirmations {
-		gas += 200_000 * uint64(len(confirmation.SupportedModels))
+		gas += 150_000 * uint64(len(confirmation.SupportedModels))
 	}
 	return gas
 }

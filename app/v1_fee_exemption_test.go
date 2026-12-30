@@ -305,12 +305,12 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 		require.NoError(t, err)
 		renewal := &hubtypes.MsgBatchConfirmModelSupport{SubmitterAddress: address, Confirmations: []hubtypes.ModelSupportConfirmationV1{{SupportedModels: make([][]byte, 1)}}}
 		require.NoError(t, f.run(ctx, zeroFeeTx(node, 300_000, renewal), false))
-		require.NoError(t, f.run(ctx, zeroFeeTx(node, 500_000, renewal), false))
+		require.NoError(t, f.run(ctx, zeroFeeTx(node, 450_000, renewal), false))
 		for name, tx := range map[string]feeExemptTestTx{
 			"not due":      zeroFeeTx(node, 300_000, &hubtypes.MsgBatchConfirmModelSupport{SubmitterAddress: address}),
 			"two renewals": zeroFeeTx(node, 300_000, renewal, renewal),
 			"too few gas":  zeroFeeTx(node, minFreeClaimGas-1, renewal),
-			"too much gas": zeroFeeTx(node, 500_001, renewal),
+			"too much gas": zeroFeeTx(node, 450_001, renewal),
 			"another role": zeroFeeTx(f.builder, 300_000, renewal),
 			"no role":      zeroFeeTx(f.stranger, 300_000, renewal),
 		} {

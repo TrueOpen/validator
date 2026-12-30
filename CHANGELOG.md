@@ -5,7 +5,7 @@
 - **Consensus-breaking: a GPU node renews its model support without a fee.**
   `MsgBatchConfirmModelSupport` from a Worker or a Verifier needs no fee when it is
   alone in a transaction, carries only the node's own confirmation and extends the
-  support of a model. It requests at least 100,000 gas, and at most 300,000 and 200,000
+  support of a model. It requests at least 100,000 gas, and at most 300,000 and 150,000
   for each model it names. The chain takes one confirmation of a node per epoch. With
   the transaction policy on, the gas comes from the node's `challenge_quota`; when that
   is used up the ordinary fee is due. A gateway sends batches from its own allowance as
