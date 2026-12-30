@@ -30,11 +30,12 @@ func c3Sample(mean uint32, billing BillingCheckVerdictV1) V1Sample {
 }
 
 const (
-	c3Passed   = BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED
-	c3Mismatch = BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_MISMATCH
-	vPass      = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS
-	vGray      = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY
-	vReject    = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT
+	c3Passed     = BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED
+	c3Mismatch   = BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_MISMATCH
+	vPass        = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS
+	vGray        = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_GRAY
+	vUnspecified = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED
+	vReject      = V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT
 )
 
 func TestJudgeV1SampleLogprobAndBilling(t *testing.T) {
@@ -98,59 +99,101 @@ func verdictsOf(t *testing.T, c V1JudgeConfig, samples []V1Sample) []V1SampleVer
 	return out
 }
 
+// Two votes for a conclusion conclude the task, however far their measured values are
+// apart; GRAY and HARD_REJECT are both a vote against it.
 func TestAggregateV1PanelRules(t *testing.T) {
 	c := c3LogprobConfig()
-	agg := func(majority bool, samples ...V1Sample) V1PanelAggregate {
-		return c.AggregateV1Panel(samples, verdictsOf(t, c, samples), majority)
+	pass, gray, hard := c3Sample(1_000, c3Passed), c3Sample(25_000, c3Passed), c3Sample(200_000, c3Passed)
+	invalid := V1Sample{MaterialInvalid: true}
+	clue := c3Sample(1_000, BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB)
+	verdicts := func(samples []V1Sample) []V1SampleVerdictV1 {
+		out := make([]V1SampleVerdictV1, len(samples))
+		for i, s := range samples {
+			if s.MaterialInvalid {
+				out[i] = vReject
+				continue
+			}
+			out[i] = verdictsOf(t, c, []V1Sample{s})[0]
+		}
+		return out
 	}
-	// 3:0 agree.
-	out := agg(false, c3Sample(1_000, c3Passed), c3Sample(2_000, c3Passed), c3Sample(3_000, c3Passed))
-	require.True(t, out.Conclude)
-	require.Equal(t, vPass, out.Verdict)
-	require.False(t, out.Disagree)
-	// One member deviates from both others: no direct finding (§14).
-	out = agg(false, c3Sample(1_000, c3Passed), c3Sample(2_000, c3Passed), c3Sample(300_000, c3Passed))
-	require.False(t, out.Conclude)
-	require.Equal(t, ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED, out.ReferReason)
-	require.True(t, out.Disagree)
-	// Billing 2:1 with agreeing metrics: always the reference group (R3-04).
-	out = agg(false, c3Sample(1_000, c3Passed), c3Sample(2_000, c3Passed), c3Sample(3_000, c3Mismatch))
-	require.Equal(t, ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS, out.ReferReason)
-	// Two reveals 1:1 in billing.
-	out = agg(false, c3Sample(1_000, c3Passed), c3Sample(2_000, c3Mismatch))
-	require.Equal(t, ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS, out.ReferReason)
-	// Two reveals that deviate.
-	out = agg(false, c3Sample(1_000, c3Passed), c3Sample(90_000, c3Passed))
-	require.Equal(t, ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED, out.ReferReason)
-	// Two agreeing reveals conclude.
-	out = agg(false, c3Sample(1_000, c3Passed), c3Sample(2_000, c3Passed))
-	require.True(t, out.Conclude)
-	// One reveal is too few; it is not a disagreement (R4-1).
-	out = agg(false, c3Sample(1_000, c3Passed))
-	require.Equal(t, ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS, out.ReferReason)
-	require.False(t, out.Disagree)
-	// 1:1:1 tiers without deviation beyond tolerance.
-	out = agg(false, c3Sample(9_000, c3Passed), c3Sample(25_000, c3Passed), c3Sample(9_500, c3Mismatch))
-	require.False(t, out.Conclude)
-
-	// Reference majority: two agreeing references conclude and find the
-	// independent member that deviates from both, or reports another billing.
-	ref := func(mean uint32, billing BillingCheckVerdictV1) V1Sample {
-		s := c3Sample(mean, billing)
-		s.IsReference = true
-		return s
+	require.Equal(t, []V1SampleVerdictV1{vPass, vGray, vReject, vReject, vPass}, verdicts([]V1Sample{pass, gray, hard, invalid, clue}))
+	for name, tc := range map[string]struct {
+		samples []V1Sample
+		verdict V1SampleVerdictV1 // unspecified: no majority
+		short   int
+	}{
+		"3 pass":                      {[]V1Sample{pass, pass, pass}, vPass, 0},
+		"2 pass, 1 gray":              {[]V1Sample{pass, gray, pass}, vPass, 0},
+		"2 pass, 1 hard":              {[]V1Sample{hard, pass, pass}, vPass, 0},
+		"2 pass alone":                {[]V1Sample{pass, pass}, vPass, 0},
+		"2 hard, 1 pass":              {[]V1Sample{hard, pass, hard}, vReject, 0},
+		"2 hard, 1 gray":              {[]V1Sample{hard, gray, hard}, vReject, 0},
+		"1 hard, 1 gray, 1 pass":      {[]V1Sample{hard, gray, pass}, vGray, 0},
+		"1 hard, 1 gray":              {[]V1Sample{hard, gray}, vGray, 0},
+		"2 gray, 1 hard":              {[]V1Sample{gray, gray, hard}, vGray, 0},
+		"2 gray, 1 pass":              {[]V1Sample{gray, gray, pass}, vGray, 0},
+		"2 invalid":                   {[]V1Sample{invalid, invalid}, vReject, 0},
+		"1 invalid, 1 hard, 1 pass":   {[]V1Sample{invalid, hard, pass}, vReject, 0},
+		"1 invalid, 1 gray":           {[]V1Sample{invalid, gray}, vGray, 0},
+		"1 invalid, 2 pass":           {[]V1Sample{invalid, pass, pass}, vPass, 0},
+		"2 pass, 1 digest clue":       {[]V1Sample{pass, pass, clue}, vPass, 0},
+		"3 digest clues that measure": {[]V1Sample{clue, clue, clue}, vPass, 0},
+		"1 pass, 1 gray":              {[]V1Sample{pass, gray}, vUnspecified, 1},
+		"1 pass, 1 hard":              {[]V1Sample{pass, hard}, vUnspecified, 1},
+		"1 pass, 1 invalid":           {[]V1Sample{pass, invalid}, vUnspecified, 1},
+		"1 pass":                      {[]V1Sample{pass}, vUnspecified, 1},
+		"1 hard":                      {[]V1Sample{hard}, vUnspecified, 1},
+		"no votes":                    {nil, vUnspecified, 2},
+	} {
+		out := c.AggregateV1Panel(tc.samples, verdicts(tc.samples), false)
+		require.Equal(t, tc.verdict != vUnspecified, out.Conclude, name)
+		require.Equal(t, tc.verdict, out.Verdict, name)
+		require.Equal(t, tc.short, out.Short, name)
 	}
-	out = agg(true, ref(1_000, c3Passed), ref(2_000, c3Passed), c3Sample(300_000, c3Passed))
-	require.True(t, out.Conclude)
-	require.Equal(t, []int{2}, out.WrongVoters)
-	out = agg(true, ref(1_000, c3Passed), ref(2_000, c3Passed), c3Sample(1_500, c3Mismatch))
-	require.Equal(t, []int{2}, out.WrongVoters)
-	out = agg(true, ref(1_000, c3Passed), ref(2_000, c3Passed), c3Sample(1_500, c3Passed))
-	require.Empty(t, out.WrongVoters)
-	out = agg(true, ref(1_000, c3Passed), c3Sample(1_500, c3Passed))
-	require.Equal(t, ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS, out.ReferReason)
-	out = agg(true, ref(1_000, c3Passed), ref(300_000, c3Passed), c3Sample(1_500, c3Passed))
-	require.Equal(t, ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED, out.ReferReason)
+	// On an order paid by the measured quantity the passing votes have to agree on one.
+	c.Deviation.TolVerifiedBillingUnits = 2
+	units := func(s V1Sample, units uint64) V1Sample { s.VerifiedBillingUnits = units; return s }
+	for name, tc := range map[string]struct {
+		samples []V1Sample
+		verdict V1SampleVerdictV1
+		units   uint64
+	}{
+		"one reads 0":                   {[]V1Sample{units(pass, 10), units(pass, 12), units(pass, 0)}, vPass, 10},
+		"all agree":                     {[]V1Sample{units(pass, 10), units(pass, 12), units(pass, 11)}, vPass, 10},
+		"two agree, one votes against":  {[]V1Sample{units(pass, 12), units(gray, 3), units(pass, 10)}, vPass, 10},
+		"two apart, one against":        {[]V1Sample{units(pass, 10), units(pass, 0), hard}, vUnspecified, 0},
+		"two apart":                     {[]V1Sample{units(pass, 10), units(pass, 0)}, vUnspecified, 0},
+		"three apart":                   {[]V1Sample{units(pass, 10), units(pass, 0), units(pass, 20)}, vUnspecified, 0},
+		"two groups in a chain":         {[]V1Sample{units(pass, 10), units(pass, 12), units(pass, 14)}, vUnspecified, 0},
+		"a fourth vote agrees with one": {[]V1Sample{units(pass, 10), units(pass, 0), hard, units(pass, 9)}, vPass, 9},
+		"a fourth vote makes it even":   {[]V1Sample{units(pass, 10), units(pass, 0), hard, hard}, vUnspecified, 0},
+		"a fifth vote decides against":  {[]V1Sample{units(pass, 10), units(pass, 0), hard, hard, gray}, vReject, 0},
+		"a fifth vote decides for it":   {[]V1Sample{units(pass, 10), units(pass, 0), hard, hard, units(pass, 10)}, vPass, 10},
+		"two groups of two":             {[]V1Sample{units(pass, 0), units(pass, 1), units(pass, 10), units(pass, 11)}, vUnspecified, 0},
+		"the larger group":              {[]V1Sample{units(pass, 0), units(pass, 1), units(pass, 10), units(pass, 11), units(pass, 12)}, vPass, 10},
+		"both sides agree on zero":      {[]V1Sample{units(pass, 0), units(pass, 0)}, vPass, 0},
+		"a quantity of votes against":   {[]V1Sample{units(hard, 12), units(hard, 12)}, vReject, 0},
+	} {
+		out := c.AggregateV1Panel(tc.samples, verdicts(tc.samples), true)
+		require.Equal(t, tc.verdict, out.Verdict, name)
+		require.Equal(t, tc.verdict != vUnspecified, out.Conclude, name)
+		require.Equal(t, tc.units, out.Units, name)
+		if !out.Conclude {
+			require.Equal(t, 1, out.Short, name)
+		}
+	}
+	// An order paid by its receipt does not need the quantity.
+	apart := []V1Sample{units(pass, 10), units(pass, 0)}
+	require.True(t, c.AggregateV1Panel(apart, verdicts(apart), false).Conclude)
+	// Whether the measured values are apart still decides how an unrevealed commit
+	// is charged (R3-01 (b)); a vote on the material measured none.
+	disagree := func(samples ...V1Sample) bool { return c.AggregateV1Panel(samples, verdicts(samples), false).Disagree }
+	require.False(t, disagree(pass, c3Sample(2_000, c3Passed)))
+	require.True(t, disagree(pass, c3Sample(300_000, c3Passed)))
+	require.True(t, disagree(pass, c3Sample(1_000, c3Mismatch)))
+	require.False(t, disagree(pass))
+	require.False(t, disagree(pass, invalid))
 }
 
 func TestV1ReferenceWrongVote(t *testing.T) {

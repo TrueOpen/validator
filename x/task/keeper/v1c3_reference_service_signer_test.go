@@ -52,10 +52,7 @@ func setupV1C3WithDualAddressReference(
 	outlier.mean = 400_000
 	results := [3]c3Result{c3Pass(), c3Pass(), outlier}
 	primaries := threePanel(t, f, results)
-	for i, verifier := range primaries {
-		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-	}
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED)
 
 	resolver := &c3ServiceResolverHubStub{
 		c3HubStub: f.keeper.hubKeeper.(c3HubStub),
