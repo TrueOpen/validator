@@ -122,6 +122,9 @@ func checkMainnetEconomicGenesis(cdc codec.JSONCodec, chainID string, modules ma
 			if task.PenaltyRules != nil && !task.PenaltyRules.IsEmpty() {
 				return fmt.Errorf("a new chain has penalized nobody: penalty_rules must be empty")
 			}
+			if len(task.FaultPauses.GetPauses()) != 0 {
+				return fmt.Errorf("a new chain has paused nobody: fault_pauses must be empty")
+			}
 			return checkMainnetTaskParams(task.Params)
 		}},
 		{hubtypes.ModuleName, nil, func() error { return checkMainnetHubParams(hub.Params) }},

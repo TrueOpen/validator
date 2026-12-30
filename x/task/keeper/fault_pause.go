@@ -125,8 +125,9 @@ func exceedsRule(faults []types.FaultPauseEntryV1, rule types.FaultPauseRuleV1) 
 }
 
 // refreshFaultPause has the dispatch of a Worker follow its pauses. The draw of Verifiers
-// reads theirs.
+// reads theirs. It costs no gas either: who declares an outage does not pay for each pause.
 func (k Keeper) refreshFaultPause(ctx context.Context, key faultPauseKey, operator string, height uint64) error {
+	ctx = withoutGas(ctx)
 	if types.FaultPauseKindV1(key.K2()).OfVerifier() {
 		return nil
 	}

@@ -270,6 +270,9 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"penalty_rules must be empty": func(g *mainnetGenesis) {
 			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
 		},
+		"fault_pauses must be empty": func(g *mainnetGenesis) {
+			g.task.FaultPauses = &tasktypes.FaultPauseGenesisState{Pauses: []tasktypes.FaultPauseState{{}}}
+		},
 		"slash_fraction_double_sign": func(g *mainnetGenesis) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
