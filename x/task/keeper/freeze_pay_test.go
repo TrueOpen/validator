@@ -44,8 +44,9 @@ func TestOnlyListedPathsCreditEarnings(t *testing.T) {
 		"task/unlockWorkerEpochPendingEarnings CreditTaskSettlementEarnings":     1,
 	}
 	got := make(map[string]int)
-	for _, module := range []string{"hub", "task"} {
-		files, err := filepath.Glob(filepath.Join("..", "..", module, "keeper", "*.go"))
+	for _, dir := range []string{"../../hub/keeper", "../../task/keeper"} {
+		module := filepath.Base(filepath.Dir(dir))
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		require.NoError(t, err)
 		require.NotEmpty(t, files)
 		for _, file := range files {
