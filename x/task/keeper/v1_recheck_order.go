@@ -427,7 +427,15 @@ func (k Keeper) v1RecheckKeepsTask(ctx context.Context, taskKey types.TaskKey) (
 		return false, nil
 	}
 	// Another recheck may still have to take its hold back.
-	return err == nil && (v1RecheckOrderOpen(order.Status) || order.Holds != 0), err
+	if err != nil || v1RecheckOrderOpen(order.Status) || order.Holds != 0 {
+		return err == nil, err
+	}
+	if order.Status != rcOrderRefunded && order.Status != rcOrderForfeited {
+		return false, nil
+	}
+	// Nothing else tells that its batch does not owe it any more (convertedPayStatus).
+	_, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey)
+	return err == nil && found && !workerBatchEnded(batch.Status), err
 }
 
 // v1RecheckOrderOpen reports an order whose earnings are still held.

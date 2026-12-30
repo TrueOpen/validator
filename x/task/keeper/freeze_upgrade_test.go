@@ -252,6 +252,55 @@ func TestFreezeUpgradeOfAConfirmedReceipt(t *testing.T) {
 	require.Equal(t, 4*v1WorkerNet, f.st.earnings[f.worker])
 }
 
+// What a recheck took from an unpaid batch is known at the upgrade however long ago it was.
+func TestFreezeUpgradeAfterAnOldRefund(t *testing.T) {
+	f := newUpgradeFixture(t, 3, nil)
+	f.auditing(t, 3)
+	id := f.orders[0]
+	f.passes(t, id, c3Result{mean: 200_000, billing: types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, units: anchorOnlyGenerated})
+	order, found := f.order(t, id)
+	require.True(t, found)
+	require.Equal(t, rcOrderRefunded, order.Status)
+	keeps := func() bool {
+		keeps, err := f.keeper.v1RecheckKeepsTask(f.ctx, types.NewTaskKey(id))
+		require.NoError(t, err)
+		return keeps
+	}
+	require.False(t, workerBatchEnded(f.batch(t).Status))
+	require.True(t, keeps())
+	batch := f.batch(t)
+	paid := batch
+	paid.Status = batchSettled
+	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, collections.Join(f.workerKey(t), uint64(0)), paid))
+	order.Holds = 0
+	require.NoError(t, f.keeper.V1RC.Order.Set(f.ctx, types.NewTaskKey(id), order))
+	require.False(t, keeps(), "its batch is paid")
+	require.NoError(t, f.keeper.WorkerBatch.Set(f.ctx, collections.Join(f.workerKey(t), uint64(0)), batch))
+	require.True(t, keeps(), "no recheck holds it, its batch is not paid")
+}
+
+// An order that was closed while its receipt waited is at its end.
+func TestFreezeUpgradeOfAClosedReceipt(t *testing.T) {
+	f := newUpgradeFixture(t, 1, nil)
+	for i, waits := range []types.ReceiptConfirmationV1{receiptPending, receiptConfirmed} {
+		id := rcOrderID(80 + i)
+		key := types.NewTaskKey(id)
+		f.cloneOrder(t, id)
+		require.NoError(t, f.keeper.closeWorkerBatchTask(f.at(int64(f.last)), key, 0, false,
+			types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED, false, f.last))
+		meta, err := f.keeper.V1.AuditMeta.Get(f.ctx, key)
+		require.NoError(t, err)
+		meta.ReceiptConfirmation, meta.ForceClosedHeight = waits, f.last
+		require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, key, meta))
+		require.NoError(t, f.keeper.TaskSettlement.Remove(f.ctx, key))
+	}
+	f.upgrade(t)
+	require.Equal(t, payRefunded, f.pay(t, rcOrderID(80)))
+	require.Equal(t, payRefunded, f.pay(t, rcOrderID(81)))
+	f.passes(t, f.origin, c3Pass())
+	f.allFinal(t)
+}
+
 // One order of a paid batch lost its money before the upgrade while its recheck went on,
 // another one is held after it.
 func TestFreezeUpgradeWithAnOldAndANewHold(t *testing.T) {
