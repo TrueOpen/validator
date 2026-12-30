@@ -21,6 +21,7 @@ import "sort"
 var RecommendedV1FeeBypassTypeURLs = []string{
 	"/hub.v1.MsgBatchConfirmModelSupport",
 	"/hub.v1.MsgRequestAdmissionCheck",
+	"/hub.v1.MsgWithdrawModelSupport",
 	"/task.v1.MsgAttestSlowReceipts",
 	"/task.v1.MsgBatchAttestMaterialReceipts",
 	"/task.v1.MsgBatchSubmitInferReceipts",

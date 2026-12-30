@@ -53,6 +53,7 @@ func (m msgServer) WithdrawModelSupport(ctx context.Context, req *types.MsgWithd
 		return nil, errorsmod.Wrap(types.ErrInvalidModelCapability, "the operator has no support row for the model")
 	}
 	if !support.DeclaredSupport && !support.SupportActive && support.ActiveSupportStakeSnapshot == 0 {
+		shared.NoteTxMutation(ctx, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP)
 		return &types.MsgWithdrawModelSupportResponse{
 			SupportVersion: support.SupportVersion, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP,
 		}, nil
@@ -65,7 +66,17 @@ func (m msgServer) WithdrawModelSupport(ctx context.Context, req *types.MsgWithd
 		return nil, err
 	}
 	commit()
+	shared.NoteTxMutation(ctx, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED)
 	return &types.MsgWithdrawModelSupportResponse{
 		SupportVersion: updated.SupportVersion, Status: shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED,
 	}, nil
+}
+
+// ModelSupportWithdrawalDue reports whether the withdrawal would change something now. Only
+// such a message goes without a fee. A withdrawn model takes a new MsgDeclareModelSupport,
+// which has a fee, before it can be withdrawn again. It writes nothing.
+func (k Keeper) ModelSupportWithdrawalDue(ctx context.Context, windows types.TaskSafetyWindowProvider, req *types.MsgWithdrawModelSupport) bool {
+	cacheCtx, _ := sdk.UnwrapSDKContext(ctx).CacheContext()
+	response, err := msgServer{k: k, taskSafetyWindows: windows}.WithdrawModelSupport(cacheCtx, req)
+	return err == nil && response.Status == shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED
 }

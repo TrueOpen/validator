@@ -11,6 +11,10 @@
   is used up the ordinary fee is due. A gateway sends batches from its own allowance as
   before. No new parameter; a chain that lists `fee_bypass_type_urls` needs the message
   in it while the policy is off, and a node may then request 1,000,000 gas at most.
+- **Consensus-breaking: a GPU node withdraws its model support without a fee.** The same
+  holds for `MsgWithdrawModelSupport` while the model is still declared, alone in a
+  transaction with 100,000 to 400,000 gas. The gas comes from `challenge_quota`. Declaring
+  the model again has a fee as before.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:

@@ -52,7 +52,7 @@ type txPolicyHub interface {
 	ChargeProtocolQuota(ctx context.Context, params hubtypes.TxPolicyParamsV1, kind hubtypes.ProtocolQuotaBucketKind, holder string, gas uint64) (bool, error)
 	UseGatewayReserve(ctx context.Context, params hubtypes.TxPolicyParamsV1, holder string) (bool, error)
 	RefundProtocolQuota(ctx context.Context, params hubtypes.TxPolicyParamsV1, kind hubtypes.ProtocolQuotaBucketKind, holder string, gas uint64) error
-	supportRenewalState
+	nodeUpkeepState
 }
 
 type txPolicyTask interface {
@@ -342,9 +342,9 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 	return txStanding{quota: quota, holder: holder, urgent: urgent, maxGas: maxGas, disabled: disabled}
 }
 
-// minFreeClaimGas is the least gas of a compensation claim without a fee, of a request to stop
-// or resume orders and of a renewal of model support, which bounds how many of them an
-// allowance covers. A claim uses more.
+// minFreeClaimGas is the least gas of a compensation claim without a fee, and of every other
+// message freeOnlyWhenDue checks, which bounds how many of them an allowance covers. A claim
+// uses more.
 const minFreeClaimGas = 100_000
 
 // maxFreePauseGas is the most gas of a request to stop or resume orders without a fee. Those
@@ -361,20 +361,28 @@ func maxFreeRenewalGas(msg *hubtypes.MsgBatchConfirmModelSupport) uint64 {
 	return gas
 }
 
+// maxFreeWithdrawalGas is the most gas of a withdrawal of model support without a fee. It takes
+// more the more models the node has withdrawn before, about 260,000 with 64.
+const maxFreeWithdrawalGas = 400_000
+
 type dispatchClaimState interface {
+	hubtypes.TaskSafetyWindowProvider
 	DispatchClaimDue(ctx context.Context, msg *tasktypes.MsgClaimDispatchCompensation) bool
 	WorkerServicePauseDue(ctx context.Context, msg *tasktypes.MsgSetWorkerServicePause) bool
 }
 
-type supportRenewalState interface {
+// nodeUpkeepState is what x/hub knows of the messages a node keeps its own standing with.
+type nodeUpkeepState interface {
 	ModelSupportRenewalDue(ctx context.Context, msg *hubtypes.MsgBatchConfirmModelSupport) bool
+	ModelSupportWithdrawalDue(ctx context.Context, windows hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgWithdrawModelSupport) bool
 }
 
 // freeOnlyWhenDue checks a compensation claim, a request to stop or resume the orders of a
-// Worker, and a node's renewal of its model support, before it goes without a fee: it is alone
-// in its transaction, and the chain would carry it out at the height of ctx. One that is
-// refused or changes nothing needs a fee. Any other transaction passes. It reads without gas.
-func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, support supportRenewalState, tx sdk.Tx) bool {
+// Worker, and a node's renewal or withdrawal of its model support, before it goes without a
+// fee: it is alone in its transaction, and the chain would carry it out at the height of ctx.
+// One that is refused or changes nothing needs a fee. Any other transaction passes. It reads
+// without gas.
+func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, node nodeUpkeepState, tx sdk.Tx) bool {
 	msgs := tx.GetMsgs()
 	for _, msg := range msgs {
 		var due func() bool
@@ -385,7 +393,9 @@ func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, support supportRe
 		case *tasktypes.MsgSetWorkerServicePause:
 			due, maxGas = func() bool { return state.WorkerServicePauseDue(at, msg) }, maxFreePauseGas
 		case *hubtypes.MsgBatchConfirmModelSupport:
-			due, maxGas = func() bool { return support.ModelSupportRenewalDue(at, msg) }, maxFreeRenewalGas(msg)
+			due, maxGas = func() bool { return node.ModelSupportRenewalDue(at, msg) }, maxFreeRenewalGas(msg)
+		case *hubtypes.MsgWithdrawModelSupport:
+			due, maxGas = func() bool { return node.ModelSupportWithdrawalDue(at, state, msg) }, maxFreeWithdrawalGas
 		default:
 			continue
 		}

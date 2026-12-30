@@ -75,7 +75,16 @@ func (h *feeExemptTestHub) ModelSupportRenewalDue(_ context.Context, msg *hubtyp
 	return len(msg.Confirmations) == 1
 }
 
+// ModelSupportWithdrawalDue: the test takes a withdrawal that names a model for one that is due.
+func (h *feeExemptTestHub) ModelSupportWithdrawalDue(_ context.Context, _ hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgWithdrawModelSupport) bool {
+	return len(msg.ModelId) != 0
+}
+
 type feeExemptTestBuilders map[string]bool
+
+func (b feeExemptTestBuilders) GetTaskSafetyWindows(context.Context) (hubtypes.TaskSafetyWindows, error) {
+	return hubtypes.TaskSafetyWindows{}, nil
+}
 
 func (b feeExemptTestBuilders) IsActiveTaskBuilderService(ctx context.Context, submitter string) bool {
 	sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(feeExemptTestReadGas, "builder")
@@ -304,6 +313,23 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 			"too much gas": zeroFeeTx(node, 500_001, renewal),
 			"another role": zeroFeeTx(f.builder, 300_000, renewal),
 			"no role":      zeroFeeTx(f.stranger, 300_000, renewal),
+		} {
+			require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+		}
+	}
+	// So is the withdrawal of model support.
+	for _, node := range [][]byte{f.worker, f.verifier} {
+		address, err := feeExemptTestCodec.BytesToString(node)
+		require.NoError(t, err)
+		withdrawal := &hubtypes.MsgWithdrawModelSupport{SubmitterAddress: address, OperatorAddress: address, ModelId: make([]byte, 32)}
+		require.NoError(t, f.run(ctx, zeroFeeTx(node, 300_000, withdrawal), false))
+		for name, tx := range map[string]feeExemptTestTx{
+			"not due":         zeroFeeTx(node, 300_000, &hubtypes.MsgWithdrawModelSupport{SubmitterAddress: address, OperatorAddress: address}),
+			"two withdrawals": zeroFeeTx(node, 300_000, withdrawal, withdrawal),
+			"too few gas":     zeroFeeTx(node, minFreeClaimGas-1, withdrawal),
+			"too much gas":    zeroFeeTx(node, maxFreeWithdrawalGas+1, withdrawal),
+			"another role":    zeroFeeTx(f.builder, 300_000, withdrawal),
+			"no role":         zeroFeeTx(f.stranger, 300_000, withdrawal),
 		} {
 			require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
 		}
