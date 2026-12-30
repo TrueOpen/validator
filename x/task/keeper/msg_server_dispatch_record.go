@@ -111,7 +111,7 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 				if !ok {
 					return nil, fmt.Errorf("winner ineligibility outside a dispatch entry")
 				}
-				if err := m.k.recordDispatchWinnerIneligible(sdk.WrapSDKContext(batchCtx), branch.Dispatch, ineligible.reason, height); err != nil {
+				if err := m.k.recordDispatchWinnerIneligible(sdk.WrapSDKContext(batchCtx), branch.Dispatch, ineligible, height); err != nil {
 					return nil, err
 				}
 			}

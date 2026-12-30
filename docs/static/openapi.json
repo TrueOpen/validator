@@ -7482,6 +7482,15 @@
           "format": "uint64",
           "type": "string"
         },
+        "max_omission_compensations_per_order": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_omission_penalties_per_order": {
+          "description": "Limits of what upheld OMISSION challenges against one order cost its Task\nBuilder, however many members and rounds they are about. The penalties of the\norder add up to at most max_omission_penalties_per_order times the OMISSION\namount of dispatch_fault_penalty_by_kind, and the compensations to at most\nmax_omission_compensations_per_order times the most one Worker can earn from the\norder. What was in fact taken and paid counts, first come first served. A\nchallenge beyond a limit is still upheld and recorded, with the amount that is\nleft or zero. Zero: no limit. As with the penalty amounts, the values frozen for\nthe task apply. Fields 36 and 37 are framed together in the params hash, only\nwhen at least one of them is set.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_order_lifetime_blocks": {
           "description": "Maximum order_expire_height - earliest_submit_height at order admission,\nincluding takeover registration. Positive and at most 10800 blocks in V1;\nthe Session freezes this policy. Compensation does not reauthorize orders.",
           "format": "uint64",
@@ -7769,14 +7778,15 @@
     },
     "task.v1.DispatchWinnerIneligibleReasonV1": {
       "default": "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED",
-      "description": "DispatchWinnerIneligibleReasonV1 is the closed DispatchWinnerIneligibleReasonV1 registry.\n\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT: BOND_INSUFFICIENT is the bond insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT: LIABILITY_INSUFFICIENT is the liability insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING: UNBONDING is the unbonding value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED: TOMBSTONED is the tombstoned value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL: UNSTAKED_INFLIGHT_FULL means a winner with no bond is already at the\nin-flight duty cap and cannot take another duty.",
+      "description": "DispatchWinnerIneligibleReasonV1 is the closed DispatchWinnerIneligibleReasonV1 registry.\n\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT: BOND_INSUFFICIENT is the bond insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT: LIABILITY_INSUFFICIENT is the liability insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING: UNBONDING is the unbonding value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED: TOMBSTONED is the tombstoned value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL: UNSTAKED_INFLIGHT_FULL means a winner with no bond is already at the\nin-flight duty cap and cannot take another duty.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED: PAUSED means the chain has stopped new orders for the winner, for example because\nits audit material was late. The ticket carries no compensation. It is not a fault\nand not a performance count.",
       "enum": [
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED",
-        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL"
+        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL",
+        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED"
       ],
       "type": "string"
     },

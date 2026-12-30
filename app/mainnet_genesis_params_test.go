@@ -23,6 +23,7 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
@@ -37,14 +38,16 @@ type mainnetGenesis struct {
 	bank     *banktypes.GenesisState
 	slashing *slashingtypes.GenesisState
 	gov      *govv1.GenesisState
+	shield   *shieldtypes.GenesisState
 }
 
 func newMainnetGenesis() mainnetGenesis {
 	g := mainnetGenesis{
 		hub: hubtypes.DefaultGenesis(), task: tasktypes.DefaultGenesis(), timelock: timelocktypes.DefaultGenesis(),
 		custody: custodytypes.DefaultGenesis(),
-		auth:    authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(),
+		auth:    authtypes.DefaultGenesisState(), bank: banktypes.DefaultGenesisState(), slashing: slashingtypes.DefaultGenesisState(), gov: govv1.DefaultGenesisState(), shield: shieldtypes.DefaultGenesis(),
 	}
+	g.shield.Params.ShieldPaused = true
 	g.hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
 	g.hub.Params = g.hub.Params.WithV1C3Recommended()
 	params := &g.hub.Params
@@ -60,7 +63,9 @@ func newMainnetGenesis() mainnetGenesis {
 	params.Builder.BuilderFaultRetentionBlocks = 3_628_800
 	g.slashing.Params.SlashFractionDowntime = sdkmath.LegacyZeroDec()
 	g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(20, 2)
-	g.task.Params = g.task.Params.WithV1Recommended(1)
+	g.task.Params = g.task.Params.WithV1Recommended(2)
+	g.task.Params.Verification.AnchorAuditMode, g.task.Params.Verification.AnchorPanelSize, g.task.Params.Verification.AnchorPanelThreshold = 2, 3, 2
+	g.task.Params.Verification.AnchorPanelVoteWindowBlocks, g.task.Params.Verification.AnchorPublicationWindowBlocks = 1_200, 1_200
 	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 216_000
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
@@ -98,7 +103,7 @@ func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage
 		hubtypes.ModuleName: cdc.MustMarshalJSON(g.hub), tasktypes.ModuleName: cdc.MustMarshalJSON(g.task),
 		timelocktypes.ModuleName: cdc.MustMarshalJSON(g.timelock), custodytypes.ModuleName: cdc.MustMarshalJSON(g.custody),
 		authtypes.ModuleName: cdc.MustMarshalJSON(g.auth), banktypes.ModuleName: cdc.MustMarshalJSON(g.bank), slashingtypes.ModuleName: cdc.MustMarshalJSON(g.slashing),
-		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov),
+		govtypes.ModuleName: cdc.MustMarshalJSON(g.gov), shieldtypes.ModuleName: cdc.MustMarshalJSON(g.shield),
 	}
 }
 
@@ -244,20 +249,25 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"penalty_rules must be empty": func(g *mainnetGenesis) {
 			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
 		},
-		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
-		"got 7200 and 1799":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
-		"batch_settlement_period_blocks":        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
-		"native_token_enabled must be false":    func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
-		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
-		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
+		"got 7199 and 1800":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
+		"got 7200 and 1799":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
+		"batch_settlement_period_blocks":           func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
+		"native_token_enabled must be false":       func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
+		"with the economics group":                 func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
+		"worker_quota_period_value_bps_of_bond":    func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
+		"model_revenue_bps must be 0, got 1 and 0": func(g *mainnetGenesis) { g.task.Params.Fee.RoutingFeeBps = 1 },
+		"model_revenue_bps must be 0, got 0 and 1": func(g *mainnetGenesis) { g.task.Params.Fee.ModelRevenueBps = 1 },
 		"slash_fraction_double_sign": func(g *mainnetGenesis) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
-		"tx_policy.params.rule_version": func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"tx_policy.params.rule_version":        func(g *mainnetGenesis) { g.hub.TxPolicy = nil },
+		"min_distinct_vrf_proposers must be 2": func(g *mainnetGenesis) { g.task.Params.Verification.MinDistinctVrfProposers = 1 },
+		"nobody checks an image":               func(g *mainnetGenesis) { g.task.Params.Verification.AnchorAuditMode = 1 },
+		"shield_paused must be true":           func(g *mainnetGenesis) { g.shield.Params.ShieldPaused = false },
+		"business_denom must be uusdc":         func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"the gas price must be 1/200, got 21/4": func(g *mainnetGenesis) {
 			g.hub.TxPolicy.Params.MinGasPriceNumerator, g.hub.TxPolicy.Params.MinGasPriceDenominator = 21, 4
 		},
-		"business_denom must be uusdc": func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"bridge must be left as in a default genesis": func(g *mainnetGenesis) {
 			g.hub.Bridge.Bootstrap.Mode = hubtypes.BridgeBootstrapModeV1_BRIDGE_BOOTSTRAP_MODE_V1_ARMED
 		},

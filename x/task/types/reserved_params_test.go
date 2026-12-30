@@ -13,12 +13,9 @@ import (
 func TestReservedParametersAreRefused(t *testing.T) {
 	require.NoError(t, DefaultTaskParamsV2().Validate())
 	for name, set := range map[string]func(*TaskParamsV1){
-		"251":         func(p *TaskParamsV1) { p.Verification.MaxRefusedReceiptRecordsPerPeriod = 1 },
-		"252":         func(p *TaskParamsV1) { p.Verification.FaultPauseRules = []*FaultPauseRuleV1{{}} },
-		"dispatch 33": func(p *TaskParamsV1) { p.Dispatch.UnbondingClaimExclusionHeight = 1 },
-		"dispatch 34": func(p *TaskParamsV1) { p.Dispatch.WorkerClaimWindowBlocks = 1 },
-		"dispatch 35": func(p *TaskParamsV1) { p.Dispatch.MaxWorkerClaimsPerWindow = 1 },
-		"fee 16":      func(p *TaskParamsV1) { p.Fee.QuotaRetryIntervalBlocks = 1 },
+		"251":    func(p *TaskParamsV1) { p.Verification.MaxRefusedReceiptRecordsPerPeriod = 1 },
+		"252":    func(p *TaskParamsV1) { p.Verification.FaultPauseRules = []*FaultPauseRuleV1{{}} },
+		"fee 16": func(p *TaskParamsV1) { p.Fee.QuotaRetryIntervalBlocks = 1 },
 	} {
 		for _, schema := range []uint32{TaskParamsSchemaVersionV2, TaskParamsSchemaVersionV3} {
 			params := DefaultTaskParamsV2()

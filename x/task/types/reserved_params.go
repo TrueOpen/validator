@@ -19,18 +19,6 @@ func refusedReceiptCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	return shared.RawCanonicalFieldsV1(shared.Uint32BE(251), shared.Uint32BE(v.MaxRefusedReceiptRecordsPerPeriod))
 }
 
-// claimLimitCanonicalFields frames dispatch fields 33-35 when one of them is set.
-func claimLimitCanonicalFields(p DispatchParamsV1) []shared.CanonicalFieldV1 {
-	if p.UnbondingClaimExclusionHeight == 0 && p.WorkerClaimWindowBlocks == 0 && p.MaxWorkerClaimsPerWindow == 0 {
-		return nil
-	}
-	return shared.RawCanonicalFieldsV1(
-		shared.Uint64BE(p.UnbondingClaimExclusionHeight),
-		shared.Uint64BE(p.WorkerClaimWindowBlocks),
-		shared.Uint32BE(p.MaxWorkerClaimsPerWindow),
-	)
-}
-
 // refuseReservedFields refuses the verification parameters of rules that this version
 // does not have.
 func (v VerificationParamsV1) refuseReservedFields() error {

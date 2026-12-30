@@ -1,0 +1,29 @@
+package keeper
+
+import (
+	"errors"
+
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	"github.com/TrueOpen/node/x/task/types"
+)
+
+// pausedWinnerRefusal refuses a record because the chain has stopped the winner for
+// being late. As with unbondingWinnerRefusal the Task Builder did what it owed: the
+// receipt excludes the ticket from dispatch compensation, and is not a fault.
+func pausedWinnerRefusal() error {
+	return &dispatchWinnerIneligibleError{
+		reason:      types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED,
+		receiptOnly: true,
+	}
+}
+
+func refusedForPause(err error) bool {
+	var ineligible *dispatchWinnerIneligibleError
+	return errors.As(err, &ineligible) && ineligible.reason == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED
+}
+
+// pausedForBeingLate reports whether a stop that the Worker brought on itself by being
+// late is in force. Any other reason to stop it does not count here.
+func pausedForBeingLate(bond hubtypes.ServiceBondSnapshot) bool {
+	return bond.PauseReasons&(hubtypes.WorkerPauseReasonLateSubmission|hubtypes.WorkerPauseReasonTimeout) != 0
+}

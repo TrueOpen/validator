@@ -97,6 +97,7 @@ type Keeper struct {
 	DispatchClaimRebuttal            collections.KeySet[types.DeadlineIndexKey]
 	DispatchClaimPrune               collections.KeySet[types.DeadlineIndexKey]
 	DispatchOpenClaimByBuilder       collections.KeySet[types.RoleActiveTaskKey]
+	DispatchClaimByWorker            collections.KeySet[types.DispatchClaimByWorkerKeyTriple]
 	DispatchWinnerIneligible         collections.Map[types.Hash32Key, internaltypes.DispatchWinnerIneligibleStoreState]
 	DispatchWinnerIneligiblePrune    collections.KeySet[types.DeadlineIndexKey]
 	DispatchChallenge                collections.Map[types.Hash32Key, internaltypes.DispatchChallengeStoreState]
@@ -378,6 +379,7 @@ func NewKeeper(storeService corestore.KVStoreService, transientStoreService core
 		DispatchClaimRebuttal:            collections.NewKeySet(sb, types.DispatchClaimRebuttalKey, "dispatch_claim_rebuttal", deadlineKeyCodec),
 		DispatchClaimPrune:               collections.NewKeySet(sb, types.DispatchClaimPruneKey, "dispatch_claim_prune", deadlineKeyCodec),
 		DispatchOpenClaimByBuilder:       collections.NewKeySet(sb, types.DispatchOpenClaimByBuilderKey, "dispatch_open_claim_by_builder", roleActiveTaskKeyCodec),
+		DispatchClaimByWorker:            collections.NewKeySet(sb, types.DispatchClaimByWorkerKey, "dispatch_claim_by_worker", collections.TripleKeyCodec(collections.BytesKey, collections.Uint64Key, collections.BytesKey)),
 		DispatchWinnerIneligible:         collections.NewMap(sb, types.DispatchWinnerIneligibleKey, "dispatch_winner_ineligible", types.Hash32KeyCodec, codec.CollValue[internaltypes.DispatchWinnerIneligibleStoreState](cdc)),
 		DispatchWinnerIneligiblePrune:    collections.NewKeySet(sb, types.DispatchWinnerIneligiblePruneKey, "dispatch_winner_ineligible_prune", deadlineKeyCodec),
 		DispatchChallenge:                collections.NewMap(sb, types.DispatchChallengeKey, "dispatch_challenge", types.Hash32KeyCodec, codec.CollValue[internaltypes.DispatchChallengeStoreState](cdc)),

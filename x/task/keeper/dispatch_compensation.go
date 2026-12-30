@@ -50,6 +50,9 @@ func (m msgServer) ClaimDispatchCompensation(ctx context.Context, req *types.Msg
 	if err != nil {
 		return nil, err
 	}
+	if err := m.k.checkDispatchClaimLimit(ctx, worker, height, params.Dispatch); err != nil {
+		return nil, err
+	}
 	cacheCtx, commit := sdk.UnwrapSDKContext(ctx).CacheContext()
 	cache := sdk.WrapSDKContext(cacheCtx)
 	if err := m.k.writeDispatchClaim(cache, row); err != nil {
@@ -64,8 +67,9 @@ func (m msgServer) ClaimDispatchCompensation(ctx context.Context, req *types.Msg
 
 // DispatchClaimDue reports whether the claim would be registered at the height of ctx:
 // the signed order, ticket and acceptance are the submitter's own, the order was not
-// recorded with that ticket, the claim window is open, and neither the ticket nor its
-// sequence has a claim already. Only such a claim is admitted without a fee.
+// recorded with that ticket, the claim window is open, neither the ticket nor its
+// sequence has a claim already, and the Worker is below its claim limit. Only such a
+// claim is admitted without a fee.
 func (k Keeper) DispatchClaimDue(ctx context.Context, req *types.MsgClaimDispatchCompensation) bool {
 	if req == nil || req.Order == nil || req.Ticket == nil || req.Accept == nil || req.Accept.Member == nil {
 		return false
@@ -88,8 +92,10 @@ func (k Keeper) DispatchClaimDue(ctx context.Context, req *types.MsgClaimDispatc
 	if err != nil {
 		return false
 	}
-	_, err = k.prepareDispatchClaim(ctx, req, ticketHash[:], params, height)
-	return err == nil
+	if _, err := k.prepareDispatchClaim(ctx, req, ticketHash[:], params, height); err != nil {
+		return false
+	}
+	return k.checkDispatchClaimLimit(ctx, req.Accept.Member.OperatorAddress, height, params.Dispatch) == nil
 }
 
 func claimDispatchResponse(row types.DispatchCompensationClaimState, status shared.MutationStatusV1) *types.MsgClaimDispatchCompensationResponse {
@@ -212,7 +218,7 @@ func (k Keeper) prepareDispatchClaim(ctx context.Context, req *types.MsgClaimDis
 // pause after a confirmed cheat (the fourth pause reason, held from the
 // confirmation through the pending effect and the V1 stop) covered part of the
 // claim's record window [windowStart, deadline] (I4 item 2). The winner check
-// refuses every record of a paused Worker (workerBondRuleRefusal), so in that
+// refuses every record of a paused Worker (dispatchWinnerLiability), so in that
 // case the order went unrecorded because of the Worker, not the Task Builder,
 // and dispatch compensation (which the Builder pays for a ticket it failed to
 // record) is not owed.
