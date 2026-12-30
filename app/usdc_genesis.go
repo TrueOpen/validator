@@ -85,6 +85,7 @@ func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 	params.Verification.TransitionCheatSlashTier1Bps = mainnetCheatSlashBps[0]
 	params.Verification.TransitionCheatSlashTier2Bps = mainnetCheatSlashBps[1]
 	params.Verification.TransitionCheatSlashTier3Bps = mainnetCheatSlashBps[2]
+	verification.TransitionCheatJailTier1Blocks, verification.TransitionCheatJailTier2Blocks = 216_000, 1_512_000
 	params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(custodytypes.FoundationCustodyID).String()
 	return params
 }
