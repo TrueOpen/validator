@@ -784,6 +784,16 @@ func (k Keeper) v1RecheckQualifies(ctx context.Context, taskKey types.TaskKey, t
 	if err != nil {
 		return false, err
 	}
+	if params.Verification.FreezeOn() {
+		// The orders of the Worker are being sorted: none is picked any more.
+		worker, err := k.v1WorkerKey(trigger.Worker)
+		if err != nil {
+			return false, err
+		}
+		if freeze, frozen, err := k.workerFreeze(ctx, worker); err != nil || frozen && (freeze.Phase == freezeExpiring || freeze.CarriedCursor != nil) {
+			return false, err
+		}
+	}
 	return params.Verification.RecheckOn() &&
 		trigger.TriggerHeight-min(trigger.TriggerHeight, meta.ReceiptHeight) <= params.Verification.RecheckMaxOrderAgeBlocks, nil
 }

@@ -25,15 +25,17 @@ func ValidateFreezeGenesis(gs GenesisState) error {
 	if rows == nil {
 		rows = &FreezeGenesisState{}
 	}
-	// Written by a version that ends a freeze by its time or executes penalties.
-	if len(rows.Forfeits)+len(rows.ForfeitedThrough)+len(rows.ReviewCases)+len(rows.ReviewOrders) != 0 || rows.LastSweptWorker != "" || rows.NextCaseId > 1 {
+	// Written by a version that executes penalties.
+	if len(rows.Forfeits)+len(rows.ForfeitedThrough) != 0 {
 		return fmt.Errorf("freeze holds rows that this version does not support")
 	}
 	if rows.Clock.Reading.OutageMs > rows.Clock.Reading.RunMs {
 		return fmt.Errorf("freeze.clock counts more outage than time")
 	}
-	frozen, err := validateFreezes(*rows)
-	if err != nil {
+	if err := validateFreezes(*rows); err != nil {
+		return err
+	}
+	if err := validateReviews(*rows); err != nil {
 		return err
 	}
 	seen := make(map[string]struct{})
@@ -51,9 +53,6 @@ func ValidateFreezeGenesis(gs GenesisState) error {
 		if err := addWorker(seen, "freeze.pay_queue", i, row.Worker); err != nil {
 			return err
 		}
-		if _, held := frozen[row.Worker]; held {
-			return fmt.Errorf("freeze.pay_queue[%d] names a Worker whose pay is frozen", i)
-		}
 		if _, duplicate := sequences[row.Sequence]; duplicate || row.Sequence == 0 || row.Sequence >= rows.NextPaySequence {
 			return fmt.Errorf("freeze.pay_queue[%d].sequence is a duplicate or not below the next one", i)
 		}
@@ -67,8 +66,9 @@ func ValidateFreezeGenesis(gs GenesisState) error {
 		if err := positiveAmount(row.Amount); err != nil {
 			return fmt.Errorf("freeze.held_order_pays[%d].amount: %w", i, err)
 		}
-		if (row.Status != OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE && row.Status != OrderPayStatusV1_ORDER_PAY_STATUS_V1_PAID &&
-			row.Status != OrderPayStatusV1_ORDER_PAY_STATUS_V1_REFUNDED) || row.ReviewPaid || row.Worker == "" || !readingBy(row.Created, rows.Clock.Reading) {
+		known := OrderPayFinal(row.Status) || row.Status == OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE ||
+			row.Status == OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE_RELEASED || row.Status == OrderPayStatusV1_ORDER_PAY_STATUS_V1_REVIEW_HELD
+		if !known || reviewPaidWrong(row.ReviewPaid, row.Status) || row.Worker == "" || !readingBy(row.Created, rows.Clock.Reading) {
 			return fmt.Errorf("freeze.held_order_pays[%d] is malformed", i)
 		}
 	}
@@ -108,7 +108,7 @@ func validateNoFreezeRows(gs GenesisState) error {
 	}
 	for i, batch := range gs.WorkerBatches {
 		if batch.Created != nil || batch.MemberNetTotal != nil || batch.LateDueAmount != nil || batch.ReviewHeldAmount != nil ||
-			batch.DirectPaidAmount != nil || batch.OtherRefundedAmount != nil || batch.PublicationWindowBlocks != 0 {
+			batch.DirectPaidAmount != nil || batch.OtherRefundedAmount != nil || batch.PublicationWindowBlocks != 0 || batch.SortedFreezeId != 0 {
 			return fmt.Errorf("worker_batches[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
 		}
 	}
@@ -118,7 +118,7 @@ func validateNoFreezeRows(gs GenesisState) error {
 		}
 	}
 	for i, member := range gs.WorkerBatchTasks {
-		if member.PayStatus != OrderPayStatusV1_ORDER_PAY_STATUS_V1_UNSPECIFIED {
+		if member.PayStatus != OrderPayStatusV1_ORDER_PAY_STATUS_V1_UNSPECIFIED || member.ReviewPaid {
 			return fmt.Errorf("worker_batch_tasks[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
 		}
 	}
@@ -146,57 +146,118 @@ func validateNoFreezeRows(gs GenesisState) error {
 		}
 	}
 	for i, meta := range gs.TaskAuditMetas {
-		if meta.FreezeAuditRequired || meta.Watched {
+		if meta.FreezeAuditRequired || meta.Watched || meta.ReviewCaseId != 0 {
 			return fmt.Errorf("task_audit_metas[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
 		}
 	}
 	return nil
 }
 
-func validateFreezes(rows FreezeGenesisState) (map[string]struct{}, error) {
+// reviewPaidWrong reports an order that a review paid and that is not on its way to be.
+func reviewPaidWrong(reviewPaid bool, status OrderPayStatusV1) bool {
+	return reviewPaid && status != OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE && status != OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE_RELEASED &&
+		status != OrderPayStatusV1_ORDER_PAY_STATUS_V1_PAID
+}
+
+// validateSweep checks the fields of one sweep of a freeze: all of them, or none.
+func validateSweep(runs bool, cursor *SettlementSweepCursorV1, height uint64, totals ...*OrderTotalV1) error {
+	for _, total := range totals {
+		if (total != nil) != runs {
+			return fmt.Errorf("the totals of a sweep do not go with its phase")
+		}
+		if total != nil {
+			if _, err := shared.ParseAmount(total.Amount); err != nil {
+				return err
+			}
+		}
+	}
+	if !runs {
+		if height != 0 || cursor != nil && (cursor.Stage != 0 || cursor.Period != 0 || len(cursor.TaskId) != 0 || cursor.CaseId != 0) {
+			return fmt.Errorf("a sweep that does not run has a cursor or a height")
+		}
+		return nil
+	}
+	switch cursor.Stage {
+	case SettlementSweepStageV1_SETTLEMENT_SWEEP_STAGE_V1_BATCHES, SettlementSweepStageV1_SETTLEMENT_SWEEP_STAGE_V1_HELD_PAY,
+		SettlementSweepStageV1_SETTLEMENT_SWEEP_STAGE_V1_DONE:
+	default:
+		return fmt.Errorf("a sweep is in no stage of a freeze")
+	}
+	if height == 0 || cursor.CaseId != 0 || (len(cursor.TaskId) != 0 && len(cursor.TaskId) != Hash32Len) {
+		return fmt.Errorf("the cursor of a sweep is malformed")
+	}
+	return nil
+}
+
+func validateFreezes(rows FreezeGenesisState) error {
+	building := make(map[uint64]string)
+	for _, review := range rows.ReviewCases {
+		if review.Status == SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_BUILDING {
+			building[review.CaseId] = fmt.Sprintf("%s/%d", review.Worker, review.FreezeId)
+		}
+	}
+	cases := 0
 	frozen := make(map[string]struct{}, len(rows.Freezes))
 	ids := make(map[uint64]struct{}, len(rows.Freezes))
 	for i, row := range rows.Freezes {
 		if err := addWorker(frozen, "freeze.freezes", i, row.Worker); err != nil {
-			return nil, err
+			return err
 		}
 		if _, duplicate := ids[row.FreezeId]; duplicate || row.FreezeId == 0 || row.FreezeId >= rows.NextFreezeId {
-			return nil, fmt.Errorf("freeze.freezes[%d].freeze_id is a duplicate or not below the next one", i)
+			return fmt.Errorf("freeze.freezes[%d].freeze_id is a duplicate or not below the next one", i)
 		}
 		ids[row.FreezeId] = struct{}{}
-		if row.Phase != FreezePhaseV1_FREEZE_PHASE_V1_HELD || row.ExpiredHeight != 0 || row.ReviewCaseId != 0 || len(row.NextCauses) != 0 ||
-			row.NextCausesOverflowed || row.NextHadClearedCause || row.CarriedCursor != nil || row.CarriedReviewCaseId != 0 || row.CarriedExpiredHeight != 0 ||
-			row.Cursor.Stage != SettlementSweepStageV1_SETTLEMENT_SWEEP_STAGE_V1_UNSPECIFIED ||
-			row.SortedPaid != nil || row.SortedRefunded != nil || row.SortedReviewed != nil ||
-			row.CarriedSortedPaid != nil || row.CarriedSortedRefunded != nil || row.CarriedSortedReviewed != nil {
-			return nil, fmt.Errorf("freeze.freezes[%d] is in a phase that this version does not support", i)
+		expiring, carried := row.Phase == FreezePhaseV1_FREEZE_PHASE_V1_EXPIRING, row.CarriedCursor != nil
+		if (!expiring && row.Phase != FreezePhaseV1_FREEZE_PHASE_V1_HELD) ||
+			(!expiring && (row.ReviewCaseId != 0 || len(row.NextCauses) != 0 || row.NextCausesOverflowed || row.NextHadClearedCause)) ||
+			(!carried && row.CarriedReviewCaseId != 0) {
+			return fmt.Errorf("freeze.freezes[%d] has fields of another phase", i)
+		}
+		if err := validateSweep(expiring, &row.Cursor, row.ExpiredHeight, row.SortedPaid, row.SortedRefunded, row.SortedReviewed); err != nil {
+			return fmt.Errorf("freeze.freezes[%d]: %w", i, err)
+		}
+		if err := validateSweep(carried, row.CarriedCursor, row.CarriedExpiredHeight, row.CarriedSortedPaid, row.CarriedSortedRefunded, row.CarriedSortedReviewed); err != nil {
+			return fmt.Errorf("freeze.freezes[%d]: %w", i, err)
+		}
+		for _, id := range []uint64{row.ReviewCaseId, row.CarriedReviewCaseId} {
+			if id == 0 {
+				continue
+			}
+			if building[id] != fmt.Sprintf("%s/%d", row.Worker, row.FreezeId) {
+				return fmt.Errorf("freeze.freezes[%d] names the review case %d, which is not being built for it", i, id)
+			}
+			cases++
 		}
 		if row.StartedHeight == 0 || !readingBy(row.Started, rows.Clock.Reading) || row.Terms.MinSeconds == 0 || row.Terms.MaxSeconds < row.Terms.MinSeconds {
-			return nil, fmt.Errorf("freeze.freezes[%d] is malformed", i)
+			return fmt.Errorf("freeze.freezes[%d] is malformed", i)
 		}
-		if len(row.Causes) > FreezeCausesMax || (len(row.Causes) == 0 && !row.HadClearedCause && !row.CausesOverflowed) {
-			return nil, fmt.Errorf("freeze.freezes[%d] has no cause or too many", i)
+		if len(row.Causes) > FreezeCausesMax || len(row.NextCauses) > FreezeCausesMax ||
+			(len(row.Causes) == 0 && !row.HadClearedCause && !row.CausesOverflowed && !expiring && !carried) {
+			return fmt.Errorf("freeze.freezes[%d] has no cause or too many", i)
 		}
 		sources := make(map[string]struct{}, len(row.Causes))
-		for _, cause := range row.Causes {
+		for _, cause := range append(append([]FreezeCauseV1(nil), row.Causes...), row.NextCauses...) {
 			penalty := cause.Kind == FreezeCauseKindV1_FREEZE_CAUSE_KIND_V1_PENDING_PENALTY
 			_, known := FreezeCauseKindV1_name[int32(cause.Kind)]
 			if !known || cause.Kind == FreezeCauseKindV1_FREEZE_CAUSE_KIND_V1_UNSPECIFIED || penalty != (cause.EffectId != 0) ||
 				penalty != (len(cause.TaskId) == 0) || (!penalty && len(cause.TaskId) != Hash32Len) ||
 				(cause.AwaitsRecheck && cause.Kind != FreezeCauseKindV1_FREEZE_CAUSE_KIND_V1_MATERIAL) {
-				return nil, fmt.Errorf("freeze.freezes[%d] has a malformed cause", i)
+				return fmt.Errorf("freeze.freezes[%d] has a malformed cause", i)
 			}
 			if err := addUnique(sources, fmt.Sprintf("%d/%d/%X", cause.Kind, cause.EffectId, cause.TaskId), "freeze.freezes[%d] lists a cause twice", i); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return frozen, nil
+	if cases != len(building) {
+		return fmt.Errorf("a review case is being built and no freeze names it")
+	}
+	return nil
 }
 
 type batchFunds struct {
-	due, late, recheck uint64
-	held, open         uint32
+	due, late, recheck, review uint64
+	held, open                 uint32
 }
 
 // validateBatchFunds checks that the sums of every batch add up, and that the orders
@@ -232,8 +293,14 @@ func validateBatchFunds(gs GenesisState) error {
 			if !settled[key] {
 				sum.due, overflow = shared.CheckedAddUint64(sum.due, net)
 			}
-		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE:
+		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE, OrderPayStatusV1_ORDER_PAY_STATUS_V1_LATE_DUE_RELEASED:
 			sum.late, overflow = shared.CheckedAddUint64(sum.late, net)
+		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_REVIEW_HELD:
+			sum.review, overflow = shared.CheckedAddUint64(sum.review, net)
+		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_OPEN_IN_REVIEW:
+			if net != 0 {
+				return fmt.Errorf("worker_batch_tasks[%d] is in review and earned something", i)
+			}
 		case OrderPayStatusV1_ORDER_PAY_STATUS_V1_RECHECK_HELD:
 			sum.held++
 			sum.recheck, overflow = shared.CheckedAddUint64(sum.recheck, net)
@@ -248,18 +315,21 @@ func validateBatchFunds(gs GenesisState) error {
 		if member.PayStatus != OrderPayStatusV1_ORDER_PAY_STATUS_V1_OPEN && !member.Final {
 			return fmt.Errorf("worker_batch_tasks[%d] is settled and not final", i)
 		}
+		if reviewPaidWrong(member.ReviewPaid, member.PayStatus) {
+			return fmt.Errorf("worker_batch_tasks[%d] was paid by a review and is not", i)
+		}
 		funds[key] = sum
 	}
 	for i, batch := range gs.WorkerBatches {
 		// A batch can only have been forfeited before the chain had the rule.
 		forfeited := batch.Status == WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_CHEAT || batch.Status == WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_FORFEITED_TIMEOUT
-		if batch.Created == nil || batch.ReviewHeldAmount != nil || batch.PendingCheatHoldCount != 0 || (len(batch.ForfeitingTaskId) != 0 && !forfeited) {
+		if batch.Created == nil || batch.PendingCheatHoldCount != 0 || (len(batch.ForfeitingTaskId) != 0 && !forfeited) {
 			return fmt.Errorf("worker_batches[%d] is not one of freeze_rule %d", i, FreezeRuleHold)
 		}
-		total, amounts := uint64(0), [8]uint64{}
+		total, amounts := uint64(0), [9]uint64{}
 		for j, amount := range []*shared.Amount{
 			&batch.WorkerDue, batch.LateDueAmount, batch.RecheckHeldAmount, batch.RecheckRefundedAmount,
-			batch.OtherRefundedAmount, batch.DirectPaidAmount, &batch.ForfeitedAmount, batch.MemberNetTotal,
+			batch.OtherRefundedAmount, batch.DirectPaidAmount, &batch.ForfeitedAmount, batch.ReviewHeldAmount, batch.MemberNetTotal,
 		} {
 			if amount == nil {
 				continue
@@ -269,14 +339,14 @@ func validateBatchFunds(gs GenesisState) error {
 				return fmt.Errorf("worker_batches[%d]: %w", i, err)
 			}
 			amounts[j] = value
-			if j < 7 {
+			if j < 8 {
 				var overflow bool
 				if total, overflow = shared.CheckedAddUint64(total, value); overflow {
 					return fmt.Errorf("worker_batches[%d] overflows", i)
 				}
 			}
 		}
-		if total != amounts[7] {
+		if total != amounts[8] {
 			return fmt.Errorf("worker_batches[%d] does not add up to member_net_total", i)
 		}
 		key := batchKey{batch.OperatorAddress, batch.Period}
@@ -284,7 +354,7 @@ func validateBatchFunds(gs GenesisState) error {
 		if settled[key] {
 			sum.due = amounts[0]
 		}
-		if want := (batchFunds{due: amounts[0], late: amounts[1], recheck: amounts[2], held: batch.RecheckHeldCount, open: batch.OpenTaskCount}); sum != want {
+		if want := (batchFunds{due: amounts[0], late: amounts[1], recheck: amounts[2], review: amounts[7], held: batch.RecheckHeldCount, open: batch.OpenTaskCount}); sum != want {
 			return fmt.Errorf("worker_batches[%d] disagrees with its orders", i)
 		}
 	}

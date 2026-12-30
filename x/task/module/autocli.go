@@ -111,13 +111,27 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Short:          "Shows where the money of one order is",
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
 				},
+				{
+					RpcMethod:      "SettlementReview",
+					Use:            "settlement-review [case-id]",
+					Short:          "Shows one review case of the orders a freeze left undecided",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "case_id"}},
+				},
+				{
+					RpcMethod: "SettlementReviews",
+					Use:       "settlement-reviews",
+					Short:     "Lists the review cases (--worker, --status, --start-after, --limit)",
+				},
+				{
+					RpcMethod:      "SettlementReviewOrders",
+					Use:            "settlement-review-orders [case-id]",
+					Short:          "Lists the orders of a review case (--undecided-only, --start-after, --limit)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "case_id"}},
+				},
 				// Rules that this version does not have.
 				{RpcMethod: "QuotaOvercharge", Skip: true},
 				{RpcMethod: "WorkerRefusedReceipts", Skip: true},
 				{RpcMethod: "OperatorPauses", Skip: true},
-				{RpcMethod: "SettlementReview", Skip: true},
-				{RpcMethod: "SettlementReviews", Skip: true},
-				{RpcMethod: "SettlementReviewOrders", Skip: true},
 				{RpcMethod: "EvidenceUse", Skip: true},
 				{
 					RpcMethod:      "AnchorAudit",

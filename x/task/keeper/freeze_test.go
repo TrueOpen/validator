@@ -160,11 +160,9 @@ func TestFreezeStopsDispatchNearItsLimit(t *testing.T) {
 	f.run(t, f.last+1)
 	require.True(t, stopped())
 	f.moveClock(t, types.RecommendedFreezeStopDispatchLeadSeconds)
-	f.run(t, f.last+1)
-	_, frozen := f.freeze(t)
-	require.True(t, frozen, "the limit alone pays nobody in this version")
-	f.closeCauses(t, freezeCleared)
+	f.until(t, "the freeze did not end", func() bool { _, frozen := f.freeze(t); return !frozen })
 	require.False(t, stopped())
+	require.Zero(t, f.st.earnings[f.worker], "the limit alone pays nobody")
 }
 
 func TestFreezeCausesOverflow(t *testing.T) {
@@ -257,6 +255,17 @@ func (f *rcFixture) freezeRows(t *testing.T) map[string]any {
 	out["queued"] = workerPeriod(s.QueuedBatch)
 	out["owed"] = allValues(t, f, s.RefundOwed)
 	out["owed_due"] = allKeys(t, f, s.RefundOwedDue)
+	out["released"] = workerTask(s.Released)
+	out["pay_age"] = allKeys(t, f, s.PayAge)
+	out["detached"] = allKeys(t, f, s.Detached)
+	out["sweep_work"] = allKeys(t, f, s.SweepWork)
+	out["reviews"] = allValues(t, f, s.Review)
+	out["review_orders"] = allValues(t, f, s.ReviewOrder)
+	out["review_worker"] = workerPeriod(s.WorkerReview)
+	out["review_open"] = workerPeriod(s.OpenReview)
+	out["review_wake"] = allKeys(t, f, s.ReviewWake)
+	out["review_wake_at"] = allValues(t, f, s.ReviewWakeAt)
+	out["review_due"] = allKeys(t, f, s.ReviewDue)
 	return out
 }
 
@@ -309,6 +318,18 @@ func (f *rcFixture) clearFreeze(t *testing.T) {
 	require.NoError(t, s.LateDue.Clear(f.ctx, nil))
 	require.NoError(t, s.RefundOwed.Clear(f.ctx, nil))
 	require.NoError(t, s.RefundOwedDue.Clear(f.ctx, nil))
+	require.NoError(t, s.LastSwept.Remove(f.ctx))
+	require.NoError(t, s.NextCase.Remove(f.ctx))
+	for _, clear := range []func() error{
+		func() error { return s.Released.Clear(f.ctx, nil) }, func() error { return s.PayAge.Clear(f.ctx, nil) },
+		func() error { return s.Detached.Clear(f.ctx, nil) }, func() error { return s.SweepWork.Clear(f.ctx, nil) },
+		func() error { return s.Review.Clear(f.ctx, nil) }, func() error { return s.ReviewOrder.Clear(f.ctx, nil) },
+		func() error { return s.WorkerReview.Clear(f.ctx, nil) }, func() error { return s.OpenReview.Clear(f.ctx, nil) },
+		func() error { return s.ReviewWake.Clear(f.ctx, nil) }, func() error { return s.ReviewWakeAt.Clear(f.ctx, nil) },
+		func() error { return s.ReviewDue.Clear(f.ctx, nil) },
+	} {
+		require.NoError(t, clear())
+	}
 }
 
 // requireFreezeRoundTrip exports the freeze, imports it into emptied stores and
@@ -362,10 +383,12 @@ func TestFreezeGenesis(t *testing.T) {
 	bad("frozen and queued", func(gs *types.GenesisState) {
 		gs.Freeze.PayQueue, gs.Freeze.NextPaySequence = []types.WorkerPayQueueState{{Worker: f.worker, Sequence: 1}}, 2
 	})
-	bad("a later version", func(gs *types.GenesisState) {
+	bad("it sorts orders without an end", func(gs *types.GenesisState) {
 		gs.Freeze.Freezes[0].Phase = types.FreezePhaseV1_FREEZE_PHASE_V1_EXPIRING
 	})
-	bad("a review", func(gs *types.GenesisState) { gs.Freeze.NextCaseId = 2 })
+	bad("a review without orders", func(gs *types.GenesisState) {
+		gs.Freeze.NextCaseId, gs.Freeze.ReviewCases = 2, []types.SettlementReviewCaseState{{CaseId: 1, Kind: settlementReview, Worker: f.worker, Status: reviewOpen}}
+	})
 	bad("the sum of a batch", func(gs *types.GenesisState) { gs.WorkerBatches[0].WorkerDue = shared.NewAmount(1) })
 	bad("a batch of the other rule", func(gs *types.GenesisState) { gs.WorkerBatches[0].Created = nil })
 	bad("an order of the other rule", func(gs *types.GenesisState) { gs.WorkerBatchTasks[0].PayStatus = payUnset })

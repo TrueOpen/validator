@@ -733,8 +733,12 @@ func (k Keeper) applySettlementPlan(
 		if err != nil {
 			return types.TaskSettlementState{}, err
 		}
+		units := plan.GeneratedTokenCount
+		if inputs.SettleTo.forfeits() {
+			units, compute = 0, 0
+		}
 		settlement.EmissionAmount, settlement.EmissionExclusionReason, settlement.EmissionDay = k.reportOrderFinal(ctx, inputs.Core, inputs.Budget,
-			inputs.Assignment.WinnerWorker, plan.GeneratedTokenCount, compute, inputs.CheckerFees)
+			inputs.Assignment.WinnerWorker, units, compute, inputs.CheckerFees)
 	}
 	if inputs.Assignment.WinnerWorker != "" {
 		settlement.XWorkerOperatorAddress = &types.TaskSettlementState_WorkerOperatorAddress{
@@ -844,7 +848,7 @@ func (k Keeper) applySettlementPlan(
 		}
 	}
 	if single && heldNet != 0 {
-		if err := k.holdOrderPay(ctx, taskKey, inputs.Assignment.WinnerWorker, heldNet, height); err != nil {
+		if err := k.holdOrderPay(ctx, taskKey, inputs.Assignment.WinnerWorker, heldNet, height, inputs.SettleTo); err != nil {
 			return types.TaskSettlementState{}, err
 		}
 	} else if err := k.closeWorkerBatchTask(ctx, taskKey, heldNet, inputs.Anchor != nil, forfeiture, inputs.AnchorSlashWithheld, height); err != nil {
@@ -928,10 +932,13 @@ func (k Keeper) applySettlementPlan(
 			return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 		}
 	}
-	if err := k.recordTaskSupportCompletions(ctx, inputs, facts, finalityHeight); err != nil {
-		return types.TaskSettlementState{}, err
+	if !inputs.SettleTo.forfeits() {
+		// An order whose net was taken from the Worker counts nothing in its favour.
+		if err := k.recordTaskSupportCompletions(ctx, inputs, facts, finalityHeight); err != nil {
+			return types.TaskSettlementState{}, err
+		}
+		k.recordSettlementPerformance(ctx, inputs, facts, plan, height)
 	}
-	k.recordSettlementPerformance(ctx, inputs, facts, plan, height)
 	items, err := types.SettlementItems(plan, inputs.Assignment.WinnerWorker, inputs.Core.UserAddress, batched)
 	if err != nil {
 		return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())

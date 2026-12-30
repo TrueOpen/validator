@@ -81,6 +81,9 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	if err != nil {
 		return err
 	}
+	if err := k.sortIfDue(ctx, taskKey); err != nil {
+		return err
+	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task has no V1 audit record")
@@ -162,14 +165,16 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		return err
 	}
 	meta.Conclusion, meta.UnavailableReason = outcome.Conclusion, outcome.UnavailableReason
-	if equivocal || !v1ConclusionPaysWorker(outcome.Conclusion) {
+	// A review case decides where the money goes, and does what follows from that.
+	inReview := meta.ReviewCaseId != 0
+	if !inReview && (equivocal || !v1ConclusionPaysWorker(outcome.Conclusion)) {
 		// C4: the Worker's material self-rescue gas is paid by the user only
 		// when the Worker is paid; otherwise it goes back to the user.
 		if err := k.v1ReverseSelfRescueGas(ctx, taskKey); err != nil {
 			return err
 		}
 	}
-	if hold {
+	if hold && !inReview {
 		expire, overflow := checkedHeightAdd(height, params.Verification.BillingAttestMaxHoldBlocks)
 		if overflow {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "billing hold expiry overflows")
@@ -190,6 +195,9 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	}
 	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, outcome.Fees, height); err != nil {
 		return err
+	}
+	if inReview {
+		pay, units = meta.SettledUnits != 0, meta.SettledUnits
 	}
 	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
 		return err
@@ -250,7 +258,11 @@ func (k Keeper) v1RecordAuditSubsidy(ctx context.Context, meta types.TaskAuditMe
 // v1SettleConcluded closes round 1 on the conclusion, settles the task in
 // this block, finishes the audit record and hands the conclusion to the hooks.
 func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
-	if err := k.v1SettleTask(ctx, taskKey, meta, pay, units, fees, height); err != nil {
+	if meta.ReviewCaseId != 0 {
+		if err := k.concludeReviewed(ctx, taskKey, meta, pay, units, fees, height); err != nil {
+			return err
+		}
+	} else if err := k.v1SettleTask(ctx, taskKey, meta, pay, units, fees, height, nil); err != nil {
 		return err
 	}
 	if err := emitTypedEvent(ctx, &types.EventTaskAuditConcluded{
@@ -267,8 +279,9 @@ func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, me
 //
 // units is the task's billing quantity (milliseconds for a speech task); the
 // round and the settlement carry the payable units v1CloseRoundOne derives
-// from it, and SettledUnits keeps the billing quantity.
-func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
+// from it, and SettledUnits keeps the billing quantity. to is where the pay of an order
+// of a review case goes.
+func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64, to *settledTo) error {
 	if err := k.unwatchOrder(ctx, meta); err != nil {
 		return err
 	}
@@ -280,7 +293,7 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	if err != nil {
 		return err
 	}
-	inputs.CheckerFees = fees
+	inputs.CheckerFees, inputs.SettleTo = fees, to
 	if _, err := k.executeLoadedTaskSettlement(ctx, inputs, height); err != nil {
 		return err
 	}
@@ -294,10 +307,14 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 			}
 		}
 	}
-	meta.ConclusionHeight = height
+	if meta.ConclusionHeight == 0 {
+		meta.ConclusionHeight = height
+	}
 	meta.SettlementHeldForBilling = false
 	if pay {
 		meta.SettledUnits = units
+	}
+	if pay && !to.forfeits() {
 		if err := k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable); err != nil {
 			return err
 		}

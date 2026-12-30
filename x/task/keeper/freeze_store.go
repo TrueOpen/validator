@@ -50,12 +50,42 @@ type freezeStores struct {
 	// RecheckCloseAt is the position a closing recheck goes on from. Not exported: the
 	// recheck begins again, which changes nothing.
 	RecheckCloseAt collections.Map[types.Hash32Key, uint32]
+
+	// Derived. Released is (Worker, order) of the orders that only a penalty holds; PayAge
+	// is (Worker, created, order) of the HeldPay rows that a freeze can still sort;
+	// Detached is (Worker, period, order) of the members that left the count of their
+	// batch and are open (detachOpenOrder).
+	Released collections.KeySet[collections.Pair[types.AddrKey, types.Hash32Key]]
+	PayAge   collections.KeySet[collections.Triple[types.AddrKey, uint64, types.Hash32Key]]
+	Detached collections.KeySet[collections.Triple[types.AddrKey, uint64, types.Hash32Key]]
+	// SweepWork lists the Workers whose orders the sweeps can handle now (derived), and
+	// LastSwept is the one they handled last.
+	SweepWork collections.KeySet[types.AddrKey]
+	LastSwept collections.Item[[]byte]
+	// SortFailed is (Worker, sweep, order) of the orders that could not be sorted. The
+	// freeze does not end before they are. Not exported: the sweep begins again.
+	SortFailed collections.KeySet[collections.Triple[types.AddrKey, uint32, types.Hash32Key]]
+
+	// The review cases (review_case.go). ReviewOrder is by (case, order).
+	NextCase    collections.Item[uint64]
+	Review      collections.Map[uint64, types.SettlementReviewCaseState]
+	ReviewOrder collections.Map[collections.Pair[uint64, types.Hash32Key], types.SettlementReviewOrderState]
+	// Derived: the cases of a Worker, those that are not closed, the next point in time
+	// of a case, (run_ms, case), and (Worker, case, order) of the decisions that can be
+	// carried out. ReviewFailed lists those that failed; they are tried again.
+	WorkerReview collections.KeySet[collections.Pair[types.AddrKey, uint64]]
+	OpenReview   collections.KeySet[collections.Pair[types.AddrKey, uint64]]
+	ReviewWake   collections.KeySet[collections.Pair[uint64, uint64]]
+	ReviewWakeAt collections.Map[uint64, uint64]
+	ReviewDue    collections.KeySet[collections.Triple[types.AddrKey, uint64, types.Hash32Key]]
+	ReviewFailed collections.KeySet[collections.Triple[types.AddrKey, uint64, types.Hash32Key]]
 }
 
 func newFreezeStores(sb *collections.SchemaBuilder, cdc codec.Codec) freezeStores {
 	workerTask := collections.PairKeyCodec(types.AddrKeyCodec, types.Hash32KeyCodec)
 	workerPeriod := collections.PairKeyCodec(types.AddrKeyCodec, collections.Uint64Key)
 	numberWorker := collections.PairKeyCodec(collections.Uint64Key, types.AddrKeyCodec)
+	workerNumberTask := collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint64Key, types.Hash32KeyCodec)
 	return freezeStores{
 		Clock:           collections.NewItem(sb, types.FreezeClockKey, "freeze_clock", codec.CollValue[types.FreezeClockState](cdc)),
 		NextID:          collections.NewItem(sb, types.FreezeNextIDKey, "freeze_next_id", collections.Uint64Value),
@@ -80,5 +110,22 @@ func newFreezeStores(sb *collections.SchemaBuilder, cdc codec.Codec) freezeStore
 		RecheckWaiting: collections.NewKeySet(sb, types.FreezeRecheckWaitingKey, "freeze_recheck_waiting",
 			collections.TripleKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec, collections.Uint32Key)),
 		RecheckCloseAt: collections.NewMap(sb, types.FreezeRecheckCloseAtKey, "freeze_recheck_close_at", types.Hash32KeyCodec, collections.Uint32Value),
+		Released:       collections.NewKeySet(sb, types.FreezeReleasedKey, "freeze_released", workerTask),
+		PayAge:         collections.NewKeySet(sb, types.FreezePayAgeKey, "freeze_pay_age", workerNumberTask),
+		Detached:       collections.NewKeySet(sb, types.FreezeDetachedKey, "freeze_detached", workerNumberTask),
+		SweepWork:      collections.NewKeySet(sb, types.FreezeSweepWorkKey, "freeze_sweep_work", types.AddrKeyCodec),
+		LastSwept:      collections.NewItem(sb, types.FreezeLastSweptKey, "freeze_last_swept", collections.BytesValue),
+		SortFailed: collections.NewKeySet(sb, types.FreezeSortFailedKey, "freeze_sort_failed",
+			collections.TripleKeyCodec(types.AddrKeyCodec, collections.Uint32Key, types.Hash32KeyCodec)),
+		NextCase: collections.NewItem(sb, types.ReviewNextCaseKey, "review_next_case", collections.Uint64Value),
+		Review:   collections.NewMap(sb, types.ReviewCaseKey, "review_case", collections.Uint64Key, codec.CollValue[types.SettlementReviewCaseState](cdc)),
+		ReviewOrder: collections.NewMap(sb, types.ReviewOrderKey, "review_order",
+			collections.PairKeyCodec(collections.Uint64Key, types.Hash32KeyCodec), codec.CollValue[types.SettlementReviewOrderState](cdc)),
+		WorkerReview: collections.NewKeySet(sb, types.ReviewWorkerCaseKey, "review_worker_case", workerPeriod),
+		OpenReview:   collections.NewKeySet(sb, types.ReviewOpenCaseKey, "review_open_case", workerPeriod),
+		ReviewWake:   collections.NewKeySet(sb, types.ReviewWakeKey, "review_wake", collections.PairKeyCodec(collections.Uint64Key, collections.Uint64Key)),
+		ReviewWakeAt: collections.NewMap(sb, types.ReviewWakeAtKey, "review_wake_at", collections.Uint64Key, collections.Uint64Value),
+		ReviewDue:    collections.NewKeySet(sb, types.ReviewDueKey, "review_due", workerNumberTask),
+		ReviewFailed: collections.NewKeySet(sb, types.ReviewFailedKey, "review_failed", workerNumberTask),
 	}
 }

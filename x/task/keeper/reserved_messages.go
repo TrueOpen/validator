@@ -37,11 +37,6 @@ func (q *queryServer) WorkerRefusedReceipts(context.Context, *types.QueryWorkerR
 	return nil, status.Error(codes.Unimplemented, "WorkerRefusedReceipts is not enabled in this version")
 }
 
-// ResolveSettlementReview refuses every request.
-func (m msgServer) ResolveSettlementReview(context.Context, *types.MsgResolveSettlementReview) (*types.MsgResolveSettlementReviewResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "ResolveSettlementReview is not enabled in this version")
-}
-
 // ResolveConvictionReview refuses every request.
 func (m msgServer) ResolveConvictionReview(context.Context, *types.MsgResolveConvictionReview) (*types.MsgResolveConvictionReviewResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "ResolveConvictionReview is not enabled in this version")
@@ -55,21 +50,6 @@ func (m msgServer) SetWorkerServicePause(context.Context, *types.MsgSetWorkerSer
 // OperatorPauses refuses every request.
 func (q *queryServer) OperatorPauses(context.Context, *types.QueryOperatorPausesRequest) (*types.QueryOperatorPausesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "OperatorPauses is not enabled in this version")
-}
-
-// SettlementReview refuses every request.
-func (q *queryServer) SettlementReview(context.Context, *types.QuerySettlementReviewRequest) (*types.QuerySettlementReviewResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "SettlementReview is not enabled in this version")
-}
-
-// SettlementReviews refuses every request.
-func (q *queryServer) SettlementReviews(context.Context, *types.QuerySettlementReviewsRequest) (*types.QuerySettlementReviewsResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "SettlementReviews is not enabled in this version")
-}
-
-// SettlementReviewOrders refuses every request.
-func (q *queryServer) SettlementReviewOrders(context.Context, *types.QuerySettlementReviewOrdersRequest) (*types.QuerySettlementReviewOrdersResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "SettlementReviewOrders is not enabled in this version")
 }
 
 // EvidenceUse refuses every request.

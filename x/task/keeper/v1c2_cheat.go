@@ -890,9 +890,7 @@ func (k Keeper) v1CancelEffect(ctx context.Context, effect types.PendingCheatEff
 	if err := k.resumeEscalation(ctx, params, workerKey, height); err != nil {
 		return err
 	}
-	return k.closeCauses(ctx, workerKey, freezeWithdrawn, height, func(cause types.FreezeCauseV1) bool {
-		return cause.Kind == freezePenalty && cause.EffectId == effect.EffectId
-	})
+	return k.penaltyWithdrawn(ctx, workerKey, effect.EffectId, height)
 }
 
 // ResolvePendingCheatEffect acts on pending effects (§2.1 第 4 条): x/gov may

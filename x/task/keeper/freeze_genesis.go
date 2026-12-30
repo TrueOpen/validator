@@ -26,7 +26,7 @@ func (k Keeper) exportFreezeGenesis(ctx context.Context, genesis *types.GenesisS
 	for _, number := range []struct {
 		item collections.Item[uint64]
 		out  *uint64
-	}{{k.Freeze.NextID, &rows.NextFreezeId}, {k.Freeze.NextPay, &rows.NextPaySequence}} {
+	}{{k.Freeze.NextID, &rows.NextFreezeId}, {k.Freeze.NextCase, &rows.NextCaseId}, {k.Freeze.NextPay, &rows.NextPaySequence}} {
 		if next, err := number.item.Get(ctx); err == nil {
 			*number.out = next
 		} else if !errIsNotFound(err) {
@@ -34,6 +34,22 @@ func (k Keeper) exportFreezeGenesis(ctx context.Context, genesis *types.GenesisS
 		}
 	}
 	if rows.Freezes, err = collectMapValues(ctx, k.Freeze.Row); err != nil {
+		return err
+	}
+	if err := k.exportUnsorted(ctx, genesis, rows.Freezes); err != nil {
+		return err
+	}
+	if rows.ReviewCases, err = collectMapValues(ctx, k.Freeze.Review); err != nil {
+		return err
+	}
+	if rows.ReviewOrders, err = collectMapValues(ctx, k.Freeze.ReviewOrder); err != nil {
+		return err
+	}
+	if last, err := k.Freeze.LastSwept.Get(ctx); err == nil {
+		if rows.LastSweptWorker, err = k.v1Address(last); err != nil {
+			return err
+		}
+	} else if !errIsNotFound(err) {
 		return err
 	}
 	if rows.FreezeCarries, err = collectMapValues(ctx, k.Freeze.Carry); err != nil {
@@ -55,6 +71,51 @@ func (k Keeper) exportFreezeGenesis(ctx context.Context, genesis *types.GenesisS
 	return nil
 }
 
+// exportUnsorted has the sweeps begin again that have orders to try again: which ones is
+// not exported, and an order that is sorted stays as it is.
+func (k Keeper) exportUnsorted(ctx context.Context, genesis *types.GenesisState, freezes []types.WorkerFreezeState) error {
+	for i := range freezes {
+		worker, err := k.v1WorkerKey(freezes[i].Worker)
+		if err != nil {
+			return err
+		}
+		for _, sweep := range []freezeSweep{mainSweep, carriedSweep} {
+			cursor, _, runs := sweepOf(&freezes[i], sweep)
+			if !runs {
+				continue
+			}
+			if failed, err := k.sortFailures(ctx, worker, sweep); err != nil {
+				return err
+			} else if !failed {
+				continue
+			}
+			*cursor = types.SettlementSweepCursorV1{Stage: sweepBatches}
+			for j := range genesis.WorkerBatches {
+				if batch := &genesis.WorkerBatches[j]; batch.OperatorAddress == freezes[i].Worker && batch.SortedFreezeId == freezes[i].FreezeId {
+					batch.SortedFreezeId = 0
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// indexDetached enters a member that is open and left the count of its batch, and has its
+// batch looked for as one that is not at its end.
+func (k Keeper) indexDetached(ctx context.Context, member types.WorkerBatchTaskState) error {
+	if member.PayStatus != payOpen || !member.Final {
+		return nil
+	}
+	worker, err := k.v1WorkerKey(member.OperatorAddress)
+	if err != nil {
+		return err
+	}
+	if err := k.Freeze.Detached.Set(ctx, collections.Join3(worker, member.Period, types.Hash32Key(member.TaskId))); err != nil {
+		return err
+	}
+	return k.Freeze.FundsBatch.Set(ctx, collections.Join(worker, member.Period))
+}
+
 // initFreezeGenesis imports the rows of freeze_rule 1 and rebuilds what is derived from
 // them. Batches, audits, rechecks and penalties are there already; types.GenesisState has
 // checked everything that needs no store.
@@ -74,18 +135,29 @@ func (k Keeper) initFreezeGenesis(ctx context.Context, genesis types.GenesisStat
 	if err := k.Freeze.NextID.Set(ctx, max(rows.NextFreezeId, 1)); err != nil {
 		return err
 	}
+	if err := k.Freeze.NextCase.Set(ctx, max(rows.NextCaseId, 1)); err != nil {
+		return err
+	}
 	if err := k.Freeze.NextPay.Set(ctx, max(rows.NextPaySequence, 1)); err != nil {
 		return err
 	}
 	for _, member := range genesis.WorkerBatchTasks {
-		if member.PayStatus != payLateDue {
+		if err := k.indexDetached(ctx, member); err != nil {
+			return err
+		}
+		index := k.Freeze.LateDue
+		switch member.PayStatus {
+		case payLateDue:
+		case payReleased:
+			index = k.Freeze.Released
+		default:
 			continue
 		}
 		worker, err := k.v1WorkerKey(member.OperatorAddress)
 		if err != nil {
 			return err
 		}
-		if err := k.Freeze.LateDue.Set(ctx, collections.Join(worker, types.Hash32Key(member.TaskId))); err != nil {
+		if err := index.Set(ctx, collections.Join(worker, types.Hash32Key(member.TaskId))); err != nil {
 			return err
 		}
 	}
@@ -134,12 +206,18 @@ func (k Keeper) initFreezeGenesis(ctx context.Context, genesis types.GenesisStat
 		if waits, err := k.Freeze.PayRetry.Has(ctx, worker); err != nil || waits {
 			return fmt.Errorf("the Worker %s is in the payment queue and waits for a retry: %w", row.Worker, err)
 		}
+		if penalty, err := k.hasPendingPenalty(ctx, worker); err != nil || penalty {
+			return fmt.Errorf("the Worker %s is in the payment queue and a penalty holds its pay: %w", row.Worker, err)
+		}
 		if err := k.Freeze.PayOrder.Set(ctx, collections.Join(row.Sequence, worker)); err != nil {
 			return err
 		}
 		if err := k.Freeze.PayQueue.Set(ctx, worker, row); err != nil {
 			return err
 		}
+	}
+	if err := k.importReviews(ctx, genesis, *rows); err != nil {
+		return err
 	}
 	if err := k.checkPenaltiesFrozen(ctx, genesis); err != nil {
 		return err
@@ -178,7 +256,7 @@ func (k Keeper) checkEscalations(ctx context.Context, genesis types.GenesisState
 		}
 	}
 	for _, freeze := range genesis.GetFreeze().GetFreezes() {
-		for _, cause := range freeze.Causes {
+		for _, cause := range allFreezeCauses(freeze) {
 			if cause.EscalationId != 0 && (!escalatedCause(cause) || cause.EscalationId != ids[freeze.Worker]) {
 				return fmt.Errorf("a cause of the freeze of %s names the escalation %d, which is not open", freeze.Worker, cause.EscalationId)
 			}
@@ -195,7 +273,7 @@ func (k Keeper) importFreeze(ctx context.Context, row types.WorkerFreezeState, c
 	if err := k.Freeze.Row.Set(ctx, worker, row); err != nil {
 		return err
 	}
-	for _, cause := range row.Causes {
+	for _, cause := range allFreezeCauses(row) {
 		if cause.Kind != freezePenalty {
 			continue
 		}
@@ -210,8 +288,119 @@ func (k Keeper) importFreeze(ctx context.Context, row types.WorkerFreezeState, c
 	} else if changed {
 		return fmt.Errorf("the freeze of %s and its service bond disagree on the stop of its dispatch", row.Worker)
 	}
+	if row.Phase == freezeExpiring {
+		return k.noteSweepWork(ctx, worker)
+	}
 	// Looked at in the first block, which finds the next point in time itself.
 	return k.setFreezeWake(ctx, worker, max(clock.RunMs, 1))
+}
+
+// importReviews stores the review cases and rebuilds their derived rows. Every order that a
+// case has not carried out has to be where the case says, and no other order is held for
+// one.
+func (k Keeper) importReviews(ctx context.Context, genesis types.GenesisState, rows types.FreezeGenesisState) error {
+	if rows.LastSweptWorker != "" {
+		last, err := k.v1WorkerKey(rows.LastSweptWorker)
+		if err != nil {
+			return err
+		}
+		if err := k.Freeze.LastSwept.Set(ctx, last); err != nil {
+			return err
+		}
+	}
+	for _, review := range rows.ReviewCases {
+		if err := k.Freeze.Review.Set(ctx, review.CaseId, review); err != nil {
+			return err
+		}
+	}
+	waiting := make(map[string]struct{})
+	for _, order := range rows.ReviewOrders {
+		if err := k.importReviewOrder(ctx, order); err != nil {
+			return err
+		}
+		if !order.Executed {
+			waiting[string(order.TaskId)] = struct{}{}
+		}
+	}
+	for _, review := range rows.ReviewCases {
+		worker, err := k.v1WorkerKey(review.Worker)
+		if err != nil {
+			return err
+		}
+		if err := k.Freeze.WorkerReview.Set(ctx, collections.Join(worker, review.CaseId)); err != nil {
+			return err
+		}
+		if err := k.indexReview(ctx, worker, review); err != nil {
+			return err
+		}
+	}
+	held := func(taskID []byte, status types.OrderPayStatusV1) error {
+		if _, found := waiting[string(taskID)]; !found && status == payReviewHeld {
+			return fmt.Errorf("the pay of the order %X is held for a review case that does not have it", taskID)
+		}
+		return nil
+	}
+	for _, member := range genesis.WorkerBatchTasks {
+		if err := held(member.TaskId, member.PayStatus); err != nil {
+			return err
+		}
+		if member.PayStatus != payOpenReview {
+			continue
+		}
+		if meta, err := k.V1.AuditMeta.Get(ctx, types.NewTaskKey(member.TaskId)); err != nil || meta.ReviewCaseId == 0 {
+			return fmt.Errorf("the order %X is in review and its audit record names no case: %w", member.TaskId, err)
+		}
+	}
+	for _, row := range rows.HeldOrderPays {
+		if err := held(row.TaskId, row.Status); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (k Keeper) importReviewOrder(ctx context.Context, order types.SettlementReviewOrderState) error {
+	taskKey := types.NewTaskKey(order.TaskId)
+	review, err := k.Freeze.Review.Get(ctx, order.CaseId)
+	if err != nil {
+		return err
+	}
+	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+	if err != nil {
+		return fmt.Errorf("the order %X of the review case %d has no audit record: %w", order.TaskId, order.CaseId, err)
+	}
+	if meta.ReviewCaseId != order.CaseId || meta.Worker != review.Worker {
+		return fmt.Errorf("the order %X and the review case %d disagree", order.TaskId, order.CaseId)
+	}
+	if err := k.Freeze.ReviewOrder.Set(ctx, collections.Join(order.CaseId, types.Hash32Key(taskKey)), order); err != nil || order.Executed {
+		return err
+	}
+	money, found, err := k.orderMoneyOf(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	auditing, status := false, payOpenReview
+	if order.Settled {
+		status = payReviewHeld
+		if recheck, err := k.V1RC.Order.Get(ctx, taskKey); err == nil {
+			auditing = v1RecheckOrderOpen(recheck.Status)
+		} else if !errIsNotFound(err) {
+			return err
+		}
+	} else {
+		auditing = meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED && meta.ForceClosedHeight == 0
+	}
+	if !found || money.status != status || (order.Settled && money.amount != order.Amount) || auditing != (order.Reason == reviewAuditOpen) {
+		return fmt.Errorf("the order %X is not as the review case %d has it", order.TaskId, order.CaseId)
+	}
+	if !reviewOrderDue(order) {
+		return nil
+	}
+	worker, err := k.v1WorkerKey(review.Worker)
+	if err != nil {
+		return err
+	}
+	return k.Freeze.ReviewDue.Set(ctx, collections.Join3(worker, order.CaseId, types.Hash32Key(taskKey)))
 }
 
 // checkPenaltiesFrozen checks that every pending penalty holds the pay of its Worker.
@@ -225,8 +414,8 @@ func (k Keeper) checkPenaltiesFrozen(ctx context.Context, genesis types.GenesisS
 		if err != nil {
 			return err
 		}
-		listed := freeze.CausesOverflowed
-		for _, cause := range freeze.Causes {
+		listed := freeze.CausesOverflowed || freeze.NextCausesOverflowed
+		for _, cause := range allFreezeCauses(freeze) {
 			listed = listed || (cause.Kind == freezePenalty && cause.EffectId == effect.EffectId)
 		}
 		if !frozen || !listed {
@@ -238,8 +427,8 @@ func (k Keeper) checkPenaltiesFrozen(ctx context.Context, genesis types.GenesisS
 
 // checkPayQueued checks that a Worker with something ready is on its way to be paid.
 func (k Keeper) checkPayQueued(ctx context.Context) error {
-	check := func(worker types.AddrKey) error {
-		if held, err := k.workerPayHeld(ctx, worker); err != nil || held {
+	check := func(worker types.AddrKey, released bool) error {
+		if frozen, penalty, err := k.workerPayHeld(ctx, worker); err != nil || penalty || (frozen && !released) {
 			return err
 		}
 		queued, err := k.Freeze.PayQueue.Has(ctx, worker)
@@ -252,12 +441,17 @@ func (k Keeper) checkPayQueued(ctx context.Context) error {
 		return fmt.Errorf("the Worker %X has something to be paid and is not in the payment queue", []byte(worker))
 	}
 	if err := k.Freeze.QueuedBatch.Walk(ctx, nil, func(key collections.Pair[types.AddrKey, uint64]) (bool, error) {
-		return false, check(key.K1())
+		return false, check(key.K1(), false)
+	}); err != nil {
+		return err
+	}
+	if err := k.Freeze.Released.Walk(ctx, nil, func(key collections.Pair[types.AddrKey, types.Hash32Key]) (bool, error) {
+		return false, check(key.K1(), true)
 	}); err != nil {
 		return err
 	}
 	return k.Freeze.LateDue.Walk(ctx, nil, func(key collections.Pair[types.AddrKey, types.Hash32Key]) (bool, error) {
-		return false, check(key.K1())
+		return false, check(key.K1(), false)
 	})
 }
 
@@ -272,7 +466,7 @@ func (k Keeper) checkHeldFunds(ctx context.Context, genesis types.GenesisState, 
 	}
 	for i := range genesis.WorkerBatches {
 		batch := &genesis.WorkerBatches[i]
-		held := []*shared.Amount{batch.LateDueAmount, batch.RecheckHeldAmount}
+		held := []*shared.Amount{batch.LateDueAmount, batch.RecheckHeldAmount, batch.ReviewHeldAmount}
 		if batch.Status != batchSettled {
 			held = append(held, &batch.WorkerDue)
 		}

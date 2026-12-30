@@ -44,6 +44,8 @@ type settlementInputs struct {
 	// AnchorSlashWithheld reports that the per-model brake withheld the slash
 	// of this settlement's REJECT; the batch forfeiture waits with it.
 	AnchorSlashWithheld bool
+	// SettleTo is set for an order of a review case: where its pay goes.
+	SettleTo *settledTo
 	// CheckerFees are the verification fees the audit pool pays for this task;
 	// fee rule 5 reports them to the day ledger.
 	CheckerFees []V1VerifierFee

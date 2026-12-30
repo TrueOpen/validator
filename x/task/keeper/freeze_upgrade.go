@@ -108,6 +108,9 @@ func (k Keeper) convertBatches(ctx context.Context, params types.TaskParamsV1, h
 		if err := k.WorkerBatchTask.Set(ctx, types.NewTaskKey(member.TaskId), member); err != nil {
 			return err
 		}
+		if err := k.indexDetached(ctx, member); err != nil {
+			return err
+		}
 	}
 	batches, err := collectMapValues(ctx, k.WorkerBatch)
 	if err != nil {

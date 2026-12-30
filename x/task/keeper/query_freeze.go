@@ -32,6 +32,9 @@ func (q *queryServer) WorkerFreeze(ctx context.Context, req *types.QueryWorkerFr
 		}
 		out.Freeze, out.FrozenMs = &freeze, freezeClockSpan(freeze.Started, clock, freeze.Terms.OutageCreditMaxSeconds)
 	}
+	if out.ReviewCaseIds, err = q.k.openReviewsOf(ctx, worker); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
 	if watched, err := q.k.Freeze.Watched.Get(ctx, worker); err == nil {
 		out.WatchedOrders = watched.OpenOrders
 	} else if !errIsNotFound(err) {
@@ -71,6 +74,12 @@ func (k Keeper) orderPay(ctx context.Context, taskKey types.TaskKey) (*types.Que
 			return nil, false, err
 		}
 		out.Worker, out.Period, out.Status, out.Amount = member.OperatorAddress, member.Period, orderPayStatus(member, batch), member.WorkerNet
+		if out.Status == payOpenReview {
+			// Its member row stays like that: the case tells what became of it.
+			if err := k.reviewedOrderPay(ctx, taskKey, out); err != nil {
+				return nil, false, err
+			}
+		}
 		if out.Status == payOpen {
 			budget, err := k.TaskBudget.Get(ctx, taskKey)
 			if err != nil && !errIsNotFound(err) {
@@ -80,6 +89,11 @@ func (k Keeper) orderPay(ctx context.Context, taskKey types.TaskKey) (*types.Que
 				out.Amount = budget.ReservedAmount
 			}
 		}
+	}
+	if meta, err := k.V1.AuditMeta.Get(ctx, taskKey); err == nil {
+		out.ReviewCaseId = meta.ReviewCaseId
+	} else if !errIsNotFound(err) {
+		return nil, false, err
 	}
 	if owed, err := k.Freeze.RefundOwed.Get(ctx, taskKey); err == nil {
 		out.RefundOwed = &owed
@@ -97,6 +111,7 @@ func (k Keeper) orderPay(ctx context.Context, taskKey types.TaskKey) (*types.Que
 		return nil, false, err
 	}
 	out.PenaltyPending, err = v1AnyRow(ctx, k.V1C2.WorkerPendingIdx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
-	out.Frozen = out.Frozen || out.PenaltyPending
+	// A freeze alone does not hold what it has released.
+	out.Frozen = (out.Frozen && out.Status != payReleased) || out.PenaltyPending
 	return out, true, err
 }

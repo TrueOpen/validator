@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/stretchr/testify/require"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -339,12 +340,11 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 	kinds := []types.FreezeCauseKindV1{freezeHardReject, freezeMaterial, freezeDispatch, freezeEquivocation}
 	next, settled := byte(100), 0
 	for step := 0; step < steps; step++ {
-		_, frozen := f.freeze(t)
-		earned := f.st.earnings[f.worker]
-		held, err := f.keeper.workerPayHeld(f.ctx, f.workerKey(t))
-		require.NoError(t, err)
+		freeze, frozen := f.freeze(t)
+		earned, before := f.st.earnings[f.worker], f.payStatuses(t)
+		held := f.stillHeld(t)
 		ran := false
-		switch random.Intn(12) {
+		switch random.Intn(13) {
 		case 0:
 			cause := types.FreezeCauseV1{Kind: kinds[random.Intn(len(kinds))], TaskId: bytes32(byte(random.Intn(20) + 1))}
 			require.NoError(t, f.keeper.addFreezeCause(f.at(int64(f.last)), f.worker, cause, f.last))
@@ -369,18 +369,29 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 		case 6:
 			id := f.orders[random.Intn(len(f.orders))]
 			if status := f.pay(t, id); random.Intn(8) == 0 && (status == payBatchDue || status == payLateDue) {
-				require.NoError(t, f.keeper.refundEquivocalOrder(f.at(int64(f.last)), types.NewTaskKey(id)))
+				require.NoError(t, f.keeper.refundEquivocalOrder(f.at(int64(f.last)), types.NewTaskKey(id), f.last))
 			}
 		case 7:
 			if step%10 == 0 {
 				f.requireFreezeRoundTrip(t, fmt.Sprint("step ", step))
 			}
+		case 8:
+			f.randomDecision(t, random)
 		default:
 			ran = true
 			f.run(t, f.last+1)
 		}
-		if !ran || (frozen || held) && f.stillHeld(t) {
+		if !ran {
 			require.Equal(t, earned, f.st.earnings[f.worker], "step %d", step)
+		} else if (frozen || held) && f.stillHeld(t) {
+			// An order can be released and paid in one block.
+			now, _ := f.freeze(t)
+			sorting := func(freeze types.WorkerFreezeState) bool { return freeze.Phase == freezeExpiring || freeze.CarriedCursor != nil }
+			for id, status := range f.payStatuses(t) {
+				if status == payPaid && before[id] != payPaid && !sorting(freeze) && !sorting(now) {
+					require.Equal(t, payReleased, before[id], "step %d", step)
+				}
+			}
 		}
 		require.NoError(t, types.ValidateFreezeGenesis(f.freezeGenesis(t)), "step %d", step)
 		f.requireSound(t)
@@ -390,6 +401,8 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 	}
 	require.NoError(t, f.keeper.closeCauses(f.at(int64(f.last)), f.workerKey(t), freezeCleared, f.last, func(types.FreezeCauseV1) bool { return true }))
 	f.moveClock(t, types.RecommendedFreezeMinSeconds)
+	f.run(t, f.last+200)
+	f.moveClock(t, types.RecommendedSettlementReviewSeconds)
 	f.until(t, "not everything was paid", func() bool {
 		for _, id := range f.orders {
 			if !types.OrderPayFinal(f.pay(t, id)) {
@@ -408,11 +421,48 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 	require.Zero(t, f.bank.module(shared.TaskChallengeEffectModuleName))
 }
 
+func (f *rcFixture) payStatuses(t *testing.T) map[string]types.OrderPayStatusV1 {
+	t.Helper()
+	out := make(map[string]types.OrderPayStatusV1)
+	for _, id := range append([][]byte{f.origin}, f.orders...) {
+		out[string(id)] = f.pay(t, id)
+	}
+	return out
+}
+
+// randomDecision decides a few orders of an open review case, or all that are left.
+func (f *rcFixture) randomDecision(t *testing.T, random *rand.Rand) {
+	t.Helper()
+	ids, err := f.keeper.openReviewsOf(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	if len(ids) == 0 {
+		return
+	}
+	id := ids[random.Intn(len(ids))]
+	req := &types.MsgResolveSettlementReview{
+		Authority: f.v1Params.Verification.SettlementReviewAuthority, CaseId: id, Reason: "random",
+		Decision: []types.SettlementReviewDecisionV1{reviewPay, reviewRefund, reviewForfeit}[random.Intn(3)],
+	}
+	if random.Intn(3) != 0 {
+		orders, err := f.keeper.reviewOrdersAfter(f.ctx, id, nil, 100)
+		require.NoError(t, err)
+		for _, order := range orders {
+			if order.Decision == reviewUndecided && len(req.TaskIds) < 2 {
+				req.TaskIds = append(req.TaskIds, order.TaskId)
+			}
+		}
+	}
+	cache, write := sdk.UnwrapSDKContext(f.at(int64(f.last))).CacheContext()
+	if _, err := f.server.ResolveSettlementReview(cache, req); err == nil {
+		write()
+	}
+}
+
 func (f *rcFixture) stillHeld(t *testing.T) bool {
 	t.Helper()
-	held, err := f.keeper.workerPayHeld(f.ctx, f.workerKey(t))
+	frozen, penalty, err := f.keeper.workerPayHeld(f.ctx, f.workerKey(t))
 	require.NoError(t, err)
-	return held
+	return frozen || penalty
 }
 
 // settleLate gives the Worker one more settled order of the period.
@@ -430,6 +480,13 @@ func (f *rcFixture) settleLate(t *testing.T, tag []byte) {
 	batch.OpenTaskCount++
 	batch.TaskCount++
 	require.NoError(t, f.keeper.WriteWorkerBatch(ctx, batchKey, batch))
+	meta, err := f.keeper.V1.AuditMeta.Get(ctx, types.NewTaskKey(f.orders[0]))
+	require.NoError(t, err)
+	meta.RecheckOpen, meta.Sampled = false, false
+	meta.Conclusion = types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS
+	meta.TaskId, meta.ReviewCaseId, meta.RecordHeight, meta.ReceiptHeight, meta.ConclusionHeight = id, 0, f.last, f.last, f.last
+	require.NoError(t, f.keeper.V1.AuditMeta.Set(ctx, key, meta))
+	require.NoError(t, f.keeper.WorkerBatchTaskIndex.Set(ctx, collections.Join3(f.workerKey(t), uint64(0), key)))
 	require.NoError(t, f.keeper.WorkerBatchTask.Set(ctx, key, types.WorkerBatchTaskState{
 		TaskId: id, OperatorAddress: f.worker, WorkerNet: shared.NewAmount(0), PayStatus: payOpen,
 	}))

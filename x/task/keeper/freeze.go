@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"slices"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -17,9 +18,8 @@ import (
 //
 //	first cause ─► frozen ─(every cause closed; freeze_min_seconds if one was looked into)─► paid on
 //
-// A freeze that reaches freeze_max_seconds goes on until its causes are closed: the
-// sorting of its orders comes with a later version, and types.validateFreeze keeps the
-// rule off every chain until then.
+// A freeze that reaches freeze_max_seconds with a cause open sorts its orders and ends
+// (freeze_expiry.go), unless a penalty is pending: that goes first.
 
 const (
 	freezeHardReject   = types.FreezeCauseKindV1_FREEZE_CAUSE_KIND_V1_HARD_REJECT
@@ -31,6 +31,10 @@ const (
 	freezeCleared          = types.FreezeCauseEndV1_FREEZE_CAUSE_END_V1_CLEARED
 	freezeWithdrawn        = types.FreezeCauseEndV1_FREEZE_CAUSE_END_V1_WITHDRAWN
 	freezeBecameHardReject = types.FreezeCauseEndV1_FREEZE_CAUSE_END_V1_BECAME_HARD_REJECT
+	freezeExpired          = types.FreezeCauseEndV1_FREEZE_CAUSE_END_V1_EXPIRED
+
+	freezeHolding  = types.FreezePhaseV1_FREEZE_PHASE_V1_HELD
+	freezeExpiring = types.FreezePhaseV1_FREEZE_PHASE_V1_EXPIRING
 )
 
 func nextNumber(ctx context.Context, item collections.Item[uint64]) (uint64, error) {
@@ -52,8 +56,13 @@ func (k Keeper) workerFreeze(ctx context.Context, worker types.AddrKey) (types.W
 	return freeze, err == nil, err
 }
 
+// allFreezeCauses are the open causes of a freeze and those that wait for the next one.
+func allFreezeCauses(freeze types.WorkerFreezeState) []types.FreezeCauseV1 {
+	return slices.Concat(freeze.Causes, freeze.NextCauses)
+}
+
 // addFreezeCause holds the pay of a Worker for one more reason. A source counts once
-// per kind.
+// per kind. While a freeze sorts its orders, a new cause waits for the next freeze.
 func (k Keeper) addFreezeCause(ctx context.Context, address string, cause types.FreezeCauseV1, height uint64) error {
 	worker, err := k.v1WorkerKey(address)
 	if err != nil {
@@ -67,16 +76,26 @@ func (k Keeper) addFreezeCause(ctx context.Context, address string, cause types.
 	if !frozen {
 		return k.startFreeze(ctx, worker, address, cause, height)
 	}
-	for _, open := range freeze.Causes {
+	for _, open := range allFreezeCauses(freeze) {
 		if open.Kind == cause.Kind && open.EffectId == cause.EffectId && bytes.Equal(open.TaskId, cause.TaskId) {
 			return nil
 		}
 	}
-	overflowed := len(freeze.Causes) >= types.FreezeCausesMax
+	causes, marked := &freeze.Causes, &freeze.CausesOverflowed
+	if freeze.Phase == freezeExpiring {
+		causes, marked = &freeze.NextCauses, &freeze.NextCausesOverflowed
+	}
+	overflowed := len(*causes) >= types.FreezeCausesMax
 	if overflowed {
-		freeze.CausesOverflowed = true
+		*marked = true
 	} else {
-		freeze.Causes = append(freeze.Causes, cause)
+		*causes = append(*causes, cause)
+	}
+	if cause.Kind == freezePenalty {
+		// It holds what the freeze released as well.
+		if err := k.leavePayQueue(ctx, worker); err != nil {
+			return err
+		}
 	}
 	if err := emitTypedEvent(ctx, &types.EventFreezeCauseAdded{
 		Worker: address, FreezeId: freeze.FreezeId, Height: height, Cause: cause, Overflowed: overflowed,
@@ -87,6 +106,12 @@ func (k Keeper) addFreezeCause(ctx context.Context, address string, cause types.
 }
 
 func (k Keeper) startFreeze(ctx context.Context, worker types.AddrKey, address string, cause types.FreezeCauseV1, height uint64) error {
+	return k.beginFreeze(ctx, worker, types.WorkerFreezeState{Worker: address, Causes: []types.FreezeCauseV1{cause}}, height)
+}
+
+// beginFreeze starts a freeze with the causes in the row. An order that an earlier
+// freeze released is paid all the same.
+func (k Keeper) beginFreeze(ctx context.Context, worker types.AddrKey, freeze types.WorkerFreezeState, height uint64) error {
 	params, err := k.Params.Get(ctx)
 	if err != nil {
 		return err
@@ -102,13 +127,29 @@ func (k Keeper) startFreeze(ctx context.Context, worker types.AddrKey, address s
 	if err := k.leavePayQueue(ctx, worker); err != nil {
 		return err
 	}
-	if err := emitTypedEvent(ctx, &types.EventWorkerFrozen{Worker: address, FreezeId: id, Height: height, Cause: cause}); err != nil {
+	freeze.FreezeId, freeze.Started, freeze.StartedHeight = id, clock, height
+	freeze.Terms, freeze.Phase = params.Verification.FreezeTerms(), freezeHolding
+	started := types.EventWorkerFrozen{Worker: freeze.Worker, FreezeId: id, Height: height}
+	for i, cause := range freeze.Causes {
+		if i == 0 {
+			started.Cause = cause
+			err = emitTypedEvent(ctx, &started)
+		} else {
+			err = emitTypedEvent(ctx, &types.EventFreezeCauseAdded{Worker: freeze.Worker, FreezeId: id, Height: height, Cause: cause})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if len(freeze.Causes) == 0 {
+		if err := emitTypedEvent(ctx, &started); err != nil {
+			return err
+		}
+	}
+	if err := k.reviewFreeze(ctx, worker, freeze, height); err != nil {
 		return err
 	}
-	return k.reviewFreeze(ctx, worker, types.WorkerFreezeState{
-		Worker: address, FreezeId: id, Started: clock, StartedHeight: height, Terms: params.Verification.FreezeTerms(),
-		Causes: []types.FreezeCauseV1{cause}, Phase: types.FreezePhaseV1_FREEZE_PHASE_V1_HELD,
-	}, height)
+	return k.enterPayQueue(ctx, worker)
 }
 
 // freezeCauseClose says who closes a cause and why, for the event.
@@ -131,30 +172,61 @@ func (k Keeper) closeFreezeCauses(ctx context.Context, worker types.AddrKey, mat
 	return closed, k.reviewFreeze(ctx, worker, freeze, height)
 }
 
-func (k Keeper) dropFreezeCauses(ctx context.Context, freeze *types.WorkerFreezeState, match func(types.FreezeCauseV1) bool, how freezeCauseClose, height uint64) (int, error) {
-	kept := freeze.Causes[:0:0]
-	for _, cause := range freeze.Causes {
-		if !match(cause) {
-			kept = append(kept, cause)
-			continue
+// penaltyWithdrawn closes the cause of a penalty that is gone. The freeze is looked at
+// even if the penalty was not on its list: it can have waited for nothing else.
+func (k Keeper) penaltyWithdrawn(ctx context.Context, worker types.AddrKey, effectID, height uint64) error {
+	freeze, frozen, err := k.workerFreeze(ctx, worker)
+	if err != nil {
+		return err
+	}
+	if frozen {
+		if _, err := k.dropFreezeCauses(ctx, &freeze, func(cause types.FreezeCauseV1) bool {
+			return cause.Kind == freezePenalty && cause.EffectId == effectID
+		}, freezeCauseClose{end: freezeWithdrawn}, height); err != nil {
+			return err
 		}
-		if how.end == freezeCleared {
-			freeze.HadClearedCause = true
-		}
-		if err := emitTypedEvent(ctx, &types.EventFreezeCauseClosed{
-			Worker: freeze.Worker, FreezeId: freeze.FreezeId, Height: height, Cause: cause, End: how.end, Authority: how.authority, Reason: how.reason,
-		}); err != nil {
-			return 0, err
+		if err := k.reviewFreeze(ctx, worker, freeze, height); err != nil {
+			return err
 		}
 	}
-	closed := len(freeze.Causes) - len(kept)
-	freeze.Causes = kept
+	return k.enterPayQueue(ctx, worker)
+}
+
+func (k Keeper) dropFreezeCauses(ctx context.Context, freeze *types.WorkerFreezeState, match func(types.FreezeCauseV1) bool, how freezeCauseClose, height uint64) (int, error) {
+	closed := 0
+	for _, list := range []struct {
+		causes  *[]types.FreezeCauseV1
+		cleared *bool
+	}{{&freeze.Causes, &freeze.HadClearedCause}, {&freeze.NextCauses, &freeze.NextHadClearedCause}} {
+		kept := (*list.causes)[:0:0]
+		for _, cause := range *list.causes {
+			if !match(cause) {
+				kept = append(kept, cause)
+				continue
+			}
+			closed++
+			*list.cleared = *list.cleared || how.end == freezeCleared
+			if err := emitTypedEvent(ctx, &types.EventFreezeCauseClosed{
+				Worker: freeze.Worker, FreezeId: freeze.FreezeId, Height: height, Cause: cause, End: how.end, Authority: how.authority, Reason: how.reason,
+			}); err != nil {
+				return 0, err
+			}
+		}
+		*list.causes = kept
+	}
 	return closed, nil
 }
 
 // reviewFreeze does what the time a freeze has lasted asks for and stores it, or ends
-// it. The next look is entered in the wake index.
+// it. The next look is entered in the wake index. A freeze that sorts orders ends when
+// that is done (finishSorting), whatever becomes of its causes.
 func (k Keeper) reviewFreeze(ctx context.Context, worker types.AddrKey, freeze types.WorkerFreezeState, height uint64) error {
+	if freeze.Phase == freezeExpiring {
+		if err := k.Freeze.Row.Set(ctx, worker, freeze); err != nil {
+			return err
+		}
+		return k.noteSweepWork(ctx, worker)
+	}
 	clock, err := k.freezeClock(ctx)
 	if err != nil {
 		return err
@@ -167,19 +239,45 @@ func (k Keeper) reviewFreeze(ctx context.Context, worker types.AddrKey, freeze t
 			return err
 		}
 	}
-	if len(freeze.Causes) == 0 && !freeze.CausesOverflowed && (!freeze.HadClearedCause || lasted >= minimum) {
+	open, sorting := len(freeze.Causes) != 0 || freeze.CausesOverflowed, freeze.CarriedCursor != nil
+	if !open && !sorting && (!freeze.HadClearedCause || lasted >= minimum) {
 		return k.endFreeze(ctx, worker, freeze, clock, lasted, height)
 	}
+	penalty, err := k.hasPendingPenalty(ctx, worker)
+	if err != nil {
+		return err
+	}
+	limit := freeze.Terms.MaxSeconds * freezeMillisecondsPerSecond
 	if !freeze.DispatchStopped && lasted >= freezeStopDispatchAt(freeze.Terms) {
 		if err := k.setDispatchPause(ctx, freeze.Worker, hubtypes.WorkerPauseReasonFreezeEnding, true); err != nil {
 			return err
 		}
 		freeze.DispatchStopped = true
 	}
+	if open && !penalty && lasted >= limit {
+		return k.expireFreeze(ctx, worker, freeze, height)
+	}
+	points := []uint64{minimum, freezeStopDispatchAt(freeze.Terms), limit}
+	if !penalty && !sorting {
+		held, found, err := k.longestHeld(ctx, worker, freeze, lasted)
+		if err != nil {
+			return err
+		}
+		switch {
+		case found && held >= limit:
+			freeze.CarriedCursor, freeze.CarriedExpiredHeight = &types.SettlementSweepCursorV1{Stage: sweepBatches}, height
+			freeze.CarriedSortedPaid, freeze.CarriedSortedRefunded, freeze.CarriedSortedReviewed = noOrders(), noOrders(), noOrders()
+		case found:
+			points = append(points, lasted+limit-held)
+		}
+	}
 	if err := k.Freeze.Row.Set(ctx, worker, freeze); err != nil {
 		return err
 	}
-	return k.setFreezeWake(ctx, worker, freezeNextWake(freeze, clock, lasted))
+	if err := k.setFreezeWake(ctx, worker, freezeNextWake(points, clock, lasted)); err != nil {
+		return err
+	}
+	return k.noteSweepWork(ctx, worker)
 }
 
 func freezeStopDispatchAt(terms types.FreezeTermsV1) uint64 {
@@ -187,11 +285,11 @@ func freezeStopDispatchAt(terms types.FreezeTermsV1) uint64 {
 }
 
 // freezeNextWake is the reading of the clock at which a freeze has to be looked at
-// again, or zero. An outage moves the point further away; the look then finds that it
-// is too early.
-func freezeNextWake(freeze types.WorkerFreezeState, clock types.FreezeClockReadingV1, lasted uint64) uint64 {
+// again: the first of the points, which count from its start, or zero. An outage moves the
+// point further away; the look then finds that it is too early.
+func freezeNextWake(points []uint64, clock types.FreezeClockReadingV1, lasted uint64) uint64 {
 	next := uint64(0)
-	for _, at := range []uint64{freeze.Terms.MinSeconds * freezeMillisecondsPerSecond, freezeStopDispatchAt(freeze.Terms)} {
+	for _, at := range points {
 		if at > lasted && (next == 0 || at < next) {
 			next = at
 		}
@@ -247,6 +345,16 @@ func (k Keeper) wakeFreezes(ctx context.Context, height uint64, limit int) error
 // endFreeze lets the pay of a Worker go on. The other reasons that stop its dispatch
 // stay as they are.
 func (k Keeper) endFreeze(ctx context.Context, worker types.AddrKey, freeze types.WorkerFreezeState, clock types.FreezeClockReadingV1, lasted, height uint64) error {
+	if err := k.removeFreeze(ctx, worker, freeze, clock, lasted); err != nil {
+		return err
+	}
+	if err := emitTypedEvent(ctx, &types.EventWorkerUnfrozen{Worker: freeze.Worker, FreezeId: freeze.FreezeId, Height: height, FrozenMs: lasted}); err != nil {
+		return err
+	}
+	return k.enterPayQueue(ctx, worker)
+}
+
+func (k Keeper) removeFreeze(ctx context.Context, worker types.AddrKey, freeze types.WorkerFreezeState, clock types.FreezeClockReadingV1, lasted uint64) error {
 	if err := k.Freeze.Row.Remove(ctx, worker); err != nil {
 		return err
 	}
@@ -261,10 +369,7 @@ func (k Keeper) endFreeze(ctx context.Context, worker types.AddrKey, freeze type
 	if err := k.carryFreeze(ctx, worker, freeze.Worker, clock, lasted); err != nil {
 		return err
 	}
-	if err := emitTypedEvent(ctx, &types.EventWorkerUnfrozen{Worker: freeze.Worker, FreezeId: freeze.FreezeId, Height: height, FrozenMs: lasted}); err != nil {
-		return err
-	}
-	return k.enterPayQueue(ctx, worker)
+	return k.noteSweepWork(ctx, worker)
 }
 
 // carryFreeze remembers how long the unpaid orders of a Worker were held, so that a

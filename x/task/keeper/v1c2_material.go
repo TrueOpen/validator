@@ -323,6 +323,9 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	if frozen, err := k.ParamsForTask(ctx, taskKey); err != nil || !v1TaskEnabled(frozen) {
 		return rejected, errorsmod.Wrap(types.ErrV1ProtocolDisabled, "the task's frozen parameters do not enable the V1 protocol")
 	}
+	if err := k.sortIfDue(ctx, taskKey); err != nil {
+		return rejected, err
+	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil || !meta.Sampled || meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
 		return rejected, errorsmod.Wrap(types.ErrInvalidMaterialReceipt, "task is not a sampled V1 audit without a conclusion")

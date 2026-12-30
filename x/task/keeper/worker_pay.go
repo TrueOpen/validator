@@ -27,14 +27,20 @@ const (
 	payRetriesPerBlock  = 64
 )
 
-func (k Keeper) workerPayHeld(ctx context.Context, worker types.AddrKey) (bool, error) {
-	if frozen, err := k.Freeze.Row.Has(ctx, worker); err != nil || frozen {
-		return frozen, err
+// workerPayHeld reports what holds the pay of a Worker. A pending penalty holds all of it;
+// a freeze alone holds nothing that is released.
+func (k Keeper) workerPayHeld(ctx context.Context, worker types.AddrKey) (frozen, penalty bool, err error) {
+	if frozen, err = k.Freeze.Row.Has(ctx, worker); err != nil {
+		return false, false, err
 	}
-	return v1AnyRow(ctx, k.V1C2.WorkerPendingIdx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
+	penalty, err = k.hasPendingPenalty(ctx, worker)
+	return frozen, penalty, err
 }
 
-func (k Keeper) workerPayReady(ctx context.Context, worker types.AddrKey) (bool, error) {
+func (k Keeper) workerPayReady(ctx context.Context, worker types.AddrKey, frozen bool) (bool, error) {
+	if ready, err := v1AnyRow(ctx, k.Freeze.Released, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker)); err != nil || ready || frozen {
+		return ready, err
+	}
 	if ready, err := v1AnyRow(ctx, k.Freeze.QueuedBatch, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker)); err != nil || ready {
 		return ready, err
 	}
@@ -50,10 +56,11 @@ func (k Keeper) enterPayQueue(ctx context.Context, worker types.AddrKey) error {
 	if waits, err := k.Freeze.PayRetry.Has(ctx, worker); err != nil || waits {
 		return err
 	}
-	if held, err := k.workerPayHeld(ctx, worker); err != nil || held {
+	frozen, penalty, err := k.workerPayHeld(ctx, worker)
+	if err != nil || penalty {
 		return err
 	}
-	if ready, err := k.workerPayReady(ctx, worker); err != nil || !ready {
+	if ready, err := k.workerPayReady(ctx, worker, frozen); err != nil || !ready {
 		return err
 	}
 	sequence, err := nextNumber(ctx, k.Freeze.NextPay)
@@ -102,12 +109,13 @@ func (k Keeper) clearPayRetry(ctx context.Context, worker types.AddrKey) error {
 }
 
 // payWorkerNet is the only way earnings of orders get to a Worker under freeze_rule 1.
-func (k Keeper) payWorkerNet(ctx context.Context, worker types.AddrKey, address string, id []byte, amount, height uint64) error {
-	held, err := k.workerPayHeld(ctx, worker)
+// released is set for an order that a freeze does not hold any more.
+func (k Keeper) payWorkerNet(ctx context.Context, worker types.AddrKey, address string, id []byte, released bool, amount, height uint64) error {
+	frozen, penalty, err := k.workerPayHeld(ctx, worker)
 	if err != nil {
 		return err
 	}
-	if held {
+	if penalty || (frozen && !released) {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "the pay of the Worker is held")
 	}
 	return k.creditWorkerNet(ctx, address, id, amount, height)
@@ -187,9 +195,15 @@ func (k Keeper) nextPaidWorker(ctx context.Context) (types.AddrKey, bool, error)
 // The Worker then goes to the end of the queue if there is more. used is what it took of
 // the budget; a payment that failed takes nothing, and failed reports it.
 func (k Keeper) payWorkerTurn(ctx context.Context, worker types.AddrKey, budget, height uint64) (used uint64, failed bool, err error) {
-	periods, err := firstPairSuffixes(ctx, k.Freeze.QueuedBatch, worker, payTurnBatches)
+	frozen, _, err := k.workerPayHeld(ctx, worker)
 	if err != nil {
 		return 0, false, err
+	}
+	var periods []uint64
+	if !frozen {
+		if periods, err = firstPairSuffixes(ctx, k.Freeze.QueuedBatch, worker, payTurnBatches); err != nil {
+			return 0, false, err
+		}
 	}
 	pay := func(cost uint64, step func(context.Context) error) {
 		if cause := blockstep.Run(ctx, step); cause != nil {
@@ -208,9 +222,17 @@ func (k Keeper) payWorkerTurn(ctx context.Context, worker types.AddrKey, budget,
 		})
 	}
 	if len(periods) == 0 {
-		orders, err := firstPairSuffixes(ctx, k.Freeze.LateDue, worker, int(min(budget, payTurnOrders)))
+		limit := int(min(budget, payTurnOrders))
+		orders, err := firstPairSuffixes(ctx, k.Freeze.Released, worker, limit)
 		if err != nil {
 			return 0, false, err
+		}
+		if !frozen && len(orders) < limit {
+			due, err := firstPairSuffixes(ctx, k.Freeze.LateDue, worker, limit-len(orders))
+			if err != nil {
+				return 0, false, err
+			}
+			orders = append(orders, due...)
 		}
 		if len(orders) == 0 {
 			// Its orders were taken by a recheck or refunded meanwhile.
@@ -248,7 +270,7 @@ func (k Keeper) payFrozenRuleBatch(ctx context.Context, key collections.Pair[typ
 	if err != nil {
 		return err
 	}
-	if err := k.payWorkerNet(ctx, key.K1(), batch.OperatorAddress, workerBatchID(sdkChainID(ctx), key.K1(), batch.Period), due, height); err != nil {
+	if err := k.payWorkerNet(ctx, key.K1(), batch.OperatorAddress, workerBatchID(sdkChainID(ctx), key.K1(), batch.Period), false, due, height); err != nil {
 		return err
 	}
 	if err := emitTypedEvent(ctx, &types.EventWorkerBatchSettled{
@@ -263,46 +285,23 @@ func (k Keeper) payFrozenRuleBatch(ctx context.Context, key collections.Pair[typ
 	return k.WriteWorkerBatch(ctx, key, batch)
 }
 
-// paySingleOrder pays an order whose batch is paid already, or that is in none.
+// paySingleOrder pays an order that is not paid with a batch.
 func (k Keeper) paySingleOrder(ctx context.Context, worker types.AddrKey, taskKey types.TaskKey, height uint64) error {
-	id := workerOrderPayID(sdkChainID(ctx), taskKey)
-	if row, err := k.Freeze.HeldPay.Get(ctx, taskKey); err == nil {
-		amount, err := shared.ParseAmount(row.Amount)
-		if err != nil {
-			return err
-		}
-		if row.Status != payLateDue {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "an order that is not due is in the payment queue")
-		}
-		if err := k.payWorkerNet(ctx, worker, row.Worker, id, amount, height); err != nil {
-			return err
-		}
-		row.Status = payPaid
-		if err := k.setHeldPay(ctx, worker, row); err != nil {
-			return err
-		}
-		return emitOrderPay(ctx, taskKey, row.Worker, row.Period, payLateDue, payPaid, row.Amount)
-	} else if !errIsNotFound(err) {
-		return err
-	}
-	member, batch, key, found, err := k.workerBatchOfTask(ctx, taskKey)
+	money, found, err := k.orderMoneyOf(ctx, taskKey)
 	if err != nil {
 		return err
 	}
-	if !found || member.PayStatus != payLateDue {
+	if !found || (money.status != payLateDue && money.status != payReleased) {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "an order that is not due is in the payment queue")
 	}
-	amount, err := shared.ParseAmount(member.WorkerNet)
+	amount, err := shared.ParseAmount(money.amount)
 	if err != nil {
 		return err
 	}
-	if err := k.payWorkerNet(ctx, worker, member.OperatorAddress, id, amount, height); err != nil {
+	if err := k.payWorkerNet(ctx, worker, money.address, workerOrderPayID(sdkChainID(ctx), taskKey), money.status == payReleased, amount, height); err != nil {
 		return err
 	}
-	if err := k.moveOrderPay(ctx, key, &member, &batch, payPaid); err != nil {
-		return err
-	}
-	return k.WriteWorkerBatch(ctx, key, batch)
+	return k.moveOrderMoney(ctx, money, payPaid, money.reviewPaid, 0)
 }
 
 func payRetryKey(worker types.AddrKey) collections.Pair[uint32, []byte] {

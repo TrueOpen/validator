@@ -442,6 +442,13 @@ func (k Keeper) v1PostponeQuarantinedArrears(ctx context.Context, key collection
 // stands and the failure is logged, since the hook may be what kept the hold
 // from expiring in the first place.
 func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, height uint64) error {
+	if sorted, err := k.sortIfDueNow(ctx, taskKey); err != nil {
+		return err
+	} else if sorted {
+		if meta, err = k.V1.AuditMeta.Get(ctx, taskKey); err != nil {
+			return err
+		}
+	}
 	if meta.RecheckOpen {
 		// The order was settled before its recheck; nothing is refunded here.
 		return k.v1RecheckForceClose(ctx, taskKey)
@@ -481,7 +488,10 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	settled := meta
 	settleErr := blockstep.Run(ctx, func(ctx context.Context) error {
-		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, nil, height)
+		if settled.ReviewCaseId != 0 {
+			return k.closeReviewed(ctx, taskKey, &settled, height)
+		}
+		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, nil, height, nil)
 	})
 	refunded := settleErr == nil
 	if refunded {
@@ -526,7 +536,7 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	}
 	if err := emitTypedEvent(ctx, &types.EventV1QuarantinedTaskClosed{
 		Queue: queue, TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker,
-		FirstQuarantinedHeight: first, Height: height, Refunded: refunded,
+		FirstQuarantinedHeight: first, Height: height, Refunded: refunded && meta.SettledUnits == 0,
 	}); err != nil {
 		return err
 	}

@@ -107,7 +107,7 @@ func (k Keeper) v1RecheckBatch(ctx context.Context, order types.RecheckOrderStat
 	if errIsNotFound(err) {
 		return batch, key, false, nil
 	}
-	return batch, key, err == nil && member.PayStatus == payRecheckHeld, err
+	return batch, key, err == nil && (member.PayStatus == payRecheckHeld || member.PayStatus == payReviewHeld), err
 }
 
 func (k Keeper) v1RecheckHoldingLive(ctx context.Context, order types.RecheckOrderState) (bool, error) {

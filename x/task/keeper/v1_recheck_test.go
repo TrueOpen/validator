@@ -240,7 +240,7 @@ func (f *rcFixture) requireSound(t *testing.T) {
 		owed = rcAmount(t, batch.PaidAmount)
 	}
 	if freezeRuleBatch(batch) {
-		owed += rcAmount(t, batch.LateDueAmount) + rcAmount(t, batch.DirectPaidAmount) + rcAmount(t, batch.OtherRefundedAmount)
+		owed += rcAmount(t, batch.LateDueAmount) + rcAmount(t, batch.DirectPaidAmount) + rcAmount(t, batch.OtherRefundedAmount) + rcAmount(t, batch.ReviewHeldAmount)
 	}
 	forfeited, err := shared.ParseAmount(batch.ForfeitedAmount)
 	require.NoError(t, err)

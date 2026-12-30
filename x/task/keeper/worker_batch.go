@@ -299,10 +299,15 @@ func (k Keeper) v1RejoinWorkerBatch(ctx context.Context, taskKey types.TaskKey) 
 		return err
 	}
 	member, batch, key, found, err := k.workerBatchOfTask(ctx, taskKey)
-	if err != nil || !found || !member.Final {
+	if err != nil || !found || !member.Final || member.PayStatus == payOpenReview {
 		return err
 	}
 	member.Final = false
+	if member.PayStatus == payOpen {
+		if err := k.Freeze.Detached.Remove(ctx, collections.Join3(key.K1(), key.K2(), types.Hash32Key(taskKey))); err != nil {
+			return err
+		}
+	}
 	if err := k.WorkerBatchTask.Set(ctx, taskKey, member); err != nil {
 		return err
 	}
@@ -672,8 +677,10 @@ func (k Keeper) cleanupWorkerBatchTask(ctx context.Context, taskKey types.TaskKe
 	if found && !workerBatchEnded(batch.Status) {
 		return 0, nil
 	}
-	if found && freezeRuleBatch(batch) && !types.OrderPayFinal(orderPayStatus(member, batch)) {
-		return 0, nil
+	if found && freezeRuleBatch(batch) {
+		if ended, err := k.orderMoneyEnded(ctx, orderMoney{taskKey: taskKey, status: orderPayStatus(member, batch)}); err != nil || !ended {
+			return 0, err
+		}
 	}
 	if found {
 		if err := k.WorkerBatchTaskIndex.Remove(ctx, collections.Join3(key.K1(), member.Period, taskKey)); err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -57,7 +58,10 @@ func (k Keeper) freezeForHardFault(ctx context.Context, worker types.AddrKey, me
 // recordEquivocation takes accepted evidence of two signed outputs: the order pays the
 // Worker nothing, and it counts as one hard reject.
 func (k Keeper) recordEquivocation(ctx context.Context, params types.TaskParamsV1, taskKey types.TaskKey, height uint64) error {
-	if err := k.refundEquivocalOrder(ctx, taskKey); err != nil {
+	if err := k.sortIfDue(ctx, taskKey); err != nil {
+		return err
+	}
+	if err := k.refundEquivocalOrder(ctx, taskKey, height); err != nil {
 		return err
 	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
@@ -101,10 +105,12 @@ func (k Keeper) settleMaterialCause(ctx context.Context, meta types.TaskAuditMet
 	if err != nil || !frozen {
 		return err
 	}
-	for i, cause := range freeze.Causes {
-		if mine(cause) {
-			freeze.Causes[i].AwaitsRecheck = true
-			return k.Freeze.Row.Set(ctx, worker, freeze)
+	for _, causes := range [][]types.FreezeCauseV1{freeze.Causes, freeze.NextCauses} {
+		for i, cause := range causes {
+			if mine(cause) {
+				causes[i].AwaitsRecheck = true
+				return k.Freeze.Row.Set(ctx, worker, freeze)
+			}
 		}
 	}
 	return nil
@@ -126,15 +132,19 @@ func (k Keeper) recheckCleared(ctx context.Context, worker types.AddrKey, trigge
 
 // ---- orders taken during a freeze ----------------------------------------------------------
 
-// watchDispatch reports whether a new order is taken during a freeze of its Worker. Such
-// an order is audited whatever its draw says, and only freeze_inflight_cap of them can
-// be open.
+// watchDispatch reports whether a new order is taken during a freeze of its Worker, or
+// while a review case of it is not closed. Such an order is audited whatever its draw
+// says, and only freeze_inflight_cap of them can be open.
 func (k Keeper) watchDispatch(ctx context.Context, worker types.AddrKey, address string, params types.TaskParamsV1) (bool, error) {
 	if !params.Verification.FreezeOn() {
 		return false, nil
 	}
-	if _, frozen, err := k.workerFreeze(ctx, worker); err != nil || !frozen {
+	if _, frozen, err := k.workerFreeze(ctx, worker); err != nil {
 		return false, err
+	} else if !frozen {
+		if review, err := v1AnyRow(ctx, k.Freeze.OpenReview, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker)); err != nil || !review {
+			return false, err
+		}
 	}
 	row, err := k.Freeze.Watched.Get(ctx, worker)
 	if err != nil && !errIsNotFound(err) {
@@ -243,9 +253,9 @@ func (m msgServer) DismissFreezeCause(ctx context.Context, req *types.MsgDismiss
 		return cause.Kind == req.Kind && bytes.Equal(cause.TaskId, req.TaskId)
 	}
 	var dismissed *types.FreezeCauseV1
-	for i := range freeze.Causes {
-		if named(freeze.Causes[i]) {
-			dismissed = &freeze.Causes[i]
+	for _, cause := range allFreezeCauses(freeze) {
+		if named(cause) {
+			dismissed = &cause
 		}
 	}
 	if dismissed == nil {
@@ -267,7 +277,7 @@ func (m msgServer) DismissFreezeCause(ctx context.Context, req *types.MsgDismiss
 	if err != nil {
 		return nil, err
 	}
-	return &types.MsgDismissFreezeCauseResponse{OpenCauses: uint32(len(left.Causes)), Unfrozen: !frozen}, nil
+	return &types.MsgDismissFreezeCauseResponse{OpenCauses: uint32(len(allFreezeCauses(left))), Unfrozen: !frozen}, nil
 }
 
 // dismissEscalation ends the escalation of a cause that no other cause belongs to. One
@@ -278,7 +288,7 @@ func (k Keeper) dismissEscalation(ctx context.Context, worker types.AddrKey, fre
 		return err
 	}
 	var left []byte
-	for _, cause := range freeze.Causes {
+	for _, cause := range allFreezeCauses(freeze) {
 		same := cause.Kind == dismissed.Kind && bytes.Equal(cause.TaskId, dismissed.TaskId)
 		if !escalatedCause(cause) || cause.EscalationId != dismissed.EscalationId || same {
 			continue
@@ -293,7 +303,7 @@ func (k Keeper) dismissEscalation(ctx context.Context, worker types.AddrKey, fre
 	if left != nil && bytes.Equal(dismissed.TaskId, escalation.OriginTaskId) {
 		return k.moveEscalationOrigin(ctx, worker, escalation, types.NewTaskKey(left))
 	}
-	if left != nil || freeze.CausesOverflowed {
+	if left != nil || freeze.CausesOverflowed || freeze.NextCausesOverflowed {
 		return nil
 	}
 	if err := k.v1ClearEscalation(ctx, worker); err != nil {
