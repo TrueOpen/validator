@@ -515,6 +515,30 @@ func TestReviewForfeitPaysForTheAudit(t *testing.T) {
 	}
 }
 
+// Whoever decides about an order that nobody verified, its user keeps the verify share, and
+// the pool alone has paid for the audit.
+func TestReviewOfAnUnverifiedOrderLeavesTheVerifyShare(t *testing.T) {
+	for _, decision := range []types.SettlementReviewDecisionV1{reviewPay, reviewForfeit} {
+		f := newFreezeFixture(t, 1, nil)
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		f.expire(t)
+		f.decide(t, decision, f.origin)
+		key, before := collections.Join(f.workerKey(t), f.meta(t).DispatchPeriod), uint64(0)
+		if subsidy, err := f.keeper.V1C2.AuditSubsidy.Get(f.ctx, key); err == nil {
+			before = mustAmount(subsidy.PoolSubsidyPaid)
+		}
+		require.NoError(t, f.conclude(t, f.last, V1AuditOutcome{
+			Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, Fees: f.seatFees(),
+		}))
+		subsidy, err := f.keeper.V1C2.AuditSubsidy.Get(f.ctx, key)
+		require.NoError(t, err)
+		require.EqualValues(t, v1Seats*v1SeatGross, mustAmount(subsidy.PoolSubsidyPaid)-before)
+		settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+		require.NoError(t, err)
+		require.EqualValues(t, v1VerifyShare, mustAmount(settlement.WaivedVerifyShare))
+	}
+}
+
 // Under freeze_rule 0 the message is refused as it was, and costs nothing more.
 func TestReviewMessageWithoutTheRule(t *testing.T) {
 	f := newRCFixture(t, 1, nil)
