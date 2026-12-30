@@ -49,7 +49,8 @@ func TestStopForLateMaterialExcludesCompensation(t *testing.T) {
 }
 
 // Which stops exclude the ticket, and that it takes the rule for faults of being
-// late. Without the rule the claim is registered as before.
+// late, except for the stop that the Worker asked for. Without the rule the claim is
+// registered as before.
 func TestWhichStopsExcludeCompensation(t *testing.T) {
 	const late, timeout = hubtypes.WorkerPauseReasonLateSubmission, hubtypes.WorkerPauseReasonTimeout
 	for _, tc := range []struct {
@@ -65,6 +66,7 @@ func TestWhichStopsExcludeCompensation(t *testing.T) {
 		{name: "timeout, rule", reasons: timeout, rule: true, wantReceipt: true},
 		{name: "end of a freeze, rule", reasons: hubtypes.WorkerPauseReasonFreezeEnding, rule: true, wantReceipt: true},
 		{name: "asked for by the Worker, rule", reasons: hubtypes.WorkerPauseReasonOperator, rule: true, wantReceipt: true},
+		{name: "asked for by the Worker without the rule", reasons: hubtypes.WorkerPauseReasonOperator, wantReceipt: true},
 		{name: "with another stop", reasons: timeout | hubtypes.WorkerPauseReasonPendingCheat, rule: true, wantReceipt: true},
 		{name: "with a bond below the order multiple", reasons: timeout, rule: true, belowOrder: true, wantReceipt: true},
 		{name: "no bond of its own", reasons: late, rule: true, waived: 4_000_000, wantReceipt: true},

@@ -23,9 +23,15 @@ func refusedForPause(err error) bool {
 	return errors.As(err, &ineligible) && ineligible.reason == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED
 }
 
+// pausedByItself reports the stop that the Worker asked for. It excludes the ticket under
+// every rule: otherwise a Worker could accept, stop and claim.
+func pausedByItself(bond hubtypes.ServiceBondSnapshot) bool {
+	return bond.PauseReasons&hubtypes.WorkerPauseReasonOperator != 0
+}
+
 // pausedWithoutFault reports whether a stop that the Worker brought on itself by being
-// late is in force, the one near the end of a freeze, or the one it asked for. Any other
-// reason to stop it does not count here.
+// late is in force, or the one near the end of a freeze. Any other reason to stop it does
+// not count here.
 func pausedWithoutFault(bond hubtypes.ServiceBondSnapshot) bool {
-	return bond.PauseReasons&(hubtypes.WorkerPauseReasonLateSubmission|hubtypes.WorkerPauseReasonTimeout|hubtypes.WorkerPauseReasonFreezeEnding|hubtypes.WorkerPauseReasonOperator) != 0
+	return bond.PauseReasons&(hubtypes.WorkerPauseReasonLateSubmission|hubtypes.WorkerPauseReasonTimeout|hubtypes.WorkerPauseReasonFreezeEnding) != 0
 }

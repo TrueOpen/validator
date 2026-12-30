@@ -97,7 +97,9 @@ func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 func MainnetFreezeParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 	v := &params.Verification
 	*v = v.WithFreezeOf(params.WithRecommendedFreeze(v.CheatReviewAuthority).Verification)
-	v.WithdrawHoldMaxBlocks, v.PenaltyLockMaxBlocks = max(v.WithdrawHoldMaxBlocks, mainnetWithdrawHoldBlocks), max(v.PenaltyLockMaxBlocks, mainnetPenaltyLockBlocks)
+	v.WithdrawHoldMaxBlocks = max(v.WithdrawHoldMaxBlocks, mainnetWithdrawHoldBlocks)
+	// The rule needs twice the hold.
+	v.PenaltyLockMaxBlocks = max(v.PenaltyLockMaxBlocks, mainnetPenaltyLockBlocks, 2*v.WithdrawHoldMaxBlocks)
 	return params
 }
 

@@ -280,6 +280,7 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 	for name, tx := range map[string]feeExemptTestTx{
 		"changes nothing": zeroFeeTx(f.worker, 300_000, &tasktypes.MsgSetWorkerServicePause{SenderAddress: worker, OperatorAddress: worker}),
 		"with a claim":    zeroFeeTx(f.worker, 300_000, stop, due),
+		"too much gas":    zeroFeeTx(f.worker, maxFreePauseGas+1, stop),
 		"another role":    zeroFeeTx(f.verifier, 300_000, stop),
 	} {
 		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)

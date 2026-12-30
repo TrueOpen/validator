@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 
 	"cosmossdk.io/core/address"
@@ -338,6 +339,10 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 // stop or resume orders, which bounds how many of them an allowance covers. A claim uses more.
 const minFreeClaimGas = 100_000
 
+// maxFreePauseGas is the most gas of a request to stop or resume orders without a fee. Those
+// after the first in a block are refused there and pay nothing, but take room from others.
+const maxFreePauseGas = 500_000
+
 type dispatchClaimState interface {
 	DispatchClaimDue(ctx context.Context, msg *tasktypes.MsgClaimDispatchCompensation) bool
 	WorkerServicePauseDue(ctx context.Context, msg *tasktypes.MsgSetWorkerServicePause) bool
@@ -351,16 +356,17 @@ func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
 	msgs := tx.GetMsgs()
 	for _, msg := range msgs {
 		var due func() bool
+		maxGas := uint64(math.MaxUint64)
 		switch msg := msg.(type) {
 		case *tasktypes.MsgClaimDispatchCompensation:
 			due = func() bool { return state.DispatchClaimDue(at, msg) }
 		case *tasktypes.MsgSetWorkerServicePause:
-			due = func() bool { return state.WorkerServicePauseDue(at, msg) }
+			due, maxGas = func() bool { return state.WorkerServicePauseDue(at, msg) }, maxFreePauseGas
 		default:
 			continue
 		}
 		feeTx, ok := tx.(sdk.FeeTx)
-		return ok && len(msgs) == 1 && feeTx.GetGas() >= minFreeClaimGas && due()
+		return ok && len(msgs) == 1 && feeTx.GetGas() >= minFreeClaimGas && feeTx.GetGas() <= maxGas && due()
 	}
 	return true
 }
