@@ -89,7 +89,7 @@ func (f *v1Fixture) c6r3UncoveredTimeout(t *testing.T, channel c6r3Channel, rece
 
 // requireC6r3PaidInFull checks that the task settled at its full receipt:
 // the Worker is paid workUnits at the fixture's price and the user keeps the
-// rest of the reservation.
+// rest of the reservation, the verify share included.
 func (f *v1Fixture) requireC6r3PaidInFull(t *testing.T, settlement types.TaskSettlementState, receiptUnits, workUnits, wantGross uint64) {
 	t.Helper()
 	require.Equal(t, workUnits*v1Price/1_000_000, wantGross)
@@ -100,7 +100,7 @@ func (f *v1Fixture) requireC6r3PaidInFull(t *testing.T, settlement types.TaskSet
 	require.Equal(t, shared.NewAmount(wantGross), settlement.WorkerGross)
 	maintenance := wantGross * 500 / 10_000
 	require.Equal(t, shared.NewAmount(wantGross-maintenance), settlement.WorkerNet)
-	refund := v1Reserved - wantGross - wantGross*2_500/10_000 - wantGross*100/10_000 - wantGross*200/10_000
+	refund := v1Reserved - wantGross - wantGross*100/10_000 - wantGross*200/10_000
 	require.Equal(t, shared.NewAmount(refund), settlement.RefundAmount)
 	balance, frozen := f.sessionBalance(t)
 	require.Equal(t, refund, balance)

@@ -210,7 +210,7 @@ func TestV1ChainReportsOutagesAndBilling(t *testing.T) {
 	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, c.meta(uncovered).Conclusion)
 	charged := balance - c.sessionBalance(session)
 	t.Logf("rule-uncovered task settled on a reference timeout, session charged %d", charged)
-	require.Equal(t, v1cGenerated*v1cPriceBid/1_000_000*11/10, charged, "the receipt's quantity is billed, never zero")
+	require.Equal(t, v1cGenerated*v1cPriceBid/1_000_000, charged, "the receipt's quantity is billed, never zero, and no verify share")
 	conserved()
 
 	// ---- C6-3. a session withdrawal waits its delay and takes what is free then ----

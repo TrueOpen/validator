@@ -331,7 +331,12 @@ func (q *queryServer) TaskFeeBreakdown(ctx context.Context, req *types.QueryTask
 	}
 	response.ComputeAmount, response.InQuotaAmount = shared.NewAmount(split.Gross), shared.NewAmount(split.InQuota)
 	response.OverQuotaAmount = shared.NewAmount(split.OverQuota)
-	response.InferenceAmount, response.VerifyAmount = shared.NewAmount(split.Inference), shared.NewAmount(split.Verify)
+	// A waived verify share is part of refund_amount, not of what the user paid.
+	verify := split.Verify
+	if response.Settled && settlement.WaivedVerifyShare.AtomicUnits != "" {
+		verify -= min(verify, mustAmount(settlement.WaivedVerifyShare))
+	}
+	response.InferenceAmount, response.VerifyAmount = shared.NewAmount(split.Inference), shared.NewAmount(verify)
 	response.ValidatorFee, response.GatewayFee = shared.NewAmount(split.Validator), shared.NewAmount(split.Gateway)
 	response.ProtocolFee, response.TreasuryFee = shared.NewAmount(split.TotalFee), shared.NewAmount(split.Treasury)
 	if !response.Settled {
