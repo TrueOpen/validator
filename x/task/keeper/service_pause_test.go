@@ -18,7 +18,8 @@ import (
 
 // Tests of the way out of a Worker (service_pause.go).
 
-// serviceHub answers for the bond of the Worker with the stops the module has set.
+// serviceHub answers for the bond of the Worker with the stops the module has set. Like
+// the real Hub it finds none for an order of nothing.
 type serviceHub struct {
 	types.HubKeeper
 	st     *v1C2HubState
@@ -27,9 +28,9 @@ type serviceHub struct {
 	status hubtypes.ServiceBondStatus
 }
 
-func (h *serviceHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, _ uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
+func (h *serviceHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, orderValue uint64, _ bool) (hubtypes.ServiceBondSnapshot, bool) {
 	operator := address.String()
-	return hubtypes.ServiceBondSnapshot{OperatorAddress: operator, Status: h.status, PauseReasons: h.st.pauses[operator]}, operator == h.worker
+	return hubtypes.ServiceBondSnapshot{OperatorAddress: operator, Status: h.status, PauseReasons: h.st.pauses[operator]}, operator == h.worker && orderValue != 0
 }
 
 func (h *serviceHub) GetCurrentServiceKey(_ context.Context, role, operator string) (hubtypes.CurrentServiceKeySnapshot, error) {

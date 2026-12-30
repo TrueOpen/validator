@@ -64,7 +64,8 @@ func (k Keeper) checkServicePause(ctx context.Context, req *types.MsgSetWorkerSe
 			return "", 0, false, status.Error(codes.PermissionDenied, "the sender is neither the operator nor its current service address")
 		}
 	}
-	bond, found := k.hubKeeper.GetServiceBond(sdk.UnwrapSDKContext(ctx), sdk.AccAddress(raw), 0, false)
+	// Any order value above 0 does: Hub finds no bond for an order of nothing.
+	bond, found := k.hubKeeper.GetServiceBond(sdk.UnwrapSDKContext(ctx), sdk.AccAddress(raw), 1, false)
 	if !found || !hubtypes.IsCandidateEligibleBondStatus(bond.Status) {
 		return "", 0, false, status.Error(codes.FailedPrecondition, "the operator is not in service")
 	}
