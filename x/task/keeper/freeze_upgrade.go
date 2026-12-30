@@ -161,15 +161,19 @@ func (k Keeper) convertedPayStatus(ctx context.Context, member types.WorkerBatch
 		return payUnset, err
 	}
 	if net == 0 {
-		// Final and not settled: its receipt waits outside the batch.
+		// Final and not settled: its receipt waits outside the batch. One that the
+		// quarantine closed is refunded, whatever its receipt waited for.
 		meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 		if err != nil && !errIsNotFound(err) {
 			return payUnset, err
 		}
-		if err == nil && meta.ReceiptConfirmation == receiptPending {
+		if err != nil || meta.ForceClosedHeight != 0 {
+			return payRefunded, nil
+		}
+		if meta.ReceiptConfirmation == receiptPending {
 			return payOpen, nil
 		}
-		if err == nil && meta.ReceiptConfirmation == receiptConfirmed {
+		if meta.ReceiptConfirmation == receiptConfirmed {
 			// It joins the batch again when it is settled.
 			if settled, err := k.TaskSettlement.Has(ctx, taskKey); err != nil || !settled {
 				return payOpen, err

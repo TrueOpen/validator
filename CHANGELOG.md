@@ -30,6 +30,8 @@
     which the chain stood still does not count, and only so much of an outage.
   - `MsgDismissFreezeCause` lets `cheat_review_authority` close a cause as a mistake.
     `WorkerFreeze` and `OrderPay` are the queries.
+  - The evidence of an order that a recheck refunded is kept until its batch has ended,
+    also under 0: the upgrade has to know it.
   - Governance cannot switch the rule. Genesis sets it, or an upgrade does and converts
     the batches, penalties, escalations and rechecks there are; it then also holds for the
     orders and sessions of before.
