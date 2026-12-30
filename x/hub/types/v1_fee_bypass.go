@@ -19,6 +19,7 @@ import "sort"
 // Verifier or a Task Builder sends in the course of an order, its audit and the
 // Builder's bookkeeping. Strictly sorted.
 var RecommendedV1FeeBypassTypeURLs = []string{
+	"/hub.v1.MsgBatchConfirmModelSupport",
 	"/hub.v1.MsgRequestAdmissionCheck",
 	"/task.v1.MsgAttestSlowReceipts",
 	"/task.v1.MsgBatchAttestMaterialReceipts",

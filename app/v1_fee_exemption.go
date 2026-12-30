@@ -46,8 +46,9 @@ import (
 //     for this block stays within Phase0ParamsV1.max_bypass_gas_per_block. The
 //     signers of custody accounts are counted apart, against a total of their own,
 //     and what is urgent for one of these accounts against a total of that account;
-//   - a compensation claim, or a request to stop or resume the orders of a Worker, is alone
-//     in the transaction and would change something in the next block (freeOnlyWhenDue).
+//   - a compensation claim, a request to stop or resume the orders of a Worker, or the renewal
+//     of a node's model support is alone in the transaction and would change something in the
+//     next block (freeOnlyWhenDue).
 //
 // A near miss is never an error: the transaction is simply not exempt and the
 // ordinary fee rule applies (a zero-fee transaction is then refused in CheckTx
@@ -73,6 +74,7 @@ const (
 var v1FeeExemptRoles = map[string]v1FeeRole{
 	// Worker
 	"/hub.v1.MsgRequestAdmissionCheck":        v1FeeRoleWorker,
+	"/hub.v1.MsgBatchConfirmModelSupport":     v1FeeRoleWorker | v1FeeRoleVerifier,
 	"/task.v1.MsgClaimDispatchCompensation":   v1FeeRoleWorker,
 	"/task.v1.MsgSubmitSignedMaterialReceipt": v1FeeRoleWorker,
 	"/task.v1.MsgRegisterAuditMaterial":       v1FeeRoleWorker,
@@ -126,6 +128,7 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 type v1FeeExemptionState interface {
 	V1FeeBypassParams(ctx context.Context) ([]string, uint64, error)
 	V1FeeExemptCortexRole(ctx context.Context, serviceAddress string) (hubtypes.ServiceRoleLockV1, bool)
+	supportRenewalState
 }
 
 // v1BuilderServiceState answers whether an address is a current Task Builder
@@ -314,7 +317,7 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 	if candidate.gasWanted == 0 || candidate.gasWanted > maxGas {
 		return none, false
 	}
-	if !freeOnlyWhenDue(policyContext(ctx), d.builder, tx) {
+	if !freeOnlyWhenDue(policyContext(ctx), d.builder, d.hub, tx) {
 		return none, false
 	}
 	return candidate, true

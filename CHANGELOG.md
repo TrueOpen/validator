@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Consensus-breaking: a GPU node renews its model support without a fee.**
+  `MsgBatchConfirmModelSupport` from a Worker or a Verifier needs no fee when it is
+  alone in a transaction, carries only the node's own confirmation and extends the
+  support of a model. It requests at least 100,000 gas, and at most 300,000 and 200,000
+  for each model it names. The chain takes one confirmation of a node per epoch. With
+  the transaction policy on, the gas comes from the node's `challenge_quota`; when that
+  is used up the ordinary fee is due. A gateway sends batches from its own allowance as
+  before. No new parameter; a chain that lists `fee_bypass_type_urls` needs the message
+  in it while the policy is off, and a node may then request 1,000,000 gas at most.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:

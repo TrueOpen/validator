@@ -52,6 +52,7 @@ type txPolicyHub interface {
 	ChargeProtocolQuota(ctx context.Context, params hubtypes.TxPolicyParamsV1, kind hubtypes.ProtocolQuotaBucketKind, holder string, gas uint64) (bool, error)
 	UseGatewayReserve(ctx context.Context, params hubtypes.TxPolicyParamsV1, holder string) (bool, error)
 	RefundProtocolQuota(ctx context.Context, params hubtypes.TxPolicyParamsV1, kind hubtypes.ProtocolQuotaBucketKind, holder string, gas uint64) error
+	supportRenewalState
 }
 
 type txPolicyTask interface {
@@ -309,9 +310,15 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 	switch quota {
 	case gatewayQuota:
 		holder, ok = d.task.GatewayOf(at, signer)
+		if _, renewal := msgs[0].(*hubtypes.MsgBatchConfirmModelSupport); !ok && renewal {
+			// A GPU node renews its own support from its own allowance.
+			quota = challengeQuota
+			holder, ok = d.hub.ChallengeQuotaHolder(at, signer)
+			ok = ok && freeOnlyWhenDue(at, d.task, d.hub, tx)
+		}
 	case challengeQuota:
 		holder, ok = d.hub.ChallengeQuotaHolder(at, signer)
-		ok = ok && freeOnlyWhenDue(at, d.task, tx)
+		ok = ok && freeOnlyWhenDue(at, d.task, d.hub, tx)
 	case custodyQuota:
 		holder, ok = signer, true
 		for _, msg := range msgs {
@@ -335,24 +342,39 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 	return txStanding{quota: quota, holder: holder, urgent: urgent, maxGas: maxGas, disabled: disabled}
 }
 
-// minFreeClaimGas is the least gas of a compensation claim without a fee, and of a request to
-// stop or resume orders, which bounds how many of them an allowance covers. A claim uses more.
+// minFreeClaimGas is the least gas of a compensation claim without a fee, of a request to stop
+// or resume orders and of a renewal of model support, which bounds how many of them an
+// allowance covers. A claim uses more.
 const minFreeClaimGas = 100_000
 
 // maxFreePauseGas is the most gas of a request to stop or resume orders without a fee. Those
 // after the first in a block are refused there and pay nothing, but take room from others.
 const maxFreePauseGas = 500_000
 
+// maxFreeRenewalGas is the most gas of a renewal of model support without a fee, by the models
+// it names. One takes about 100,000 and 110,000 for each model.
+func maxFreeRenewalGas(msg *hubtypes.MsgBatchConfirmModelSupport) uint64 {
+	gas := uint64(300_000)
+	for _, confirmation := range msg.Confirmations {
+		gas += 200_000 * uint64(len(confirmation.SupportedModels))
+	}
+	return gas
+}
+
 type dispatchClaimState interface {
 	DispatchClaimDue(ctx context.Context, msg *tasktypes.MsgClaimDispatchCompensation) bool
 	WorkerServicePauseDue(ctx context.Context, msg *tasktypes.MsgSetWorkerServicePause) bool
 }
 
-// freeOnlyWhenDue checks a compensation claim, and a request to stop or resume the orders of
-// a Worker, before it goes without a fee: it is alone in its transaction, and the chain would
-// carry it out at the height of ctx. One that is refused or changes nothing needs a fee. Any
-// other transaction passes. It reads without gas.
-func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
+type supportRenewalState interface {
+	ModelSupportRenewalDue(ctx context.Context, msg *hubtypes.MsgBatchConfirmModelSupport) bool
+}
+
+// freeOnlyWhenDue checks a compensation claim, a request to stop or resume the orders of a
+// Worker, and a node's renewal of its model support, before it goes without a fee: it is alone
+// in its transaction, and the chain would carry it out at the height of ctx. One that is
+// refused or changes nothing needs a fee. Any other transaction passes. It reads without gas.
+func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, support supportRenewalState, tx sdk.Tx) bool {
 	msgs := tx.GetMsgs()
 	for _, msg := range msgs {
 		var due func() bool
@@ -362,6 +384,8 @@ func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
 			due = func() bool { return state.DispatchClaimDue(at, msg) }
 		case *tasktypes.MsgSetWorkerServicePause:
 			due, maxGas = func() bool { return state.WorkerServicePauseDue(at, msg) }, maxFreePauseGas
+		case *hubtypes.MsgBatchConfirmModelSupport:
+			due, maxGas = func() bool { return support.ModelSupportRenewalDue(at, msg) }, maxFreeRenewalGas(msg)
 		default:
 			continue
 		}

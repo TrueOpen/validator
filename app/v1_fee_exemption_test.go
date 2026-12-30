@@ -70,6 +70,11 @@ func (h *feeExemptTestHub) V1FeeExemptCortexRole(ctx context.Context, serviceAdd
 	return role, ok
 }
 
+// ModelSupportRenewalDue: the test takes a message with one confirmation for a renewal that is due.
+func (h *feeExemptTestHub) ModelSupportRenewalDue(_ context.Context, msg *hubtypes.MsgBatchConfirmModelSupport) bool {
+	return len(msg.Confirmations) == 1
+}
+
 type feeExemptTestBuilders map[string]bool
 
 func (b feeExemptTestBuilders) IsActiveTaskBuilderService(ctx context.Context, submitter string) bool {
@@ -284,6 +289,24 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 		"another role":    zeroFeeTx(f.verifier, 300_000, stop),
 	} {
 		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+	}
+	// The renewal of model support is free for either role of a node.
+	for _, node := range [][]byte{f.worker, f.verifier} {
+		address, err := feeExemptTestCodec.BytesToString(node)
+		require.NoError(t, err)
+		renewal := &hubtypes.MsgBatchConfirmModelSupport{SubmitterAddress: address, Confirmations: []hubtypes.ModelSupportConfirmationV1{{SupportedModels: make([][]byte, 1)}}}
+		require.NoError(t, f.run(ctx, zeroFeeTx(node, 300_000, renewal), false))
+		require.NoError(t, f.run(ctx, zeroFeeTx(node, 500_000, renewal), false))
+		for name, tx := range map[string]feeExemptTestTx{
+			"not due":      zeroFeeTx(node, 300_000, &hubtypes.MsgBatchConfirmModelSupport{SubmitterAddress: address}),
+			"two renewals": zeroFeeTx(node, 300_000, renewal, renewal),
+			"too few gas":  zeroFeeTx(node, minFreeClaimGas-1, renewal),
+			"too much gas": zeroFeeTx(node, 500_001, renewal),
+			"another role": zeroFeeTx(f.builder, 300_000, renewal),
+			"no role":      zeroFeeTx(f.stranger, 300_000, renewal),
+		} {
+			require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+		}
 	}
 	// The Worker/Builder message admits either role.
 	infer := func(signer []byte) sdk.Msg {
