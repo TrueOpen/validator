@@ -192,7 +192,7 @@ func TestParamsFixtureGoldenVectors(t *testing.T) {
 	require.Equal(t, []string{
 		"hub_params_v2", "hub_params_v2_economics", "hub_params_v2_overcharge_refund", "hub_params_v2_no_bond", "task_params_v1", "task_params_v1_fee_rule_2",
 		"task_params_v1_isolated_session", "task_params_v1_fee_rule_5", "task_params_v1_quota_retry", "task_params_v1_accept_window", "task_params_v1_full_walk", "shield_params_v1",
-		"task_params_v1_input_attestation", "task_params_v1_claim_limits",
+		"task_params_v1_input_attestation", "task_params_v1_claim_limits", "task_params_v1_omission_limits",
 	}, names)
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV3, paramsFixtureFeeRule(t, fixture.Vectors[4]))
 	require.Equal(t, tasktypes.TaskFeeRuleVersionV2, paramsFixtureFeeRule(t, fixture.Vectors[5]))
@@ -655,6 +655,7 @@ var paramsOptionalGroups = map[protoreflect.FullName][][]protoreflect.Name{
 	"task.v1.DispatchParamsV1": {
 		{"accept_expiry_blocks", "worker_record_window_blocks"}, {"full_walk_height"}, {"input_attestation_schedule"},
 		{"unbonding_claim_exclusion_height", "worker_claim_window_blocks", "max_worker_claims_per_window"},
+		{"max_omission_penalties_per_order", "max_omission_compensations_per_order"},
 	},
 	"task.v1.VerificationParamsV1": {
 		{"late_unsubmitted_rule", "late_unsubmitted_slash_tier2_bps", "late_unsubmitted_tombstone_count", "late_unsubmitted_forfeit_batch", "late_unsubmitted_jail_blocks", "late_submission_slash_bps"},

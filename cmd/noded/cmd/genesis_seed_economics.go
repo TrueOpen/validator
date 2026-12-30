@@ -15,6 +15,7 @@ import (
 	"github.com/TrueOpen/node/app"
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
@@ -48,7 +49,10 @@ func (e genesisSeedEconomics) prepareParams(cdc codec.Codec, appState map[string
 	hub.Params = app.MainnetHubParams(hub.Params)
 	hub.TxPolicy = &hubtypes.TxPolicyState{Version: 1, Params: hubtypes.RecommendedTxPolicyParams()}
 	task.Params = app.MainnetTaskParams(task.Params)
-	var gov govv1.GenesisState
+	var (
+		gov govv1.GenesisState
+		err error
+	)
 	if err := cdc.UnmarshalJSON(appState[govtypes.ModuleName], &gov); err != nil {
 		return fmt.Errorf("decode gov genesis: %w", err)
 	}
@@ -56,8 +60,16 @@ func (e genesisSeedEconomics) prepareParams(cdc codec.Codec, appState map[string
 		return fmt.Errorf("gov genesis params are required")
 	}
 	app.MainnetGovParams(gov.Params, time.Duration(e.VotingPeriodSeconds)*time.Second, e.MinDeposit)
-	raw, err := cdc.MarshalJSON(&gov)
-	appState[govtypes.ModuleName] = raw
+	if appState[govtypes.ModuleName], err = cdc.MarshalJSON(&gov); err != nil {
+		return err
+	}
+	// The shielded pool opens by governance, once it has a circuit to withdraw with.
+	var shield shieldtypes.GenesisState
+	if err := cdc.UnmarshalJSON(appState[shieldtypes.ModuleName], &shield); err != nil {
+		return fmt.Errorf("decode shield genesis: %w", err)
+	}
+	shield.Params.ShieldPaused = true
+	appState[shieldtypes.ModuleName], err = cdc.MarshalJSON(&shield)
 	return err
 }
 

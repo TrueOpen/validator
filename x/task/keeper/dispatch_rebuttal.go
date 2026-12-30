@@ -133,7 +133,10 @@ func (k Keeper) authorizeDispatchResponse(ctx context.Context, builder string, t
 	return "", sdkerrors.ErrUnauthorized.Wrap("responder is not an authorized current Builder service")
 }
 
-func signedDispatchAttempts(record *types.DispatchRecordV1) ([]*types.DispatchAttemptV1, error) {
+// signedDispatchAttempts lists the attempts of a record that need not be on chain.
+// Once a height for the full walk is set, either walk is good here: the order may
+// have been sent again on the other side of that height.
+func signedDispatchAttempts(record *types.DispatchRecordV1, fullWalkHeight uint64) ([]*types.DispatchAttemptV1, error) {
 	var attempts []*types.DispatchAttemptV1
 	for _, round := range record.Rounds {
 		if round == nil {
@@ -149,7 +152,11 @@ func signedDispatchAttempts(record *types.DispatchRecordV1) ([]*types.DispatchAt
 			attempts = append(attempts, attempt)
 		}
 	}
-	return attempts, validateDispatchRanks(record)
+	walkRule := dispatchWalkContinues
+	if fullWalkHeight != 0 {
+		walkRule = dispatchWalkFromStart
+	}
+	return attempts, validateDispatchRanks(record, walkRule)
 }
 
 func (k Keeper) verifyDispatchRebuttal(ctx context.Context, claim types.DispatchCompensationClaimState, record *types.DispatchRecordV1) (*types.DispatchAttemptV1, error) {
@@ -161,7 +168,11 @@ func (k Keeper) verifyDispatchRebuttal(ctx context.Context, claim types.Dispatch
 	if _, err := k.verifyDispatchMaterial(ctx, dispatchRecordMessageName, record, &claim.EarliestSubmitHeight, &claim.BoundChangeHeight); err != nil {
 		return nil, err
 	}
-	attempts, err := signedDispatchAttempts(record)
+	fullWalkHeight, err := k.currentFullWalkHeight(ctx)
+	if err != nil {
+		return nil, err
+	}
+	attempts, err := signedDispatchAttempts(record, fullWalkHeight)
 	if err != nil {
 		return nil, err
 	}

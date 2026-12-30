@@ -14,6 +14,9 @@ import (
 
 type dispatchWinnerIneligibleError struct {
 	reason types.DispatchWinnerIneligibleReasonV1
+	// receiptOnly keeps the exclusion receipt and leaves out the fault and the
+	// performance count.
+	receiptOnly bool
 }
 
 func (e *dispatchWinnerIneligibleError) Error() string {
@@ -26,7 +29,7 @@ func (e *dispatchWinnerIneligibleError) Unwrap() error {
 // recordDispatchWinnerIneligible is the sole rejected-entry write exception.
 // The entry cache has already been discarded; the batch cache owns both this
 // receipt and the count-only fault, so a later fatal error still rolls them back.
-func (k Keeper) recordDispatchWinnerIneligible(ctx context.Context, entry *types.DispatchEntryV1, reason types.DispatchWinnerIneligibleReasonV1, height uint64) error {
+func (k Keeper) recordDispatchWinnerIneligible(ctx context.Context, entry *types.DispatchEntryV1, ineligible *dispatchWinnerIneligibleError, height uint64) error {
 	ticket, order := entry.WinnerTicket, entry.SignedOrder.Order
 	hash, err := dispatchMaterialDigest(dispatchTicketMessageName, ticket)
 	if err != nil {
@@ -48,9 +51,12 @@ func (k Keeper) recordDispatchWinnerIneligible(ctx context.Context, entry *types
 	if err != nil {
 		return err
 	}
-	row := types.DispatchWinnerIneligibleState{DispatchTicketHash: hash[:], TaskId: bytes.Clone(ticket.TaskId), WorkerOperatorAddress: ticket.Target.OperatorAddress, Reason: reason, RejectedHeight: height, ClaimWindowCloseHeight: closeHeight}
+	row := types.DispatchWinnerIneligibleState{DispatchTicketHash: hash[:], TaskId: bytes.Clone(ticket.TaskId), WorkerOperatorAddress: ticket.Target.OperatorAddress, Reason: ineligible.reason, RejectedHeight: height, ClaimWindowCloseHeight: closeHeight}
 	if err := k.writeDispatchWinnerIneligible(ctx, row); err != nil {
 		return err
+	}
+	if ineligible.receiptOnly {
+		return nil
 	}
 	if _, err = k.hubKeeper.ApplyTaskRoleFault(ctx, hubtypes.TaskRoleFaultFact{SessionID: order.SessionId, TaskID: ticket.TaskId, OperatorAddress: ticket.Target.OperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchIneligible, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: hash[:], SlashBps: 0, Height: height}); err != nil {
 		return err
