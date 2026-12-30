@@ -23,6 +23,8 @@ type V1WorkerPenaltyRequest struct {
 	Destination SlashDestination
 	// Payouts is used with SLASH_DESTINATION_V1_CHEAT_WATERFALL only.
 	Payouts []V1PenaltyPayout
+	// KeepEarnings leaves what the Worker has been credited and not withdrawn alone.
+	KeepEarnings bool
 }
 
 // V1WorkerPenaltyResult reports where the slashed amount went.

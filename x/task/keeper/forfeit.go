@@ -5,7 +5,9 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/TrueOpen/node/internal/blockstep"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
@@ -181,7 +183,14 @@ func (k Keeper) forfeitNet(ctx context.Context, worker types.AddrKey, period, re
 	if err != nil && !errIsNotFound(err) {
 		return err
 	}
-	running := err == nil && found && covered.ThroughHeight == row.ThroughHeight
+	running := err == nil && found
+	if running {
+		own, _, err := k.forfeitedRange(ctx, worker, row.ThroughHeight)
+		if err != nil {
+			return err
+		}
+		running = covered.ThroughHeight == own.ThroughHeight
+	}
 	first := covered.FirstSubsidyPeriod
 	if running {
 		first = row.NextSubsidyPeriod
@@ -444,6 +453,9 @@ func (k Keeper) closeInquiries(ctx context.Context, worker types.AddrKey, height
 			return err
 		}
 	}
+	if err := k.V1C2.GrayWindow.Clear(ctx, prefix); err != nil {
+		return err
+	}
 	return k.dismissConvictions(ctx, worker, height)
 }
 
@@ -678,6 +690,7 @@ func (k Keeper) forfeitOrder(ctx context.Context, worker types.AddrKey, taskKey 
 	if _, covered, err := k.forfeitedRange(ctx, worker, recorded); err != nil || !covered {
 		return err
 	}
+	to := payForfeited
 	switch money.status {
 	case payRecheckHeld:
 		// One that is audited waits for its result (letGoOfRecheckedOrder). The others lose
@@ -685,6 +698,16 @@ func (k Keeper) forfeitOrder(ctx context.Context, worker types.AddrKey, taskKey 
 		order, err := k.V1RC.Order.Get(ctx, taskKey)
 		if err != nil || order.Status != rcOrderHeld {
 			return err
+		}
+		params, err := k.ParamsForTask(ctx, taskKey)
+		if err != nil {
+			return err
+		}
+		// Evidence that two outputs were shown waits for the end of the hold.
+		if equivocal, err := k.orderIsEquivocal(ctx, taskKey, order.Worker, params); err != nil {
+			return err
+		} else if equivocal {
+			to = payRefunded
 		}
 	case payOpen:
 		meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
@@ -704,7 +727,7 @@ func (k Keeper) forfeitOrder(ctx context.Context, worker types.AddrKey, taskKey 
 		}
 		return k.v1ReleaseBillingHold(ctx, taskKey, &meta, 0, height)
 	}
-	return k.moveOrderMoney(ctx, money, payForfeited, false, 0)
+	return k.moveOrderMoney(ctx, money, to, false, 0)
 }
 
 // ---- the bond ---------------------------------------------------------------------------------
@@ -791,6 +814,7 @@ func (k Keeper) slashBond(ctx context.Context, hub V1ConsequenceHubKeeper, worke
 	result, err := k.v1ApplyPenalty(ctx, hub, hubtypes.V1WorkerPenaltyRequest{
 		OperatorAddress: effect.Worker, TaskID: triggerTask, SourceID: v1PenaltySourceID(chainID, effect.EffectId, 2),
 		Requested: target, Height: height, Destination: hubtypes.SlashDestination_SLASH_DESTINATION_V1_CHEAT_WATERFALL, Payouts: payouts,
+		KeepEarnings: true,
 	})
 	if err != nil {
 		return none, 0, err
@@ -876,7 +900,8 @@ func (k Keeper) penaltyFailed(ctx context.Context, v types.VerificationParamsV1,
 //
 //	held by an account     withdrawn, counted for the account
 //	braked, or failing     withdrawn
-//	started                the bond is let go of; what was forfeited stays forfeited
+//	started                the bond is slashed now or let go of; what was forfeited stays
+//	                       forfeited
 func (k Keeper) endPenaltyWait(ctx context.Context, effect types.PendingCheatEffectState, height uint64) error {
 	worker, err := k.v1WorkerKey(effect.Worker)
 	if err != nil {
@@ -890,6 +915,12 @@ func (k Keeper) endPenaltyWait(ctx context.Context, effect types.PendingCheatEff
 	if running && effect.Executing {
 		// Orders that keep failing stay covered, and are tried again without the penalty.
 		if row.Phase == forfeitBond || row.Cursor.Stage == sweepCaseOrders {
+			cause := blockstep.Run(ctx, func(ctx context.Context) error { return k.slashForPenalty(ctx, worker, effect, row, height) })
+			if cause == nil {
+				return nil
+			}
+			sdk.UnwrapSDKContext(ctx).Logger().Error("the bond of a penalized Worker could not be slashed in time and is let go of",
+				"effect_id", effect.EffectId, "error", cause.Error())
 			return k.finishPenalty(ctx, worker, effect, row, 0, true, height)
 		}
 	}

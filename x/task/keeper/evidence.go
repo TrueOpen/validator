@@ -99,8 +99,8 @@ func (k Keeper) orderUnpaid(ctx context.Context, taskKey types.TaskKey) (bool, e
 	return err == nil && !ended, err
 }
 
-// penaltyUses reports an order that a pending penalty, a hit that counts or is in use, or a
-// gray review or watch of the Worker stands on.
+// penaltyUses reports an order that a pending penalty, an escalation, a hit that counts or is
+// in use, or a gray review or watch of the Worker stands on.
 func (k Keeper) penaltyUses(ctx context.Context, worker types.AddrKey, taskKey types.TaskKey) (bool, error) {
 	named := func(ids [][]byte) bool {
 		return slices.ContainsFunc(ids, func(id []byte) bool { return bytes.Equal(id, taskKey) })
@@ -113,6 +113,9 @@ func (k Keeper) penaltyUses(ctx context.Context, worker types.AddrKey, taskKey t
 		if bytes.Equal(effect.TriggerTaskId, taskKey) {
 			return true, nil
 		}
+	}
+	if escalation, active, err := k.v1Escalation(ctx, worker); err != nil || (active && bytes.Equal(escalation.OriginTaskId, taskKey)) {
+		return err == nil, err
 	}
 	hits, err := k.hitsInUse(ctx, worker)
 	if err != nil {
@@ -232,7 +235,8 @@ func (q *queryServer) EvidenceUse(ctx context.Context, req *types.QueryEvidenceU
 }
 
 // advancesInUse reports what the audit pool advanced for a period that a penalty can still
-// have to repay: one that is pending, or one that comes of a hit or an open case.
+// have to repay: one that is pending, one that comes of a hit or an open case, or one that is
+// executed and covers orders of the Worker that are not at their end.
 func (k Keeper) advancesInUse(ctx context.Context, worker types.AddrKey, period uint64) (bool, error) {
 	if pending, err := k.hasPendingPenalty(ctx, worker); err != nil || pending {
 		return pending, err
@@ -253,5 +257,20 @@ func (k Keeper) advancesInUse(ctx context.Context, worker types.AddrKey, period 
 			return err == nil, err
 		}
 	}
-	return false, nil
+	forfeited, err := k.Freeze.ForfeitedThrough.Get(ctx, worker)
+	if errIsNotFound(err) {
+		return false, nil
+	}
+	if err != nil || !slices.ContainsFunc(forfeited.Ranges, func(covered types.WorkerForfeitedRangeV1) bool {
+		return covered.FirstSubsidyPeriod <= period && period <= covered.LastSubsidyPeriod
+	}) {
+		return false, err
+	}
+	if _, owed, err := k.openAdvances(ctx, worker, period, period); err != nil || owed == 0 {
+		return false, err
+	}
+	if unpaid, err := v1AnyRow(ctx, k.Freeze.FundsBatch, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker)); err != nil || unpaid {
+		return unpaid, err
+	}
+	return v1AnyRow(ctx, k.Freeze.HeldPayByWorker, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
 }

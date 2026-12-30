@@ -68,6 +68,16 @@ func TestV1PenaltyWaterfallConservesFunds(t *testing.T) {
 	claw, err := f.keeper.ApplyV1WorkerPenalty(f.ctx, clawback)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1_000), claw.ToSecurityFund)
+	// What the Worker was credited stays its own when the penalty says so.
+	require.NoError(t, f.keeper.CreditTaskSettlementEarnings(f.ctx, bytes.Repeat([]byte{0xbb}, 32), bytes.Repeat([]byte{0xaa}, 32),
+		[]types.TaskEarningsCredit{{Beneficiary: operator, Amount: shared.NewAmount(20)}}, 31))
+	f.bank.seedModule(types.RewardsModuleName, 20)
+	kept := clawback
+	kept.SourceID, kept.Requested, kept.KeepEarnings = bytes.Repeat([]byte{0xba}, 32), bond, true
+	all, err := f.keeper.ApplyV1WorkerPenalty(f.ctx, kept)
+	require.NoError(t, err)
+	require.Equal(t, bond-101_000, all.Applied, "the rest of the bond and no more")
+	require.Equal(t, uint64(22), f.bank.moduleBalance(types.RewardsModuleName))
 	bad := request
 	bad.SourceID = bytes.Repeat([]byte{0xb9}, 32)
 	bad.Destination = types.SlashDestination_SLASH_DESTINATION_TREASURY

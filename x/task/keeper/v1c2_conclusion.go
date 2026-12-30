@@ -7,6 +7,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -679,6 +680,9 @@ func (k Keeper) v1ModelGrayRates(ctx context.Context, params types.TaskParamsV1,
 // When the non-overlapping window is full it is tested once: more GRAY results
 // than the trigger count opens a gray review. The window then starts over.
 func (k Keeper) v1GrayWindowNote(ctx context.Context, params types.TaskParamsV1, worker types.AddrKey, workerAddr string, modelID []byte, gray bool, height uint64) error {
+	if params.Verification.FreezeOn() && k.hubKeeper.GetNodeTombstone(sdk.UnwrapSDKContext(ctx), sdk.AccAddress(worker)) {
+		return nil // nothing would come of it any more (closeInquiries)
+	}
 	key := v1ModelPair(worker, modelID)
 	window, err := k.V1C2.GrayWindow.Get(ctx, key)
 	if err != nil && !errIsNotFound(err) {

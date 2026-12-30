@@ -367,7 +367,9 @@ func TestPenaltyWithAnOrderThatFails(t *testing.T) {
 	waiting := f.pendingEffects(t)[0]
 	end := v1WaitEnd(waiting, f.v1Params.Verification)
 	require.NoError(t, f.keeper.endPenaltyWait(f.at(int64(end)), waiting, end))
-	require.Empty(t, f.pendingEffects(t), "the bond is let go of")
+	require.Empty(t, f.pendingEffects(t), "it does not wait for the order any longer")
+	require.Len(t, f.st.c2.penalties, 1, "and the bond is slashed")
+	require.True(t, f.st.c2.penalties[0].KeepEarnings)
 	require.NoError(t, f.keeper.WorkerBatchTask.Set(f.ctx, key, member))
 	failed := func() bool {
 		any, err := f.keeper.sortFailures(f.ctx, f.workerKey(t), forfeitSweep)
@@ -382,6 +384,66 @@ func TestPenaltyWithAnOrderThatFails(t *testing.T) {
 	require.False(t, failed())
 	require.Equal(t, payForfeited, f.pay(t, f.orders[1]))
 	require.Zero(t, f.st.earnings[f.worker])
+}
+
+// An order that a recheck holds, and that two outputs were shown for, is refunded.
+func TestPenaltyRefundsAnEquivocalOrderInARecheck(t *testing.T) {
+	f := newFreezeFixture(t, 3, nil)
+	f.held(t)
+	effect := f.cheat(t, f.origin)
+	id := f.orders[0]
+	f.equivocate(t, id)
+	require.Equal(t, payRecheckHeld, f.pay(t, id))
+	require.NoError(t, f.keeper.V1C2.PendingEffectDue.Clear(f.ctx, nil))
+	require.NoError(t, f.keeper.duePenalty(f.at(int64(f.last)), effect, f.v1Params, f.last))
+	require.NoError(t, f.keeper.sweepFrozenOrders(f.at(int64(f.last)), f.last, 100))
+	require.Equal(t, payRefunded, f.pay(t, id))
+	require.Equal(t, payForfeited, f.pay(t, f.orders[1]))
+	f.executed(t)
+	f.passes(t, f.origin, c3Pass())
+	f.recheckGone(t)
+	f.allFinal(t)
+	require.Zero(t, f.st.earnings[f.worker])
+}
+
+// What the pool advanced stays on record while an order that repays it can still end.
+func TestAdvancesStayForLaterOrders(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.on(f.origin, func() { require.Equal(t, applied, f.attest(t, f.last, 0xa1, false)) })
+	f.advance(t, 0, 10*v1WorkerNet)
+	f.starts(t, f.rush(t, f.cheat(t, f.orders[0])))
+	f.executed(t)
+	inUse := func() bool {
+		used, err := f.keeper.advancesInUse(f.ctx, f.workerKey(t), 0)
+		require.NoError(t, err)
+		return used
+	}
+	require.NotZero(t, f.stillOwed(t, 0))
+	require.True(t, inUse(), "the audited order is not at its end")
+	fund := f.st.c2.securityFund
+	f.judged(t, f.origin, c3Pass())
+	require.Equal(t, payForfeited, f.pay(t, f.origin))
+	require.Equal(t, fund, f.st.c2.securityFund, "all of it is for the pool")
+	f.until(t, "the batch was not closed", func() bool { return !inUse() })
+}
+
+// A Worker that is out for good gets no gray review from an audit that still ran.
+func TestNoGrayWindowAfterATombstone(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.passes(t, f.origin, c3Pass())
+	key := v1ModelPair(f.workerKey(t), f.modelID)
+	note := func() bool {
+		require.NoError(t, f.keeper.v1GrayWindowNote(f.at(int64(f.last)), f.v1Params, f.workerKey(t), f.worker, f.modelID, true, f.last))
+		has, err := f.keeper.V1C2.GrayWindow.Has(f.ctx, key)
+		require.NoError(t, err)
+		return has
+	}
+	require.True(t, note())
+	f.starts(t, f.cheat(t, f.orders[0]))
+	has, err := f.keeper.V1C2.GrayWindow.Has(f.ctx, key)
+	require.NoError(t, err)
+	require.False(t, has)
+	require.False(t, note())
 }
 
 // The pool is repaid from the first act on: a probe, the first of two hard rejects.
@@ -690,6 +752,22 @@ func TestEvidenceIsKeptAfterItsLastUse(t *testing.T) {
 	require.True(t, keeps(f.last+501))
 	require.False(t, keeps(f.last+1_001))
 	require.Empty(t, f.uses(t, bytes32(0x99)), "an order the chain does not know")
+}
+
+func TestEvidenceIsKeptForAnEscalation(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.passes(t, f.origin, c3Pass())
+	f.escalate(t)
+	escalation, active := f.escalation(t)
+	require.True(t, active)
+	uses := func() bool {
+		used, err := f.keeper.penaltyUses(f.ctx, f.workerKey(t), types.NewTaskKey(escalation.OriginTaskId))
+		require.NoError(t, err)
+		return used
+	}
+	require.True(t, uses())
+	require.NoError(t, f.keeper.v1ClearEscalation(f.ctx, f.workerKey(t)))
+	require.False(t, uses())
 }
 
 // An order that is paid is kept as long as another one of its batch is not at its end.

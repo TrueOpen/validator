@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"math"
 	"slices"
 
 	"cosmossdk.io/collections"
@@ -242,7 +243,7 @@ func (k Keeper) renameIncident(ctx context.Context, worker types.AddrKey, from, 
 			}
 		}
 	}
-	cases, err := firstPairSuffixes(ctx, k.Freeze.WorkerReview, worker, reviewQueryMaximumLimit)
+	cases, err := firstPairSuffixes(ctx, k.Freeze.WorkerReview, worker, math.MaxInt)
 	if err != nil {
 		return err
 	}
@@ -335,7 +336,7 @@ func (k Keeper) forgetConvictions(ctx context.Context, worker types.AddrKey) err
 	for _, hit := range state.Hits {
 		named[hit.ReviewCaseId] = true
 	}
-	ids, err := firstPairSuffixes(ctx, k.Freeze.WorkerReview, worker, reviewQueryMaximumLimit)
+	ids, err := firstPairSuffixes(ctx, k.Freeze.WorkerReview, worker, math.MaxInt)
 	if err != nil {
 		return err
 	}
