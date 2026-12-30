@@ -332,7 +332,11 @@ func (k Keeper) v1UnpaidRoutingFee(ctx context.Context, taskKey types.TaskKey) (
 		// Its settlement paid the fee; only the Worker's earnings were refunded.
 		return 0, "", nil
 	}
-	// Only a refunded task leaves its routing fee unpaid.
+	// Only a refunded task leaves its routing fee unpaid. A review case can have settled
+	// an order as paid, or taken its pay, before the audit failed it.
+	if meta.ReviewCaseId != 0 && meta.SettledUnits != 0 {
+		return 0, "", nil
+	}
 	switch meta.Conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED:

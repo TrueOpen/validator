@@ -157,24 +157,30 @@ func (k Keeper) longestHeld(ctx context.Context, worker types.AddrKey, freeze ty
 	if found {
 		oldest = batch.Created
 	}
-	iter, err := k.Freeze.PayAge.Iterate(ctx, collections.NewPrefixedTripleRange[types.AddrKey, uint64, types.Hash32Key](worker))
-	if err != nil {
+	if single, found, err := k.oldestSinglePay(ctx, worker); err != nil {
 		return 0, false, err
-	}
-	defer iter.Close()
-	if iter.Valid() {
-		key, err := iter.Key()
-		if err != nil {
-			return 0, false, err
-		}
-		if oldest == nil || key.K2() < oldest.RunMs {
-			oldest = &types.FreezeClockReadingV1{RunMs: key.K2()}
-		}
+	} else if found && (oldest == nil || single < oldest.RunMs) {
+		oldest = &types.FreezeClockReadingV1{RunMs: single}
 	}
 	if oldest == nil {
 		return 0, false, nil
 	}
 	return lasted + heldBefore(carry, *oldest), true, nil
+}
+
+// oldestSinglePay is the reading of the clock at which the oldest unpaid order of a Worker
+// that is paid on its own was settled.
+func (k Keeper) oldestSinglePay(ctx context.Context, worker types.AddrKey) (uint64, bool, error) {
+	iter, err := k.Freeze.PayAge.Iterate(ctx, collections.NewPrefixedTripleRange[types.AddrKey, uint64, types.Hash32Key](worker))
+	if err != nil {
+		return 0, false, err
+	}
+	defer iter.Close()
+	if !iter.Valid() {
+		return 0, false, nil
+	}
+	key, err := iter.Key()
+	return key.K2(), err == nil, err
 }
 
 // sweepTakes tells which money a sweep of a Worker is about: the main one takes all, the

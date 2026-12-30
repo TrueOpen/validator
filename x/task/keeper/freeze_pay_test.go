@@ -386,7 +386,9 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 		} else if (frozen || held) && f.stillHeld(t) {
 			// A block can begin a sweep, end it and pay what it released.
 			now, _ := f.freeze(t)
-			sorting := func(freeze types.WorkerFreezeState) bool { return freeze.Phase == freezeExpiring || freeze.CarriedCursor != nil }
+			sorting := func(freeze types.WorkerFreezeState) bool {
+				return freeze.Phase == freezeExpiring || freeze.CarriedCursor != nil
+			}
 			swept := sorting(freeze) || sorting(now) || f.batch(t).SortedFreezeId != sorted
 			for id, status := range f.payStatuses(t) {
 				if status == payPaid && before[id] != payPaid && !swept {

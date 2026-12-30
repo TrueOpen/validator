@@ -131,7 +131,11 @@ func TestReviewDecidesBeforeTheAudit(t *testing.T) {
 			f.run(t, f.last+3)
 			require.Equal(t, payOpenReview, f.pay(t, f.origin), "no money moves before the audit ends")
 			f.requireFreezeRoundTrip(t, name)
+			f.changeMeta(t, f.origin, func(meta *types.TaskAuditMetaState) { meta.ReceiptGrossAmount = shared.NewAmount(100_000_000) })
 			f.judged(t, f.origin, c.result)
+			fee, _, err := f.keeper.v1UnpaidRoutingFee(f.ctx, f.taskKey)
+			require.NoError(t, err)
+			require.Zero(t, fee, "the settlement has paid the gateway")
 			require.Equal(t, c.result == hardFail(), f.causes(t)[freezeHardReject] == 1, "a failure freezes all the same")
 			if c.result == hardFail() {
 				f.run(t, f.last+3)

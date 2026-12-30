@@ -553,3 +553,49 @@ func TestExpiryImportWithoutTheCase(t *testing.T) {
 	f.clearFreeze(t)
 	require.ErrorContains(t, f.keeper.initFreezeGenesis(f.ctx, genesis), "is not settled")
 }
+
+// What a review holds does not make the next freeze of new orders shorter.
+func TestExpiryLeavesNothingToCarry(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+	f.expire(t)
+	require.Equal(t, payReviewHeld, f.pay(t, f.orders[0]))
+	carried := func() bool {
+		has, err := f.keeper.Freeze.Carry.Has(f.ctx, f.workerKey(t))
+		require.NoError(t, err)
+		return has
+	}
+	require.False(t, carried())
+	f.freezeNow(t)
+	f.closeCauses(t, freezeWithdrawn)
+	_, frozen := f.freeze(t)
+	require.False(t, frozen)
+	require.False(t, carried())
+}
+
+// An order whose billing hold sits in quarantine is taken into review, and the end of the
+// quarantine does not refund it after that.
+func TestExpiryTakesAnOrderOutOfTheQuarantine(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+	f.unproven(t, f.origin)
+	f.changeMeta(t, f.origin, func(meta *types.TaskAuditMetaState) {
+		meta.TriggerKind = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING
+	})
+	f.auditTimesOut(t)
+	f.beginExpiry(t)
+	meta := f.meta(t)
+	require.True(t, meta.SettlementHeldForBilling)
+	const queue = types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD
+	require.NoError(t, f.keeper.V1.BillingHoldDue.Remove(f.ctx, types.NewDeadlineIndexKey(meta.HoldExpireHeight, f.taskKey)))
+	meta.QuarantinedQueue, meta.FirstQuarantinedHeight, meta.QuarantineRetryHeight = queue, f.last, f.last
+	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, f.taskKey, meta))
+	require.NoError(t, f.keeper.V1.Quarantine.Set(f.ctx, v1QuarantineKey(f.last, queue, f.taskKey)))
+	require.NoError(t, f.keeper.v1CloseQuarantinedTask(f.at(int64(f.last)), f.taskKey, meta, f.last))
+	require.False(t, f.quarantined(t, queue))
+	require.Zero(t, f.meta(t).ForceClosedHeight)
+	require.Equal(t, reviewUndecided, f.reviewOrder(t, f.origin).Decision)
+	f.thaw(t)
+	require.Equal(t, payOpenReview, f.pay(t, f.origin))
+	f.requireFreezeRoundTrip(t, "out of the quarantine")
+}

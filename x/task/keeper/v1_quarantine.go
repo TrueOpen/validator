@@ -442,11 +442,15 @@ func (k Keeper) v1PostponeQuarantinedArrears(ctx context.Context, key collection
 // stands and the failure is logged, since the hook may be what kept the hold
 // from expiring in the first place.
 func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, height uint64) error {
+	held := meta.SettlementHeldForBilling
 	if sorted, err := k.sortIfDueNow(ctx, taskKey); err != nil {
 		return err
 	} else if sorted {
 		if meta, err = k.V1.AuditMeta.Get(ctx, taskKey); err != nil {
 			return err
+		}
+		if held && !meta.SettlementHeldForBilling {
+			return nil // out of the quarantine: its review case decides
 		}
 	}
 	if meta.RecheckOpen {
@@ -493,9 +497,17 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 		}
 		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, nil, height, nil)
 	})
-	refunded := settleErr == nil
-	if refunded {
-		meta = settled
+	refunded := false
+	if settleErr == nil {
+		meta, refunded = settled, settled.SettledUnits == 0
+		if refunded && settled.ReviewCaseId != 0 {
+			// The decision of a review case can still have to be carried out.
+			open, err := k.v1RefundIsOpen(ctx, taskKey)
+			if err != nil {
+				return err
+			}
+			refunded = !open
+		}
 	} else {
 		sdkCtx.Logger().Error("V1 quarantined task could not be refunded; it is only taken out of its batch",
 			"task_id", hex.EncodeToString(taskKey), "error", settleErr.Error())
@@ -536,7 +548,7 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	}
 	if err := emitTypedEvent(ctx, &types.EventV1QuarantinedTaskClosed{
 		Queue: queue, TaskId: append([]byte(nil), taskKey...), Worker: meta.Worker,
-		FirstQuarantinedHeight: first, Height: height, Refunded: refunded && meta.SettledUnits == 0,
+		FirstQuarantinedHeight: first, Height: height, Refunded: refunded,
 	}); err != nil {
 		return err
 	}

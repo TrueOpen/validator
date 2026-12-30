@@ -9,6 +9,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -398,24 +399,55 @@ func (k Keeper) carryFreeze(ctx context.Context, worker types.AddrKey, address s
 	return k.Freeze.Carry.Set(ctx, worker, types.WorkerFreezeCarryState{Worker: address, FrozenMs: lasted, Ended: clock})
 }
 
-// hasUnpaidFrom reports whether the Worker has money that is not at its end in a batch,
-// or in a row of its own, created at runMs or before. The first batch is the oldest.
+// hasUnpaidFrom reports whether the Worker has money that a freeze would hold in a batch,
+// or in a row of its own, created at runMs or before. What a review holds, or has let go
+// of, is none. The periods are in the order of time.
 func (k Keeper) hasUnpaidFrom(ctx context.Context, worker types.AddrKey, runMs uint64) (bool, error) {
-	period, found, err := firstPairSuffix(ctx, k.Freeze.FundsBatch, worker)
+	batches, err := k.Freeze.FundsBatch.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
 	if err != nil {
 		return false, err
 	}
-	if found {
-		batch, err := k.WorkerBatch.Get(ctx, collections.Join(worker, period))
+	defer batches.Close()
+	for ; batches.Valid(); batches.Next() {
+		key, err := batches.Key()
 		if err != nil {
 			return false, err
 		}
-		if batch.Created != nil && batch.Created.RunMs <= runMs {
+		batch, err := k.WorkerBatch.Get(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if batch.Created == nil {
+			continue
+		}
+		if batch.Created.RunMs > runMs {
+			break
+		}
+		held, err := k.batchCanBeSorted(ctx, key, batch)
+		if err != nil {
+			return false, err
+		}
+		if held && batch.OpenTaskCount == 0 && !workerBatchEnded(batch.Status) {
+			// It goes on, and a sweep can have taken out all that it had.
+			if held, err = k.batchHoldsPay(ctx, key, batch); err != nil {
+				return false, err
+			}
+		}
+		if held {
 			return true, nil
 		}
 	}
-	// The rows of single orders are few and in no order of time: any one counts.
-	return v1AnyRow(ctx, k.Freeze.HeldPayByWorker, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
+	oldest, found, err := k.oldestSinglePay(ctx, worker)
+	return found && oldest <= runMs, err
+}
+
+// batchHoldsPay reports whether a batch without an open order has pay that a freeze holds.
+func (k Keeper) batchHoldsPay(ctx context.Context, key collections.Pair[types.AddrKey, uint64], batch types.WorkerBatchState) (bool, error) {
+	due, err := shared.ParseAmount(batch.WorkerDue)
+	if err != nil || due != 0 || batch.RecheckHeldCount != 0 {
+		return true, err
+	}
+	return k.batchHasDetached(ctx, key)
 }
 
 // settleCarry forgets the earlier freezes of a Worker once nothing they held is left.
@@ -431,22 +463,4 @@ func (k Keeper) settleCarry(ctx context.Context, worker types.AddrKey) error {
 		return err
 	}
 	return k.Freeze.Carry.Remove(ctx, worker)
-}
-
-// firstPairSuffix returns the second part of the first key that begins with prefix.
-func firstPairSuffix[A, B any](ctx context.Context, set collections.KeySet[collections.Pair[A, B]], prefix A) (B, bool, error) {
-	var none B
-	iter, err := set.Iterate(ctx, collections.NewPrefixedPairRange[A, B](prefix))
-	if err != nil {
-		return none, false, err
-	}
-	defer iter.Close()
-	if !iter.Valid() {
-		return none, false, nil
-	}
-	key, err := iter.Key()
-	if err != nil {
-		return none, false, err
-	}
-	return key.K2(), true, nil
 }
