@@ -19,6 +19,7 @@
   - An order that is paid for the quantity the audit measured passes only if two passing
     votes are within `tol_verified_billing_units` of each other. The smallest figure of
     the largest such group is billed. If there is none, the substitute is asked for.
+    Only the votes of that group are paid.
   - `WORKER_EVIDENCE_INVALID` from a seat is its vote against the order. It no longer
     ends the panel, and is no miss if the majority passes the order.
   - A task that finds too few free seats waits for them, for at most

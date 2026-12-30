@@ -272,6 +272,13 @@ func (k Keeper) v1PanelResolve(ctx context.Context, panel types.V1PanelAssignmen
 	if !agg.Conclude {
 		return k.v1PanelNoMajority(ctx, panel, params, agg.Short, height)
 	}
+	if billed && agg.Verdict == types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS {
+		// Such an order is concluded by the votes that agree on its quantity: nobody
+		// else is paid for it. agg.Units is the smallest figure among them.
+		revealed = slices.DeleteFunc(revealed, func(vote types.V1PanelVoteState) bool {
+			return vote.VerifiedBillingUnits < agg.Units || vote.VerifiedBillingUnits-agg.Units > cfg.Deviation.TolVerifiedBillingUnits
+		})
+	}
 	return k.v1PanelConclude(ctx, panel, types.V1ConclusionOf(agg.Verdict), v1VotesPaid(revealed, agg.Verdict), "", agg.Units)
 }
 
