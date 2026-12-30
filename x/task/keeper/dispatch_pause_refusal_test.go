@@ -58,12 +58,14 @@ func TestWhichStopsExcludeCompensation(t *testing.T) {
 		rule        bool
 		height      uint64
 		belowOrder  bool
+		waived      uint64
 		wantReceipt bool
 	}{
 		{name: "late submission, rule", reasons: late, rule: true, wantReceipt: true},
 		{name: "timeout, rule", reasons: timeout, rule: true, wantReceipt: true},
 		{name: "with another stop", reasons: timeout | hubtypes.WorkerPauseReasonPendingCheat, rule: true, wantReceipt: true},
 		{name: "with a bond below the order multiple", reasons: timeout, rule: true, belowOrder: true, wantReceipt: true},
+		{name: "no bond of its own", reasons: late, rule: true, waived: 4_000_000, wantReceipt: true},
 		{name: "a jail alone", reasons: 4, rule: true},
 		{name: "a pending penalty alone", reasons: hubtypes.WorkerPauseReasonPendingCheat, rule: true, height: 1},
 		{name: "late submission without the rule", reasons: late, height: 1},
@@ -76,7 +78,7 @@ func TestWhichStopsExcludeCompensation(t *testing.T) {
 				}
 				p.Dispatch.UnbondingClaimExclusionHeight = tc.height
 			})
-			f.hub.pauseReasons = tc.reasons
+			f.hub.pauseReasons, f.hub.waivedBond = tc.reasons, tc.waived
 			if tc.belowOrder {
 				f.hub.quotaTerms.BondOrderValueMultiple = 1
 				f.hub.effectiveBonds = map[string]uint64{f.worker: 0}
@@ -106,4 +108,31 @@ func TestLateRecordOfAStoppedWorkerKeepsTheCompensation(t *testing.T) {
 	require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, response.Results[0].RejectCode)
 	require.Empty(t, f.hub.roleFaults)
 	requireClaimed(t, f, entry, f.claimAfterDeadline(t, entry))
+}
+
+// A record sent before the height the Worker accepted at says nothing about the ticket:
+// the stop can be over by then.
+func TestEarlyRecordOfAStoppedWorkerExcludesNothing(t *testing.T) {
+	f := newDispatchFixtureAtHeight(t, claimLimitsFixtureHeight, func(p *types.TaskParamsV1) {
+		*p = p.WithTimeoutFaultsRecorded()
+		p.Dispatch.AcceptExpiryBlocks, p.Dispatch.WorkerRecordWindowBlocks = 5, 10
+	})
+	entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
+	start, _ := f.i4RecordWindow(t, entry)
+	entry.Accept.AcceptHeight = start + 1
+	signDispatchTestMaterial(t, dispatchAcceptMessageName, entry.Accept, f.hub.keys[f.worker], func(signature []byte) { entry.Accept.ServiceSignature = signature })
+	record := func() *types.BatchItemResultV1 {
+		response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0], Entries: []*types.DispatchRecordEntryV1{dispatchEntryItem(entry)}})
+		require.NoError(t, err)
+		return response.Results[0]
+	}
+	dispatchFixtureHeight(f, start)
+	f.hub.pauseReasons = hubtypes.WorkerPauseReasonTimeout
+	require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, record().RejectCode)
+	has, err := f.keeper.DispatchWinnerIneligible.Has(f.ctx, entry.Accept.DispatchTicketHash)
+	require.NoError(t, err)
+	require.False(t, has)
+	dispatchFixtureHeight(f, start+1)
+	f.hub.pauseReasons = 0
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, record().Status)
 }

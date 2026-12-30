@@ -65,6 +65,10 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 		if excludeUnbonding || refusedForPause(err) {
 			err = k.onTimeWinnerRefusal(ctx, err, order, ticket, accept, height)
 		}
+		if refusedForPause(err) && accept.AcceptHeight > height {
+			// Too early to say so: the stop can be over by then.
+			err = acceptAheadOfTime()
+		}
 		return admission, state, liability, err
 	}
 	sessionParams, err := k.ParamsForSession(ctx, order.SessionId)
@@ -82,7 +86,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height needs a session frozen with an accept expiry"))
 	}
 	if accept.AcceptHeight > height {
-		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height is above the current height"))
+		return admission, state, liability, acceptAheadOfTime()
 	}
 	if height > sessionParams.Dispatch.AcceptExpiryHeight(accept.AcceptHeight, deadline) {
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, fmt.Errorf("the accept has expired"))
@@ -128,6 +132,10 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 		WinnerRound: ticket.DispatchRound, StickyAnchorSequence: record.StickyAnchorSequence, StickyRunCount: record.StickyRunCount, StickyApplied: record.StickyApplied,
 		StickySnapshot: sticky, Winner: ticket.Target, RecordedHeight: height, AcceptedEntryDigest: identity[:], ClaimWindowCloseHeight: closeHeight, AdmissionCheck: admission.admissionCheck}
 	return admission, state, liability, nil
+}
+
+func acceptAheadOfTime() error {
+	return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height is above the current height"))
 }
 
 func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, excludeUnbonding, excludePaused bool, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
