@@ -122,6 +122,19 @@ func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress st
 // workerHasOpenTaskObligations is the Worker part of
 // WorkerHasOpenObligations.
 func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
+	open, err := k.workerHasOpenBaseObligations(ctx, worker, nil)
+	if err != nil || open {
+		return open, err
+	}
+	// V1 protocol (C2): a pending cheat effect, an active escalation, a gray
+	// review whose gate is not released, or a V1 late submission keeps the bond
+	// in. All of these stores are empty without the V1 protocol.
+	return k.v1WorkerHasOpenObligations(ctx, worker)
+}
+
+// workerHasOpenBaseObligations is the part of it that does not depend on the V1
+// protocol. letGo, if there is one, reports a batch that keeps the bond no longer.
+func (k Keeper) workerHasOpenBaseObligations(ctx context.Context, worker types.AddrKey, letGo func(types.WorkerBatchState) (bool, error)) (bool, error) {
 	iter, err := k.WorkerActiveTaskIndex.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker))
 	if err != nil {
 		return false, err
@@ -144,12 +157,22 @@ func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.A
 	if err != nil {
 		return false, err
 	}
-	unsettled := batches.Valid()
-	if err := batches.Close(); err != nil || unsettled {
-		return unsettled, err
+	defer batches.Close()
+	for ; batches.Valid(); batches.Next() {
+		if letGo == nil {
+			return true, nil
+		}
+		key, err := batches.Key()
+		if err != nil {
+			return false, err
+		}
+		batch, err := k.WorkerBatch.Get(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if ended, err := letGo(batch); err != nil || !ended {
+			return !ended, err
+		}
 	}
-	// V1 protocol (C2): a pending cheat effect, an active escalation, a gray
-	// review whose gate is not released, or a V1 late submission keeps the bond
-	// in. All of these stores are empty without the V1 protocol.
-	return k.v1WorkerHasOpenObligations(ctx, worker)
+	return false, nil
 }

@@ -91,6 +91,11 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 		if penalty.Verifier == "" || penalty.SlashBps == 0 || penalty.SlashBps > BasisPointsMaximum || penalty.ExecuteAtHeight == 0 {
 			return fmt.Errorf("V1 Verifier penalty %d is invalid", penalty.PenaltyId)
 		}
+		if err := (penaltyWait{
+			penalty.FixedAmount, penalty.WaitingSinceHeight, penalty.HeldByAddress, penalty.ManualHold, penalty.HoldUsed, penalty.Extended, penalty.LockReduced, penalty.LockReleased,
+		}).validate(); err != nil {
+			return fmt.Errorf("V1 Verifier penalty %d: %w", penalty.PenaltyId, err)
+		}
 	}
 	if len(gs.ReferenceVerifiers) > V1MaxReferenceVerifiers {
 		return fmt.Errorf("at most %d reference Verifiers", V1MaxReferenceVerifiers)

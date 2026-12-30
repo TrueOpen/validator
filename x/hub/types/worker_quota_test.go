@@ -83,7 +83,8 @@ func TestPauseReasonKeepsTheFlagInStep(t *testing.T) {
 	require.Error(t, validateDispatchPause(ServiceBondState{PauseReasons: 2}))
 	// Bit 8 is the V1 pending-cheat reason (C2 §2.2); 16 is undefined.
 	require.NoError(t, validateDispatchPause(ServiceBondState{DispatchPaused: true, PauseReasons: 8}))
-	require.Error(t, validateDispatchPause(ServiceBondState{DispatchPaused: true, PauseReasons: 16}))
+	require.NoError(t, validateDispatchPause(ServiceBondState{DispatchPaused: true, PauseReasons: 16}))
+	require.Error(t, validateDispatchPause(ServiceBondState{DispatchPaused: true, PauseReasons: 32}))
 }
 
 // The Worker bond rules are off on a chain that does not set them, and the

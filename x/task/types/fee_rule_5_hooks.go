@@ -68,8 +68,8 @@ type OrderLedgerKeeper interface {
 	// error that wraps ErrFlowNotRevocable.
 	RevokeOrderFlow(ctx context.Context, flow OrderFlow, atFault sdk.AccAddress) error
 	// ForfeitDayReward takes the whole reward of one role that payee earned on day,
-	// after payee was slashed for cheating: as a Checker, or else as a Worker. A day
-	// that is minted already is not an error; there is nothing left to do.
+	// after payee was slashed for cheating: as a Checker, or else as a Worker. What is
+	// minted already becomes a debt that the next rewards of payee pay.
 	ForfeitDayReward(ctx context.Context, day uint64, payee sdk.AccAddress, checker bool) error
 	// CreditValidatorCash books coins that already arrived in the
 	// validator_cash_pool module account.

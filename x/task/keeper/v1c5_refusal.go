@@ -369,6 +369,33 @@ func (k Keeper) v1OutageAt(ctx context.Context, issued, height uint64) (bool, er
 	return v1BitmapGet(v1BitmapWords(&clock), index), nil
 }
 
+// v1OutageSince reports whether an infrastructure outage was in force at any height
+// from start on. Like v1OutageAt it answers yes when the bitmap does not reach back
+// that far.
+func (k Keeper) v1OutageSince(ctx context.Context, start uint64) (bool, error) {
+	clock, found, err := k.v1Clock(ctx)
+	if err != nil || !found {
+		return false, err
+	}
+	if v1ClockPaused(clock) {
+		return true, nil
+	}
+	if clock.BitmapTipHeight < start {
+		return false, nil
+	}
+	oldest := clock.BitmapTipHeight - start
+	if oldest >= v1BitmapBits {
+		return true, nil
+	}
+	words := v1BitmapWords(&clock)
+	for index := uint64(0); index <= oldest; index++ {
+		if v1BitmapGet(words, index) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // v1RecordProbeRefusal enters one refusal. Once the refusals inside
 // probe_refusal_window_blocks number probe_refusal_threshold, this refusal and
 // every further one inside the window each book one late submission (C5 code

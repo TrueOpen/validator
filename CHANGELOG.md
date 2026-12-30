@@ -42,6 +42,28 @@
   - With `no_bond.waived_bond` set, the same holds for a winner whose bond would
     cover the order if nothing of it were reserved. A bond too small in itself,
     unbonding or tombstoned is still a fault. With the amount at 0 nothing changes.
+- **Consensus-breaking: one ladder for proven faults of a Worker, and penalties
+  that wait a limited time.** Same plan `v0.6.20-task-lifecycle`. Every parameter
+  is 0 by default, which keeps the current rules, states and parameter hashes.
+  - `verification.objective_fault_ladder_kinds`: two signatures over different
+    outputs (1), and a ticket both accepted and refused (2), are charged on the
+    steps of a confirmed cheat. An act counts for a further step only when it is
+    later than the last confirmation. Bit 4, inference timeouts, is refused by
+    the parameter validation.
+  - `infer_timeout_pause_free`, `infer_timeout_pause_window_blocks` and
+    `infer_timeout_pause_blocks`: more accepted orders without a result than the
+    first in a window, from two gateways at least, stop new orders for a Worker for
+    the last. No money is taken. An outage during an order leaves it out.
+    `EventInferTimeoutPaused` names the orders and their gateways. The
+    stop has its own bit of `pause_reasons`, 16; bit 8 stays with pending penalties
+    and their stops. A mainnet genesis has to start with the three, and with
+    `objective_fault_ladder_kinds`, at 0.
+  - `verification.withdraw_hold_max_blocks` and `penalty_lock_max_blocks`: a hold
+    nobody decides on is withdrawn after the first, once extended by governance.
+    A penalty that is frozen or could not be executed then locks its own amount
+    only, and nothing after the second. Both apply to Workers and Verifiers.
+  - An offence takes from the bond once, whichever of its faults is confirmed or
+    executed first.
 - **Consensus-breaking: every round of an order can start at the first rank of
   the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
   module version change. All validators have to change versions at the upgrade
@@ -129,7 +151,7 @@
 
 - **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
   and messages of rules that this version does not have yet are refused: Task
-  verification 232-237, 246-249 and 251, fee 16
+  verification 246-249 and 251, fee 16
   and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
   `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
   enabled. The params hash frames every one of these groups and is compared with

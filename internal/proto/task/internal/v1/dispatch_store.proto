@@ -103,6 +103,7 @@ message DispatchCompensationClaimStoreState {
   // Original verified claim order height; independent of any accepted record.
   uint64 earliest_submit_height = 17;
   uint64 bound_change_height = 18;
+  uint64 accept_height = 19;
 }
 
 // DispatchRoundAcceptorStoreState omits the raw identity already in its key.

@@ -245,6 +245,14 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"native_token_enabled must be false":       func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
 		"with the economics group":                 func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
 		"worker_quota_period_value_bps_of_bond":    func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
+		"infer_timeout_pause fields must be zero": func(g *mainnetGenesis) {
+			v := &g.task.Params.Verification
+			v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 9_000, 1_500
+		},
+		"objective_fault_ladder_kinds must be 0": func(g *mainnetGenesis) { g.task.Params.Verification.ObjectiveFaultLadderKinds = 1 },
+		"penalty_rules must be empty": func(g *mainnetGenesis) {
+			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
+		},
 		"slash_fraction_double_sign": func(g *mainnetGenesis) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},

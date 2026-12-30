@@ -243,7 +243,12 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 		if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
 			return err
 		}
-		if !effect.ExecutionFailed {
+		if end := v1WaitEnd(effect, genesis.Params.Verification); end != 0 {
+			if err := k.Penalty.WaitDue.Set(ctx, collections.Join(end, effect.EffectId)); err != nil {
+				return err
+			}
+		}
+		if !effect.ExecutionFailed || effect.WaitingSinceHeight != 0 {
 			// An effect whose execution failed waits for governance, also
 			// after an import (code audit round 1, 问题 8).
 			if err := k.V1C2.PendingEffectDue.Set(ctx, collections.Join(effect.ExecuteAtHeight, effect.EffectId)); err != nil {
@@ -253,7 +258,7 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 		if err := k.V1C2.WorkerPendingIdx.Set(ctx, collections.Join(key, effect.EffectId)); err != nil {
 			return err
 		}
-		if len(effect.TriggerTaskId) == types.Hash32Len {
+		if len(effect.TriggerTaskId) == types.Hash32Len && !effect.EffectKind.OwnLadderFault() {
 			if err := k.V1C2.PendingByTrigger.Set(ctx, types.NewTaskKey(effect.TriggerTaskId), effect.EffectId); err != nil {
 				return err
 			}
