@@ -23,6 +23,8 @@ import (
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	_ "github.com/TrueOpen/node/x/hub/module"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	_ "github.com/TrueOpen/node/x/issuance/module"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	_ "github.com/TrueOpen/node/x/shield/module"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	_ "github.com/TrueOpen/node/x/task/module"
@@ -109,11 +111,13 @@ var (
 		{Account: hubtypes.EmissionModuleName},
 		{Account: hubtypes.TreasuryModuleName},
 		{Account: hubtypes.ServiceBondModuleName},
-		// The warp module account is the single legal mint/burn authority for
-		// business_denom. Cosmos
+		// Two accounts may create and destroy business_denom: issuance for the members of
+		// the issuer's custody account and for holders, and warp for the bridge. A chain
+		// uses one of them, because issuance refuses while a bridge route exists. Cosmos
 		// permissions are not denom-scoped, so app/bridge.GuardedBankKeeper is
-		// what actually closes the set; this grant only makes the one legal
-		// path possible.
+		// what closes the set for the bridge, and MintGuardedBankKeeper says which denom
+		// each account may create.
+		{Account: issuancetypes.ModuleName, Permissions: []string{authtypes.Minter, authtypes.Burner}},
 		{Account: hlwarptypes.ModuleName, Permissions: []string{authtypes.Minter, authtypes.Burner}},
 		// task-owned accounts
 		{Account: tasktypes.ModuleName},
@@ -154,6 +158,8 @@ var (
 		// it would add business_denom the conservation identity cannot account
 		// for.
 		hlwarptypes.ModuleName,
+		// Coins on this account would be counted in the supply and belong to nobody.
+		issuancetypes.ModuleName,
 		// Nobody may put coins on the accounts of the modules that are left out: a later
 		// upgrade that adds one could then not open its account.
 		"emission", "vesting", "overflow_vault", "validator_cash_pool", "stakebook", "bootstrap_pool",
@@ -218,6 +224,8 @@ var (
 						tasktypes.ModuleName,
 						shieldtypes.ModuleName,
 						timelocktypes.ModuleName,
+						// After bank and hub: a new chain takes its opening supply from them.
+						issuancetypes.ModuleName,
 						custodytypes.ModuleName},
 				}),
 			},
@@ -298,6 +306,10 @@ var (
 			{
 				Name:   timelocktypes.ModuleName,
 				Config: appconfig.WrapAny(&timelocktypes.Module{}),
+			},
+			{
+				Name:   issuancetypes.ModuleName,
+				Config: appconfig.WrapAny(&issuancetypes.Module{}),
 			},
 			{
 				Name:   custodytypes.ModuleName,

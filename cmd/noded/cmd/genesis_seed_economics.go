@@ -15,13 +15,15 @@ import (
 	"github.com/TrueOpen/node/app"
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
-// genesisSeedEconomics starts a chain at the values of a mainnet. hub_params, task_params
-// and timelock_params below change single fields of them. All amounts are in uusdc.
+// genesisSeedEconomics starts a chain at the values of a mainnet. hub_params, task_params,
+// timelock_params and issuance_params change single fields of them. Without
+// issuance_params no mint is allowed. All amounts are in uusdc.
 type genesisSeedEconomics struct {
 	// Custodies are the accounts 1 to 3: issuer, operations, foundation.
 	Custodies []genesisSeedCustody `json:"custodies"`
@@ -30,6 +32,7 @@ type genesisSeedEconomics struct {
 	MinDeposit          uint64 `json:"min_deposit"`
 
 	TimelockParams json.RawMessage `json:"timelock_params,omitempty"`
+	IssuanceParams json.RawMessage `json:"issuance_params,omitempty"`
 }
 
 type genesisSeedCustody struct {
@@ -90,19 +93,12 @@ func (e genesisSeedEconomics) addCustody(cdc codec.Codec, appState map[string]js
 	if err != nil {
 		return err
 	}
-	if len(e.TimelockParams) != 0 {
-		base, err := cdc.MarshalJSON(&timelock.Params)
-		if err != nil {
-			return fmt.Errorf("timelock_params: %w", err)
-		}
-		merged, err := mergeGenesisParamsJSON(base, e.TimelockParams)
-		if err != nil {
-			return fmt.Errorf("merge timelock_params: %w", err)
-		}
-		timelock.Params.Reset()
-		if err := cdc.UnmarshalJSON(merged, &timelock.Params); err != nil {
-			return fmt.Errorf("decode timelock_params: %w", err)
-		}
+	issuance := issuancetypes.DefaultGenesis()
+	if err := overrideParams(cdc, "timelock_params", &timelock.Params, e.TimelockParams); err != nil {
+		return err
+	}
+	if err := overrideParams(cdc, "issuance_params", &issuance.Params, e.IssuanceParams); err != nil {
+		return err
 	}
 	if err := ensureGenesisAccountsFunded(auth, bank, members, denom, 0); err != nil {
 		return err
@@ -113,13 +109,33 @@ func (e genesisSeedEconomics) addCustody(cdc codec.Codec, appState map[string]js
 			proto.Message
 			Validate() error
 		}
-	}{{custodytypes.ModuleName, custody}, {timelocktypes.ModuleName, timelock}} {
+	}{{custodytypes.ModuleName, custody}, {issuancetypes.ModuleName, issuance}, {timelocktypes.ModuleName, timelock}} {
 		if err := section.state.Validate(); err != nil {
 			return fmt.Errorf("validate %s genesis: %w", section.name, err)
 		}
 		if appState[section.name], err = cdc.MarshalJSON(section.state); err != nil {
 			return fmt.Errorf("encode %s genesis: %w", section.name, err)
 		}
+	}
+	return nil
+}
+
+// overrideParams changes the fields of params that changes has.
+func overrideParams(cdc codec.Codec, name string, params codec.ProtoMarshaler, changes json.RawMessage) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	base, err := cdc.MarshalJSON(params)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	merged, err := mergeGenesisParamsJSON(base, changes)
+	if err != nil {
+		return fmt.Errorf("merge %s: %w", name, err)
+	}
+	params.Reset()
+	if err := cdc.UnmarshalJSON(merged, params); err != nil {
+		return fmt.Errorf("decode %s: %w", name, err)
 	}
 	return nil
 }

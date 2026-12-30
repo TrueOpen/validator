@@ -44,7 +44,7 @@ RELEASE_DIR ?= $(BUILD_DIR)/release/$(RELEASE_GOOS)-$(RELEASE_GOARCH)
 # cortex.v1; Nexus output follows its own go_package and is discarded after
 # generation because Node does not implement that service.
 WIRE_IMAGE := wire/wire.binpb
-WIRE_EXCLUDE := --exclude-path cortex --exclude-path issuance
+WIRE_EXCLUDE := --exclude-path cortex
 
 .PHONY: all help build release-binary install test test-unit test-race test-cover bench vet lint lint-fix proto-go proto-gen proto-deps proto-event-check proto-wire-check clean version check-split
 
@@ -139,7 +139,7 @@ proto-go:
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.gogo.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate internal/proto --template internal/proto/buf.gen.gogo.yaml
 	@if [ -d github.com/TrueOpen/node ]; then \
-		for pkg in hub task shared shield emission stakebook timelock custody; do \
+		for pkg in hub task shared shield emission stakebook timelock custody issuance; do \
 			dir=github.com/TrueOpen/node/x/$$pkg/types; \
 			if [ -d $$dir ] && ls $$dir/*.go >/dev/null 2>&1; then \
 				mkdir -p x/$$pkg/types; \
@@ -162,9 +162,9 @@ proto-go:
 proto-gen: proto-go
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.sta.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
 	@$(GOENV) $(GO) run github.com/bufbuild/buf/cmd/buf generate --template codegen/buf.gen.swagger.yaml $(WIRE_EXCLUDE) $(WIRE_IMAGE)
-	@$(GOENV) $(GO) run ./scripts/merge_openapi -hub hub/v1/query.swagger.json -task task/v1/query.swagger.json -shield shield/v1/query.swagger.json -module timelock/v1/query.swagger.json -module custody/v1/query.swagger.json -out docs/static/openapi.json
+	@$(GOENV) $(GO) run ./scripts/merge_openapi -hub hub/v1/query.swagger.json -task task/v1/query.swagger.json -shield shield/v1/query.swagger.json -module timelock/v1/query.swagger.json -module custody/v1/query.swagger.json -module issuance/v1/query.swagger.json -out docs/static/openapi.json
 	@$(GOENV) $(GO) run ./scripts/generate_node_api_doc.go -descriptor $(WIRE_IMAGE) -out docs/static/node-api.md
-	@rm -rf node bus hub nexus shared task shield emission stakebook timelock custody
+	@rm -rf node bus hub nexus shared task shield emission stakebook timelock custody issuance
 
 # Verify that every committed protobuf Go source matches generation.
 #

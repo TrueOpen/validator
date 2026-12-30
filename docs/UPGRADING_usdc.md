@@ -11,12 +11,18 @@
   its messages the router refuses the six that belong to a module left out, or to the
   retired way past the wait: AllocateBootstrap, RecallBootstrap, ClaimVested,
   Beneficiary, BuilderPayee and ExpediteUpgrade.
+- `x/issuance` mints and burns `uusdc`. The members of custody account 1 mint; the limits
+  are `issuance.params` in the genesis, or `economics.issuance_params` in a seed.
+  **The amounts for a mainnet are not decided.** The program proposes none, and the check
+  of a mainnet genesis refuses `mint_limit` or `daily_mint_limit` at 0. A mint above
+  either is refused; only a remint above the limit of the day waits. A burn names its
+  withdrawal by a random UUID in lower case.
 - Validators have one vote each. On a mainnet a proposal also needs a yes from more
   than half of all validators.
 
 ## The upgrade `usdc-modules`
 
-It adds the stores `custody` and `timelock` and puts Hub parameter schema version 4 in
+It adds the stores `custody`, `issuance` and `timelock` and puts Hub parameter schema version 4 in
 force. From then on:
 
 - a GPU node waits 14 days for its bond after it asks for it;
@@ -35,7 +41,7 @@ On `trueopen-testnet-1`, and on no other chain, the upgrade also opens the custo
 accounts 1 to 3, each with five test keys of which three have to agree. Governance gives
 them their seats afterwards.
 
-The program mounts both stores from its first start, so it does not start on an older
+The program mounts the three stores from its first start, so it does not start on an older
 chain outside this upgrade. All validators change to it at one height.
 
 `UPGRADING_economic_model.md` and `stakebook_voting_power.md` are about the version with

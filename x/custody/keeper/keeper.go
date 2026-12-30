@@ -27,13 +27,14 @@ type (
 	activeKey = collections.Triple[uint64, string, uint64]
 )
 
-// Dependencies are the other keepers custody calls. Timelock may be nil: the actions
-// that need it are then refused.
+// Dependencies are the other keepers custody calls. Timelock and Issuance may be nil:
+// the actions that need them are then refused.
 type Dependencies struct {
 	Account  types.AccountKeeper
 	Bank     types.BankKeeper
 	Hub      types.HubKeeper
 	Timelock types.TimelockKeeper
+	Issuance types.IssuanceKeeper
 }
 
 // lateDependencies holds what depinject cannot give, because x/task needs x/bank,

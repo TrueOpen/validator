@@ -51,6 +51,7 @@ import (
 	"github.com/TrueOpen/node/docs"
 	custodykeeper "github.com/TrueOpen/node/x/custody/keeper"
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
+	issuancekeeper "github.com/TrueOpen/node/x/issuance/keeper"
 	shieldkeeper "github.com/TrueOpen/node/x/shield/keeper"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
@@ -102,6 +103,7 @@ type App struct {
 	TaskKeeper         taskkeeper.Keeper
 	ShieldKeeper       shieldkeeper.Keeper
 	TimelockKeeper     timelockkeeper.Keeper
+	IssuanceKeeper     issuancekeeper.Keeper
 	CustodyKeeper      custodykeeper.Keeper
 	shieldV2UpgradeVK  []byte
 	trueopenInvariants *runtimeInvariantRegistry
@@ -232,6 +234,7 @@ func New(
 		&app.TaskKeeper,
 		&app.ShieldKeeper,
 		&app.TimelockKeeper,
+		&app.IssuanceKeeper,
 		&app.CustodyKeeper,
 		&bridgeCore,
 		&bridgeWarp,

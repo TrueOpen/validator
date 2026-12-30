@@ -67,6 +67,14 @@ func TestActionHashMatchesWire(t *testing.T) {
 			PenaltyKind: CustodyPenaltyKind_CUSTODY_PENALTY_KIND_CHEAT_EFFECT, Decision: CustodyPenaltyDecision_CUSTODY_PENALTY_DECISION_CANCEL,
 			PenaltyIds: []uint64{5, 8}, Reason: "faulty checker release",
 		}}},
+		"mint": {Content: &CustodyAction_Mint{Mint: &CustodyMint{
+			RecipientAddress: third, Amount: shared.NewAmount(2_500_000_000), DepositReference: "20261228-000123",
+		}}},
+		"remint":          {Content: &CustodyAction_Remint{Remint: &CustodyRemint{BurnSequence: 42, Reason: "the bank returned the payment"}}},
+		"resume_issuance": {Content: &CustodyAction_ResumeIssuance{ResumeIssuance: &CustodyResumeIssuance{Reason: "the deposit list was checked"}}},
+		"set_issuance_params": {Content: &CustodyAction_SetIssuanceParams{SetIssuanceParams: &CustodySetIssuanceParams{
+			ExpectedVersion: 3, MintLimit: shared.NewAmount(50_000_000_000), DailyMintLimit: shared.NewAmount(200_000_000_000), MinBurnAmount: shared.NewAmount(1_000_000),
+		}}},
 	}
 
 	var doc struct {
@@ -84,15 +92,20 @@ func TestActionHashMatchesWire(t *testing.T) {
 		action, ok := actions[row.Name]
 		require.True(t, ok, row.Name)
 		kinds[action.Kind()] = true
-		hash, err := ActionHash("trueopen-golden-1", 2, 11, 1, action)
+		// Only the first account issues coins, so those vectors are of account 1.
+		account := uint64(2)
+		if IssuanceActionKind(action.Kind()) {
+			account = IssuerCustodyID
+		}
+		hash, err := ActionHash("trueopen-golden-1", account, 11, 1, action)
 		require.NoError(t, err, row.Name)
 		require.Equal(t, row.ActionHash, hash, row.Name)
 
 		for _, other := range []func() (string, error){
-			func() (string, error) { return ActionHash("trueopen-golden-2", 2, 11, 1, action) },
-			func() (string, error) { return ActionHash("trueopen-golden-1", 3, 11, 1, action) },
-			func() (string, error) { return ActionHash("trueopen-golden-1", 2, 12, 1, action) },
-			func() (string, error) { return ActionHash("trueopen-golden-1", 2, 11, 2, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-2", account, 11, 1, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-1", account+1, 11, 1, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-1", account, 12, 1, action) },
+			func() (string, error) { return ActionHash("trueopen-golden-1", account, 11, 2, action) },
 		} {
 			changed, err := other()
 			require.NoError(t, err)
@@ -140,6 +153,46 @@ func TestWalletVectorsNameEveryMessage(t *testing.T) {
 	require.Equal(t, signed, registered)
 }
 
+// TestIssuanceActionsNeverShareAHash hashes every combination of a few values of every
+// field, among them values that would run into each other without framing.
+func TestIssuanceActionsNeverShareAHash(t *testing.T) {
+	addresses := []string{testAddress(7), testAddress(8)}
+	numbers := []uint64{1, 2, 11, 12, 111, 1 << 40}
+	texts := []string{"1", "2", "11", "12", "111", "1.2", "1-2"}
+	var actions []CustodyAction
+	for _, number := range numbers {
+		for _, text := range texts {
+			for _, address := range addresses {
+				actions = append(actions, CustodyAction{Content: &CustodyAction_Mint{Mint: &CustodyMint{
+					RecipientAddress: address, Amount: shared.NewAmount(number), DepositReference: text,
+				}}})
+			}
+			actions = append(actions, CustodyAction{Content: &CustodyAction_Remint{Remint: &CustodyRemint{BurnSequence: number, Reason: text}}})
+		}
+		for _, first := range numbers {
+			for _, second := range numbers {
+				for _, third := range numbers {
+					actions = append(actions, CustodyAction{Content: &CustodyAction_SetIssuanceParams{SetIssuanceParams: &CustodySetIssuanceParams{
+						ExpectedVersion: number, MintLimit: shared.NewAmount(first), DailyMintLimit: shared.NewAmount(second), MinBurnAmount: shared.NewAmount(third),
+					}}})
+				}
+			}
+		}
+	}
+	for _, text := range texts {
+		actions = append(actions, CustodyAction{Content: &CustodyAction_ResumeIssuance{ResumeIssuance: &CustodyResumeIssuance{Reason: text}}})
+	}
+	seen := make(map[string]CustodyAction, len(actions))
+	for _, action := range actions {
+		hash, err := ActionHash("trueopen-golden-1", 1, 11, 1, action)
+		require.NoError(t, err)
+		other, ok := seen[hash]
+		require.False(t, ok, "%v and %v", action, other)
+		seen[hash] = action
+	}
+	require.Len(t, seen, 6*7*2+6*7+6*6*6*6+7)
+}
+
 func TestActionValidate(t *testing.T) {
 	custody := validCustody()
 	limits := custody.Limits
@@ -157,6 +210,12 @@ func TestActionValidate(t *testing.T) {
 	}
 	review := func(kind CustodyPenaltyKind, decision CustodyPenaltyDecision, reason string, ids ...uint64) isCustodyAction_Content {
 		return &CustodyAction_ReviewPenalties{ReviewPenalties: &CustodyReviewPenalties{PenaltyKind: kind, Decision: decision, PenaltyIds: ids, Reason: reason}}
+	}
+	mint := func(to, deposit string, amount shared.Amount) isCustodyAction_Content {
+		return &CustodyAction_Mint{Mint: &CustodyMint{RecipientAddress: to, Amount: amount, DepositReference: deposit}}
+	}
+	params := func(version uint64, limit shared.Amount) isCustodyAction_Content {
+		return &CustodyAction_SetIssuanceParams{SetIssuanceParams: &CustodySetIssuanceParams{ExpectedVersion: version, MintLimit: one, DailyMintLimit: limit, MinBurnAmount: one}}
 	}
 	many := make([]uint64, 65)
 	for i := range many {
@@ -207,8 +266,22 @@ func TestActionValidate(t *testing.T) {
 		"members above the bound": {&CustodyAction_SetMembers{SetMembers: &CustodySetMembers{
 			MemberAddresses: make([]string, MaxMembers+1), Threshold: 1,
 		}}, false},
-		"limits without a delay": {&CustodyAction_SetLimits{SetLimits: &limits}, false},
-		"limits":                 {&CustodyAction_SetLimits{SetLimits: &custody.Limits}, true},
+		"mint":                         {mint(good, "IN-1", one), true},
+		"mint nothing":                 {mint(good, "IN-1", zero), false},
+		"mint without an amount":       {mint(good, "IN-1", shared.Amount{}), false},
+		"mint for nobody":              {mint("", "IN-1", one), false},
+		"mint without a deposit":       {mint(good, "", one), false},
+		"mint for a deposit in lower":  {mint(good, "in-1", one), false},
+		"remint":                       {&CustodyAction_Remint{Remint: &CustodyRemint{BurnSequence: 1, Reason: "r"}}, true},
+		"remint without a burn":        {&CustodyAction_Remint{Remint: &CustodyRemint{Reason: "r"}}, false},
+		"remint without a reason":      {&CustodyAction_Remint{Remint: &CustodyRemint{BurnSequence: 1}}, false},
+		"resume":                       {&CustodyAction_ResumeIssuance{ResumeIssuance: &CustodyResumeIssuance{Reason: "r"}}, true},
+		"resume without a reason":      {&CustodyAction_ResumeIssuance{ResumeIssuance: &CustodyResumeIssuance{}}, false},
+		"issuance limits":              {params(1, zero), true},
+		"issuance limits of version 0": {params(0, zero), false},
+		"issuance limits left out":     {params(1, shared.Amount{}), false},
+		"limits without a delay":       {&CustodyAction_SetLimits{SetLimits: &limits}, false},
+		"limits":                       {&CustodyAction_SetLimits{SetLimits: &custody.Limits}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := CustodyAction{Content: tc.content}.Validate(custody)

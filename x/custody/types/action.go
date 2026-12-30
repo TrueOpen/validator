@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
@@ -42,6 +43,14 @@ func (a CustodyAction) Kind() CustodyActionKind {
 		return CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY
 	case *CustodyAction_VetoEmergency:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY
+	case *CustodyAction_Mint:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_MINT
+	case *CustodyAction_Remint:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_REMINT
+	case *CustodyAction_ResumeIssuance:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE
+	case *CustodyAction_SetIssuanceParams:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS
 	default:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED
 	}
@@ -66,13 +75,27 @@ func ListableActionKind(kind CustodyActionKind) bool {
 		CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
 		return true
 	}
+	return IssuanceActionKind(kind)
+}
+
+// IssuanceActionKind reports whether kind creates coins or says how many may be
+// created. On every chain only the account IssuerCustodyID may list these.
+func IssuanceActionKind(kind CustodyActionKind) bool {
+	switch kind {
+	case CustodyActionKind_CUSTODY_ACTION_KIND_MINT,
+		CustodyActionKind_CUSTODY_ACTION_KIND_REMINT,
+		CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE,
+		CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS:
+		return true
+	}
 	return false
 }
 
 // CancelNeedsThreshold reports whether one member is never enough to cancel
 // this kind. One member must neither protect its seat nor disable the timelock's
 // brake, an emergency upgrade or its refusal, the change of who holds the canceller's
-// seat, or the review of a penalty. The keeper adds the changes that tighten the limits.
+// seat, or the review of a penalty, nor keep the mints stopped. The keeper adds the
+// changes that tighten the limits.
 func CancelNeedsThreshold(kind CustodyActionKind) bool {
 	switch kind {
 	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS,
@@ -81,7 +104,8 @@ func CancelNeedsThreshold(kind CustodyActionKind) bool {
 		CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
 		CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
-		CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
+		CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
+		CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
 		return true
 	}
 	return false
@@ -117,9 +141,9 @@ func (a CustodyAction) Validate(custody Custody) error {
 		if err := requireID("operation_id", content.OperationId); err != nil {
 			return err
 		}
-		return validateReason(content.Reason)
+		return ValidateReason(content.Reason)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_ACCEPT_CANCELLER:
-		return validateReason(a.GetAcceptCanceller().Reason)
+		return ValidateReason(a.GetAcceptCanceller().Reason)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		content := a.GetReviewPenalties()
 		if err := validateEnum("penalty_kind", int32(content.PenaltyKind), CustodyPenaltyKind_name); err != nil {
@@ -138,7 +162,7 @@ func (a CustodyAction) Validate(custody Custody) error {
 			}
 			previous = id
 		}
-		return validateReason(content.Reason)
+		return ValidateReason(content.Reason)
 	case CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY:
 		return a.GetProposeEmergency().Upgrade().Validate()
 	case CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY:
@@ -147,8 +171,39 @@ func (a CustodyAction) Validate(custody Custody) error {
 	case CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
 		content := a.GetVetoEmergency()
 		return validateEmergency(content.EmergencyId, content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_MINT:
+		content := a.GetMint()
+		if _, err := ParseAddress("recipient_address", content.RecipientAddress); err != nil {
+			return err
+		}
+		if err := issuancetypes.ValidateDepositReference(content.DepositReference); err != nil {
+			return err
+		}
+		return requirePositive(shared.ParseAmount(content.Amount))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_REMINT:
+		content := a.GetRemint()
+		if err := requireID("burn_sequence", content.BurnSequence); err != nil {
+			return err
+		}
+		return ValidateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
+		return ValidateReason(a.GetResumeIssuance().Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS:
+		content := a.GetSetIssuanceParams()
+		if err := requireID("expected_version", content.ExpectedVersion); err != nil {
+			return err
+		}
+		return content.Params().Validate()
 	default:
 		return fmt.Errorf("no account of this chain may take an action of kind %s", a.Kind())
+	}
+}
+
+// Params is the content x/issuance takes.
+func (c CustodySetIssuanceParams) Params() issuancetypes.IssuanceParamsV1 {
+	return issuancetypes.IssuanceParamsV1{
+		SchemaVersion: issuancetypes.ParamsSchemaVersionV1,
+		MintLimit:     c.MintLimit, DailyMintLimit: c.DailyMintLimit, MinBurnAmount: c.MinBurnAmount,
 	}
 }
 
@@ -165,10 +220,11 @@ func validateEmergency(id uint64, reason string) error {
 	if err := requireID("emergency_id", id); err != nil {
 		return err
 	}
-	return validateReason(reason)
+	return ValidateReason(reason)
 }
 
-func validateReason(reason string) error {
+// ValidateReason checks a reason the members publish.
+func ValidateReason(reason string) error {
 	if len(reason) == 0 || len(reason) > maxReasonBytes || !utf8.ValidString(reason) {
 		return fmt.Errorf("reason must be 1-%d bytes of UTF-8", maxReasonBytes)
 	}
@@ -289,6 +345,23 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		content := action.GetVetoEmergency()
 		h.uint64(content.EmergencyId)
 		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_MINT:
+		content := action.GetMint()
+		h.address(content.RecipientAddress)
+		h.amount(content.Amount)
+		h.builder.Raw([]byte(content.DepositReference))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_REMINT:
+		content := action.GetRemint()
+		h.uint64(content.BurnSequence)
+		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
+		h.builder.Raw([]byte(action.GetResumeIssuance().Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS:
+		content := action.GetSetIssuanceParams()
+		h.uint64(content.ExpectedVersion)
+		h.amount(content.MintLimit)
+		h.amount(content.DailyMintLimit)
+		h.amount(content.MinBurnAmount)
 	default:
 		return "", fmt.Errorf("the action has no content")
 	}

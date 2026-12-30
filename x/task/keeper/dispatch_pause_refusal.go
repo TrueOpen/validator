@@ -23,7 +23,8 @@ func refusedForPause(err error) bool {
 }
 
 // pausedForBeingLate reports whether a stop that the Worker brought on itself by being
-// late is in force. Any other reason to stop it does not count here.
+// late is in force, or the one near the end of a freeze. Any other reason to stop it does
+// not count here.
 func pausedForBeingLate(bond hubtypes.ServiceBondSnapshot) bool {
-	return bond.PauseReasons&(hubtypes.WorkerPauseReasonLateSubmission|hubtypes.WorkerPauseReasonTimeout) != 0
+	return bond.PauseReasons&(hubtypes.WorkerPauseReasonLateSubmission|hubtypes.WorkerPauseReasonTimeout|hubtypes.WorkerPauseReasonFreezeEnding) != 0
 }
