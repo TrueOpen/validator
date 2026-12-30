@@ -13,17 +13,17 @@
     "custody.v1, emission.v1, stakebook.v1 and timelock.v1 are generated and listed under released_packages because this repository implements them, although release/packages.json in the wire repository still withholds them from a compatibility promise until a test network has run them."
   ],
   "source_repository": "https://github.com/TrueOpen/wire",
-  "release_tag": "v0.7.1-0.20261230014440-933125acc050",
-  "release_commit": "933125acc0509ff9151f412041487664e20a9720",
+  "release_tag": "v0.7.1-0.20261230030415-59f9fe0fa7ff",
+  "release_commit": "59f9fe0fa7ffb4d4892be3fae3254757a8bfe115",
   "descriptor": {
     "path": "wire/wire.binpb",
-    "bytes": 2319936,
-    "sha256": "9dddc16f01c8f0a3403389649a54c663f2f638e76df391f6a7da9ff74ced9e46"
+    "bytes": 2353489,
+    "sha256": "7914c007aa051993f991f618e931eee15f8c819cdc349b567756e03b3bf75e82"
   },
   "domain_registry": {
     "path": "registry/v1/domains.json",
-    "bytes": 232090,
-    "sha256": "23cfdc54d3b2d1924f3f4af21d6867084663a3957cb1abccf255e8490c6903c1"
+    "bytes": 232700,
+    "sha256": "0c70e2f0088f20a34ff68088d061c78dbf377823cadaf6fbadf87c4389609e2a"
   },
   "released_packages": [
     "custody.v1",
@@ -43,6 +43,10 @@
     {
       "package": "cortex.v1",
       "reason": "Fields are not frozen. An open design decision still assigns Cortex further changes to chat_input - an output_decoding block, a tool_calling block, and manifest_version 3 - so a release that promised compatibility here would have to break it. Release once those fields have landed."
+    },
+    {
+      "package": "issuance.v1",
+      "reason": "The module x/issuance is not in this version. Its actions in custody.v1 are refused. It is released with the module."
     }
   ]
 }

@@ -79,14 +79,26 @@
         "expedite_upgrade": {
           "$ref": "#/definitions/custody.v1.CustodyExpediteUpgrade"
         },
+        "mint": {
+          "$ref": "#/definitions/custody.v1.CustodyMint"
+        },
         "propose_emergency": {
           "$ref": "#/definitions/custody.v1.CustodyProposeEmergency"
         },
         "recall_bootstrap": {
           "$ref": "#/definitions/custody.v1.CustodyRecallBootstrap"
         },
+        "remint": {
+          "$ref": "#/definitions/custody.v1.CustodyRemint"
+        },
+        "resume_issuance": {
+          "$ref": "#/definitions/custody.v1.CustodyResumeIssuance"
+        },
         "review_penalties": {
           "$ref": "#/definitions/custody.v1.CustodyReviewPenalties"
+        },
+        "set_issuance_params": {
+          "$ref": "#/definitions/custody.v1.CustodySetIssuanceParams"
         },
         "set_limits": {
           "$ref": "#/definitions/custody.v1.CustodyLimits"
@@ -108,7 +120,7 @@
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Retired: the emergency upgrade replaced it. Every proposal of it is refused.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY: Propose an emergency upgrade; for the foundation's account. It has no delay.\n - CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY: Take back the foundation's emergency upgrade. It has no delay.\n - CUSTODY_ACTION_KIND_VETO_EMERGENCY: Refuse an emergency upgrade as the timelock's canceller. It has no delay.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Retired: the emergency upgrade replaced it. Every proposal of it is refused.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY: Propose an emergency upgrade; for the foundation's account. It has no delay.\n - CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY: Take back the foundation's emergency upgrade. It has no delay.\n - CUSTODY_ACTION_KIND_VETO_EMERGENCY: Refuse an emergency upgrade as the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_MINT: Create coins of the business denom against a deposit; for the issuer's account.\nIt has no delay. Above IssuanceParamsV1.daily_mint_limit of issuance.v1 it is refused.\n - CUSTODY_ACTION_KIND_REMINT: Create the amount of one burn again for its burner, because the payout failed. It\nhas a delay above IssuanceParamsV1.daily_mint_limit.\n - CUSTODY_ACTION_KIND_RESUME_ISSUANCE: Allow mints again after a member stopped them. It has no delay.\n - CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS: Replace the limits of issuance.v1.IssuanceParamsV1. It always has the delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -125,7 +137,11 @@
         "CUSTODY_ACTION_KIND_ACCEPT_CANCELLER",
         "CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY",
         "CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY",
-        "CUSTODY_ACTION_KIND_VETO_EMERGENCY"
+        "CUSTODY_ACTION_KIND_VETO_EMERGENCY",
+        "CUSTODY_ACTION_KIND_MINT",
+        "CUSTODY_ACTION_KIND_REMINT",
+        "CUSTODY_ACTION_KIND_RESUME_ISSUANCE",
+        "CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS"
       ],
       "type": "string"
     },
@@ -301,6 +317,22 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyMint": {
+      "description": "CustodyMint is the content of a MINT proposal.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "deposit_reference": {
+          "description": "Number of the deposit, see issuance.v1.MintRecord. Each is minted once.",
+          "type": "string"
+        },
+        "recipient_address": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyPenaltyDecision": {
       "default": "CUSTODY_PENALTY_DECISION_UNSPECIFIED",
       "description": "CustodyPenaltyDecision is what the members decide. Neither value can make a\npenalty larger or earlier: only governance may apply one.\n\n - CUSTODY_PENALTY_DECISION_UNSPECIFIED: Never stored.\n - CUSTODY_PENALTY_DECISION_CANCEL: Withdraw the penalties.\n - CUSTODY_PENALTY_DECISION_HOLD: Freeze them until governance decides.",
@@ -449,6 +481,29 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyRemint": {
+      "description": "CustodyRemint is the content of a REMINT proposal. The recipient and the amount are\nthose of the burn, which is reminted at most once.",
+      "properties": {
+        "burn_sequence": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the payout failed.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyResumeIssuance": {
+      "description": "CustodyResumeIssuance is the content of a RESUME_ISSUANCE proposal.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyReviewPenalties": {
       "description": "CustodyReviewPenalties cancels or holds pending penalties of x/task.",
       "properties": {
@@ -468,6 +523,27 @@
         },
         "reason": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodySetIssuanceParams": {
+      "description": "CustodySetIssuanceParams is the content of a SET_ISSUANCE_PARAMS proposal. It\nreplaces every limit, so an omitted amount is not kept but refused.",
+      "properties": {
+        "daily_mint_limit": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "expected_version": {
+          "description": "The params_version it replaces. Another change in between makes it fail.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "min_burn_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "mint_limit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "See issuance.v1.IssuanceParamsV1 for the three amounts."
         }
       },
       "type": "object"

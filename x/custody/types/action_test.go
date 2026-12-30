@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,9 +79,14 @@ func TestActionHashMatchesWire(t *testing.T) {
 	}
 	readVectors(t, "action_hash_v1.json", &doc)
 	require.Equal(t, shared.DomainCustodyActionV1, doc.Domain)
-	require.Len(t, doc.Cases, len(actions))
+	// The actions of issuance.v1 come with its module.
+	later := []string{"mint", "remint", "resume_issuance", "set_issuance_params"}
+	require.Len(t, doc.Cases, len(actions)+len(later))
 	kinds := map[CustodyActionKind]bool{}
 	for _, row := range doc.Cases {
+		if slices.Contains(later, row.Name) {
+			continue
+		}
 		action, ok := actions[row.Name]
 		require.True(t, ok, row.Name)
 		kinds[action.Kind()] = true
@@ -99,7 +105,7 @@ func TestActionHashMatchesWire(t *testing.T) {
 			require.NotEqual(t, hash, changed, row.Name)
 		}
 	}
-	require.Len(t, kinds, len(CustodyActionKind_name)-1, "every kind needs a vector")
+	require.Len(t, kinds, len(CustodyActionKind_name)-1-len(later), "every kind needs a vector")
 
 	_, err := ActionHash("c", 1, 1, 1, CustodyAction{})
 	require.Error(t, err)
