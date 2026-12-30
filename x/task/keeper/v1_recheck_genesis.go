@@ -118,6 +118,12 @@ func (k Keeper) initV1RecheckGenesis(ctx context.Context, genesis types.GenesisS
 			}
 		}
 	}
+	heldMembers := make(map[string]bool)
+	for _, member := range genesis.WorkerBatchTasks {
+		if member.PayStatus == payRecheckHeld {
+			heldMembers[string(member.TaskId)] = true
+		}
+	}
 	places := uint64(0)
 	for _, row := range in.Orders {
 		if err := k.importRecheckOrder(ctx, row); err != nil {
@@ -126,7 +132,12 @@ func (k Keeper) initV1RecheckGenesis(ctx context.Context, genesis types.GenesisS
 		if row.HoldsPlace {
 			places++
 		}
-		if v1RecheckOrderOpen(row.Status) {
+		held := v1RecheckOrderOpen(row.Status)
+		if genesis.Params.Verification.FreezeOn() {
+			// An order can have lost its money while others of its batch still hold theirs.
+			held = held && heldMembers[string(row.TaskId)]
+		}
+		if held {
 			amount, err := shared.ParseAmount(row.HeldAmount)
 			if err != nil {
 				return err

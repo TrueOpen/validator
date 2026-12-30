@@ -2,6 +2,8 @@ package keeper
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -314,6 +316,15 @@ func (f *rcFixture) clearFreeze(t *testing.T) {
 func (f *rcFixture) requireFreezeRoundTrip(t *testing.T, step string) types.GenesisState {
 	t.Helper()
 	genesis, want := f.freezeGenesis(t), f.freezeRows(t)
+	require.NoError(t, f.keeper.exportV1RecheckGenesis(f.ctx, &genesis), step)
+	// Orders made up by a test are not listed by their number.
+	listed := func() []string {
+		return slices.DeleteFunc(f.recheckIndexes(t), func(row string) bool { return strings.HasPrefix(row, "seq ") })
+	}
+	rechecks := listed()
+	f.clearRecheck(t)
+	require.NoError(t, f.keeper.initV1RecheckGenesis(f.ctx, genesis), step)
+	require.Equal(t, rechecks, listed(), step)
 	require.NoError(t, types.ValidateFreezeGenesis(genesis), step)
 	f.clearFreeze(t)
 	require.NoError(t, f.keeper.initFreezeGenesis(f.ctx, genesis), step)

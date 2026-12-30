@@ -169,6 +169,12 @@ func (k Keeper) convertedPayStatus(ctx context.Context, member types.WorkerBatch
 		if err == nil && meta.ReceiptConfirmation == receiptPending {
 			return payOpen, nil
 		}
+		if err == nil && meta.ReceiptConfirmation == receiptConfirmed {
+			// It joins the batch again when it is settled.
+			if settled, err := k.TaskSettlement.Has(ctx, taskKey); err != nil || !settled {
+				return payOpen, err
+			}
+		}
 		return payRefunded, nil
 	}
 	order, err := k.V1RC.Order.Get(ctx, taskKey)

@@ -226,6 +226,56 @@ func TestFreezeUpgradeAfterAForfeiture(t *testing.T) {
 	require.NoError(t, types.ValidateFreezeGenesis(f.freezeGenesis(t)))
 }
 
+// An order whose receipt was confirmed and that waits for its draw is paid once.
+func TestFreezeUpgradeOfAConfirmedReceipt(t *testing.T) {
+	f := newUpgradeFixture(t, 2, nil)
+	id := rcOrderID(80)
+	key := types.NewTaskKey(id)
+	f.cloneOrder(t, id)
+	f.orders = f.orders[:len(f.orders)-1]
+	none := types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED
+	require.NoError(t, f.keeper.closeWorkerBatchTask(f.at(int64(f.last)), key, 0, false, none, false, f.last))
+	meta, err := f.keeper.V1.AuditMeta.Get(f.ctx, key)
+	require.NoError(t, err)
+	meta.ReceiptConfirmation = receiptConfirmed
+	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, key, meta))
+	require.NoError(t, f.keeper.TaskSettlement.Remove(f.ctx, key))
+	f.upgrade(t)
+	require.Equal(t, payOpen, f.pay(t, id))
+	require.NoError(t, f.keeper.v1RejoinWorkerBatch(f.at(int64(f.last)), key))
+	require.NoError(t, f.keeper.closeWorkerBatchTask(f.ctx, key, v1WorkerNet, true, none, false, f.last))
+	f.bank.fund(shared.TaskChallengeEffectModuleName, int64(v1WorkerNet))
+	f.total = f.bank.total()
+	f.orders = append(f.orders, id)
+	f.passes(t, f.origin, c3Pass())
+	f.allFinal(t)
+	require.Equal(t, 4*v1WorkerNet, f.st.earnings[f.worker])
+}
+
+// One order of a paid batch lost its money before the upgrade while its recheck went on,
+// another one is held after it.
+func TestFreezeUpgradeWithAnOldAndANewHold(t *testing.T) {
+	f := newUpgradeFixture(t, 3, func(v *types.VerificationParamsV1) { v.RecheckUnpaidOrders = 2 })
+	f.auditing(t, 2)
+	f.settled(t)
+	lost := f.with(t, rcOrderAuditing)
+	f.cheat(t, f.origin)
+	f.until(t, "the penalty was not executed", func() bool { return f.batch(t).RecheckHeldCount == 0 })
+	require.Equal(t, batchSettled, f.batch(t).Status)
+	f.upgrade(t)
+	require.Equal(t, payForfeited, f.pay(t, lost[0]))
+	member, batch, key, _, err := f.keeper.workerBatchOfTask(f.ctx, types.NewTaskKey(lost[1]))
+	require.NoError(t, err)
+	member.PayStatus = payRecheckHeld
+	require.NoError(t, f.keeper.WorkerBatchTask.Set(f.ctx, types.NewTaskKey(lost[1]), member))
+	batch.RecheckHeldCount, batch.RecheckHeldAmount = 1, v1AmountPointer(v1WorkerNet)
+	batch.MemberNetTotal = v1AmountPointer(v1WorkerNet + mustAmount(*batch.MemberNetTotal))
+	require.NoError(t, f.keeper.WriteWorkerBatch(f.ctx, key, batch))
+	f.bank.fund(shared.TaskChallengeEffectModuleName, int64(v1WorkerNet))
+	f.total = f.bank.total()
+	f.requireFreezeRoundTrip(t, "one lost, one held")
+}
+
 // Only an upgrade switches the rule, and only on a chain that is ready for it.
 func TestFreezeUpgradeRefused(t *testing.T) {
 	f := newUpgradeFixture(t, 1, nil)
