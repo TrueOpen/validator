@@ -30,12 +30,13 @@ import (
 
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
 
-var usdcModuleNames = []string{custodytypes.ModuleName, timelocktypes.ModuleName}
+var usdcModuleNames = []string{custodytypes.ModuleName, issuancetypes.ModuleName, timelocktypes.ModuleName}
 
 // fundMintAccount puts coins of any denom on the mint account. The mint account
 // itself may only create the bond, so they are created with the unguarded
@@ -46,6 +47,14 @@ func fundMintAccount(tb testing.TB, app *App, ctx sdk.Context, coins sdk.Coins) 
 	require.True(tb, ok)
 	require.NoError(tb, guard.Keeper.MintCoins(ctx, hlwarptypes.ModuleName, coins))
 	require.NoError(tb, app.BankKeeper.SendCoinsFromModuleToModule(ctx, hlwarptypes.ModuleName, minttypes.ModuleName, coins))
+
+	// No record says where these coins come from, so count them as there from the start.
+	totals, err := app.IssuanceKeeper.Totals.Get(ctx)
+	require.NoError(tb, err)
+	opening, err := shared.ParseAmount(totals.OpeningSupply)
+	require.NoError(tb, err)
+	totals.OpeningSupply = shared.NewAmount(opening + coins.AmountOf(hubtypes.DefaultBusinessDenom).Uint64())
+	require.NoError(tb, app.IssuanceKeeper.Totals.Set(ctx, totals))
 }
 
 func newTestApp(t *testing.T) *App {
@@ -107,6 +116,9 @@ func custodyGenesis(t *testing.T, app *App) (map[string]json.RawMessage, []byte)
 
 	addBankSupply(t, app, state, sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, 1_000_000_000), testAccount(1).String())
 	addBankSupply(t, app, state, sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, 7), custodytypes.CustodyAddress(1).String())
+	issuance := issuancetypes.DefaultGenesis()
+	issuance.Totals.OpeningSupply = shared.NewAmount(1_000_000_007)
+	state[issuancetypes.ModuleName] = cdc.MustMarshalJSON(issuance)
 	return state, valHash
 }
 
@@ -196,6 +208,9 @@ func TestAGenesisWithTheNativeTokenIsRefused(t *testing.T) {
 			gs.Params.Treasury.ModelProfileRegistrationFee = shared.NewAmount(0)
 			gs.Params.Treasury.ProfileVersionUpdateFee = shared.NewAmount(0)
 			state[hubtypes.ModuleName] = app.AppCodec().MustMarshalJSON(&gs)
+			// No coin of that denom exists; the issuance records must say so too, or they
+			// are what refuses the genesis.
+			state[issuancetypes.ModuleName] = app.AppCodec().MustMarshalJSON(issuancetypes.DefaultGenesis())
 		}, "which have no native token"},
 		"its coins": {func(t *testing.T, app *App, state map[string]json.RawMessage) {
 			addBankSupply(t, app, state, sdk.NewInt64Coin(shared.NativeDenom, 1), testAccount(1).String())
@@ -240,6 +255,10 @@ func TestNobodyMintsTheNativeToken(t *testing.T) {
 		require.ErrorContains(t, tryMint(minttypes.ModuleName, denom), "may not mint")
 	}
 	require.ErrorContains(t, tryMint(hlwarptypes.ModuleName, shared.ConsensusBondDenom), "may not mint")
+	require.NoError(t, tryMint(issuancetypes.ModuleName, hubtypes.DefaultBusinessDenom))
+	for _, denom := range []string{shared.ConsensusBondDenom, "other"} {
+		require.ErrorContains(t, tryMint(issuancetypes.ModuleName, denom), "may not mint")
+	}
 	mixed := sdk.NewCoins(sdk.NewInt64Coin(shared.ConsensusBondDenom, 1), sdk.NewInt64Coin(shared.NativeDenom, 1))
 	require.ErrorContains(t, app.BankKeeper.MintCoins(ctx, minttypes.ModuleName, mixed), "may not mint uto1")
 	require.True(t, app.BankKeeper.GetSupply(ctx, shared.NativeDenom).IsZero())
@@ -256,6 +275,7 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 		"app/mint_guard.go":        true, // the guard
 		"app/bridge/bank_guard.go": true, // the bridge
 		"app/governance_wiring.go": true, // the bond of a new validator
+		"x/issuance/keeper/issue.go": true, // the issuer
 		"cmd/noded/cmd/testnet.go": true, // the bond of an in-place testnet
 	}
 	require.NoError(t, filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
@@ -278,7 +298,7 @@ func TestMintCoinsHasNoUnlistedCaller(t *testing.T) {
 }
 
 // TestUsdcModulesUpgradeAddsTheStores runs the upgrade on a database that has
-// never had the two stores.
+// never had the three stores.
 func TestUsdcModulesUpgradeAddsTheStores(t *testing.T) {
 	const chainID = "trueopen-localnet-1"
 	home := t.TempDir()

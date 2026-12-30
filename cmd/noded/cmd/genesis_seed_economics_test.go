@@ -85,6 +85,7 @@ func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 	seed.HubParams = json.RawMessage(`{"reward":{"min_claim_amount":{"atomic_units":"77"}}}`)
 	seed.TaskParams = json.RawMessage(`{"session":{"session_min_prefund":{"atomic_units":"1050"}}}`)
 	seed.Economics.TimelockParams = json.RawMessage(`{"delay_seconds":"3600"}`)
+	seed.Economics.IssuanceParams = json.RawMessage(`{"mint_limit":{"atomic_units":"88"}}`)
 	seeded, err := applyGenesisSeed(application.AppCodec(), document, seed)
 	require.NoError(t, err)
 
@@ -113,6 +114,10 @@ func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 	require.False(t, hub.Phase0.NativeTokenEnabled)
 	require.Equal(t, hubtypes.DefaultBusinessDenom, hub.Phase0.BusinessDenom)
 	require.Equal(t, "77", hub.Reward.MinClaimAmount.AtomicUnits, "the seed's own values count")
+	issuance, err := application.IssuanceKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "88", issuance.MintLimit.AtomicUnits)
+	require.Equal(t, "0", issuance.DailyMintLimit.AtomicUnits)
 	timelock, err := application.TimelockKeeper.Params.Get(ctx)
 	require.NoError(t, err)
 	require.Equal(t, uint64(3_600), timelock.DelaySeconds)
@@ -200,7 +205,7 @@ func TestGenesisSeedModelsHaveTheirAuditConfiguration(t *testing.T) {
 }
 
 // The same seed under a mainnet name is checked as that of a mainnet: it needs the rule
-// for locked material, and passes with it.
+// for locked material and the limits of the mints, and passes with them.
 func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	const chainID = "trueopen-1"
 	application := newSeedApp(t, chainID)
@@ -223,6 +228,9 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
+	require.ErrorContains(t, err, "mint_limit must be set")
+	seed.Economics.IssuanceParams = json.RawMessage(`{"mint_limit":{"atomic_units":"1"},"daily_mint_limit":{"atomic_units":"2"}}`)
+	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
 	require.NoError(t, err)
 }
 
@@ -231,12 +239,16 @@ func TestGenesisSeedEconomicsRefusals(t *testing.T) {
 	application := newSeedApp(t, chainID)
 	document, _ := economicsDocument(t, application, chainID, time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC))
 	for want, change := range map[string]func(*genesisSeedEconomics){
-		"custody 2 is listed twice":         func(e *genesisSeedEconomics) { e.Custodies[0].ID = 2 },
-		"need members":                      func(e *genesisSeedEconomics) { e.Custodies = e.Custodies[:2] },
-		"custody 3 has no members":          func(e *genesisSeedEconomics) { e.Custodies[2].ID = 4 },
-		"voting_period_seconds":             func(e *genesisSeedEconomics) { e.VotingPeriodSeconds = 0 },
-		"min_deposit positive":              func(e *genesisSeedEconomics) { e.MinDeposit = 0 },
-		"decode timelock_params":            func(e *genesisSeedEconomics) { e.TimelockParams = json.RawMessage(`{"nothing":1}`) },
+		"custody 2 is listed twice": func(e *genesisSeedEconomics) { e.Custodies[0].ID = 2 },
+		"need members":              func(e *genesisSeedEconomics) { e.Custodies = e.Custodies[:2] },
+		"custody 3 has no members":  func(e *genesisSeedEconomics) { e.Custodies[2].ID = 4 },
+		"voting_period_seconds":     func(e *genesisSeedEconomics) { e.VotingPeriodSeconds = 0 },
+		"min_deposit positive":      func(e *genesisSeedEconomics) { e.MinDeposit = 0 },
+		"decode timelock_params":    func(e *genesisSeedEconomics) { e.TimelockParams = json.RawMessage(`{"nothing":1}`) },
+		"decode issuance_params":    func(e *genesisSeedEconomics) { e.IssuanceParams = json.RawMessage(`{"nothing":1}`) },
+		"validate issuance genesis": func(e *genesisSeedEconomics) {
+			e.IssuanceParams = json.RawMessage(`{"mint_limit":{"atomic_units":"01"}}`)
+		},
 		"validate timelock genesis: params": func(e *genesisSeedEconomics) { e.TimelockParams = json.RawMessage(`{"delay_seconds":"0"}`) },
 	} {
 		seed := newEconomicsSeed()

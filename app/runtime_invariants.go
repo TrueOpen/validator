@@ -9,6 +9,8 @@ import (
 
 	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancekeeper "github.com/TrueOpen/node/x/issuance/keeper"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shieldtypes "github.com/TrueOpen/node/x/shield/types"
 	taskkeeper "github.com/TrueOpen/node/x/task/keeper"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -82,6 +84,8 @@ func isBlockCustodyRoute(moduleName, routeName string) bool {
 			hubkeeper.InvariantTreasurySpendReceipt:
 			return true
 		}
+	case issuancetypes.ModuleName:
+		return routeName == issuancekeeper.InvariantSupply
 	case shieldtypes.ModuleName:
 		return routeName == "pool-balance-conservation"
 	}
@@ -138,11 +142,12 @@ func (r *runtimeInvariantRegistry) runChecksWithOptions(ctx sdk.Context, scope i
 func (app *App) installRuntimeInvariants() {
 	registry := newRuntimeInvariantRegistry()
 	expectedRoutes := map[string]int{
-		hubtypes.ModuleName:    len(app.HubKeeper.InvariantChecks()),
-		tasktypes.ModuleName:   len(app.TaskKeeper.InvariantChecks()),
-		shieldtypes.ModuleName: len(app.ShieldKeeper.InvariantChecks()),
+		hubtypes.ModuleName:      len(app.HubKeeper.InvariantChecks()),
+		tasktypes.ModuleName:     len(app.TaskKeeper.InvariantChecks()),
+		shieldtypes.ModuleName:   len(app.ShieldKeeper.InvariantChecks()),
+		issuancetypes.ModuleName: len(app.IssuanceKeeper.InvariantChecks()),
 	}
-	for _, moduleName := range []string{hubtypes.ModuleName, tasktypes.ModuleName, shieldtypes.ModuleName} {
+	for _, moduleName := range []string{hubtypes.ModuleName, tasktypes.ModuleName, shieldtypes.ModuleName, issuancetypes.ModuleName} {
 		appModule, exists := app.ModuleManager.Modules[moduleName]
 		if !exists {
 			panic(fmt.Sprintf("runtime invariant module %s is not wired", moduleName))

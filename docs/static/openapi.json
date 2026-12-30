@@ -79,14 +79,26 @@
         "expedite_upgrade": {
           "$ref": "#/definitions/custody.v1.CustodyExpediteUpgrade"
         },
+        "mint": {
+          "$ref": "#/definitions/custody.v1.CustodyMint"
+        },
         "propose_emergency": {
           "$ref": "#/definitions/custody.v1.CustodyProposeEmergency"
         },
         "recall_bootstrap": {
           "$ref": "#/definitions/custody.v1.CustodyRecallBootstrap"
         },
+        "remint": {
+          "$ref": "#/definitions/custody.v1.CustodyRemint"
+        },
+        "resume_issuance": {
+          "$ref": "#/definitions/custody.v1.CustodyResumeIssuance"
+        },
         "review_penalties": {
           "$ref": "#/definitions/custody.v1.CustodyReviewPenalties"
+        },
+        "set_issuance_params": {
+          "$ref": "#/definitions/custody.v1.CustodySetIssuanceParams"
         },
         "set_limits": {
           "$ref": "#/definitions/custody.v1.CustodyLimits"
@@ -108,7 +120,7 @@
     },
     "custody.v1.CustodyActionKind": {
       "default": "CUSTODY_ACTION_KIND_UNSPECIFIED",
-      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Retired: the emergency upgrade replaced it. Every proposal of it is refused.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY: Propose an emergency upgrade; for the foundation's account. It has no delay.\n - CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY: Take back the foundation's emergency upgrade. It has no delay.\n - CUSTODY_ACTION_KIND_VETO_EMERGENCY: Refuse an emergency upgrade as the timelock's canceller. It has no delay.",
+      "description": "CustodyActionKind is the closed list of things a custody account can do.\nThere is no action that executes an arbitrary message.\n\n - CUSTODY_ACTION_KIND_UNSPECIFIED: Never stored.\n - CUSTODY_ACTION_KIND_TRANSFER: Transfer TO1.\n - CUSTODY_ACTION_KIND_ALLOCATE_BOOTSTRAP: Allocate or extend bootstrap funds.\n - CUSTODY_ACTION_KIND_RECALL_BOOTSTRAP: Recall bootstrap funds.\n - CUSTODY_ACTION_KIND_CLAIM_VESTED: Claim a vesting grant.\n - CUSTODY_ACTION_KIND_BENEFICIARY: Propose or accept the beneficiary of a vesting grant.\n - CUSTODY_ACTION_KIND_SET_MEMBERS: Change the members and the threshold.\n - CUSTODY_ACTION_KIND_SET_LIMITS: Change the limits, the delay and the hot withdrawal settings.\n - CUSTODY_ACTION_KIND_BUILDER_PAYEE: Propose or accept the payee of a category of the daily builder emission.\n - CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED: Cancel one operation waiting in the timelock. It has no delay.\n - CUSTODY_ACTION_KIND_REVIEW_PENALTIES: Cancel or hold pending penalties of x/task. It has no delay.\n - CUSTODY_ACTION_KIND_EXPEDITE_UPGRADE: Retired: the emergency upgrade replaced it. Every proposal of it is refused.\n - CUSTODY_ACTION_KIND_ACCEPT_CANCELLER: Accept to be the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY: Propose an emergency upgrade; for the foundation's account. It has no delay.\n - CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY: Take back the foundation's emergency upgrade. It has no delay.\n - CUSTODY_ACTION_KIND_VETO_EMERGENCY: Refuse an emergency upgrade as the timelock's canceller. It has no delay.\n - CUSTODY_ACTION_KIND_MINT: Create coins of the business denom against a deposit; for the issuer's account.\nIt has no delay. Above IssuanceParamsV1.daily_mint_limit of issuance.v1 it is refused.\n - CUSTODY_ACTION_KIND_REMINT: Create the amount of one burn again for its burner, because the payout failed. It\nhas a delay above IssuanceParamsV1.daily_mint_limit.\n - CUSTODY_ACTION_KIND_RESUME_ISSUANCE: Allow mints again after a member stopped them. It has no delay.\n - CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS: Replace the limits of issuance.v1.IssuanceParamsV1. It always has the delay.",
       "enum": [
         "CUSTODY_ACTION_KIND_UNSPECIFIED",
         "CUSTODY_ACTION_KIND_TRANSFER",
@@ -125,7 +137,11 @@
         "CUSTODY_ACTION_KIND_ACCEPT_CANCELLER",
         "CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY",
         "CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY",
-        "CUSTODY_ACTION_KIND_VETO_EMERGENCY"
+        "CUSTODY_ACTION_KIND_VETO_EMERGENCY",
+        "CUSTODY_ACTION_KIND_MINT",
+        "CUSTODY_ACTION_KIND_REMINT",
+        "CUSTODY_ACTION_KIND_RESUME_ISSUANCE",
+        "CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS"
       ],
       "type": "string"
     },
@@ -301,6 +317,22 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyMint": {
+      "description": "CustodyMint is the content of a MINT proposal.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "deposit_reference": {
+          "description": "Number of the deposit, see issuance.v1.MintRecord. Each is minted once.",
+          "type": "string"
+        },
+        "recipient_address": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyPenaltyDecision": {
       "default": "CUSTODY_PENALTY_DECISION_UNSPECIFIED",
       "description": "CustodyPenaltyDecision is what the members decide. Neither value can make a\npenalty larger or earlier: only governance may apply one.\n\n - CUSTODY_PENALTY_DECISION_UNSPECIFIED: Never stored.\n - CUSTODY_PENALTY_DECISION_CANCEL: Withdraw the penalties.\n - CUSTODY_PENALTY_DECISION_HOLD: Freeze them until governance decides.",
@@ -449,6 +481,29 @@
       },
       "type": "object"
     },
+    "custody.v1.CustodyRemint": {
+      "description": "CustodyRemint is the content of a REMINT proposal. The recipient and the amount are\nthose of the burn, which is reminted at most once.",
+      "properties": {
+        "burn_sequence": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the payout failed.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodyResumeIssuance": {
+      "description": "CustodyResumeIssuance is the content of a RESUME_ISSUANCE proposal.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "custody.v1.CustodyReviewPenalties": {
       "description": "CustodyReviewPenalties cancels or holds pending penalties of x/task.",
       "properties": {
@@ -468,6 +523,27 @@
         },
         "reason": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "custody.v1.CustodySetIssuanceParams": {
+      "description": "CustodySetIssuanceParams is the content of a SET_ISSUANCE_PARAMS proposal. It\nreplaces every limit, so an omitted amount is not kept but refused.",
+      "properties": {
+        "daily_mint_limit": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "expected_version": {
+          "description": "The params_version it replaces. Another change in between makes it fail.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "min_burn_amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "mint_limit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "See issuance.v1.IssuanceParamsV1 for the three amounts."
         }
       },
       "type": "object"
@@ -5015,6 +5091,339 @@
         "resource_tier": {
           "format": "int64",
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.BurnRecord": {
+      "description": "BurnRecord is one burn. The issuer pays it out off chain and names it by sequence.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "burner_address": {
+          "type": "string"
+        },
+        "height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "remint": {
+          "$ref": "#/definitions/issuance.v1.BurnRemint",
+          "description": "Set when the payment failed and the amount was created again, which happens at\nmost once."
+        },
+        "sequence": {
+          "description": "From 1, without gaps.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "time": {
+          "description": "UNIX seconds.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "withdrawal_reference": {
+          "description": "MsgBurn.withdrawal_reference. One address uses each at most once. Another address\nmay use the same one, so a payment is matched by burner_address as well.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.BurnRemint": {
+      "description": "BurnRemint says when the amount of a burn went back to its burner.",
+      "properties": {
+        "height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposal_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "time": {
+          "description": "UNIX seconds.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.IssuanceDayUsage": {
+      "description": "IssuanceDayUsage counts what was created on one UTC day, mints and remints together.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "day": {
+          "description": "UNIX seconds divided by 86400.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.IssuanceParamsMetaState": {
+      "description": "IssuanceParamsMetaState is written atomically with IssuanceParamsV1.",
+      "properties": {
+        "params_version": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "updated_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.IssuanceParamsV1": {
+      "description": "IssuanceParamsV1 is the parameter root of the issuance module. The members of the\nissuer's custody account change it, after the delay of that account. Every amount is\nin atomic units of the business denom.",
+      "properties": {
+        "daily_mint_limit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The most that is created on one UTC day without waiting, mints and remints together.\nA mint that would go above it is refused: when it is proposed, at its last approval\nand when it is executed. A remint that would go above it waits for\nCustodyLimits.delay_seconds, at least 48 hours, after it is approved, and counts on\nthe day it is created. Zero allows no mint and makes every remint wait."
+        },
+        "min_burn_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The smallest amount one MsgBurn takes. Zero sets no such limit."
+        },
+        "mint_limit": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The largest amount one mint may create. A larger one is refused.\nZero allows no mint. A remint has the amount of its burn whatever this says."
+        },
+        "schema_version": {
+          "description": "Parameter body schema version; 1 for this contract.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.IssuancePauseState": {
+      "description": "IssuancePauseState says whether mints are stopped. Burns are never stopped.",
+      "properties": {
+        "paused": {
+          "type": "boolean"
+        },
+        "paused_by_address": {
+          "description": "The member that stopped them, empty when they are not.",
+          "type": "string"
+        },
+        "paused_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "paused_time": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.IssuanceTotals": {
+      "description": "IssuanceTotals ties the supply of the business denom to the records. At all times\nsupply = opening_supply + minted + reminted - burned.",
+      "properties": {
+        "burn_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "burned": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "mint_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "minted": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Created against deposits."
+        },
+        "opening_supply": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "The supply when the module started."
+        },
+        "remint_count": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reminted": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Created again for burns that could not be paid out."
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.MintRecord": {
+      "description": "MintRecord is one mint against a deposit. It is kept forever, so a deposit cannot\nbe credited twice.",
+      "properties": {
+        "amount": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "deposit_reference": {
+          "description": "Number of the deposit in the books of the issuer: 1-36 of A-Z, 0-9, '-', '.' and\n'_'. Lower case is refused, so one number has one spelling. It is public and must\nnot say anything about the person or the bank account, nor be a hash of it.",
+          "type": "string"
+        },
+        "height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "proposal_id": {
+          "description": "The proposal of custody.v1 that created it.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "recipient_address": {
+          "type": "string"
+        },
+        "sequence": {
+          "description": "From 1, without gaps.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "time": {
+          "description": "UNIX seconds.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryBurnByReferenceResponse": {
+      "description": "QueryBurnByReferenceResponse returns the burn.",
+      "properties": {
+        "burn": {
+          "$ref": "#/definitions/issuance.v1.BurnRecord"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryBurnResponse": {
+      "description": "QueryBurnResponse returns the burn.",
+      "properties": {
+        "burn": {
+          "$ref": "#/definitions/issuance.v1.BurnRecord"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryBurnsByAddressResponse": {
+      "description": "QueryBurnsByAddressResponse lists the burns.",
+      "properties": {
+        "burns": {
+          "items": {
+            "$ref": "#/definitions/issuance.v1.BurnRecord",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "next is the start_after of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryBurnsByDayResponse": {
+      "description": "QueryBurnsByDayResponse lists the burns.",
+      "properties": {
+        "burns": {
+          "items": {
+            "$ref": "#/definitions/issuance.v1.BurnRecord",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "next is the start_after of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryBurnsResponse": {
+      "description": "QueryBurnsResponse lists the burns.",
+      "properties": {
+        "burns": {
+          "items": {
+            "$ref": "#/definitions/issuance.v1.BurnRecord",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "next is the start_after of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryMintResponse": {
+      "description": "QueryMintResponse returns its mint.",
+      "properties": {
+        "mint": {
+          "$ref": "#/definitions/issuance.v1.MintRecord"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryMintsResponse": {
+      "description": "QueryMintsResponse lists the mints.",
+      "properties": {
+        "mints": {
+          "items": {
+            "$ref": "#/definitions/issuance.v1.MintRecord",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "next is the start_after of the following page; zero at the end.",
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryParamsResponse": {
+      "description": "QueryParamsResponse returns the parameters.",
+      "properties": {
+        "meta": {
+          "$ref": "#/definitions/issuance.v1.IssuanceParamsMetaState"
+        },
+        "params": {
+          "$ref": "#/definitions/issuance.v1.IssuanceParamsV1"
+        }
+      },
+      "type": "object"
+    },
+    "issuance.v1.QueryStatusResponse": {
+      "description": "QueryStatusResponse returns the state of the module at one height.",
+      "properties": {
+        "balanced": {
+          "description": "Whether supply is what totals say.",
+          "type": "boolean"
+        },
+        "day_usage": {
+          "$ref": "#/definitions/issuance.v1.IssuanceDayUsage",
+          "description": "The current UTC day."
+        },
+        "denom": {
+          "type": "string"
+        },
+        "pause": {
+          "$ref": "#/definitions/issuance.v1.IssuancePauseState"
+        },
+        "supply": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "totals": {
+          "$ref": "#/definitions/issuance.v1.IssuanceTotals"
         }
       },
       "type": "object"
@@ -16978,6 +17387,330 @@
           }
         },
         "summary": "WorkerQuota returns the order quota of one Worker for the current settlement period.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/burn/{sequence}": {
+      "get": {
+        "operationId": "Query_Burn",
+        "parameters": [
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "sequence",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryBurnResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Burn returns one burn.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/burns": {
+      "get": {
+        "operationId": "Query_Burns",
+        "parameters": [
+          {
+            "description": "start_after resumes above this sequence (exclusive).",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryBurnsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Burns pages over the burns, oldest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/burns/address/{burner_address}": {
+      "get": {
+        "operationId": "Query_BurnsByAddress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "burner_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "start_after resumes above this sequence (exclusive).",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryBurnsByAddressResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BurnsByAddress pages over the burns of one address, oldest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/burns/address/{burner_address}/reference/{withdrawal_reference}": {
+      "get": {
+        "operationId": "Query_BurnByReference",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "burner_address",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "path",
+            "name": "withdrawal_reference",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryBurnByReferenceResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BurnByReference returns the burn an address made with one withdrawal_reference.\nNotFound means that no such burn has been committed at the height of the answer.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/burns/day/{day}": {
+      "get": {
+        "operationId": "Query_BurnsByDay",
+        "parameters": [
+          {
+            "description": "UNIX seconds divided by 86400.",
+            "format": "uint64",
+            "in": "path",
+            "name": "day",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "start_after resumes above this sequence (exclusive).",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryBurnsByDayResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "BurnsByDay pages over the burns of one UTC day, oldest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/mint/{deposit_reference}": {
+      "get": {
+        "operationId": "Query_Mint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deposit_reference",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryMintResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Mint returns the mint of one deposit.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/mints": {
+      "get": {
+        "operationId": "Query_Mints",
+        "parameters": [
+          {
+            "description": "start_after resumes above this sequence (exclusive).",
+            "format": "uint64",
+            "in": "query",
+            "name": "start_after",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit caps the page (default 50, maximum 200).",
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryMintsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Mints pages over the mints, oldest first.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/params": {
+      "get": {
+        "operationId": "Query_Params",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryParamsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Params returns the current parameters.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/issuance/v1/status": {
+      "get": {
+        "operationId": "Query_Status",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/issuance.v1.QueryStatusResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "Status returns the totals, the supply, and whether mints are stopped.",
         "tags": [
           "Query"
         ]

@@ -172,5 +172,20 @@ func TestOnlyKnownActionsCanBeListed(t *testing.T) {
 			listable = append(listable, CustodyActionKind(kind))
 		}
 	}
-	require.Equal(t, []CustodyActionKind{1, 9, 10, 12, 13, 14, 15}, listable)
+	require.Equal(t, []CustodyActionKind{1, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19}, listable)
+}
+
+func TestOnlyTheIssuerCanListTheIssuanceActions(t *testing.T) {
+	for kind := range int32(len(CustodyActionKind_name)) {
+		action := CustodyActionKind(kind)
+		if !ListableActionKind(action) {
+			continue
+		}
+		for id := uint64(1); id <= 3; id++ {
+			custody := validCustody()
+			custody.Id, custody.Address, custody.AllowedActions = id, CustodyAddress(id).String(), []CustodyActionKind{action}
+			err := custody.validate()
+			require.Equal(t, kind < 16 || id == IssuerCustodyID, err == nil, "custody %d, %s: %v", id, action, err)
+		}
+	}
 }
