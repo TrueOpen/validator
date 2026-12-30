@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Consensus-breaking: two equal votes of a panel conclude an audit, and a substitute
-  decides when there are none.** Pinned wire daf1c9b5. No new parameter and no state
+  decides when there are none.** Pinned wire 28d7c713. No new parameter and no state
   field. All validators change versions at the same height.
   - A vote is for or against the order: `GRAY` and `HARD_REJECT` both count against it.
     Two votes for one side conclude the task; two `HARD_REJECT` votes make the result

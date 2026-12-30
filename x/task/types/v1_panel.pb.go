@@ -2411,16 +2411,18 @@ func (m *EventV1PanelConcluded) GetReferenceOperator() string {
 	return ""
 }
 
-// EventV1PanelUnresolved is emitted when a task ends UNVERIFIED_TIMEOUT because its
-// panel had no seats, or no two matching votes. The Worker is paid as for an order
-// that was not drawn, and its user is not charged the verification fee.
-// EventV1PanelConcluded is emitted as well.
+// EventV1PanelUnresolved is emitted when a task ends because its panel had no seats, or
+// no two matching votes. It does not say how the task settles: that follows the
+// conclusion of the EventV1PanelConcluded that is emitted as well.
+//   - UNVERIFIED_TIMEOUT: the Worker is paid as for an order that was not drawn, and the
+//     user is not charged the verification fee.
+//   - MATERIAL_UNAVAILABLE: the user is refunded in full and the Worker is paid nothing.
 type EventV1PanelUnresolved struct {
 	TaskId     []byte `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	Worker     string `protobuf:"bytes,2,opt,name=worker,proto3" json:"worker,omitempty"`
 	ModelId    []byte `protobuf:"bytes,3,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	EnvClassId string `protobuf:"bytes,4,opt,name=env_class_id,json=envClassId,proto3" json:"env_class_id,omitempty"`
-	// Votes that were revealed, at most three.
+	// Votes that were revealed, at most four: three seats and one substitute.
 	ValidVotes uint32                    `protobuf:"varint,5,opt,name=valid_votes,json=validVotes,proto3" json:"valid_votes,omitempty"`
 	Reason     V1PanelUnresolvedReasonV1 `protobuf:"varint,6,opt,name=reason,proto3,enum=task.v1.V1PanelUnresolvedReasonV1" json:"reason,omitempty"`
 }
