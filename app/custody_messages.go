@@ -17,12 +17,6 @@ var closedCustodyTypeURLs = map[string]bool{
 	"/custody.v1.MsgCustodyBeneficiary":       true,
 	"/custody.v1.MsgCustodyBuilderPayee":      true,
 	"/custody.v1.MsgCustodyExpediteUpgrade":   true,
-	// x/issuance comes later.
-	"/custody.v1.MsgCustodyMint":              true,
-	"/custody.v1.MsgCustodyRemint":            true,
-	"/custody.v1.MsgCustodyResumeIssuance":    true,
-	"/custody.v1.MsgCustodySetIssuanceParams": true,
-	"/custody.v1.MsgCustodyPauseIssuance":     true,
 }
 
 // closedCustodyMessages keeps them from being routed.

@@ -313,26 +313,6 @@ func TestOtherActionsAreRefused(t *testing.T) {
 			_, err := f.msg.CustodyExpediteUpgrade(f.ctx, &types.MsgCustodyExpediteUpgrade{MemberAddress: member, CustodyId: 1})
 			return err
 		},
-		"mint": func() error {
-			_, err := f.msg.CustodyMint(f.ctx, &types.MsgCustodyMint{MemberAddress: member, CustodyId: 1})
-			return err
-		},
-		"remint": func() error {
-			_, err := f.msg.CustodyRemint(f.ctx, &types.MsgCustodyRemint{MemberAddress: member, CustodyId: 1})
-			return err
-		},
-		"resume issuance": func() error {
-			_, err := f.msg.CustodyResumeIssuance(f.ctx, &types.MsgCustodyResumeIssuance{MemberAddress: member, CustodyId: 1})
-			return err
-		},
-		"issuance limits": func() error {
-			_, err := f.msg.CustodySetIssuanceParams(f.ctx, &types.MsgCustodySetIssuanceParams{MemberAddress: member, CustodyId: 1})
-			return err
-		},
-		"pause issuance": func() error {
-			_, err := f.msg.CustodyPauseIssuance(f.ctx, &types.MsgCustodyPauseIssuance{MemberAddress: member, CustodyId: 1})
-			return err
-		},
 	} {
 		require.Equal(t, codes.Unimplemented, status.Code(call()), name)
 	}
