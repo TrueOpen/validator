@@ -57,6 +57,10 @@ const (
 	V1PanelPrimarySeats                       = 3
 	V1PanelMaxStepSlots                       = 4
 	V1PanelAssignPerBlock                     = 32
+	// V1PanelQueuePerBlock bounds the rows of the panel queue read per block,
+	// tasks that wait for free seats included, and the (model, environment class)
+	// pairs they are of.
+	V1PanelQueuePerBlock = 256
 	// V1RevealMarginBlocks is the least time to reveal in once the reveals
 	// open; a substitute's commit deadline keeps it before the verify
 	// deadline (H4). V1BackupMinCommitBlocks is a substitute's least commit
@@ -160,19 +164,25 @@ func (v VerificationParamsV1) V1PoolSnapshotRetainBlocks() uint64 {
 }
 
 // V1AuditLifecycleFloor is the worst audit path the life cap must cover
-// (R4-3): upload + verify + re-upload + late window + verify + reference +
+// (R4-3): upload + verify + re-upload + late window + the wait for free seats
+// (reference_window_blocks) + verify + the round of the substitute +
 // outage extension. With the Recommended values it is
-// 225 + 2,400 + 150 + 172,800 + 2,400 + 450 + 14,400 = 192,825 blocks.
-// Under MaterialLockRuleWorker the commit window and the reference window may
-// each run once more after the sources open: 194,475 blocks.
+// 225 + 2,400 + 150 + 172,800 + 450 + 2,400 + 920 + 14,400 = 193,745 blocks.
+// Under MaterialLockRuleWorker the commit window may run once more after the
+// sources open: 194,945 blocks.
 func (v VerificationParamsV1) V1AuditLifecycleFloor() (uint64, bool) {
 	sum := uint64(0)
 	parts := []uint64{
 		v.UploadWindowBlocks, v.VerifyWindowBlocks, v.ReuploadWindowBlocks, v.AnchorLateWindowBlocks,
 		v.VerifyWindowBlocks, v.ReferenceWindowBlocks, v.OutageExtensionMaxBlocks,
 	}
+	supplement, ok := v.V1SupplementBlocks()
+	if !ok {
+		return 0, false
+	}
+	parts = append(parts, supplement)
 	if v.MaterialLockedByWorker() {
-		parts = append(parts, v.PrimaryCommitWindowBlocks, v.ReferenceWindowBlocks)
+		parts = append(parts, v.PrimaryCommitWindowBlocks)
 	}
 	for _, part := range parts {
 		next, overflow := shared.CheckedHeightAddV1(sum, part)
@@ -182,6 +192,13 @@ func (v VerificationParamsV1) V1AuditLifecycleFloor() (uint64, bool) {
 		sum = next
 	}
 	return sum, true
+}
+
+// V1SupplementBlocks is the longest a panel without a majority goes on after its
+// reveals: the commit window of its one substitute and the least time to reveal in.
+func (v VerificationParamsV1) V1SupplementBlocks() (uint64, bool) {
+	round, overflow := shared.CheckedHeightAddV1(v.BackupCommitWindowBlocks, V1RevealMarginBlocks)
+	return round, !overflow
 }
 
 // ValidateV1C3Lifecycle is the complete lifecycle check C2 left to C3
@@ -195,7 +212,7 @@ func ValidateV1C3Lifecycle(p TaskParamsV1) error {
 	}
 	floor, ok := v.V1AuditLifecycleFloor()
 	if !ok || v.MaxAuditLifecycleBlocks < floor {
-		return fmt.Errorf("verification.max_audit_lifecycle_blocks must be at least upload + verify + reupload + anchor_late_window + verify + reference + outage_extension_max, plus primary_commit + reference under material_lock_rule 1 (%d)", floor)
+		return fmt.Errorf("verification.max_audit_lifecycle_blocks must be at least upload + verify + reupload + anchor_late_window + verify + reference_window (the wait for seats) + backup_commit + %d + outage_extension_max, plus primary_commit under material_lock_rule 1 (%d)", V1RevealMarginBlocks, floor)
 	}
 	if v.BuilderSilentOutageThresholdBlocks >= v.UploadWindowBlocks {
 		return fmt.Errorf("verification.builder_silent_outage_threshold_blocks must be below verification.upload_window_blocks, the upload window")

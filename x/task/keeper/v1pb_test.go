@@ -266,8 +266,8 @@ func TestV1PBAnUnruledReportDefersTheMissUntilTheRuling(t *testing.T) {
 	}
 }
 
-// Without any ruling the C2/C3 windows run on: substitutes, the reference
-// group and, at its deadline, UNVERIFIED_TIMEOUT. The reporting seats are
+// Without any ruling the C2/C3 windows run on: substitutes and, when they are
+// used up, UNVERIFIED_TIMEOUT. The reporting seats are
 // never charged; the Worker is settled.
 func TestV1PBWithoutARulingTheAuditEndsUnverified(t *testing.T) {
 	f := newV1C3Fixture(t)
@@ -277,7 +277,7 @@ func TestV1PBWithoutARulingTheAuditEndsUnverified(t *testing.T) {
 		require.NoError(t, err)
 	}
 	panel := f.panel(t)
-	// The reference substitute and the reference group get nothing either.
+	// The substitutes get nothing either.
 	f.quietBlocks(t, 21, panel.VerifyDeadlineHeight+types.RecommendedReferenceWindowBlocks+10)
 	meta := f.meta(t)
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, meta.Conclusion)
@@ -288,9 +288,9 @@ func TestV1PBWithoutARulingTheAuditEndsUnverified(t *testing.T) {
 	f.requireC2Conserved(t)
 }
 
-// ---- 第 9 项: WORKER_EVIDENCE_INVALID goes to the reference group --------------------
+// ---- 第 9 项: reports in the reference stage --------------------------------------------
 
-func TestV1PBEvidenceReportGoesToTheReferenceGroup(t *testing.T) {
+func TestV1PBReportsInTheReferenceStage(t *testing.T) {
 	for _, verdict := range []string{"pass", "reject"} {
 		f := newV1C3Fixture(t)
 		primaries := pbPurePanel(t, f)
@@ -299,21 +299,17 @@ func TestV1PBEvidenceReportGoesToTheReferenceGroup(t *testing.T) {
 		_, events, err := f.pbReport(20, reporter, pbEvidence)
 		require.NoError(t, err)
 		require.True(t, hasEvent(events, "task.v1.EventV1DataUnavailableReported"))
-		require.True(t, hasEvent(events, "task.v1.EventV1ReferenceArbRequested"))
-		panel := f.panel(t)
-		require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, panel.Stage)
-		require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, panel.ReferenceArbReason)
 		report, _ := f.pbStored(t, reporter, pbPanel)
 		require.Equal(t, uint64(20), report.ResolvedHeight, "an evidence report is resolved when recorded")
-		require.Equal(t, uint64(1), f.inflight(t, reporter), "the reporter keeps its slot until the conclusion")
-		for _, seat := range primaries[1:] {
-			require.Zero(t, f.inflight(t, seat), "the other seats' slots are released")
-		}
-		// The holder has nothing to rule; no re-upload in the reference stage.
+		// The holder has nothing to rule.
 		require.Error(t, f.pbRule(21, f.builders[0], reporter, pbReupload))
+		f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, 21)
+		for _, seat := range primaries {
+			require.Zero(t, f.inflight(t, seat), "the seats' slots are released")
+		}
 
-		// The reference stage: a covering reference reports with its operator
-		// address; a panel seat no longer may.
+		// A covering reference reports with its operator address; a panel seat no
+		// longer may.
 		_, _, err = f.pbReport(22, primaries[2], pbUnavailable)
 		pbCode(t, err, codes.PermissionDenied)
 		_, _, err = f.pbReport(22, c3Addr(0xe1), pbUnavailable)
@@ -336,80 +332,14 @@ func TestV1PBEvidenceReportGoesToTheReferenceGroup(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, f.pbRows(t), "the rows go with the audit")
 		require.Empty(t, f.standing(t, primaries[1]).MissedPeriods_30D, "an unrevealed commit dropped by the hand-over is no fault")
+		require.Empty(t, f.standing(t, reporter).MissedPeriods_30D, "the report was a vote")
 		if verdict == "pass" {
 			require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
-			require.Len(t, f.standing(t, reporter).MissedPeriods_30D, 1, "the evidence was valid: the report is charged a miss")
 		} else {
 			require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT, f.meta(t).Conclusion)
-			require.Empty(t, f.standing(t, reporter).MissedPeriods_30D)
 		}
 		f.requireC2Conserved(t)
 	}
-}
-
-// LEAD_DECISIONS 第 3 条 (revised after audit round 1): a false evidence
-// report is not charged when the holder ruled an infrastructure fault, or the
-// outage clock was paused when it was made; an outage declared after it does
-// not spare it.
-func TestV1PBNoEvidenceChargeWhenExcusedOrPaused(t *testing.T) {
-	for _, excuse := range []string{"infra", "outage before", "outage after"} {
-		f := newV1C3Fixture(t)
-		primaries := pbPurePanel(t, f)
-		reporter := primaries[0]
-		if excuse == "outage before" {
-			_, err := f.setOutage(19, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: 100, SubmitterAddress: f.builders[0]})
-			require.NoError(t, err)
-		}
-		_, _, err := f.pbReport(20, reporter, pbEvidence)
-		require.NoError(t, err)
-		require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
-		report, _ := f.pbStored(t, reporter, pbPanel)
-		require.Equal(t, excuse == "outage before", report.OutagePausedAtReport)
-		switch excuse {
-		case "infra":
-			_, _, err = f.pbReport(21, c3Addr(0xe1), pbUnavailable)
-			require.NoError(t, err)
-			require.NoError(t, f.pbRule(22, f.builders[0], c3Addr(0xe1), pbInfra))
-			require.True(t, f.panel(t).InfraOutageExcused)
-		case "outage after":
-			_, err = f.setOutage(22, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: 100, SubmitterAddress: f.builders[0]})
-			require.NoError(t, err)
-			require.True(t, f.clock(t).ManualOutageActive)
-		}
-		ref := c3Pass()
-		_, err = f.server.SubmitReferenceVerdict(f.at(30), &types.MsgSubmitReferenceVerdict{
-			TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: ref.summary(),
-			BillingCheckVerdict: ref.billing, VerifiedBillingUnits: ref.units,
-		})
-		require.NoError(t, err)
-		require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
-		if excuse == "outage after" {
-			require.Len(t, f.standing(t, reporter).MissedPeriods_30D, 1, "an outage after the report is no excuse")
-		} else {
-			require.Empty(t, f.standing(t, reporter).MissedPeriods_30D, "%s: rather miss a charge than charge an honest Verifier", excuse)
-		}
-		require.Zero(t, f.pbRows(t))
-		require.Zero(t, f.inflight(t, reporter), "the held slot is released at the conclusion")
-	}
-}
-
-// A reference seat of the panel that reports evidence invalid is never
-// charged, whatever the reference group finds.
-func TestV1PBAReferenceSeatIsNeverChargedForAnEvidenceReport(t *testing.T) {
-	f := newV1C3Fixture(t)
-	primaries := refPanel(t, f)
-	_, _, err := f.pbReport(20, primaries[0], pbEvidence)
-	require.NoError(t, err)
-	report, _ := f.pbStored(t, primaries[0], pbPanel)
-	require.True(t, report.ReporterIsReferenceSeat)
-	ref := c3Pass()
-	_, err = f.server.SubmitReferenceVerdict(f.at(30), &types.MsgSubmitReferenceVerdict{
-		TaskId: f.taskID, ReferenceOperator: primaries[1], MetricSummary: ref.summary(),
-		BillingCheckVerdict: ref.billing, VerifiedBillingUnits: ref.units,
-	})
-	require.NoError(t, err)
-	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
-	require.Empty(t, f.standing(t, primaries[0]).MissedPeriods_30D)
 }
 
 // After a re-upload the new material gets its own report, and an earlier

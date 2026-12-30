@@ -22,12 +22,11 @@ import (
 //	                         re-checks and rules (MsgResolveMaterialDispute).
 //	                         Without a ruling the C2/C3 windows run on: the
 //	                         seat is vacated at its commit deadline without a
-//	                         miss, the panel goes on with its substitutes and
-//	                         the reference group, the worst case is
-//	                         UNVERIFIED_TIMEOUT (verifier-side outage
-//	                         allowance, reference deadline, life cap).
-//	WORKER_EVIDENCE_INVALID  recorded resolved; in the panel stage the task
-//	                         goes to the reference group at once.
+//	                         miss, the panel goes on with its substitutes, the
+//	                         worst case is UNVERIFIED_TIMEOUT (verifier-side
+//	                         outage allowance, no majority, life cap).
+//	WORKER_EVIDENCE_INVALID  recorded resolved; in the panel stage it is the
+//	                         seat's vote, a HARD_REJECT.
 
 // v1TaskForDataUnavailable reports whether a report on taskKey takes the V1
 // path: the task's frozen parameters enable the V1 protocol.
