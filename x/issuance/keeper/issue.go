@@ -5,6 +5,8 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/issuance/types"
@@ -106,12 +108,16 @@ func (k Keeper) checkNoBridge(ctx context.Context) error {
 // create enters the amount there too.
 var treasury = authtypes.NewModuleAddress(hubtypes.TreasuryModuleName)
 
+// The bank does not block these two accounts of modules. Coins minted to them are lost.
+var govAccount, mintAccount = authtypes.NewModuleAddress(govtypes.ModuleName), authtypes.NewModuleAddress(minttypes.ModuleName)
+
 func (k Keeper) recipient(value string) (sdk.AccAddress, error) {
 	address, err := types.ParseAddress("recipient_address", value)
 	if err != nil {
 		return nil, types.ErrInvalidMint.Wrap(err.Error())
 	}
-	if !address.Equals(treasury) && k.deps.Bank.BlockedAddr(address) {
+	blocked := k.deps.Bank.BlockedAddr(address) || address.Equals(govAccount) || address.Equals(mintAccount)
+	if blocked && !address.Equals(treasury) {
 		return nil, types.ErrRecipient.Wrap(value)
 	}
 	return address, nil

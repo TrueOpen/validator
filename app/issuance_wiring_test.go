@@ -290,7 +290,7 @@ func TestTheTreasuryOfAChainWithoutCoinsIsFunded(t *testing.T) {
 	require.Equal(t, int64(700), c.supply())
 
 	// No other account of a module takes a mint, and nobody can send to the treasury.
-	for _, name := range []string{hubtypes.ServiceBondModuleName, hubtypes.SecurityFundModuleName, tasktypes.AuditPoolModuleName, issuancetypes.ModuleName} {
+	for _, name := range []string{hubtypes.ServiceBondModuleName, hubtypes.SecurityFundModuleName, tasktypes.AuditPoolModuleName, issuancetypes.ModuleName, "gov", "mint"} {
 		other := c.mint(c.members[0], 1, "IN-2")
 		other.RecipientAddress = authtypes.NewModuleAddress(name).String()
 		refused := c.block(c.free(c.members[0], other))[0]

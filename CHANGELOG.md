@@ -16,7 +16,7 @@
 - **A mint can fund the treasury.** The recipient of a mint may be the account of the
   treasury, and the books of the treasury then get the amount too. A mainnet starts
   without coins and had no way to fill it. The limits, the approvals and the pause of a
-  mint hold. Every other module account is still refused.
+  mint hold. Every other module account is refused, now also those of `gov` and `mint`.
 
 - **Consensus-breaking: limits of the omission charges of one order.** Task parameters
   `dispatch.max_omission_penalties_per_order` and
