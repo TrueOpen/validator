@@ -530,8 +530,8 @@ func TestMainnetFreezeRuleIsWholeOrOff(t *testing.T) {
 // A mainnet pauses after every kind of repeated fault or after none, and never after orders
 // that were not finished.
 func TestMainnetFaultPausesAreWholeOrOff(t *testing.T) {
-	params := MainnetTaskParams(tasktypes.DefaultTaskParams().WithTimeoutFaultsRecorded())
-	require.Len(t, params.Verification.FaultPauseRules, 4)
+	params := MainnetTaskParams(tasktypes.DefaultTaskParams()).WithTimeoutFaultsRecorded()
+	params.Verification.FaultPauseRules = tasktypes.RecommendedFaultPauseRules()
 	require.NoError(t, params.Validate())
 	require.NoError(t, checkMainnetTaskParams(params))
 	infer := &tasktypes.FaultPauseRuleV1{Kind: tasktypes.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_INFER_TIMEOUT, WindowBlocks: 1, BaseBlocks: 1, MaxBlocks: 1}

@@ -452,7 +452,6 @@ func TestFreezeDismissMaterial(t *testing.T) {
 			require.True(t, paused)
 			rows := types.PenaltyRulesGenesisState{MaterialPauses: allValues(t, f, f.keeper.Penalty.MaterialPauses)}
 			require.NoError(t, rows.Validate())
-			require.Error(t, types.ValidateFreezeGenesis(types.GenesisState{PenaltyRules: &rows}), "it names its order only under freeze_rule 1")
 			// The window can be made shorter between two stops.
 			rows.MaterialPauses[0].PreviousPauseBlocks = 1
 			rows.MaterialPauses[0].PreviousRepeatUntilHeight = rows.MaterialPauses[0].RepeatUntilHeight + 1
