@@ -238,6 +238,20 @@ func (k Keeper) requirePreviousServiceKeyReleased(ctx context.Context, identity 
 	return nil
 }
 
+// retireServiceKey makes the current generation the previous one at nextHeight,
+// the activation height of its successor. A revoke height moves the retirement
+// back to it, and the revocation itself stays recorded with the generation.
+func (identity *participantIdentityState) retireServiceKey(nextHeight uint64) {
+	identity.PreviousServicePubkey = bytes.Clone(identity.ServicePubkey)
+	identity.PreviousAuthorizationNonce = identity.AuthorizationNonce
+	identity.PreviousKeyRevoked = identity.ServiceKeyStatus == types.ServiceKeyStatusRevoked
+	identity.PreviousRetiredHeight = nextHeight
+	if identity.RevokedHeight != 0 {
+		identity.PreviousRetiredHeight = min(nextHeight, identity.RevokedHeight)
+	}
+	identity.RevokedHeight = 0
+}
+
 // ProcessServiceKeyRotations installs every due key before the activation
 // height's business transactions. This correctness transition is not prunable
 // work and cannot be postponed by maintenance budgets or current duties.
@@ -418,13 +432,7 @@ func (k Keeper) applySingleServiceKeyRotation(
 		return err
 	}
 	oldAddress, oldNonce := identity.ServiceAddress, identity.AuthorizationNonce
-	identity.PreviousServicePubkey = bytes.Clone(identity.ServicePubkey)
-	identity.PreviousAuthorizationNonce = oldNonce
-	identity.PreviousRetiredHeight = nextHeight
-	if identity.RevokedHeight != 0 {
-		identity.PreviousRetiredHeight = min(nextHeight, identity.RevokedHeight)
-	}
-	identity.RevokedHeight = 0
+	identity.retireServiceKey(nextHeight)
 	identity.ServiceAddress, err = k.pendingServiceAddress(pending)
 	if err != nil {
 		return err

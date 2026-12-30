@@ -235,12 +235,20 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"must be allowed to CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED": func(g *mainnetGenesis) {
 			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED)
 		},
-		"delay_seconds":                     func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
-		"fee rule 5 needs the native token": func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
+		"delay_seconds":                            func(g *mainnetGenesis) { g.timelock.Params.DelaySeconds = timelocktypes.MainnetMinDelaySeconds - 1 },
+		"fee rule 5 needs the native token":        func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
+		"model_revenue_bps must be 0, got 1 and 0": func(g *mainnetGenesis) { g.task.Params.Fee.RoutingFeeBps = 1 },
+		"model_revenue_bps must be 0, got 0 and 1": func(g *mainnetGenesis) { g.task.Params.Fee.ModelRevenueBps = 1 },
 		"timeout_fault_rule must be": func(g *mainnetGenesis) {
 			v := &g.task.Params.Verification
 			v.TimeoutFaultRule, v.MaterialPauseBlocks, v.MaterialPauseWindowBlocks, v.MaterialPauseMaxBlocks = 0, 0, 0, 0
 		},
+		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
+		"got 7200 and 1799":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
+		"batch_settlement_period_blocks":        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
+		"native_token_enabled must be false":    func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
+		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
+		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
 		"infer_timeout_pause fields must be zero": func(g *mainnetGenesis) {
 			v := &g.task.Params.Verification
 			v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 9_000, 1_500
@@ -249,14 +257,6 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"penalty_rules must be empty": func(g *mainnetGenesis) {
 			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
 		},
-		"got 7199 and 1800":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
-		"got 7200 and 1799":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
-		"batch_settlement_period_blocks":           func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
-		"native_token_enabled must be false":       func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
-		"with the economics group":                 func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
-		"worker_quota_period_value_bps_of_bond":    func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
-		"model_revenue_bps must be 0, got 1 and 0": func(g *mainnetGenesis) { g.task.Params.Fee.RoutingFeeBps = 1 },
-		"model_revenue_bps must be 0, got 0 and 1": func(g *mainnetGenesis) { g.task.Params.Fee.ModelRevenueBps = 1 },
 		"slash_fraction_double_sign": func(g *mainnetGenesis) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
