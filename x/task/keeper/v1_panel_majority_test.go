@@ -155,7 +155,7 @@ type panelRun struct {
 // the side of the conclusion.
 func (run panelRun) earns(seat string, conclusion types.AuditConclusionV1) bool {
 	if !slices.Contains(run.voted, seat) || conclusion == concludedUnverified {
-		return slices.Contains(run.voted, seat)
+		return false
 	}
 	return (run.acts[seat] == seatPass) == (conclusion == concludedPass)
 }
@@ -931,8 +931,8 @@ func TestWhatEachEndOfAPanelPays(t *testing.T) {
 		{name: "rejected on the material", acts: []string{seatInvalid, seatInvalid, seatPass}, want: concludedReject, paid: []int{0, 1}, escalates: true},
 		{name: "the substitute decides for it", acts: []string{seatPass, seatHard, seatSilent, seatPass}, want: concludedPass, units: 10, fee: true, paid: []int{0, 3}},
 		{name: "the substitute decides against it", acts: []string{seatPass, seatHard, seatSilent, seatHard}, want: concludedReject, paid: []int{1, 3}, escalates: true},
-		{name: "one to one, no substitute", acts: []string{seatPass, seatHard, seatSilent}, want: concludedUnverified, units: 10, paid: []int{0, 1}, votes: 2},
-		{name: "one vote, the substitute differs", acts: []string{seatPass, seatSilent, seatSilent, seatHard}, want: concludedUnverified, units: 10, paid: []int{0, 3}, votes: 2},
+		{name: "one to one, no substitute", acts: []string{seatPass, seatHard, seatSilent}, want: concludedUnverified, units: 10, votes: 2},
+		{name: "one vote, the substitute differs", acts: []string{seatPass, seatSilent, seatSilent, seatHard}, want: concludedUnverified, units: 10, votes: 2},
 		{name: "no vote", acts: []string{seatAbsent, seatAbsent, seatAbsent}, want: concludedUnverified, units: 10},
 		{name: "no majority, material invalid", acts: []string{seatPass, seatInvalid, seatSilent}, want: unavailable, why: whyUnconfirmed, votes: 2},
 
@@ -943,9 +943,9 @@ func TestWhatEachEndOfAPanelPays(t *testing.T) {
 		{name: "the substitute makes one group larger", order: orderAttested, acts: []string{seatUnits(6), seatUnits(8), seatUnits(10), seatUnits(10)}, want: concludedPass, units: 8, fee: true, paid: []int{1, 2, 3}},
 		{name: "agreed on nothing to bill", order: orderAttested, acts: []string{seatUnits(0), seatUnits(0), seatUnits(10)}, want: concludedPass, paid: []int{0, 1}},
 		{name: "disputed and rejected", order: orderAttested, acts: []string{seatUnits(10), seatHard, seatHard}, want: concludedReject, paid: []int{1, 2}, escalates: true},
-		{name: "three do not agree", order: orderAttested, acts: []string{seatUnits(10), seatUnits(0), seatHard}, want: concludedUnverified, units: 8, paid: []int{0, 1, 2}, votes: 3},
-		{name: "two and two", order: orderAttested, acts: []string{seatUnits(10), seatUnits(0), seatHard, seatHard}, want: concludedUnverified, units: 8, paid: []int{0, 1, 2}, votes: 4},
-		{name: "four do not agree", order: orderAttested, acts: []string{seatUnits(10), seatUnits(0), seatHard, seatUnits(5)}, want: concludedUnverified, units: 8, paid: []int{0, 1, 2}, votes: 4},
+		{name: "three do not agree", order: orderAttested, acts: []string{seatUnits(10), seatUnits(0), seatHard}, want: concludedUnverified, units: 8, votes: 3},
+		{name: "two and two", order: orderAttested, acts: []string{seatUnits(10), seatUnits(0), seatHard, seatHard}, want: concludedUnverified, units: 8, votes: 4},
+		{name: "four do not agree", order: orderAttested, acts: []string{seatUnits(10), seatUnits(0), seatHard, seatUnits(5)}, want: concludedUnverified, units: 8, votes: 4},
 		{name: "three do not agree, no figure", order: orderUnattested, acts: []string{seatUnits(10), seatUnits(0), seatHard}, want: unavailable, why: disputed, votes: 3},
 		{name: "two and two, no figure", order: orderUnattested, acts: []string{seatUnits(10), seatUnits(0), seatHard, seatHard}, want: unavailable, why: disputed, votes: 4},
 		{name: "four do not agree, no figure", order: orderUnattested, acts: []string{seatUnits(10), seatUnits(0), seatHard, seatUnits(5)}, want: unavailable, why: disputed, votes: 4},
