@@ -73,9 +73,14 @@ const (
 	V1PoolSnapshotIntervalBlocks = uint64(64)
 	// V1PoolSnapshotLagBlocks bounds, beyond max_vrf_wait_blocks + 2, how long
 	// after its anchor a task's panel may still be drawn from a superseded
-	// snapshot; older superseded snapshots are pruned (the task then goes to
-	// the reference group alone).
+	// snapshot; older superseded snapshots are pruned (the task is then drawn
+	// from the reference Verifiers alone). A task in the panel queue keeps its
+	// snapshot for as long as it waits.
 	V1PoolSnapshotLagBlocks = uint64(256)
+	// V1PoolSnapshotPrunePerRefresh bounds the superseded snapshots one refresh
+	// removes. A refresh adds one, so a line of them left by a long wait goes
+	// over the next refreshes.
+	V1PoolSnapshotPrunePerRefresh = 8
 	// V1VerifierPenaltyMaxAttempts is how many executions of a pending
 	// Verifier penalty may fail before it is held for governance (L1).
 	V1VerifierPenaltyMaxAttempts                = uint32(16)
@@ -158,7 +163,9 @@ func (p TaskParamsV1) v1C3FieldsUnset() bool {
 
 // V1PoolSnapshotRetainBlocks is how long a superseded pool snapshot is kept:
 // a task anchored before its successor is drawn within max_vrf_wait_blocks +
-// 2 of its anchor and assigned within V1PoolSnapshotLagBlocks after that.
+// 2 of its anchor and assigned within V1PoolSnapshotLagBlocks after that. While
+// tasks of the pair wait for seats it counts back from the height the first of
+// them was sampled.
 func (v VerificationParamsV1) V1PoolSnapshotRetainBlocks() uint64 {
 	return v.MaxVrfWaitBlocks + 2 + V1PoolSnapshotLagBlocks
 }

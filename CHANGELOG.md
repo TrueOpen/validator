@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Consensus-breaking: a task that waits for free seats keeps its pool snapshot.** The
+  superseded snapshots of a (model, environment class) are pruned by the age of its
+  first waiting task, not by the current height, so that a task whose model has fewer
+  than three reference Verifiers can still be given an independent one at the end of its
+  wait. A refresh removes at most eight of them, and an admission reads one snapshot row
+  instead of all of the pair. No new parameter and no state field. All validators change
+  versions at the same height.
 - **Consensus-breaking: two equal votes of a panel conclude an audit, and a substitute
   decides when there are none.** Pinned wire 28d7c713. No new parameter and no state
   field. All validators change versions at the same height.
