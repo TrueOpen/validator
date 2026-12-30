@@ -373,7 +373,8 @@ func (k Keeper) v1VerifierFee(ctx context.Context, operator string, gross uint64
 // v1PanelFees computes the gross seat fee S_slot and the reference
 // arbitration fee V_ref of a task (C1 §3.4):
 //
-//	W      = the Worker's gross for the receipt's units at the task's price
+//	W      = the Worker's gross for the whole receipt at the task's price, in the
+//	         units that price applies to (v1PayableUnits)
 //	S_slot = floor(floor(W * eff_panel_verify_ratio_bps / 10000) / 3)
 //	V_ref  = floor(3 * S_slot * reference_arb_fee_bps_of_panel / 10000)
 //
@@ -394,7 +395,16 @@ func (k Keeper) v1PanelFees(ctx context.Context, panel types.V1PanelAssignmentSt
 	if err != nil {
 		return 0, 0, err
 	}
-	gross, err := v1ReceiptGross(infer.GeneratedTokenCount, budget)
+	core, err := k.TaskCore.Get(ctx, taskKey)
+	if err != nil {
+		return 0, 0, err
+	}
+	// A speech receipt counts milliseconds; the bid prices the order's work units.
+	payable, err := v1PayableUnits(core.TaskType, budget, infer.GeneratedTokenCount, infer.GeneratedTokenCount)
+	if err != nil {
+		return 0, 0, err
+	}
+	gross, err := v1ReceiptGross(payable, budget)
 	if err != nil {
 		return 0, 0, err
 	}
