@@ -84,6 +84,26 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return still, k.late.penalties.ReviewPenaltiesFor(ctx, custody.Address, *p.Action.GetReviewPenalties())
 
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT:
+		content := p.Action.GetMint()
+		amount, err := shared.ParseAmount(content.Amount)
+		if err != nil {
+			return still, err
+		}
+		return movement{amount: amount, destination: content.RecipientAddress},
+			k.deps.Issuance.MintFor(ctx, p.Id, content.RecipientAddress, amount, content.DepositReference)
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT:
+		recipient, amount, err := k.deps.Issuance.RemintFor(ctx, p.Id, p.Action.GetRemint().BurnSequence)
+		return movement{amount: amount, destination: recipient}, err
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
+		return still, k.deps.Issuance.ResumeFor(ctx, p.Id, p.Action.GetResumeIssuance().Reason)
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS:
+		content := p.Action.GetSetIssuanceParams()
+		return still, k.deps.Issuance.SetParamsFor(ctx, p.Id, content.ExpectedVersion, content.Params())
+
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := p.Action.GetSetMembers()
 		if err := k.openAccounts(ctx, content.MemberAddresses...); err != nil {

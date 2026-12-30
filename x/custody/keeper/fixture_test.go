@@ -24,6 +24,7 @@ import (
 
 	"github.com/TrueOpen/node/x/custody/types"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	timelocktypes "github.com/TrueOpen/node/x/timelock/types"
 )
@@ -46,6 +47,7 @@ const (
 	dailyLimit      = uint64(1_000)
 	hotLimit        = uint64(100)
 	startBalance    = uint64(1_000_000)
+	remintAmount    = uint64(33)
 )
 
 // startTime is midnight UTC, so that a test can place itself in the day.
@@ -71,6 +73,8 @@ type host struct {
 	panicking bool
 	panicsFor string // the recipient a transfer to whom panics
 	emergency uint64 // the emergency upgrade that is open
+	waits     bool   // a mint is above the limit of the day
+	paused    bool
 }
 
 func (h *host) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
@@ -145,6 +149,63 @@ func (h *host) ReviewPenaltiesFor(_ context.Context, authority string, review ty
 	return h.call("review %s %d %d %v %s", authority, review.PenaltyKind, review.Decision, review.PenaltyIds, review.Reason)
 }
 
+func (h *host) checkOpen() error {
+	if h.paused {
+		return issuancetypes.ErrPaused
+	}
+	return nil
+}
+
+func (h *host) CheckMint(context.Context, string, uint64, string) error {
+	if h.waits {
+		return issuancetypes.ErrDailyLimit
+	}
+	return h.checkOpen()
+}
+
+func (h *host) CheckRemint(context.Context, uint64) (uint64, error) {
+	return remintAmount, h.checkOpen()
+}
+
+func (h *host) CheckResume(context.Context) error {
+	if !h.paused {
+		return issuancetypes.ErrNotPaused
+	}
+	return nil
+}
+
+func (h *host) CheckParams(_ context.Context, version uint64, _ issuancetypes.IssuanceParamsV1) error {
+	if version != 1 {
+		return issuancetypes.ErrParamsVersion
+	}
+	return nil
+}
+
+func (h *host) RemintWaits(context.Context, uint64) (bool, error) { return h.waits, nil }
+
+func (h *host) MintFor(_ context.Context, proposal uint64, recipient string, amount uint64, deposit string) error {
+	return h.call("mint %d %s %d %s", proposal, recipient, amount, deposit)
+}
+
+func (h *host) RemintFor(_ context.Context, proposal, burn uint64) (string, uint64, error) {
+	return addressOf(0x70), remintAmount, h.call("remint %d %d", proposal, burn)
+}
+
+func (h *host) ResumeFor(_ context.Context, proposal uint64, reason string) error {
+	h.paused = false
+	return h.call("resume %d %s", proposal, reason)
+}
+
+func (h *host) SetParamsFor(_ context.Context, proposal, version uint64, params issuancetypes.IssuanceParamsV1) error {
+	return h.call("params %d %d %s %s %s", proposal, version, params.MintLimit.AtomicUnits, params.DailyMintLimit.AtomicUnits, params.MinBurnAmount.AtomicUnits)
+}
+
+func (h *host) PauseFor(_ context.Context, member, reason string) (bool, error) {
+	changed := !h.paused
+	h.paused = true
+	return changed, h.call("pause %s %s", member, reason)
+}
+
 func (h *host) HasAccount(_ context.Context, address sdk.AccAddress) bool {
 	return h.accounts[address.String()]
 }
@@ -171,7 +232,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 9, 10, 12, 13, 14, 15}
+var allActions = []types.CustodyActionKind{1, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {
@@ -204,7 +265,7 @@ func emptyFixture(t *testing.T) *fixture {
 	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("trueopen-test-1").WithEventManager(sdk.NewEventManager())
 	h := &host{key: bankKey, accounts: map[string]bool{}, emergency: 7}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
-		Dependencies{Account: h, Bank: h, Hub: h, Timelock: h})
+		Dependencies{Account: h, Bank: h, Hub: h, Timelock: h, Issuance: h})
 	h.restrict = k.BookTransfer
 	k.SetPenaltyReviewer(h)
 	return &fixture{

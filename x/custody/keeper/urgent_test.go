@@ -79,11 +79,21 @@ func TestUrgentFor(t *testing.T) {
 	require.Equal(t, executed, f.pass(stopping).Status)
 	require.False(t, urgent(approve(stopping)), "executed")
 
+	pause := &types.MsgCustodyPauseIssuance{MemberAddress: f.members[0], CustodyId: 1}
+	resume := &types.MsgCustodyResumeIssuance{MemberAddress: f.members[0], CustodyId: 1}
+	require.True(t, urgent(pause))
+	require.True(t, urgent(resume))
+	require.False(t, urgent(&types.MsgCustodyPauseIssuance{MemberAddress: addressOf(0x99), CustodyId: 1}), "not a member")
+	require.False(t, urgent(&types.MsgCustodyPauseIssuance{MemberAddress: f.members[0], CustodyId: 2}), "not the issuer")
+	require.False(t, urgent(&types.MsgCustodyMint{MemberAddress: f.members[0], CustodyId: 1}))
+
 	custody := f.custody()
 	custody.AllowedActions = nil
 	require.NoError(t, f.k.Custodies.Set(f.ctx, 1, custody))
 	require.False(t, urgent(review), "an account that may not review")
 	require.False(t, urgent(veto), "an account that may not cancel")
+	require.False(t, urgent(pause), "an account that may not mint")
+	require.False(t, urgent(resume), "an account that may not resume")
 	for _, msg := range emergency {
 		require.False(t, urgent(msg), "an account that has no part in it: %s", sdk.MsgTypeURL(msg))
 	}
