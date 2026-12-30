@@ -16,6 +16,7 @@ import (
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	issuancetypes "github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
+	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 const (
@@ -263,6 +264,49 @@ func TestIssuanceSurvivesExportAndImport(t *testing.T) {
 	require.Len(t, got.Burns, 1)
 	require.NoError(t, next.IssuanceKeeper.CheckSupply(nextCtx))
 	require.ErrorIs(t, next.IssuanceKeeper.CheckMint(nextCtx, c.other.addr.String(), 1, "IN-1"), issuancetypes.ErrDepositMinted)
+}
+
+// TestTheTreasuryOfAChainWithoutCoinsIsFunded mints to the treasury account with the
+// approvals of any mint. The account and the books of it agree, also after an export.
+func TestTheTreasuryOfAChainWithoutCoinsIsFunded(t *testing.T) {
+	c := newIssuanceChain(t)
+	treasury := authtypes.NewModuleAddress(hubtypes.TreasuryModuleName)
+	agree := func(app *App, ctx sdk.Context, want uint64) {
+		t.Helper()
+		state, err := app.HubKeeper.Treasury.Get(ctx)
+		require.NoError(t, err)
+		require.Equal(t, shared.NewAmount(want), state.Balance)
+		require.Equal(t, int64(want), app.BankKeeper.GetBalance(ctx, treasury, hubtypes.DefaultBusinessDenom).Amount.Int64())
+		require.NoError(t, app.HubKeeper.EnsureTreasuryCustodyInvariant(ctx))
+		require.NoError(t, app.IssuanceKeeper.CheckSupply(ctx))
+	}
+	mint := c.mint(c.members[0], 700, "IN-1")
+	mint.RecipientAddress = treasury.String()
+	c.send(c.members[0], mint)
+	c.send(c.members[1], c.approval(c.members[1], 1))
+	agree(c.app, c.ctx(), 0)
+	c.send(c.members[2], c.approval(c.members[2], 1))
+	agree(c.app, c.ctx(), 700)
+	require.Equal(t, int64(700), c.supply())
+
+	// No other account of a module takes a mint, and nobody can send to the treasury.
+	for _, name := range []string{hubtypes.ServiceBondModuleName, hubtypes.SecurityFundModuleName, tasktypes.AuditPoolModuleName, issuancetypes.ModuleName} {
+		other := c.mint(c.members[0], 1, "IN-2")
+		other.RecipientAddress = authtypes.NewModuleAddress(name).String()
+		refused := c.block(c.free(c.members[0], other))[0]
+		require.Equal(t, issuancetypes.ErrRecipient.ABCICode(), refused.Code, "%s: %s", name, refused.Log)
+		require.Equal(t, issuancetypes.ModuleName, refused.Codespace)
+	}
+	require.True(t, c.app.BankKeeper.BlockedAddr(treasury))
+
+	exported, err := c.app.ExportAppStateAndValidators(false, nil, nil)
+	require.NoError(t, err)
+	state := map[string]json.RawMessage{}
+	require.NoError(t, json.Unmarshal(exported.AppState, &state))
+	next := newTestApp(t)
+	require.NoError(t, initChain(next, state))
+	commitFirstBlocks(t, next, c.valHash, 1)
+	agree(next, next.NewUncachedContext(false, cmtproto.Header{ChainID: SimAppChainID, Height: 2, Time: c.now}), 700)
 }
 
 // TestTheIssuanceBooksAreCheckedEveryBlock changes the books behind the module's back.
