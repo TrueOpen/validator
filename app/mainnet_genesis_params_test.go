@@ -58,6 +58,7 @@ func newMainnetGenesis() mainnetGenesis {
 	params.Beacon.VrfRequiredFromHeight = 1
 	economics := proposedEconomics()
 	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
+	params.MaxEndBlockStepFailureSeconds = 432_000
 	params.Service.WorkerQuotaPeriodValueBpsOfBond = 0
 	params.Service.ServiceUnbondingPeriodBlocks, params.Service.RecordRetentionBlocks = 3_628_800, 3_628_800
 	params.Service.StopDispatchOnUnbondRequest, params.Service.UnbondRequiresNoOpenTasks, params.Service.MinValidatorSeparation = true, true, true
@@ -265,6 +266,8 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"min_distinct_vrf_proposers must be 2": func(g *mainnetGenesis) { g.task.Params.Verification.MinDistinctVrfProposers = 1 },
 		"nobody checks an image":               func(g *mainnetGenesis) { g.task.Params.Verification.AnchorAuditMode = 1 },
 		"shield_paused must be true":           func(g *mainnetGenesis) { g.shield.Params.ShieldPaused = false },
+		"seconds must be at least 432000":      func(g *mainnetGenesis) { g.hub.Params.MaxEndBlockStepFailureSeconds = 0 },
+		"fix it, got 431999":                   func(g *mainnetGenesis) { g.hub.Params.MaxEndBlockStepFailureSeconds-- },
 		"business_denom must be uusdc":         func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"the gas price must be 1/200, got 21/4": func(g *mainnetGenesis) {
 			g.hub.TxPolicy.Params.MinGasPriceNumerator, g.hub.TxPolicy.Params.MinGasPriceDenominator = 21, 4
