@@ -80,6 +80,10 @@ func (h *feeExemptTestHub) ModelSupportWithdrawalDue(_ context.Context, _ hubtyp
 	return len(msg.ModelId) != 0
 }
 
+func (h *feeExemptTestHub) VerifierReactivationDue(context.Context, hubtypes.TaskSafetyWindowProvider, *hubtypes.MsgReactivateVerifier) bool {
+	return true
+}
+
 type feeExemptTestBuilders map[string]bool
 
 func (b feeExemptTestBuilders) GetTaskSafetyWindows(context.Context) (hubtypes.TaskSafetyWindows, error) {

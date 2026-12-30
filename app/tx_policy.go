@@ -365,6 +365,10 @@ func maxFreeRenewalGas(msg *hubtypes.MsgBatchConfirmModelSupport) uint64 {
 // more the more models the node has withdrawn before, about 260,000 with 64.
 const maxFreeWithdrawalGas = 400_000
 
+// maxFreeReactivationGas is the most gas of a Checker's return after a suspension without a fee.
+// It takes about 80,000.
+const maxFreeReactivationGas = 200_000
+
 type dispatchClaimState interface {
 	hubtypes.TaskSafetyWindowProvider
 	DispatchClaimDue(ctx context.Context, msg *tasktypes.MsgClaimDispatchCompensation) bool
@@ -375,13 +379,14 @@ type dispatchClaimState interface {
 type nodeUpkeepState interface {
 	ModelSupportRenewalDue(ctx context.Context, msg *hubtypes.MsgBatchConfirmModelSupport) bool
 	ModelSupportWithdrawalDue(ctx context.Context, windows hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgWithdrawModelSupport) bool
+	VerifierReactivationDue(ctx context.Context, windows hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgReactivateVerifier) bool
 }
 
 // freeOnlyWhenDue checks a compensation claim, a request to stop or resume the orders of a
-// Worker, and a node's renewal or withdrawal of its model support, before it goes without a
-// fee: it is alone in its transaction, and the chain would carry it out at the height of ctx.
-// One that is refused or changes nothing needs a fee. Any other transaction passes. It reads
-// without gas.
+// Worker, a node's renewal or withdrawal of its model support, and a Checker's return after a
+// suspension, before it goes without a fee: it is alone in its transaction, and the chain would
+// carry it out at the height of ctx. One that is refused or changes nothing needs a fee. Any
+// other transaction passes. It reads without gas.
 func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, node nodeUpkeepState, tx sdk.Tx) bool {
 	msgs := tx.GetMsgs()
 	for _, msg := range msgs {
@@ -396,6 +401,8 @@ func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, node nodeUpkeepSt
 			due, maxGas = func() bool { return node.ModelSupportRenewalDue(at, msg) }, maxFreeRenewalGas(msg)
 		case *hubtypes.MsgWithdrawModelSupport:
 			due, maxGas = func() bool { return node.ModelSupportWithdrawalDue(at, state, msg) }, maxFreeWithdrawalGas
+		case *hubtypes.MsgReactivateVerifier:
+			due, maxGas = func() bool { return node.VerifierReactivationDue(at, state, msg) }, maxFreeReactivationGas
 		default:
 			continue
 		}

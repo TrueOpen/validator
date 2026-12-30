@@ -15,6 +15,10 @@
   holds for `MsgWithdrawModelSupport` while the model is still declared, alone in a
   transaction with 100,000 to 400,000 gas. The gas comes from `challenge_quota`. Declaring
   the model again has a fee as before.
+- **Consensus-breaking: a Checker returns after a suspension without a fee.** With the
+  transaction policy on, `MsgReactivateVerifier` needs no fee once the suspension has run
+  out, alone in a transaction with 100,000 to 200,000 gas. The gas comes from
+  `challenge_quota`. With the policy off it has a fee as before.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:

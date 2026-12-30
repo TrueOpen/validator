@@ -81,10 +81,11 @@ var GatewayQuotaMsgTypeURLs = []string{
 
 // ChallengeQuotaMsgTypeURLs are what a GPU node sends from its allowance: the
 // dispatch challenges, its compensation claims, its request for an admission check, that to
-// stop or resume its orders and the withdrawal of its model support.
-// MsgBatchConfirmModelSupport is in the list of the gateways, and a node that renews its own
-// support uses this allowance for it.
+// stop or resume its orders, the withdrawal of its model support and its return after a
+// suspension. MsgBatchConfirmModelSupport is in the list of the gateways, and a node that
+// renews its own support uses this allowance for it.
 var ChallengeQuotaMsgTypeURLs = []string{
+	"/hub.v1.MsgReactivateVerifier",
 	"/hub.v1.MsgRequestAdmissionCheck",
 	"/hub.v1.MsgWithdrawModelSupport",
 	"/task.v1.MsgChallengeDispatchDoubleDispatch",
