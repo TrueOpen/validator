@@ -332,6 +332,14 @@ func (k Keeper) sortOrder(ctx context.Context, worker types.AddrKey, taskKey typ
 		return nil
 	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+	if errIsNotFound(err) && (money.status == payBatchDue || money.status == payLateDue) {
+		// Settled long before the rule was switched on, and its evidence is gone: there is
+		// nothing to review. Under freeze_rule 1 the evidence stays until the order is paid.
+		if err := k.moveOrderMoney(ctx, money, payReleased, money.reviewPaid, 0); err != nil {
+			return err
+		}
+		return k.countSorted(ctx, worker, sweep, payReleased, money.amount)
+	}
 	if err != nil {
 		return err
 	}

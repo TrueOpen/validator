@@ -320,18 +320,23 @@ func TestExpiryOfOrdersHeldBefore(t *testing.T) {
 func TestExpiryOfAnOrderThatCannotBeSorted(t *testing.T) {
 	f := newFreezeFixture(t, 3, nil)
 	key := types.NewTaskKey(f.orders[1])
-	meta, err := f.keeper.V1.AuditMeta.Get(f.ctx, key)
+	member, err := f.keeper.WorkerBatchTask.Get(f.ctx, key)
 	require.NoError(t, err)
 	f.beginExpiry(t)
-	require.NoError(t, f.keeper.V1.AuditMeta.Remove(f.ctx, key))
-	f.run(t, f.last+10)
+	broken := member
+	broken.WorkerNet = shared.NewAmount(1 << 50)
+	require.NoError(t, f.keeper.WorkerBatchTask.Set(f.ctx, key, broken))
+	for i := 0; i < 10; i++ {
+		f.last++
+		require.NoError(t, f.keeper.sweepFrozenOrders(f.at(int64(f.last)), f.last, 100))
+	}
 	freeze, frozen := f.freeze(t)
 	require.True(t, frozen)
 	require.Equal(t, sweepDone, freeze.Cursor.Stage)
 	require.Equal(t, payReviewHeld, f.pay(t, f.orders[0]))
 	require.Equal(t, payReviewHeld, f.pay(t, f.orders[2]))
 	require.Equal(t, reviewBuilding, f.review(t, 1).Status)
-	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, key, meta))
+	require.NoError(t, f.keeper.WorkerBatchTask.Set(f.ctx, key, member))
 
 	// An import begins the sweep again; what is sorted stays as it is.
 	genesis := f.freezeGenesis(t)
@@ -341,6 +346,17 @@ func TestExpiryOfAnOrderThatCannotBeSorted(t *testing.T) {
 	f.thaw(t)
 	require.Equal(t, payReviewHeld, f.pay(t, f.orders[1]))
 	require.Equal(t, reviewOpen, f.review(t, 1).Status)
+}
+
+// An order whose evidence went before the rule was switched on is paid.
+func TestExpiryOfAnOrderWithoutEvidence(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	require.NoError(t, f.keeper.V1.AuditMeta.Remove(f.ctx, types.NewTaskKey(f.orders[0])))
+	f.expire(t)
+	f.run(t, f.last+3)
+	require.Equal(t, payPaid, f.pay(t, f.orders[0]))
+	require.Equal(t, payReviewHeld, f.pay(t, f.orders[1]))
+	require.Equal(t, v1WorkerNet, f.st.earnings[f.worker])
 }
 
 // Two Workers with many orders take turns within the limit of a block, and the pay of a
