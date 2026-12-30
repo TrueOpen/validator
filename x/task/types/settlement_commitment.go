@@ -124,7 +124,8 @@ func SettlementFactsHash(chainID string, settlementID []byte, facts SettlementFa
 // SettlementPlanHash commits a plan under the domain of its fee rule: fee rule
 // 2 under TRUEOPEN_SETTLEMENT_PLAN_V1 over fields 1-19, fee rule 3 under
 // TRUEOPEN_SETTLEMENT_PLAN_V2 over fields 1-19 followed by fields 20-28, fee rule
-// 5 under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19 followed by 29-42. A
+// 5 under TRUEOPEN_SETTLEMENT_PLAN_V3 over fields 1-19 followed by 29-42. Fee rules
+// 3 and 5 also frame field 44 when it is not zero. A
 // separate domain keeps every fee rule 2 commitment byte-identical and stops a
 // plan of one rule from being read as the other.
 func SettlementPlanHash(chainID string, plan SettlementPlanV1) ([32]byte, error) {
@@ -327,6 +328,9 @@ func canonicalSettlementPlanFrame(plan SettlementPlanV1) (shared.CanonicalFrameV
 	if err != nil {
 		return shared.CanonicalFrameV1{}, err
 	}
+	if err := appendWaivedVerifyShare(builder, plan); err != nil {
+		return shared.CanonicalFrameV1{}, err
+	}
 	frame := builder.Build()
 	return frame, frame.Err()
 }
@@ -365,9 +369,12 @@ func appendFeeRule3PlanFields(builder *shared.CanonicalFrameBuilderV1, plan Sett
 }
 
 // requireFeeRule2PlanFields refuses a fee rule 2 plan that sets any of fields
-// 20-28: fee rule 2 has none of them, and its commitment does not frame them,
+// 20-28 or 44: fee rule 2 has none of them, and its commitment does not frame them,
 // so a value there would be carried without being committed.
 func requireFeeRule2PlanFields(plan SettlementPlanV1) error {
+	if !amountIsZeroOrUnset(plan.WaivedVerifyShare) {
+		return fmt.Errorf("a fee rule %d settlement plan has no waived_verify_share", TaskFeeRuleVersionV2)
+	}
 	return requireNoFeeRule3PlanFields(plan, TaskFeeRuleVersionV2)
 }
 

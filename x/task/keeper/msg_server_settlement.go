@@ -957,7 +957,7 @@ func (k Keeper) applySettlementPlan(
 	return settlement, nil
 }
 
-// setSettlementFeeFields copies SettlementPlanV1 fields 20-42 into the
+// setSettlementFeeFields copies SettlementPlanV1 fields 20-44 into the
 // settlement row, so the plan can be rebuilt from it byte for byte.
 func setSettlementFeeFields(settlement *types.TaskSettlementState, plan types.SettlementPlanV1) {
 	settlement.WorkerVerifyShareGross = plan.WorkerVerifyShareGross

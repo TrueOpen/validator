@@ -35,6 +35,7 @@ type V1ConsequenceHubKeeper interface {
 	V1BondSlashBase(ctx context.Context, operatorAddress string) (uint64, error)
 	SetV1Tombstone(ctx context.Context, operatorAddress string, height uint64) error
 	CreditSecurityFund(ctx context.Context, amount uint64) error
+	DebitSecurityFund(ctx context.Context, amount uint64) (bool, error)
 	V1ServiceFacts(ctx context.Context) (unbondingPeriod uint64, stopDispatchOnUnbond, unbondRequiresNoOpenTasks, minValidatorSeparation bool, err error)
 	DeleteV1PenaltySummary(ctx context.Context, sourceID []byte) error
 }

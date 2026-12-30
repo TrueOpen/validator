@@ -631,13 +631,7 @@ func (k Keeper) refundHeldEarnings(ctx context.Context, taskKey types.TaskKey, a
 	}
 	owed := types.RefundOwedState{
 		TaskId: v1CloneBytes(taskKey), SessionId: v1CloneBytes(core.SessionId), Amount: amount, DecidedHeight: height,
-		RefundTarget: types.SessionRefundTargetV1{
-			Kind:        types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT,
-			Destination: &types.SessionRefundTargetV1_AccountAddress{AccountAddress: stream.OwnerUserAddress},
-		},
-	}
-	if target := stream.GetRefundTarget(); target != nil {
-		owed.RefundTarget = *target
+		RefundTarget: *v1SessionRefundTarget(stream),
 	}
 	return k.deferRefundOwed(ctx, owed, height, cause)
 }
@@ -685,7 +679,8 @@ func (k Keeper) payRefundsOwed(ctx context.Context, height uint64) error {
 				return err
 			}
 			if cause := blockstep.Run(ctx, func(ctx context.Context) error {
-				return k.v1RefundSession(ctx, types.NewTaskKey(owed.SessionId), &owed.RefundTarget, amount)
+				_, err := k.v1RefundSession(ctx, shared.TaskChallengeEffectModuleName, owed.SessionId, &owed.RefundTarget, amount)
+				return err
 			}); cause != nil {
 				return k.deferRefundOwed(ctx, owed, height, cause)
 			}

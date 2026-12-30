@@ -1103,6 +1103,20 @@ func TestV1ChainIntegration(t *testing.T) {
 	require.Empty(t, c.pendingVerifierPenalties(), "the wrong-vote slash has run")
 	t.Logf("wrong voter %s bond %d -> %d", wrongVoter, wrongBondBefore.ActiveBond, c.bond(wrongVoter).ActiveBond)
 	require.Less(t, c.bond(wrongVoter).ActiveBond, wrongBondBefore.ActiveBond, "the wrong vote is slashed after the publication window")
+	// The user of the unverified order kept the verify share, so the pool pays the seats
+	// of that order out of what later orders bring in.
+	for i := 0; i < 4 && c.arrearsCount() > 0; i++ {
+		order := c.dispatchTask(c.users[0], sessionA, c.workers[0])
+		c.run(1)
+		c.receipt(order)
+		if c.drawn(order).Sampled {
+			c.runUntil(10, "the panel", func() bool { return c.hasPanel(order) })
+			c.attest(order)
+			c.votePanel(order, c.allVotes(order, v1PassVote()))
+			c.runUntil(10, "the conclusion", func() bool { return c.concluded(order) })
+		}
+		c.run(2)
+	}
 	require.Zero(t, c.arrearsCount(), "the verifier arrears are paid once the audit pool holds the fees")
 	c.requireConserved(sessionA, sessionB)
 }

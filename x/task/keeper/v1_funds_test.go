@@ -222,7 +222,8 @@ func (f *v1Fixture) seatFees() []V1VerifierFee {
 // routing fee and the model revenue into the rewards account; the verify share
 // and 20% of the Worker's network fee into the audit pool; the rest of that
 // fee into the Treasury; the remainder back to the session. A conclusion that
-// refunds returns the whole reservation to the session. Either way three seat
+// refunds returns the whole reservation to the session. After UNVERIFIED_TIMEOUT the
+// verify share stays with the user instead of going to the pool. Either way three seat
 // fees leave the audit pool: their net for the rewards account, their network
 // fee for the Treasury. The pool starts funded so that the fees are paid at
 // once; arrears are tested separately.
@@ -321,12 +322,17 @@ func TestV1FundsMatrix(t *testing.T) {
 					maintenance := gross * 500 / 10_000
 					poolNet := maintenance * 2000 / 10_000
 					routing, model := gross*100/10_000, gross*200/10_000
+					waived := uint64(0)
+					if conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT {
+						waived, verifyShare = verifyShare, 0
+					}
 					refund := v1Reserved - gross - verifyShare - routing - model
+					require.Equal(t, shared.NewAmount(waived), settlement.WaivedVerifyShare)
 					require.Equal(t, types.TaskVerdict_TASK_VERDICT_PASS, settlement.Verdict)
 					require.Equal(t, units, settlement.GeneratedTokenCount)
 					require.Equal(t, shared.NewAmount(gross), settlement.WorkerGross)
 					require.Equal(t, shared.NewAmount(gross-maintenance), settlement.WorkerNet)
-					require.Equal(t, shared.NewAmount(refund), settlement.RefundAmount, "the user pays the same whether or not the task is audited")
+					require.Equal(t, shared.NewAmount(refund), settlement.RefundAmount, "the user pays the same whether or not the task is audited, unless nobody could verify it")
 					require.Equal(t, int64(refund), after.escrow)
 					require.Equal(t, int64(gross-maintenance), after.held-before.held)
 					require.Equal(t, int64(verifyShare+poolNet)-feesGross, after.pool-before.pool)
@@ -435,6 +441,11 @@ func TestV1BillingHoldReleasedByALateCheckSettlesTheSmallerQuantity(t *testing.T
 	gross := 4 * v1Price / 1_000_000
 	after := f.balances()
 	require.Equal(t, int64(gross-gross*500/10_000), after.held-before.held)
+	settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+	require.NoError(t, err)
+	require.Equal(t, shared.NewAmount(gross*2500/10_000), settlement.WaivedVerifyShare, "nobody verified the order")
+	require.Equal(t, shared.NewAmount(0), settlement.UnpaidSeatTotal)
+	require.Equal(t, int64(gross*500/10_000*2000/10_000), after.pool-before.pool, "only the share of the network fee")
 	f.requireConserved(t)
 
 	// The expiry finds nothing left to do.
