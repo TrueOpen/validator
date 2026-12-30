@@ -19,7 +19,9 @@ import (
 // round 1 has no Verifier, like an anchor-only round, and is closed by the
 // conclusion instead of by a Verifier cluster:
 //
-//	UNSELECTED_PASS, PASS, UNVERIFIED_TIMEOUT        -> round PASS: the Worker is paid
+//	UNSELECTED_PASS, PASS, UNVERIFIED_TIMEOUT        -> round PASS: the Worker is paid;
+//	                                                    after UNVERIFIED_TIMEOUT the user
+//	                                                    keeps the verify share
 //	GRAY, HARD_REJECT, WORKER_MATERIAL_EXPIRED,
 //	MATERIAL_UNAVAILABLE, RECEIPT_UNCONFIRMED        -> round NO_CONSENSUS: the user is refunded
 //
@@ -195,9 +197,10 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		return err
 	}
 	// C2: what the pool paid for this audit beyond the user's verify share is
-	// the period's subsidy, which a later cheat slash pays back.
+	// the period's subsidy, which a later cheat slash pays back. A waived share
+	// did not reach the pool.
 	verifyIn := uint64(0)
-	if pay && units > 0 {
+	if pay && units > 0 && !v1WaivesVerifyShare(meta) {
 		payable, err := v1PayableUnits(core.TaskType, budget, infer.GeneratedTokenCount, units)
 		if err != nil {
 			return err
@@ -247,6 +250,13 @@ func (k Keeper) v1RecordAuditSubsidy(ctx context.Context, meta types.TaskAuditMe
 	return k.V1C2.AuditSubsidy.Set(ctx, key, subsidy)
 }
 
+// v1WaivesVerifyShare reports whether the user of a task keeps its verify share:
+// nobody could verify it. The conclusion of a held settlement is kept until the hold
+// is released, so a task paid only then keeps it too.
+func v1WaivesVerifyShare(meta types.TaskAuditMetaState) bool {
+	return meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT
+}
+
 // v1SettleConcluded closes round 1 on the conclusion, settles the task in
 // this block, finishes the audit record and hands the conclusion to the hooks.
 func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
@@ -281,6 +291,7 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 		return err
 	}
 	inputs.CheckerFees = fees
+	inputs.WaiveVerifyShare = pay && v1WaivesVerifyShare(*meta)
 	if _, err := k.executeLoadedTaskSettlement(ctx, inputs, height); err != nil {
 		return err
 	}
@@ -298,16 +309,20 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	meta.SettlementHeldForBilling = false
 	if pay {
 		meta.SettledUnits = units
-		if err := k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable); err != nil {
-			return err
-		}
+	}
+	if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT {
+		err = k.v1TakeBackRevenue(ctx, meta)
+	} else if pay {
+		err = k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable)
+	}
+	if err != nil {
+		return err
 	}
 	return k.V1.AuditMeta.Set(ctx, taskKey, *meta)
 }
 
 // v1BackfillRevenue enters the verified revenue of a billing-pending task in
-// the period's tree once the task is paid. A receipt that was entered as
-// verified is never taken back out: the tree only grows.
+// the period's tree once the task is paid.
 func (k Keeper) v1BackfillRevenue(ctx context.Context, meta *types.TaskAuditMetaState, budget types.TaskBudgetState, units uint64) error {
 	already, err := shared.ParseAmount(meta.FenwickRevenue)
 	if err != nil || already != 0 || !meta.FenwickCounted {
@@ -332,6 +347,31 @@ func (k Keeper) v1BackfillRevenue(ctx context.Context, meta *types.TaskAuditMeta
 		return err
 	}
 	meta.FenwickRevenue = shared.NewAmount(gross)
+	return nil
+}
+
+// v1TakeBackRevenue takes the revenue of a task that nobody could verify out of the
+// period's tree: it does not lower the audit rate of the Worker's later tasks. The
+// record keeps no revenue, so a second call finds nothing. The caller writes meta.
+func (k Keeper) v1TakeBackRevenue(ctx context.Context, meta *types.TaskAuditMetaState) error {
+	revenue, err := shared.ParseAmount(meta.FenwickRevenue)
+	if err != nil || revenue == 0 {
+		return err
+	}
+	workerKey, err := k.v1WorkerKey(meta.Worker)
+	if err != nil {
+		return err
+	}
+	live, err := k.v1PeriodCountersLive(ctx, workerKey, meta.DispatchPeriod)
+	if err != nil {
+		return err
+	}
+	if live {
+		if err := k.v1FenwickTakeBack(ctx, workerKey, meta.DispatchPeriod, meta.DispatchSeq, revenue); err != nil {
+			return err
+		}
+	}
+	meta.FenwickRevenue = shared.NewAmount(0)
 	return nil
 }
 

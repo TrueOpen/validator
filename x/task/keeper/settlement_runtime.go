@@ -57,6 +57,9 @@ type settlementInputs struct {
 	// audit conclusion, and the verify share of the price goes to the audit
 	// pool instead of the Worker. AnchorOnly is set with it.
 	V1Draw bool
+	// WaiveVerifyShare leaves the verify share of a V1 task with the user: nobody
+	// verified the order.
+	WaiveVerifyShare bool
 }
 
 // BuildSettlementFacts derives every non-amount settlement field from
@@ -243,12 +246,18 @@ func (k Keeper) BuildSettlementPlan(
 	// the audited tasks. It is carried in the plan as an unpaid seat (a verify
 	// fee no seat of this task collects) inside the maintenance total; the
 	// keeper routes it to the pool when the escrow is drained.
-	v1PoolVerifyShare := uint64(0)
+	v1PoolVerifyShare, waivedShare := uint64(0), uint64(0)
 	if inputs.V1Draw {
 		if !feeRule3 {
 			return types.SettlementPlanV1{}, types.TaskSettlementBillV1{}, fmt.Errorf("a V1 task settles under fee rule 3")
 		}
 		v1PoolVerifyShare, verifyShare = verifyShare, 0
+		if inputs.WaiveVerifyShare {
+			// Not spent, so it is in the refund below. The network fee, the routing
+			// fee and the model revenue are charged on the Worker's part only and are
+			// not touched.
+			waivedShare, v1PoolVerifyShare = v1PoolVerifyShare, 0
+		}
 	}
 	verifyTotalGross := uint64(0)
 	if len(inputs.Round1Cluster) > 0 {
@@ -401,6 +410,7 @@ func (k Keeper) BuildSettlementPlan(
 		plan.WorkerVerifyShareMaintenance = shared.NewAmount(verifyShareMaintenance)
 		plan.UnpaidSeatTotal = shared.NewAmount(unpaidSeatTotal + v1PoolVerifyShare)
 		setPlanFeeSnapshots(&plan, inputs.Budget, routingFee, modelRevenue)
+		plan.WaivedVerifyShare = shared.NewAmount(waivedShare)
 	}
 	return plan, bill, nil
 }
@@ -460,6 +470,7 @@ func setPlanFeeSnapshots(plan *types.SettlementPlanV1, budget types.TaskBudgetSt
 	plan.RoutingFee = shared.NewAmount(routingFee)
 	plan.ModelRevenueBps, plan.ModelRevenuePayee = budget.ModelRevenueBpsSnapshot, budget.ModelRevenuePayee
 	plan.ModelRevenue = shared.NewAmount(modelRevenue)
+	plan.WaivedVerifyShare = shared.NewAmount(0)
 }
 
 // requireWithinFeeMaxima holds the two fees to what admission reserved for

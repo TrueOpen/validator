@@ -117,7 +117,9 @@ func (k Keeper) v1PoolDisburse(ctx context.Context, taskID, sessionID []byte, be
 // v1PoolPayFees pays the verification fees of one task. A fee the pool cannot
 // cover in full becomes an arrears row; fees are taken in the order given, and
 // once one is deferred every later one of the call is deferred too, so the
-// first-in-first-out order of the arrears is the order of the fees.
+// first-in-first-out order of the arrears is the order of the fees. The verification
+// fee of a rechecked order, owed back to its user, joins the same queue
+// (v1_recheck_verify_fee.go).
 func (k Keeper) v1PoolPayFees(ctx context.Context, taskID, sessionID []byte, fees []V1VerifierFee, maintenanceBps uint32, height uint64) error {
 	if len(fees) == 0 {
 		return nil
@@ -290,6 +292,9 @@ func (k Keeper) v1PoolPayArrears(ctx context.Context, height uint64, limit uint3
 			break
 		}
 		payErr := blockstep.Run(ctx, func(ctx context.Context) error {
+			if row.Kind == types.ArrearsKindV1_ARREARS_KIND_V1_USER_REFUND {
+				return k.v1PayOwedVerifyFee(ctx, row, net)
+			}
 			if err := k.v1PoolDisburse(ctx, row.TaskId, row.SessionId, row.Beneficiary, net, maint, height); err != nil {
 				return err
 			}

@@ -153,6 +153,32 @@ func (k Keeper) CreditSecurityFund(ctx context.Context, amount uint64) error {
 	return k.SecurityFund.Set(ctx, fund)
 }
 
+// DebitSecurityFund takes amount off the fund's ledger. The caller moves the same
+// coins out of the security fund module account in the same transaction. It reports
+// false, and changes nothing, when the fund does not cover the amount.
+func (k Keeper) DebitSecurityFund(ctx context.Context, amount uint64) (bool, error) {
+	fund, err := k.SecurityFund.Get(ctx)
+	if errors.Is(err, collections.ErrNotFound) {
+		return amount == 0, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	balance, err := shared.ParseAmount(fund.Balance)
+	if err != nil {
+		return false, err
+	}
+	if balance < amount {
+		return false, nil
+	}
+	if amount == 0 {
+		return true, nil
+	}
+	fund.Balance = shared.NewAmount(balance - amount)
+	fund.Version++
+	return true, k.SecurityFund.Set(ctx, fund)
+}
+
 // SetModelAuditConfig sets the V1 audit configuration of one registered model.
 func (m msgServer) SetModelAuditConfig(ctx context.Context, req *types.MsgSetModelAuditConfig) (*types.MsgSetModelAuditConfigResponse, error) {
 	if req == nil {
