@@ -388,7 +388,7 @@ func TestUncleanableTaskIsPutOffAlone(t *testing.T) {
 // not keep the others from their turn.
 func TestBadV1ItemDoesNotStopTheOthers(t *testing.T) {
 	f := initInternalFixture(t)
-	set := f.keeper.V1C3.AssignQueue
+	set := f.keeper.V1C3.PanelDue
 	panics, unreadable, good := isolationID(1), isolationID(2), isolationID(3)
 	for i, id := range [][]byte{panics, unreadable, good} {
 		require.NoError(t, set.Set(f.ctx, types.NewDeadlineIndexKey(uint64(5+i), id)))

@@ -59,7 +59,8 @@ func (k Keeper) v1PauseLine(ctx context.Context, modelID []byte, env string, par
 	return max(uint64(params.Verification.MinRefBacklogPauseFloor), capacity), capacity, nil
 }
 
-// v1BacklogReferenceEnter counts a task entering the reference stage and
+// v1BacklogReferenceEnter counts a task that is held up, waiting for free seats or
+// for the votes of its substitutes, in ref_arb_inflight, and
 // pauses new dispatch of the pair once ref_arb_inflight reaches T_pause.
 func (k Keeper) v1BacklogReferenceEnter(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) error {
 	backlog, err := k.v1Backlog(ctx, modelID, env)
@@ -84,7 +85,8 @@ func (k Keeper) v1BacklogReferenceEnter(ctx context.Context, modelID []byte, env
 	return k.v1SetBacklog(ctx, backlog)
 }
 
-// v1BacklogReferenceTimeout counts a reference arbitration that timed out.
+// v1BacklogReferenceTimeout counts a task that ended without seats or without a
+// majority.
 func (k Keeper) v1BacklogReferenceTimeout(ctx context.Context, modelID []byte, env string) error {
 	backlog, err := k.v1Backlog(ctx, modelID, env)
 	if err != nil {
@@ -104,21 +106,28 @@ func (k Keeper) v1BacklogPanelClosed(ctx context.Context, panel types.V1PanelAss
 	if backlog.InflightPanels > 0 {
 		backlog.InflightPanels--
 	}
-	if panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE && backlog.RefArbInflight > 0 {
-		backlog.RefArbInflight--
-	}
-	if backlog.PausedNewDispatch {
-		line, capacity, err := k.v1PauseLine(ctx, panel.ModelId, panel.RequiredEnvClassId, params)
-		if err != nil {
-			return err
-		}
-		if capacity > 0 && backlog.RefArbInflight <= line/2 {
-			if err := k.v1ResumeBacklog(ctx, &backlog, height); err != nil {
-				return err
-			}
-		}
+	held := panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE || panel.ReferenceRequestedHeight != 0
+	if err := k.v1BacklogReferenceLeave(ctx, &backlog, held, params, height); err != nil {
+		return err
 	}
 	return k.v1SetBacklog(ctx, backlog)
+}
+
+// v1BacklogReferenceLeave takes a task that is no longer held up out of the
+// backlog (left), and lifts the pause once ref_arb_inflight <= T_pause / 2. The
+// caller stores the row.
+func (k Keeper) v1BacklogReferenceLeave(ctx context.Context, backlog *types.ModelEnvVerifyBacklogState, left bool, params types.TaskParamsV1, height uint64) error {
+	if left && backlog.RefArbInflight > 0 {
+		backlog.RefArbInflight--
+	}
+	if !backlog.PausedNewDispatch {
+		return nil
+	}
+	line, capacity, err := k.v1PauseLine(ctx, backlog.ModelId, backlog.EnvClassId, params)
+	if err != nil || capacity == 0 || backlog.RefArbInflight > line/2 {
+		return err
+	}
+	return k.v1ResumeBacklog(ctx, backlog, height)
 }
 
 // v1RefreshCoverage updates the coverage of one pair after the reference

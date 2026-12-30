@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"math"
+	"slices"
 	"sort"
 
 	"cosmossdk.io/collections"
@@ -20,11 +21,9 @@ import (
 
 // ---- sampling ----------------------------------------------------------------
 
-// v1PanelOnSampled records the panel of a task the draw selected. A task
-// drawn without any verified beacon goes to the reference group alone
-// (§3.1 第 1 条); every other task waits in the assignment queue, which the
-// C3 block step drains in the same block, at most V1PanelAssignPerBlock per
-// block.
+// v1PanelOnSampled records the panel of a task the draw selected. It waits in
+// the assignment queue, which the C3 block step drains in the same block, at
+// most V1PanelAssignPerBlock per block.
 func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaState) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
 	params, on, err := k.v1C3TaskParams(ctx, taskKey)
@@ -47,7 +46,7 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	// pool. A missing record is an invariant breach (L4): the panel waits in
 	// the assignment queue, whose draw fails and retries until C2's life cap
 	// closes the audit; it never falls back to an empty class.
-	frozen, hasFrozen, err := k.v1FrozenTaskEnv(ctx, taskKey)
+	frozen, _, err := k.v1FrozenTaskEnv(ctx, taskKey)
 	if err != nil {
 		return err
 	}
@@ -76,19 +75,25 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	if err := k.v1SetBacklog(ctx, backlog); err != nil {
 		return err
 	}
-	if meta.ForcedNoBeacon && hasFrozen {
-		if err := k.v1PanelToReference(ctx, &panel, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY, params, height); err != nil {
-			return err
-		}
-		if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(meta.TaskId), Worker: meta.Worker, EnvClassId: env, ReferenceOnly: true}); err != nil {
-			return err
-		}
-		return k.v1SavePanel(ctx, panel, 0)
-	}
-	if err := k.V1C3.AssignQueue.Set(ctx, types.NewDeadlineIndexKey(height, taskKey)); err != nil {
+	if err := k.V1C3.AssignQueue.Set(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
 		return err
 	}
-	return k.v1SavePanel(ctx, panel, 0)
+	if err := k.v1SavePanel(ctx, panel, 0); err != nil {
+		return err
+	}
+	// Behind a task that waits for seats, this one waits too.
+	head, found, err := k.v1QueueNext(ctx, types.NewV1PanelQueueKey(panel).K1(), nil, height)
+	if err != nil || !found {
+		return err
+	}
+	first, err := k.V1C3.Panel.Get(ctx, head.K3())
+	if errIsNotFound(err) || (err == nil && first.ReferenceRequestedHeight == 0) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return k.v1PanelWait(ctx, taskKey, panel, params, height)
 }
 
 // v1FrozenTaskEnv reads the environment class and Worker addresses frozen on
@@ -139,9 +144,11 @@ type v1Entity struct {
 
 // v1Pool is what the panel draw sees of one (model, environment class): the
 // entities of the pool snapshot that predates the task's draw seed, less the
-// Worker's component, and the idle reference Verifiers covering the pair.
+// Worker's component, and the reference Verifiers covering the pair: all of
+// them, and those with a free slot.
 type v1Pool struct {
 	entities    []v1Entity
+	refs        []string
 	refsIdle    []string
 	refCapacity uint64
 }
@@ -559,8 +566,8 @@ func v1GroupEntities(candidates []v1Candidate, worker []string) []v1Entity {
 	return entities
 }
 
-// v1ReferenceCandidates lists the idle active reference Verifiers covering
-// the panel's (model, environment class), in operator order, and the
+// v1ReferenceCandidates lists the active reference Verifiers covering the
+// panel's (model, environment class), in operator order, which of them are idle, and the
 // reference capacity C_ref of the pair. One that v1ReferenceBondRule does not admit
 // is left out.
 func (k Keeper) v1ReferenceCandidates(ctx context.Context, hub V1PanelHubKeeper, panel types.V1PanelAssignmentState, params types.TaskParamsV1, pool *v1Pool) error {
@@ -589,6 +596,7 @@ func (k Keeper) v1ReferenceCandidates(ctx context.Context, hub V1PanelHubKeeper,
 		if err != nil {
 			continue
 		}
+		pool.refs = append(pool.refs, ref.OperatorAddress)
 		inflight, err := k.v1Inflight(ctx, raw)
 		if err != nil {
 			return err
@@ -774,12 +782,13 @@ func (d *v1Draw) pickRefs(refs []string, count int) []string {
 
 // v1PanelPlan is the outcome of a panel draw.
 type v1PanelPlan struct {
-	primaries   []string
-	primaryRef  []bool
-	backupRef   string
-	backupsInd  []string
+	primaries  []string
+	primaryRef []bool
+	backupRef  string
+	// backups are the other substitutes, in the order they are woken.
+	backups     []string
 	refMajority bool
-	// noPanel: case C, the task goes to the reference group.
+	// noPanel: case C, the task waits for free seats.
 	noPanel bool
 }
 
@@ -792,9 +801,12 @@ type v1PanelPlan struct {
 //	   backup_verifier_count substitutes, one node per entity;
 //	B: otherwise, with M_avail >= 1 and two idle references -> 2 references
 //	   and 1 independent, a reference and an independent substitute; with
-//	   M_avail == 0 and three idle references -> 3 references and a reference
-//	   substitute;
-//	C: otherwise no initial panel.
+//	   M_avail == 0 and three idle references -> 3 references. References make
+//	   up the substitutes to backup_verifier_count;
+//	C: otherwise no panel yet.
+//
+// A reference substitute need not be idle: it is woken only if a seat falls
+// empty, and a full reference group must not cost the panel its substitutes.
 //
 // With force_reference_majority on (the default; it stays on until the
 // persistent entity graph is in place) only the first two live entities of
@@ -809,7 +821,7 @@ func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive func
 		if uint64(idle) >= uint64(v.MinIndependentVerifiersPure) && idle >= types.V1PanelPrimarySeats &&
 			uint64(idle)*uint64(types.BasisPointsMaximum) >= total*uint64(v.MinAvailEntityShareBpsPure) {
 			plan := v1PanelPlan{primaries: picked[:types.V1PanelPrimarySeats], primaryRef: []bool{false, false, false}}
-			plan.backupsInd = append([]string(nil), picked[types.V1PanelPrimarySeats:]...)
+			plan.backups = append([]string(nil), picked[types.V1PanelPrimarySeats:]...)
 			return plan
 		}
 	}
@@ -818,38 +830,50 @@ func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive func
 	plan := v1PanelPlan{refMajority: true}
 	switch {
 	case len(independents) >= 1 && len(pool.refsIdle) >= 2:
-		refs := draw.pickRefs(pool.refsIdle, 3)
+		refs := draw.pickRefs(pool.refsIdle, 2)
 		plan.primaries = []string{refs[0], refs[1], independents[0]}
 		plan.primaryRef = []bool{true, true, false}
-		if len(refs) > 2 {
-			plan.backupRef = refs[2]
-		}
-		if len(independents) > 1 {
-			plan.backupsInd = []string{independents[1]}
-		}
-	case len(independents) == 0 && len(pool.refsIdle) >= 3:
-		refs := draw.pickRefs(pool.refsIdle, 4)
-		plan.primaries, plan.primaryRef = refs[:3], []bool{true, true, true}
-		if len(refs) > 3 {
-			plan.backupRef = refs[3]
-		}
+	case len(independents) == 0 && len(pool.refsIdle) >= types.V1PanelPrimarySeats:
+		plan.primaries, plan.primaryRef = draw.pickRefs(pool.refsIdle, types.V1PanelPrimarySeats), []bool{true, true, true}
 	default:
 		return v1PanelPlan{noPanel: true}
+	}
+	standing := draw.pickRefs(v1Without(pool.refs, plan.primaries), int(v.BackupVerifierCount))
+	if len(standing) > 0 {
+		plan.backupRef, standing = standing[0], standing[1:]
+	}
+	if len(independents) > 1 {
+		plan.backups = []string{independents[1]}
+	}
+	for _, ref := range standing {
+		if len(plan.backups)+1 < int(v.BackupVerifierCount) {
+			plan.backups = append(plan.backups, ref)
+		}
 	}
 	return plan
 }
 
-// v1PanelAssign draws the panel of a queued task.
+// v1Without returns the operators that are not among drawn, in order.
+func v1Without(operators, drawn []string) []string {
+	var out []string
+	for _, operator := range operators {
+		if !slices.Contains(drawn, operator) {
+			out = append(out, operator)
+		}
+	}
+	return out
+}
+
+// v1PanelAssign draws the panel of a queued task, or leaves it in the queue while
+// too few seats are free (v1PanelWait).
 func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height uint64) error {
 	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
 	if err != nil {
 		return err
 	}
-	if err := k.V1C3.AssignQueue.Remove(ctx, types.NewDeadlineIndexKey(panel.SampledHeight, taskKey)); err != nil {
-		return err
-	}
+	queued := types.NewV1PanelQueueKey(panel)
 	if panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT {
-		return nil
+		return k.V1C3.AssignQueue.Remove(ctx, queued)
 	}
 	params, _, err := k.v1C3TaskParams(ctx, taskKey)
 	if err != nil {
@@ -866,20 +890,9 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 	if !hasFrozen {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "V1 panel without the environment class frozen at dispatch")
 	}
-	if meta.ForcedNoBeacon {
-		if err := k.v1NoteLockedMaterial(ctx, &panel, taskKey, height); err != nil {
-			return err
-		}
-		if err := k.v1PanelToReference(ctx, &panel, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_BEACON_DEGRADED_REF_ONLY, params, height); err != nil {
-			return err
-		}
-		if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker,
-			EnvClassId: panel.RequiredEnvClassId, ReferenceOnly: true}); err != nil {
-			return err
-		}
-		return k.v1SavePanel(ctx, panel, 0)
-	}
-	pool, found, err := k.v1BuildPool(ctx, panel, meta.AnchorHeight, frozen.WorkerAddresses, params)
+	// Without a pool snapshot that predates the seed no independent Verifier is
+	// a candidate. A task drawn without a beacon has a seed like any other.
+	pool, _, err := k.v1BuildPool(ctx, panel, meta.AnchorHeight, frozen.WorkerAddresses, params)
 	if err != nil {
 		return err
 	}
@@ -888,29 +901,22 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 		return err
 	}
 	alive := func(candidate v1Candidate) bool { return k.v1NodeAlive(ctx, check, candidate, panel.ModelId, params) }
-	plan := v1PanelPlan{noPanel: true}
-	reason := types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT
-	if found {
-		plan, reason = v1PlanPanel(pool, params, meta.DrawSeed, alive), types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL
-	}
+	plan := v1PlanPanel(pool, params, meta.DrawSeed, alive)
 	if plan.noPanel {
-		if err := k.v1NoteLockedMaterial(ctx, &panel, taskKey, height); err != nil {
-			return err
-		}
-		if err := k.v1PanelToReference(ctx, &panel, reason, params, height); err != nil {
-			return err
-		}
-		if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker,
-			EnvClassId: panel.RequiredEnvClassId, ReferenceOnly: true}); err != nil {
-			return err
-		}
-		return k.v1SavePanel(ctx, panel, 0)
+		return k.v1PanelWait(ctx, taskKey, panel, params, height)
+	}
+	if err := k.V1C3.AssignQueue.Remove(ctx, queued); err != nil {
+		return err
+	}
+	oldDue := panel.NextDueHeight
+	if err := k.v1PanelWaitOver(ctx, &panel, params, height); err != nil {
+		return err
 	}
 	panel.PrimaryVerifiers, panel.PrimaryIsReference = plan.primaries, plan.primaryRef
 	panel.SeatOccupants = append([]string(nil), plan.primaries...)
 	panel.SeatIsReference = append([]bool(nil), plan.primaryRef...)
-	panel.BackupReferenceVerifier, panel.BackupIndependentVerifiers = plan.backupRef, plan.backupsInd
-	panel.BackupIndActivated = make([]bool, len(plan.backupsInd))
+	panel.BackupReferenceVerifier, panel.BackupIndependentVerifiers = plan.backupRef, plan.backups
+	panel.BackupIndActivated = make([]bool, len(plan.backups))
 	panel.IsReferenceMajority = plan.refMajority
 	panel.Stage = types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL
 	for seat, operator := range plan.primaries {
@@ -944,32 +950,61 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 			return err
 		}
 	}
-	return k.v1SavePanel(ctx, panel, 0)
+	return k.v1SavePanel(ctx, panel, oldDue)
 }
 
-// v1NoteLockedMaterial records, on a panel that goes straight to the
-// reference group at its draw, a material locked while the task waited for
-// its draw (CHAINFIX1, round 1 H2): the reference window then runs from now,
-// or, for a step-sampled panel, from its step seed, anchored now.
-// Without it the reference group could never rule (SubmitReferenceVerdict
-// needs a locked material) and the task would wait for the life cap.
-func (k Keeper) v1NoteLockedMaterial(ctx context.Context, panel *types.V1PanelAssignmentState, taskKey types.TaskKey, height uint64) error {
-	if panel.MaterialLockedHeight != 0 {
+// v1PanelWait keeps a task in the assignment queue until enough seats are free:
+// at most reference_window_blocks from the lock of its material, after which it
+// ends unverified (v1PanelDue). Before the lock the task has no deadline of its
+// own, the material windows run. It keeps its place in the queue, so that seats
+// go to the task that waited longest, and counts in the backlog of its pair.
+//
+// The wait is kept in the fields of the reference stage, which no panel enters any
+// more: reference_requested_height is the height it began and
+// reference_arb_deadline_height its deadline.
+func (k Keeper) v1PanelWait(ctx context.Context, taskKey types.TaskKey, panel types.V1PanelAssignmentState, params types.TaskParamsV1, height uint64) error {
+	began := panel.ReferenceRequestedHeight == 0
+	if began {
+		panel.ReferenceRequestedHeight = height
+		if err := k.v1BacklogReferenceEnter(ctx, panel.ModelId, panel.RequiredEnvClassId, params, height); err != nil {
+			return err
+		}
+	}
+	if panel.ReferenceArbDeadlineHeight != 0 {
 		return nil
 	}
 	lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
-	if errIsNotFound(err) {
+	if err != nil && !errIsNotFound(err) {
+		return err
+	}
+	if err == nil && lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+		deadline, overflow := checkedHeightAdd(height, params.Verification.ReferenceWindowBlocks)
+		if overflow {
+			return errorsmod.Wrap(types.ErrInvariantBroken, "the wait for seats overflows")
+		}
+		panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = deadline, deadline
+	} else if !began {
 		return nil
 	}
+	return k.v1SavePanel(ctx, panel, 0)
+}
+
+// v1PanelWaitOver takes a task that got its seats out of the backlog. A pause that
+// began while it waited does not excuse the seats drawn now.
+func (k Keeper) v1PanelWaitOver(ctx context.Context, panel *types.V1PanelAssignmentState, params types.TaskParamsV1, height uint64) error {
+	if panel.ReferenceRequestedHeight == 0 {
+		return nil
+	}
+	backlog, err := k.v1Backlog(ctx, panel.ModelId, panel.RequiredEnvClassId)
 	if err != nil {
 		return err
 	}
-	if lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
-		return nil
+	if err := k.v1BacklogReferenceLeave(ctx, &backlog, true, params, height); err != nil {
+		return err
 	}
-	panel.MaterialLockedHeight = height
-	v1AnchorStepSeed(panel, height)
-	return nil
+	panel.ReferenceRequestedHeight, panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = 0, 0, 0
+	panel.BacklogPauseSeqAtAssign = backlog.PauseSeq
+	return k.v1SetBacklog(ctx, backlog)
 }
 
 // v1PanelSubstitutes lists the panel's substitutes not yet woken or passed
@@ -988,19 +1023,17 @@ func v1PanelSubstitutes(panel types.V1PanelAssignmentState) []string {
 }
 
 // v1SubstitutesWakeable reports whether the panel may still wake a
-// substitute: it waits for its material or verifies it, and its reveals are
-// not open (v1ActivateBackups).
+// substitute: it waits for its material or verifies it. Reveals that end without
+// a majority wake one too (v1PanelNoMajority).
 func v1SubstitutesWakeable(panel types.V1PanelAssignmentState) bool {
-	return (panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL ||
-		panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING) && !panel.EarlyRevealOpen
+	return panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL ||
+		panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING
 }
 
 // v1SyncSubstituteIndex keeps the standing substitutes' obligations in step
 // with the panel (CHAINFIX1, round 1 L2): listed in VerifierTaskIdx while the
-// panel may wake them, released once it cannot (reveals open, the task with
-// the reference group), listed again if a recalled material reopens the
-// commit window. Every change of stage or of the reveal flag calls it, and
-// the genesis import rebuilds the index the same way.
+// panel may wake them, released with the panel. The genesis import rebuilds the
+// index the same way.
 func (k Keeper) v1SyncSubstituteIndex(ctx context.Context, panel types.V1PanelAssignmentState) error {
 	wakeable := v1SubstitutesWakeable(panel)
 	for _, substitute := range v1PanelSubstitutes(panel) {

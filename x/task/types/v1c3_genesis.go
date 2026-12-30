@@ -47,7 +47,7 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 			return fmt.Errorf("V1 panel seat is repeated")
 		}
 		seats[key] = true
-		if int(vote.SeatIndex) >= V1PanelPrimarySeats || (vote.Revealed && len(vote.CommitHash) != Hash32Len) {
+		if int(vote.SeatIndex) >= V1PanelPrimarySeats || (vote.Revealed && len(vote.CommitHash) != Hash32Len && !V1VoteOnMaterial(vote)) {
 			return fmt.Errorf("V1 panel seat index or commit is invalid")
 		}
 		// Package B: on a panel sent to the reference group by a
@@ -143,4 +143,12 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 		}
 	}
 	return nil
+}
+
+// V1VoteOnMaterial reports whether a seat voted by reporting the locked material
+// invalid: it made no commitment and measured nothing.
+func V1VoteOnMaterial(vote V1PanelVoteState) bool {
+	return vote.Revealed && !vote.Missed && len(vote.CommitHash) == 0 &&
+		vote.SampleVerdict == V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT &&
+		vote.BillingCheckVerdict == BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_UNSPECIFIED
 }

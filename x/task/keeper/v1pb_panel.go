@@ -13,10 +13,8 @@ import (
 
 // V1 off-chain wiring, package B (第 9 项): the panel side of a V1
 // "material unavailable" report. Who may report (a seat occupant or a covering
-// reference Verifier), the hand-over to the reference group on
-// WORKER_EVIDENCE_INVALID, the miss of a seat whose BUILDER_UNAVAILABLE report
-// was never ruled on, and the miss of a seat whose WORKER_EVIDENCE_INVALID
-// report the reference group found false.
+// reference Verifier), the vote a WORKER_EVIDENCE_INVALID report is, and the miss
+// of a seat whose BUILDER_UNAVAILABLE report was never ruled on.
 
 func v1DataUnavailableKey(taskKey types.TaskKey, reporter types.AddrKey, stage types.V1DataUnavailableStageV1) collections.Triple[types.Hash32Key, types.AddrKey, uint32] {
 	return collections.Join3(types.Hash32Key(taskKey), reporter, uint32(stage))
@@ -122,12 +120,9 @@ func (k Keeper) v1PanelDataUnavailableReporter(ctx context.Context, taskKey type
 }
 
 // v1PanelOnWorkerEvidenceInvalid implements
-// V1PanelHooks.OnWorkerEvidenceInvalid: the task goes to the reference group
-// (C4 §3.1 分支 2). Unrevealed commits of the other seats are dropped without
-// fault, as for any move to the reference group. The reporter keeps its
-// in-flight slot until the task concludes (audit round 1, 问题 1): a Verifier
-// sending task after task to the reference group is held to its own
-// in-flight cap.
+// V1PanelHooks.OnWorkerEvidenceInvalid: the report is the seat's vote, a
+// HARD_REJECT without a commitment or a measurement (C4 §3.1 分支 2). The other
+// seats go on.
 func (k Keeper) v1PanelOnWorkerEvidenceInvalid(ctx context.Context, taskKey types.TaskKey, reporter string) error {
 	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
 	if err != nil {
@@ -140,31 +135,23 @@ func (k Keeper) v1PanelOnWorkerEvidenceInvalid(ctx context.Context, taskKey type
 	if err != nil {
 		return err
 	}
-	params, _, err := k.v1C3TaskParams(ctx, taskKey)
-	if err != nil {
-		return err
-	}
-	oldDue := panel.NextDueHeight
 	vote, found, err := k.v1GetVote(ctx, panel.TaskId, reporter)
 	if err != nil {
 		return err
 	}
-	hadSlot := found && vote.HoldsInflight
-	if err := k.v1PanelToReference(ctx, &panel, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, params, height); err != nil {
+	if !found || vote.Missed || vote.Revealed || len(vote.CommitHash) != 0 || !v1IsOccupant(panel, vote) {
+		return status.Error(codes.PermissionDenied, "the signer's seat is not open")
+	}
+	vote.Revealed, vote.RevealHeight, vote.SampleVerdict = true, height, types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_HARD_REJECT
+	if err := k.v1ReleaseSeat(ctx, &vote); err != nil {
 		return err
 	}
-	if hadSlot {
-		raw, err := k.v1C3AddrKey("verifier", reporter)
-		if err != nil {
-			return err
-		}
-		if err := k.v1AddInflight(ctx, raw, 1); err != nil {
-			return err
-		}
-		vote.HoldsInflight = true
-		if err := k.v1SetVote(ctx, vote); err != nil {
-			return err
-		}
+	if err := k.v1SetVote(ctx, vote); err != nil {
+		return err
+	}
+	oldDue := panel.NextDueHeight
+	if err := k.v1RefreshRevealOpen(ctx, &panel, height); err != nil {
+		return err
 	}
 	return k.v1SavePanel(ctx, panel, oldDue)
 }
@@ -196,10 +183,6 @@ func (k Keeper) v1PanelOnMaterialRecalled(ctx context.Context, taskKey types.Tas
 	panel.Stage, panel.NextDueHeight, panel.MaterialLockedHeight = types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, 0, 0
 	panel.PrimaryCommitDeadlineHeight, panel.BackupCommitDeadlineHeight, panel.VerifyDeadlineHeight = 0, 0, 0
 	panel.EarlyRevealOpen = false
-	// The reopened commit window may wake substitutes again (CHAINFIX1).
-	if err := k.v1SyncSubstituteIndex(ctx, panel); err != nil {
-		return err
-	}
 	return k.v1SavePanel(ctx, panel, oldDue)
 }
 
@@ -326,18 +309,11 @@ func (k Keeper) v1ChargeDeferredMiss(ctx context.Context, panel types.V1PanelAss
 // most V1MaxDataUnavailableReportsPerTask), called before the panel is
 // released.
 //
-//   - When the reference group concluded PASS, a non-reference seat that
-//     reported WORKER_EVIDENCE_INVALID in the panel stage is charged one miss
-//     (C4 §3.1 分支 2: the evidence was found valid), unless the holder ruled
-//     an infrastructure fault, the outage clock was paused when it reported,
-//     or the audit used outage extension. A backlog pause is no excuse: an
-//     honest report of invalid evidence is upheld by the reference group and
-//     never charged (audit round 1, 问题 1; round 2, N2).
-//   - A BUILDER_UNAVAILABLE report still unruled is counted against its
-//     holder only if it is about the material the panel last verified and
-//     was made at least builder_silent_outage_threshold_blocks before the
-//     conclusion, time enough for a live holder to rule (audit round 1, 问题
-//     4; round 2, N1).
+// A BUILDER_UNAVAILABLE report still unruled is counted against its holder only if
+// it is about the material the panel last verified and was made at least
+// builder_silent_outage_threshold_blocks before the conclusion, time enough for a
+// live holder to rule (audit round 1, 问题 4; round 2, N1). A
+// WORKER_EVIDENCE_INVALID report is a vote and is never charged.
 func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAuditMetaState) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
 	rows, keys, err := k.v1TaskReports(ctx, taskKey)
@@ -352,20 +328,13 @@ func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAud
 	if err != nil {
 		return err
 	}
-	infra, lastLock := false, uint64(0)
+	lastLock := uint64(0)
 	if panel, err := k.V1C3.Panel.Get(ctx, taskKey); err == nil {
-		infra, lastLock = panel.InfraOutageExcused, panel.MaterialLockedHeight
+		lastLock = panel.MaterialLockedHeight
 	} else if !errIsNotFound(err) {
 		return err
 	}
-	var charge []string
 	for index, report := range rows {
-		if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS &&
-			report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_WORKER_EVIDENCE_INVALID &&
-			report.Stage == types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL && !report.ReporterIsReferenceSeat &&
-			!infra && !report.OutagePausedAtReport && meta.OutageExtUsed == 0 {
-			charge = append(charge, report.Reporter)
-		}
 		if report.Reason == types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE && report.ResolvedHeight == 0 &&
 			lastLock != 0 && report.MaterialLockedHeight == lastLock {
 			if due, overflow := checkedHeightAdd(report.ReportHeight, params.Verification.BuilderSilentOutageThresholdBlocks); !overflow && height >= due {
@@ -375,11 +344,6 @@ func (k Keeper) v1DataUnavailableOnClose(ctx context.Context, meta types.TaskAud
 			}
 		}
 		if err := k.V1PB.DataUnavailable.Remove(ctx, keys[index]); err != nil {
-			return err
-		}
-	}
-	for _, verifier := range charge {
-		if _, err := k.v1FaultMiss(ctx, verifier, meta.TaskId, params, height, true); err != nil {
 			return err
 		}
 	}

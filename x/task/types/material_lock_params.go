@@ -20,10 +20,11 @@ const (
 
 	// Recommended values, set by genesis or governance
 	// (WithRecommendedMaterialLock). No Default* value changes.
-	RecommendedMaterialLockRule           = MaterialLockRuleWorker
-	RecommendedMaterialNoProgressBlocks   = uint64(600)
-	RecommendedEscalationExtensionsMax    = uint32(3)
-	RecommendedMaterialFaultMinReferences = uint32(2)
+	RecommendedMaterialLockRule            = MaterialLockRuleWorker
+	RecommendedMaterialNoProgressBlocks    = uint64(600)
+	RecommendedEscalationExtensionsMax     = uint32(3)
+	RecommendedMaterialFaultMinReferences  = uint32(2)
+	RecommendedMaterialLockLifecycleBlocks = uint64(200_000)
 
 	escalationExtensionsMaximum       = uint32(20)
 	materialFaultMinReferencesMinimum = uint32(2)
@@ -43,6 +44,8 @@ func (p TaskParamsV1) WithRecommendedMaterialLock() TaskParamsV1 {
 	v.MaterialNoProgressBlocks = RecommendedMaterialNoProgressBlocks
 	v.EscalationExtensionsMax = RecommendedEscalationExtensionsMax
 	v.MaterialFaultMinReferences = RecommendedMaterialFaultMinReferences
+	// The commit window may run once more under this rule (V1AuditLifecycleFloor).
+	v.MaxAuditLifecycleBlocks = max(v.MaxAuditLifecycleBlocks, RecommendedMaterialLockLifecycleBlocks)
 	return p.WithRecommendedRecheck()
 }
 
