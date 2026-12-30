@@ -195,6 +195,17 @@ func TestFreezeUpgradeWithAPendingPenalty(t *testing.T) {
 	})
 }
 
+// A hit of before that came of a hard reject is hard evidence.
+func TestFreezeUpgradeOfTheHits(t *testing.T) {
+	f := newUpgradeFixture(t, 2, nil)
+	f.hit(t, 1, f.orders[0], nil, true)
+	require.False(t, f.hits(t)[0].HardEvidence)
+	f.upgrade(t)
+	require.True(t, f.hits(t)[0].HardEvidence)
+	f.hit(t, 2, nil, nil, false)
+	require.Len(t, f.pendingEffects(t), 1)
+}
+
 // A batch that was forfeited stays so, with the orders that end in it later.
 func TestFreezeUpgradeAfterAForfeiture(t *testing.T) {
 	f := newUpgradeFixture(t, 3, nil)

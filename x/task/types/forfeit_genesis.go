@@ -6,6 +6,10 @@ import (
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
 
+// ForfeitedRangesMax is how many ranges are kept of a Worker, whatever cheat_tombstone_at is
+// now. The oldest two are joined beyond it.
+const ForfeitedRangesMax = int(cheatTombstoneAtMaximum)
+
 // validateForfeits checks the penalties under freeze_rule 1: the one of a Worker that is
 // executed, what the executed ones cover, and the hits they are for.
 func validateForfeits(gs GenesisState, rows FreezeGenesisState) error {
@@ -15,7 +19,7 @@ func validateForfeits(gs GenesisState, rows FreezeGenesisState) error {
 		if err := addWorker(seen, "freeze.forfeited_through", i, row.Worker); err != nil {
 			return err
 		}
-		if len(row.Ranges) == 0 || len(row.Ranges) > int(cheatTombstoneAtMaximum) {
+		if len(row.Ranges) == 0 || len(row.Ranges) > ForfeitedRangesMax {
 			return fmt.Errorf("freeze.forfeited_through[%d] has no range or too many", i)
 		}
 		last := uint64(0)

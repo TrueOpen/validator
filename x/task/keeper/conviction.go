@@ -264,12 +264,36 @@ func (k Keeper) renameIncident(ctx context.Context, worker types.AddrKey, from, 
 // mergeHit adds what one more record of an incident stands for.
 func mergeHit(hit *types.SporadicHitEntryV1, other types.SporadicHitEntryV1) {
 	hit.HardEvidence = hit.HardEvidence || other.HardEvidence
+	if len(hit.OriginTaskId) == 0 {
+		hit.OriginTaskId, hit.TriggerPeriod = v1CloneBytes(other.OriginTaskId), other.TriggerPeriod
+	}
 	for _, taskID := range other.ProbeTaskIds {
 		hit.ProbeTaskIds = withTaskID(hit.ProbeTaskIds, taskID)
 	}
 	if other.Consumed && !hit.Consumed {
 		hit.Consumed, hit.ReviewCaseId = true, other.ReviewCaseId
 	}
+}
+
+// hitPeriod is the settlement period of the first act that a hit stands for.
+func (k Keeper) hitPeriod(ctx context.Context, hit types.SporadicHitEntryV1, params types.TaskParamsV1) (uint64, error) {
+	first := hit.TriggerPeriod
+	if len(hit.OriginTaskId) == 0 {
+		var err error
+		if first, _, err = k.periodOf(ctx, hit.Height, params); err != nil {
+			return 0, err
+		}
+	}
+	for _, taskID := range hit.ProbeTaskIds {
+		meta, err := k.V1.AuditMeta.Get(ctx, types.NewTaskKey(taskID))
+		if err != nil && !errIsNotFound(err) {
+			return 0, err
+		}
+		if err == nil {
+			first = min(first, meta.DispatchPeriod)
+		}
+	}
+	return first, nil
 }
 
 // withTaskID enters a task into a list in ascending order.

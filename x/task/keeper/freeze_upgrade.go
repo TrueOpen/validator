@@ -61,7 +61,7 @@ func (k Keeper) EnableFreezeRule(ctx context.Context, params types.TaskParamsV1)
 		return err
 	}
 	for _, step := range []func(context.Context, types.TaskParamsV1, uint64) error{
-		k.convertBatches, k.convertEscalations, k.convertPenalties, k.convertRechecks, k.convertWaitingReleases,
+		k.convertBatches, k.convertEscalations, k.convertHits, k.convertPenalties, k.convertRechecks, k.convertWaitingReleases,
 	} {
 		if err := step(ctx, params, height); err != nil {
 			return err
@@ -268,6 +268,28 @@ func (k Keeper) convertPenalties(ctx context.Context, params types.TaskParamsV1,
 			return err
 		}
 		if err := k.suspendEscalation(ctx, worker, height); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// convertHits marks the hits that came of a hard reject.
+func (k Keeper) convertHits(ctx context.Context, _ types.TaskParamsV1, _ uint64) error {
+	states, err := collectMapValues(ctx, k.V1C2.SporadicHits)
+	if err != nil {
+		return err
+	}
+	for _, state := range states {
+		worker, err := k.v1WorkerKey(state.Worker)
+		if err != nil {
+			return err
+		}
+		for i := range state.Hits {
+			// Only an escalation, which begins with a hard reject, names its order.
+			state.Hits[i].HardEvidence = len(state.Hits[i].OriginTaskId) != 0
+		}
+		if err := k.V1C2.SporadicHits.Set(ctx, worker, state); err != nil {
 			return err
 		}
 	}

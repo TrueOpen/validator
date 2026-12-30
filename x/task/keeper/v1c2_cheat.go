@@ -553,7 +553,7 @@ func (k Keeper) v1DueEffect(ctx context.Context, key collections.Pair[uint64, ui
 	if err != nil || penaltyDueAt(effect) != key.K1() || effect.LockReleased {
 		return err
 	}
-	if params, err := k.Params.Get(ctx); err != nil {
+	if params, err := k.Params.Get(withoutGas(ctx)); err != nil {
 		return err
 	} else if params.Verification.FreezeOn() {
 		return k.duePenalty(ctx, effect, params, height)
@@ -1077,7 +1077,7 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 		}
 		effect.BrakeWithheld, effect.BrakeReleased = false, true
 		if freezes && !effect.ManualHold {
-			if err := k.requeuePenalty(ctx, effect, height); err != nil {
+			if err := k.requeuePenalty(ctx, effect, true, height); err != nil {
 				return 0, err
 			}
 			continue

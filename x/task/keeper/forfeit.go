@@ -86,6 +86,11 @@ func (k Keeper) auditRecordHeight(ctx context.Context, taskKey types.TaskKey) (u
 
 // openAdvances lists the periods of a range for whose audits the pool is still owed.
 func (k Keeper) openAdvances(ctx context.Context, worker types.AddrKey, first, last uint64) ([]types.WorkerPeriodAuditSubsidyState, uint64, error) {
+	return k.openAdvancesUpTo(ctx, worker, first, last, ^uint64(0))
+}
+
+// openAdvancesUpTo stops at the period with which amount is reached.
+func (k Keeper) openAdvancesUpTo(ctx context.Context, worker types.AddrKey, first, last, amount uint64) ([]types.WorkerPeriodAuditSubsidyState, uint64, error) {
 	var rows []types.WorkerPeriodAuditSubsidyState
 	owed := uint64(0)
 	if first > last {
@@ -98,7 +103,7 @@ func (k Keeper) openAdvances(ctx context.Context, worker types.AddrKey, first, l
 				return false, err
 			}
 			rows, owed = append(rows, row), saturatingAdd(owed, open)
-			return false, nil
+			return owed > amount, nil
 		})
 	return rows, owed, err
 }
@@ -115,7 +120,7 @@ func openAdvance(row types.WorkerPeriodAuditSubsidyState) (uint64, error) {
 // repayAdvances books up to amount as repaid, the oldest period first. It returns what it
 // booked and the first period that is not repaid in full. The caller moves the coins.
 func (k Keeper) repayAdvances(ctx context.Context, worker types.AddrKey, first, last, amount uint64) (booked, next uint64, err error) {
-	rows, _, err := k.openAdvances(ctx, worker, first, last)
+	rows, _, err := k.openAdvancesUpTo(ctx, worker, first, last, amount)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -266,7 +271,7 @@ func (k Keeper) startPenalty(ctx context.Context, worker types.AddrKey, effect t
 	if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
 		return err
 	}
-	if first, last, err = k.coverOrders(ctx, worker, effect, first, last, params); err != nil {
+	if first, last, err = k.coverOrders(ctx, worker, effect, first, last); err != nil {
 		return err
 	}
 	if err := k.Freeze.Forfeit.Set(ctx, worker, types.WorkerForfeitState{
@@ -310,11 +315,21 @@ func (k Keeper) offencePeriods(ctx context.Context, worker types.AddrKey, effect
 			counted[id] = true
 		}
 		for _, hit := range hits.Hits {
-			// One that probes stand for has no period of its own.
-			if counted[hit.IncidentId] && len(hit.OriginTaskId) != 0 {
-				first = min(first, hit.TriggerPeriod)
+			if !counted[hit.IncidentId] {
+				continue
 			}
+			period, err := k.hitPeriod(ctx, hit, params)
+			if err != nil {
+				return 0, 0, err
+			}
+			first = min(first, period)
 		}
+	}
+	// A second hard reject convicts together with the one that is looked into.
+	if escalation, active, err := k.v1Escalation(ctx, worker); err != nil {
+		return 0, 0, err
+	} else if active && escalation.StartedHeight <= effect.ConfirmedHeight {
+		first = min(first, escalation.TriggerPeriod)
 	}
 	last, _, err = k.periodOf(ctx, height, params)
 	return first, max(first, last), err
@@ -322,7 +337,7 @@ func (k Keeper) offencePeriods(ctx context.Context, worker types.AddrKey, effect
 
 // coverOrders enters the orders up to the confirmation as forfeited. A penalty that covers
 // no more than an earlier one adds its periods to that entry.
-func (k Keeper) coverOrders(ctx context.Context, worker types.AddrKey, effect types.PendingCheatEffectState, first, last uint64, params types.TaskParamsV1) (uint64, uint64, error) {
+func (k Keeper) coverOrders(ctx context.Context, worker types.AddrKey, effect types.PendingCheatEffectState, first, last uint64) (uint64, uint64, error) {
 	row, err := k.Freeze.ForfeitedThrough.Get(ctx, worker)
 	if err != nil && !errIsNotFound(err) {
 		return 0, 0, err
@@ -339,7 +354,7 @@ func (k Keeper) coverOrders(ctx context.Context, worker types.AddrKey, effect ty
 		covered, rest = joinRanges(rest[0], covered), rest[1:]
 	}
 	ranges = append(append(ranges, covered), rest...)
-	for len(ranges) > int(max(params.Verification.CheatTombstoneAt, 1)) {
+	for len(ranges) > types.ForfeitedRangesMax {
 		ranges = append([]types.WorkerForfeitedRangeV1{joinRanges(ranges[0], ranges[1])}, ranges[2:]...)
 	}
 	row.Ranges = ranges
@@ -873,11 +888,8 @@ func (k Keeper) endPenaltyWait(ctx context.Context, effect types.PendingCheatEff
 	}
 	running := err == nil
 	if running && effect.Executing {
-		failed, err := k.sortFailures(ctx, worker, forfeitSweep)
-		if err != nil {
-			return err
-		}
-		if row.Phase == forfeitBond || (row.Cursor.Stage == sweepCaseOrders && !failed) {
+		// Orders that keep failing stay covered, and are tried again without the penalty.
+		if row.Phase == forfeitBond || row.Cursor.Stage == sweepCaseOrders {
 			return k.finishPenalty(ctx, worker, effect, row, 0, true, height)
 		}
 	}
@@ -894,15 +906,27 @@ func (k Keeper) endPenaltyWait(ctx context.Context, effect types.PendingCheatEff
 
 // applyPenalty lets go of what keeps a penalty from its execution at the end of the block.
 func (k Keeper) applyPenalty(ctx context.Context, effect types.PendingCheatEffectState, height uint64) error {
+	stopped, err := k.v1EffectFrozen(ctx, effect)
+	if err != nil {
+		return err
+	}
+	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
+		// What becomes of the brake is nothing to it any more.
+		if err := k.V1C2.PendingByBrake.Remove(ctx, collections.Join3(types.Hash32Key(effect.ModelId), effect.BrakePeriod, effect.EffectId)); err != nil {
+			return err
+		}
+	}
 	effect.ManualHold, effect.HeldByAddress, effect.Extended = false, "", false
 	effect.BrakeWithheld, effect.BrakeReleased = false, true
-	return k.requeuePenalty(ctx, effect, height)
+	return k.requeuePenalty(ctx, effect, stopped, height)
 }
 
 // requeuePenalty enters a penalty as due again. The time it has waited starts over with the
-// next thing that stops it.
-func (k Keeper) requeuePenalty(ctx context.Context, effect types.PendingCheatEffectState, height uint64) error {
-	if effect.HoldUsed {
+// next thing that stops it, unless it was not stopped: one that only fails keeps its limit.
+func (k Keeper) requeuePenalty(ctx context.Context, effect types.PendingCheatEffectState, stopped bool, height uint64) error {
+	if !stopped {
+		// The time goes on.
+	} else if effect.HoldUsed {
 		// It cannot be held twice; the height tells since when it was.
 		effect.WaitingSinceHeight = height
 	} else {

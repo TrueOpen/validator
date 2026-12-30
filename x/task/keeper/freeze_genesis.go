@@ -3,6 +3,7 @@ package keeper
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"cosmossdk.io/collections"
 	sdkmath "cosmossdk.io/math"
@@ -258,6 +259,11 @@ func (k Keeper) initFreezeGenesis(ctx context.Context, genesis types.GenesisStat
 			return err
 		}
 	}
+	for _, row := range rows.ForfeitedThrough {
+		if err := k.importUnforfeited(ctx, row); err != nil {
+			return err
+		}
+	}
 	if err := k.checkPenaltiesFrozen(ctx, genesis); err != nil {
 		return err
 	}
@@ -333,6 +339,62 @@ func (k Keeper) importFreeze(ctx context.Context, row types.WorkerFreezeState, c
 	}
 	// Looked at in the first block, which finds the next point in time itself.
 	return k.setFreezeWake(ctx, worker, max(clock.RunMs, 1))
+}
+
+// importUnforfeited lists the orders that failed to be forfeited, when the penalty that
+// covers them is over. While one is executed its sweep begins again and finds them.
+func (k Keeper) importUnforfeited(ctx context.Context, row types.WorkerForfeitedThroughState) error {
+	worker, err := k.v1WorkerKey(row.Worker)
+	if err != nil {
+		return err
+	}
+	if running, err := k.Freeze.Forfeit.Has(ctx, worker); err != nil || running {
+		return err
+	}
+	var tasks []types.TaskKey
+	periods, err := firstPairSuffixes(ctx, k.Freeze.FundsBatch, worker, math.MaxInt)
+	if err != nil {
+		return err
+	}
+	for _, period := range periods {
+		if err := k.WorkerBatchTaskIndex.Walk(ctx, collections.NewSuperPrefixedTripleRange[types.AddrKey, uint64, types.TaskKey](worker, period),
+			func(key collections.Triple[types.AddrKey, uint64, types.TaskKey]) (bool, error) {
+				tasks = append(tasks, v1CloneBytes(key.K3()))
+				return false, nil
+			}); err != nil {
+			return err
+		}
+	}
+	held, err := k.heldPayAfter(ctx, worker, nil, math.MaxInt)
+	if err != nil {
+		return err
+	}
+	for _, pay := range held {
+		tasks = append(tasks, types.NewTaskKey(pay.TaskId))
+	}
+	for _, taskKey := range tasks {
+		money, found, err := k.orderMoneyOf(ctx, taskKey)
+		if err != nil {
+			return err
+		}
+		if !found || (money.status != payBatchDue && money.status != payLateDue && money.status != payReleased) {
+			continue
+		}
+		recorded, err := k.orderMoneyRecordHeight(ctx, money)
+		if err != nil {
+			return err
+		}
+		if _, covered, err := k.forfeitedRange(ctx, worker, recorded); err != nil || !covered {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if err := k.Freeze.SortFailed.Set(ctx, collections.Join3(worker, uint32(forfeitSweep), types.Hash32Key(taskKey))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // importReviews stores the review cases and rebuilds their derived rows. Every order that a

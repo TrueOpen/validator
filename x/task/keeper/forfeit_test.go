@@ -60,7 +60,11 @@ func (f *rcFixture) executed(t *testing.T) {
 }
 
 func (f *rcFixture) resolvePenalty(id uint64, action types.PendingCheatResolutionActionV1) error {
-	_, err := f.server.ResolvePendingCheatEffect(f.at(int64(f.last)), &types.MsgResolvePendingCheatEffect{
+	return f.resolvePenaltyAt(id, action, f.last)
+}
+
+func (f *rcFixture) resolvePenaltyAt(id uint64, action types.PendingCheatResolutionActionV1, height uint64) error {
+	_, err := f.server.ResolvePendingCheatEffect(f.at(int64(height)), &types.MsgResolvePendingCheatEffect{
 		EffectIds: []uint64{id}, Action: action, Reason: "review", Authority: f.authority,
 	})
 	return err
@@ -333,6 +337,145 @@ func TestPenaltyThatDoesNotStartIsWithdrawn(t *testing.T) {
 	require.Equal(t, 3*v1WorkerNet, f.st.earnings[f.worker])
 }
 
+// An order that keeps failing holds the bond up no longer than penalty_lock_max_blocks. It
+// stays covered and is forfeited when it can be, also after an import.
+func TestPenaltyWithAnOrderThatFails(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.passes(t, f.origin, c3Pass())
+	effect := f.cheat(t, f.orders[0])
+	f.run(t, effect.ExecuteAtHeight-1)
+	key := types.NewTaskKey(f.orders[1])
+	member, err := f.keeper.WorkerBatchTask.Get(f.ctx, key)
+	require.NoError(t, err)
+	broken := member
+	broken.WorkerNet = shared.NewAmount(1 << 50)
+	require.NoError(t, f.keeper.WorkerBatchTask.Set(f.ctx, key, broken))
+	for i := 0; i < 20; i++ {
+		f.last++
+		ctx := f.at(int64(f.last))
+		if _, running := f.forfeit(t); !running {
+			require.NoError(t, f.keeper.duePenalty(ctx, f.pendingEffects(t)[0], f.v1Params, f.last))
+		}
+		require.NoError(t, f.keeper.sweepFrozenOrders(ctx, f.last, 100))
+	}
+	row, running := f.forfeit(t)
+	require.True(t, running)
+	require.Equal(t, forfeitOrders, row.Phase, "the bond waits for the order")
+	require.Equal(t, sweepCaseOrders, row.Cursor.Stage)
+	require.Equal(t, payForfeited, f.pay(t, f.orders[0]))
+
+	waiting := f.pendingEffects(t)[0]
+	end := v1WaitEnd(waiting, f.v1Params.Verification)
+	require.NoError(t, f.keeper.endPenaltyWait(f.at(int64(end)), waiting, end))
+	require.Empty(t, f.pendingEffects(t), "the bond is let go of")
+	require.NoError(t, f.keeper.WorkerBatchTask.Set(f.ctx, key, member))
+	failed := func() bool {
+		any, err := f.keeper.sortFailures(f.ctx, f.workerKey(t), forfeitSweep)
+		require.NoError(t, err)
+		return any
+	}
+	require.True(t, failed())
+	require.NoError(t, f.keeper.Freeze.SortFailed.Clear(f.ctx, nil))
+	f.requireFreezeRoundTrip(t, "given up")
+	require.True(t, failed(), "the import finds it again")
+	f.allFinal(t)
+	require.False(t, failed())
+	require.Equal(t, payForfeited, f.pay(t, f.orders[1]))
+	require.Zero(t, f.st.earnings[f.worker])
+}
+
+// The pool is repaid from the first act on: a probe, the first of two hard rejects.
+func TestPenaltyRepaysFromTheFirstAct(t *testing.T) {
+	at := func(t *testing.T) (*rcFixture, uint64) {
+		f := newFreezeFixture(t, 2, nil)
+		return f, 5 * f.v1Params.Verification.BatchSettlementPeriodBlocks
+	}
+	first := func(t *testing.T, f *rcFixture, effect types.PendingCheatEffectState, height uint64) uint64 {
+		period, last, err := f.keeper.offencePeriods(f.ctx, f.workerKey(t), effect, f.v1Params, height)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, last, period)
+		return period
+	}
+	t.Run("a probe", func(t *testing.T) {
+		f, height := at(t)
+		f.last = height
+		f.hit(t, 1, nil, nil, false)
+		now, _, err := f.keeper.periodOf(f.ctx, height, f.v1Params)
+		require.NoError(t, err)
+		require.NotZero(t, now)
+		effect := types.PendingCheatEffectState{TriggerPeriod: now + 1, IncidentIds: []uint64{1}, ConfirmedHeight: height}
+		require.Equal(t, now, first(t, f, effect, height), "a hit has the period of its height")
+		f.hit(t, 1, nil, [][]byte{f.orders[0]}, false)
+		f.changeMeta(t, f.orders[0], func(meta *types.TaskAuditMetaState) { meta.DispatchPeriod = now - 1 })
+		require.Equal(t, now-1, first(t, f, effect, height), "or of the first probe")
+		effect.IncidentIds = nil
+		require.Equal(t, now+1, first(t, f, effect, height))
+	})
+	t.Run("the first hard reject", func(t *testing.T) {
+		f, height := at(t)
+		f.passes(t, f.origin, c3Pass())
+		escalation := f.escalate(t)
+		effect := types.PendingCheatEffectState{TriggerPeriod: escalation.TriggerPeriod + 1, ConfirmedHeight: escalation.StartedHeight}
+		require.Equal(t, escalation.TriggerPeriod, first(t, f, effect, height))
+		effect.ConfirmedHeight--
+		require.Equal(t, escalation.TriggerPeriod+1, first(t, f, effect, height), "one that began after it is not part of it")
+	})
+}
+
+// What is repaid is paid with the periods it takes, however many are owed for.
+func TestAdvancesAreRepaidInOrder(t *testing.T) {
+	f := newFreezeFixture(t, 1, nil)
+	for period := uint64(0); period < 5; period++ {
+		f.advance(t, period, 10)
+	}
+	rows, _, err := f.keeper.openAdvancesUpTo(f.ctx, f.workerKey(t), 0, 4, 25)
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "no more rows are read than it takes")
+	booked, next, err := f.keeper.repayAdvances(f.ctx, f.workerKey(t), 0, 4, 20)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{20, 2}, []uint64{booked, next})
+	booked, next, err = f.keeper.repayAdvances(f.ctx, f.workerKey(t), next, 4, 100)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{30, 5}, []uint64{booked, next})
+}
+
+// APPLY goes before the brake, and does not give a penalty that only fails more time.
+func TestApplyingAPenalty(t *testing.T) {
+	const apply = types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY
+	f := newFreezeFixture(t, 2, nil)
+	f.passes(t, f.origin, c3Pass())
+	effect := f.cheat(t, f.orders[0])
+	effect.BrakePeriod, effect.BrakeWithheld = 7, true
+	require.NoError(t, f.keeper.V1C2.PendingEffect.Set(f.ctx, effect.EffectId, effect))
+	require.NoError(t, f.keeper.V1C2.PendingByBrake.Set(f.ctx, collections.Join3(types.Hash32Key(f.modelID), uint64(7), effect.EffectId)))
+	require.NoError(t, f.keeper.applyPenalty(f.at(int64(f.last)), effect, f.last))
+	resolved, err := f.keeper.v1ResolveBrakeEffects(f.at(int64(f.last)), f.modelID, 7, false, f.last, 10)
+	require.NoError(t, err)
+	require.Zero(t, resolved)
+	require.Len(t, f.pendingEffects(t), 1, "the brake does not withdraw it")
+
+	require.NoError(t, f.keeper.V1C2.PendingEffectDue.Clear(f.ctx, nil))
+	require.NoError(t, f.keeper.penaltyFailed(f.at(int64(f.last)), f.v1Params.Verification, f.pendingEffects(t)[0], f.last))
+	since := f.pendingEffects(t)[0].WaitingSinceHeight
+	require.Equal(t, f.last, since)
+	require.NoError(t, f.keeper.applyPenalty(f.at(int64(f.last+50)), f.pendingEffects(t)[0], f.last+50))
+	require.Equal(t, since, f.pendingEffects(t)[0].WaitingSinceHeight)
+	require.NoError(t, f.resolvePenaltyAt(effect.EffectId, apply, effect.ExecuteAtHeight))
+	require.Equal(t, since, f.pendingEffects(t)[0].WaitingSinceHeight)
+}
+
+// The ranges are not joined because cheat_tombstone_at was lowered.
+func TestForfeitedRangesOutliveTheParameter(t *testing.T) {
+	f := newFreezeFixture(t, 1, func(v *types.VerificationParamsV1) { v.CheatTombstoneAt = 1 })
+	for i := uint64(1); i <= 4; i++ {
+		_, _, err := f.keeper.coverOrders(f.ctx, f.workerKey(t), types.PendingCheatEffectState{Worker: f.worker, ConfirmedHeight: 100 * i}, i, i)
+		require.NoError(t, err)
+		through, err := f.keeper.Freeze.ForfeitedThrough.Get(f.ctx, f.workerKey(t))
+		require.NoError(t, err)
+		require.Len(t, through.Ranges, min(int(i), types.ForfeitedRangesMax))
+	}
+}
+
 // ---- sporadic hits and conviction cases --------------------------------------------------------
 
 func (f *rcFixture) hit(t *testing.T, incident uint64, origin []byte, probes [][]byte, hard bool) {
@@ -380,6 +523,49 @@ func TestHitsWithHardEvidenceConvict(t *testing.T) {
 	require.Equal(t, []uint64{1, 7}, f.pendingEffects(t)[0].IncidentIds)
 	f.withdraw(t, f.pendingEffects(t)[0])
 	require.NotContains(t, f.uses(t, f.orders[1]), evidencePenalty)
+}
+
+// Two records of an incident are one hit with the evidence of both.
+func TestRecordsOfAnIncidentAreMerged(t *testing.T) {
+	f := newFreezeFixture(t, 3, nil)
+	f.hit(t, 1, nil, [][]byte{f.orders[1]}, false)
+	f.hit(t, 1, f.orders[0], [][]byte{f.orders[2]}, true)
+	hits := f.hits(t)
+	require.Len(t, hits, 1)
+	require.Equal(t, f.orders[0], hits[0].OriginTaskId)
+	require.True(t, hits[0].HardEvidence)
+	require.Len(t, hits[0].ProbeTaskIds, 2)
+}
+
+// A full ledger gives up the oldest hit that nothing is about.
+func TestFullLedgerKeepsTheHitsInUse(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.hit(t, 1, nil, nil, false)
+	f.hit(t, 2, nil, nil, false)
+	require.Equal(t, []uint64{1, 2}, f.review(t, 1).IncidentIds)
+	fill := func(first uint64) {
+		state, err := f.keeper.V1C2.SporadicHits.Get(f.ctx, f.workerKey(t))
+		require.NoError(t, err)
+		state.Hits = state.Hits[:2]
+		for id := first; len(state.Hits) < types.V1HitEntriesMax; id++ {
+			state.Hits = append(state.Hits, types.SporadicHitEntryV1{IncidentId: id, ModelId: f.modelID, Height: f.last, Consumed: true})
+		}
+		require.NoError(t, f.keeper.V1C2.SporadicHits.Set(f.ctx, f.workerKey(t), state))
+	}
+	fill(10)
+	f.hit(t, 90, nil, nil, false)
+	hits := f.hits(t)
+	require.Len(t, hits, types.V1HitEntriesMax)
+	require.Equal(t, []uint64{1, 2, 11}, []uint64{hits[0].IncidentId, hits[1].IncidentId, hits[2].IncidentId})
+
+	review := f.review(t, 1)
+	fill(10)
+	for _, hit := range f.hits(t)[2:] {
+		review.IncidentIds = append(review.IncidentIds, hit.IncidentId)
+	}
+	require.NoError(t, f.keeper.Freeze.Review.Set(f.ctx, 1, review))
+	f.hit(t, 90, nil, nil, false)
+	require.Len(t, f.hits(t), types.V1HitEntriesMax+1)
 }
 
 func TestGrayHitsOpenAConvictionCase(t *testing.T) {
@@ -504,6 +690,22 @@ func TestEvidenceIsKeptAfterItsLastUse(t *testing.T) {
 	require.True(t, keeps(f.last+501))
 	require.False(t, keeps(f.last+1_001))
 	require.Empty(t, f.uses(t, bytes32(0x99)), "an order the chain does not know")
+}
+
+// An order that is paid is kept as long as another one of its batch is not at its end.
+func TestEvidenceIsKeptForTheBatch(t *testing.T) {
+	f := newFreezeFixture(t, 2, nil)
+	f.freezeNow(t)
+	f.passes(t, f.origin, c3Pass())
+	f.expire(t)
+	f.until(t, "not paid", func() bool { return f.pay(t, f.origin) == payPaid })
+	f.run(t, f.last+3)
+	require.Equal(t, payReviewHeld, f.pay(t, f.orders[0]))
+	require.Contains(t, f.uses(t, f.origin), evidenceUnpaid)
+	f.decide(t, reviewPay, f.orders...)
+	f.allFinal(t)
+	f.settled(t)
+	require.NotContains(t, f.uses(t, f.origin), evidenceUnpaid)
 }
 
 func (f *rcFixture) batchForfeited(t *testing.T) uint64 {

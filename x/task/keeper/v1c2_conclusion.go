@@ -563,7 +563,10 @@ func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParams
 	}
 	if len(kept) >= types.V1HitEntriesMax {
 		oldest := slices.IndexFunc(kept, func(seen types.SporadicHitEntryV1) bool { return !used[seen.IncidentId] })
-		kept = slices.Delete(kept, max(oldest, 0), max(oldest, 0)+1)
+		// One that a case or a penalty is about is never given up.
+		if oldest >= 0 {
+			kept = slices.Delete(kept, oldest, oldest+1)
+		}
 	}
 	hit.OriginTaskId, hit.ModelId = append([]byte(nil), hit.OriginTaskId...), append([]byte(nil), hit.ModelId...)
 	hit.Height = height

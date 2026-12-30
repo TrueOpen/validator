@@ -76,10 +76,17 @@ func (k Keeper) evidenceUses(ctx context.Context, taskKey types.TaskKey) ([]type
 	return uses, nil
 }
 
-// orderUnpaid reports an order whose batch or own pay is not at its end.
+// orderUnpaid reports an order whose own pay is not at its end, or that of another one of
+// its batch.
 func (k Keeper) orderUnpaid(ctx context.Context, taskKey types.TaskKey) (bool, error) {
-	if _, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey); err != nil || (found && !workerBatchEnded(batch.Status)) {
-		return err == nil, err
+	_, _, key, found, err := k.workerBatchOfTask(ctx, taskKey)
+	if err != nil {
+		return false, err
+	}
+	if found {
+		if funds, err := k.Freeze.FundsBatch.Has(ctx, key); err != nil || funds {
+			return funds, err
+		}
 	}
 	if on, err := k.settlementHoldsWorkerNet(ctx, taskKey); err != nil || !on {
 		return false, err
@@ -230,8 +237,21 @@ func (k Keeper) advancesInUse(ctx context.Context, worker types.AddrKey, period 
 	if pending, err := k.hasPendingPenalty(ctx, worker); err != nil || pending {
 		return pending, err
 	}
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return false, err
+	}
+	if escalation, active, err := k.v1Escalation(ctx, worker); err != nil || (active && escalation.TriggerPeriod <= period) {
+		return err == nil, err
+	}
 	hits, err := k.hitsInUse(ctx, worker)
-	return slices.ContainsFunc(hits, func(hit types.SporadicHitEntryV1) bool {
-		return len(hit.OriginTaskId) != 0 && hit.TriggerPeriod <= period
-	}), err
+	if err != nil {
+		return false, err
+	}
+	for _, hit := range hits {
+		if first, err := k.hitPeriod(ctx, hit, params); err != nil || first <= period {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
