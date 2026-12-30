@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,76 @@ func TestGenesisSeedStartsAChainWithCustody(t *testing.T) {
 			require.True(t, application.BankKeeper.GetAllBalances(ctx, address).IsZero())
 		}
 	}
+}
+
+// The models of a mainnet can be ordered from its first day: governance would need its
+// voting period and the wait of the timelock to give them an audit configuration.
+func TestGenesisSeedModelsHaveTheirAuditConfiguration(t *testing.T) {
+	const chainID = "trueopen-testnet-2"
+	start := time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC)
+	application := newSeedApp(t, chainID)
+	document, validator := economicsDocument(t, application, chainID, start)
+	seed := newEconomicsSeed()
+	seed.VrfKeys = []genesisSeedVrfKey{{
+		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
+	}}
+	seed.AccountBalance = 0
+	for _, repo := range []string{"owner/a", "owner/b", "owner/a"} {
+		model := newGenesisSeedTestModel(newAddress())
+		model.Profile.Source.RepoId, model.Profile.Source.SourceUri = repo, "hf://"+repo+"@"+model.Profile.Source.Revision
+		model.Profile.RegistrationFee.Amount = 0
+		model.AuditConfig = json.RawMessage(`{"floor_tier_amount":{"atomic_units":"0"},"v1_audit_material_supported":true}`)
+		seed.Models = append(seed.Models, model)
+	}
+	seed.Models[1].AuditConfig = nil
+
+	var read genesisSeedModel
+	require.NoError(t, json.Unmarshal([]byte(`{"proposer_address":"p","profile_version":1,"audit_config":{"floor_tier_amount":{}}}`), &read))
+	require.JSONEq(t, `{"floor_tier_amount":{}}`, string(read.AuditConfig), "a seed file has it next to the fields of the profile")
+
+	refused := seed
+	refused.Models = slices.Clone(seed.Models)
+	refused.Models[0].AuditConfig = json.RawMessage(`{"model_id":"AQ=="}`)
+	_, err := applyGenesisSeed(application.AppCodec(), document, refused)
+	require.ErrorContains(t, err, "models[0].audit_config: leave model_id out")
+
+	twice := seed
+	second := seed.Models[0]
+	second.Profile.PreviousProfileVersion = second.Profile.ProfileVersion
+	second.Profile.ProfileVersion++
+	second.AuditConfig = json.RawMessage(`{"floor_tier_amount":{"atomic_units":"1"},"v1_audit_material_supported":true}`)
+	twice.Models = append(slices.Clone(seed.Models), second)
+	_, err = applyGenesisSeed(application.AppCodec(), document, twice)
+	require.ErrorContains(t, err, "models[3].audit_config: an earlier profile version of the model has one")
+
+	seeded, err := applyGenesisSeed(application.AppCodec(), document, seed)
+	require.NoError(t, err)
+	var decoded struct {
+		AppState json.RawMessage `json:"app_state"`
+	}
+	require.NoError(t, json.Unmarshal(seeded, &decoded))
+	_, err = application.InitChain(&abci.RequestInitChain{
+		ChainId: chainID, Time: start, InitialHeight: 1, ConsensusParams: simtestutil.DefaultConsensusParams, AppStateBytes: decoded.AppState,
+	})
+	require.NoError(t, err)
+	ctx := application.GetContextForFinalizeBlock(nil)
+	require.True(t, application.BankKeeper.GetSupply(ctx, hubtypes.DefaultBusinessDenom).IsZero(), "the first coin comes from the members")
+	for i, model := range seed.Models {
+		id, err := genesisSeedModelID(chainID, model)
+		require.NoError(t, err)
+		state, err := application.HubKeeper.GetModel(ctx, id)
+		require.NoError(t, err)
+		require.EqualValues(t, start.Unix(), state.StatusSinceTime)
+		config, found, err := application.HubKeeper.GetModelAuditConfig(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, i != 1, found)
+		if found {
+			require.True(t, config.V1AuditMaterialSupported)
+		}
+	}
+	shield, err := application.ShieldKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.True(t, shield.ShieldPaused)
 }
 
 // The same seed under a mainnet name is checked as that of a mainnet: it needs the rules

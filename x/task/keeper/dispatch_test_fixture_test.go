@@ -110,13 +110,17 @@ type dispatchTestHub struct {
 	reserveFailure  bool
 	fatalBucketTask []byte
 	faultFailure    bool
-	queryMaxBytes   uint64
-	bondStatus      hubtypes.ServiceBondStatus
-	availableBond   *uint64
+	// faultBalance, when set, is what the Builder account can still pay for faults.
+	faultBalance  *uint64
+	queryMaxBytes uint64
+	bondStatus    hubtypes.ServiceBondStatus
+	availableBond *uint64
 	// Worker bond rules: pause reasons of the winner's bond, the terms the
 	// Hub parameters carry, and the quota ledger a reservation is booked in.
 	pauseReasons uint32
-	quotaTerms   hubtypes.WorkerQuotaTerms
+	// pendingUnbonding is the bond the winner is unbonding.
+	pendingUnbonding uint64
+	quotaTerms       hubtypes.WorkerQuotaTerms
 	// waivedBond is the bond the Hub credits every node with; withdrawn lists operators
 	// whose support of the model has ended.
 	waivedBond uint64
@@ -129,6 +133,14 @@ type dispatchTestHub struct {
 	// reports for an operator; noBond lists operators without a bond row.
 	effectiveBonds map[string]uint64
 	noBond         map[string]bool
+	// inflight is the open duties GetServiceBond reports. With reservePerDuty set, each
+	// of them, and each reservation made since, takes that much of the available bond.
+	inflight       uint32
+	reservePerDuty uint64
+	// unstakedCap is dispatch_weight.unstaked_inflight_cap where it is set.
+	unstakedCap uint32
+	// ineligibleCounts lists the Workers a refused record was counted against.
+	ineligibleCounts []string
 	// attemptFacts records what RecordDispatchAttempts received.
 	attemptFacts []hubtypes.DispatchAttemptsFact
 }
@@ -138,12 +150,20 @@ func (h *dispatchTestHub) RecordDispatchAttempts(_ context.Context, fact hubtype
 	return nil
 }
 
+func (h *dispatchTestHub) RecordDispatchIneligible(_ context.Context, operator string, _ []byte, _ uint64) error {
+	h.ineligibleCounts = append(h.ineligibleCounts, operator)
+	return nil
+}
+
 func (h *dispatchTestHub) GetHubParams(ctx sdk.Context) hubtypes.HubParamsSnapshot {
 	params := h.internalStubHubKeeper.GetHubParams(ctx)
 	params.EpochLengthBlocks = 120
 	params.BusinessDenom = dispatchTestDenom
 	params.WorkerQuota = h.quotaTerms
 	params.WaivedBond = h.waivedBond
+	if h.unstakedCap != 0 {
+		params.DispatchWeight.UnstakedInflightCap = h.unstakedCap
+	}
 	if h.queryMaxBytes != 0 {
 		params.MaxQueryResponseBytes = h.queryMaxBytes
 	}
@@ -228,8 +248,13 @@ func (h *dispatchTestHub) GetServiceBond(_ sdk.Context, address sdk.AccAddress, 
 	if bond, ok := h.effectiveBonds[address.String()]; ok {
 		effective = bond
 	}
-	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: 30_000, BondVersion: 1,
-		DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
+	required, reserved := uint64(30_000), uint64(0)
+	if h.reservePerDuty != 0 {
+		required, reserved = h.reservePerDuty, uint64(h.inflight)*h.reservePerDuty
+		available -= min(available, reserved)
+	}
+	return hubtypes.ServiceBondSnapshot{Status: status, ActiveBond: effective, EffectiveActiveBond: effective, AvailableBond: available, RequiredTaskLiability: required, BondVersion: 1,
+		ReservedLiability: reserved, ActiveTaskLiabilityCount: h.inflight, PendingUnbonding: h.pendingUnbonding, DispatchPaused: h.pauseReasons != 0, PauseReasons: h.pauseReasons}, true
 }
 func (h *dispatchTestHub) GetModelCapability(sdk.Context, sdk.AccAddress, []byte) (hubtypes.ModelCapabilitySnapshot, bool) {
 	return hubtypes.ModelCapabilitySnapshot{InferenceCapability: true, CapabilityVersion: 1}, true
@@ -247,6 +272,7 @@ func (h *dispatchTestHub) ReserveTaskLiabilityFromFrozenFact(ctx context.Context
 	if h.reserveFailure {
 		return hubtypes.TaskLiabilityReservationState{}, fmt.Errorf("mock liability reservation failed")
 	}
+	h.inflight++
 	err := h.store.OpenKVStore(ctx).Set(append([]byte("dispatch-test/liability/"), request.TaskID...), []byte{1})
 	return hubtypes.TaskLiabilityReservationState{}, err
 }
@@ -278,9 +304,9 @@ type dispatchFixture struct {
 	sessionID   []byte
 }
 
-func newDispatchFixture(t *testing.T) *dispatchFixture {
+func newDispatchFixture(t *testing.T, configure ...func(*types.TaskParamsV1)) *dispatchFixture {
 	t.Helper()
-	return newDispatchFixtureAtHeight(t, 121)
+	return newDispatchFixtureAtHeight(t, 121, configure...)
 }
 
 func newDispatchFixtureAtHeight(t *testing.T, height uint64, configure ...func(*types.TaskParamsV1)) *dispatchFixture {
@@ -428,12 +454,26 @@ func (h *dispatchTestHub) ApplyDispatchFault(ctx context.Context, req hubtypes.D
 		return req.Fault, false, err
 	}
 	row := req.Fault
-	row.PenaltyAmount, row.CompensatedAmount = shared.NewAmount(req.Penalty), shared.NewAmount(req.Compensation)
+	paid, penalized := req.Compensation, req.Penalty
+	if h.faultBalance != nil {
+		paid = min(paid, *h.faultBalance)
+		penalized = min(penalized, *h.faultBalance-paid)
+		*h.faultBalance -= paid + penalized
+	}
+	row.PenaltyAmount, row.CompensatedAmount, row.UnfilledAmount = shared.NewAmount(penalized), shared.NewAmount(paid), shared.NewAmount(req.Penalty-penalized)
 	raw, err := row.Marshal()
 	if err == nil {
 		err = h.store.OpenKVStore(ctx).Set(key, raw)
 	}
 	return row, true, err
+}
+func (h *dispatchTestHub) GetDispatchFault(ctx context.Context, _ string, faultID []byte) (hubtypes.DispatchFaultState, bool, error) {
+	var row hubtypes.DispatchFaultState
+	raw, err := h.store.OpenKVStore(ctx).Get(append([]byte("dispatch-test/fault/"), faultID...))
+	if err != nil || raw == nil {
+		return row, false, err
+	}
+	return row, true, row.Unmarshal(raw)
 }
 func (h *dispatchTestHub) PayDispatchCompensation(ctx context.Context, builder, worker string, sessionID, taskID []byte, requested, height uint64) (uint64, error) {
 	if h.faultFailure {

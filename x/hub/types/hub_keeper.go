@@ -408,6 +408,7 @@ type HubKeeper interface {
 	CreditTaskSettlementEarnings(ctx context.Context, sessionID, taskID []byte, credits []TaskEarningsCredit, height uint64) error
 	PayDispatchCompensation(ctx context.Context, builder, worker string, sessionID, taskID []byte, requested, height uint64) (uint64, error)
 	ApplyDispatchFault(ctx context.Context, request DispatchFaultRequest) (DispatchFaultState, bool, error)
+	GetDispatchFault(ctx context.Context, builder string, faultID []byte) (DispatchFaultState, bool, error)
 	RestoreDispatchFaultPruneIndex(ctx context.Context, retention uint64) error
 	CreditTaskMaintenance(ctx context.Context, settlementID []byte, amount shared.Amount, height uint64) error
 	RecordProfilePriceSample(ctx context.Context, sample shared.ProfilePriceSampleV1) error

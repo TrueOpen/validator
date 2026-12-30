@@ -61,6 +61,7 @@ func initRootCmd(
 		pruning.Cmd(newApp, app.DefaultNodeHome),
 		snapshot.Cmd(newApp),
 		newBeaconCmd(),
+		newValidatorChangeCmd(),
 	)
 
 	server.AddCommandsWithStartCmdOptions(rootCmd, app.DefaultNodeHome, startFactory.newApp, appExport, server.StartCmdOptions{

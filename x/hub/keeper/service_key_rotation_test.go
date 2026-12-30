@@ -273,3 +273,77 @@ func TestServiceKeyActivationIsAtomicAcrossAllDueParticipants(t *testing.T) {
 		require.Equal(t, uint64(2), state.ServiceAuthorizationNonce)
 	}
 }
+
+// endBlockThatRotates ends the block in which the pending key of operator takes over.
+func endBlockThatRotates(t *testing.T, f *fixture, role shared.ParticipantType, operator string) {
+	t.Helper()
+	pending, err := f.keeper.ReadPendingServiceKeyRotation(f.ctx, role, operator)
+	require.NoError(t, err)
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(pending.EffectiveHeight - 1)))
+	require.NoError(t, f.keeper.EndBlocker(f.ctx))
+	f.ctx = sdk.WrapSDKContext(sdk.UnwrapSDKContext(f.ctx).WithBlockHeight(int64(pending.EffectiveHeight)))
+	_, err = f.keeper.ReadPendingServiceKeyRotation(f.ctx, role, operator)
+	require.Error(t, err, "the key has taken over")
+}
+
+// A service address can send its messages without a fee only from an account.
+func TestRotationGivesTheNewServiceAddressAnAccount(t *testing.T) {
+	for name, waived := range map[string]bool{"waived bond": true, "no waived bond": false} {
+		for _, role := range []shared.ParticipantType{shared.ParticipantType_PARTICIPANT_TYPE_CORTEX, shared.ParticipantType_PARTICIPANT_TYPE_BUILDER} {
+			t.Run(name+" "+role.String(), func(t *testing.T) {
+				f := waivedFixtureWith(t, func(p *types.HubParamsV2) {
+					if !waived {
+						p.NoBond = nil
+					}
+				})
+				operator, next := hubIdentity(t, 221), hubIdentity(t, 222)
+				if role == shared.ParticipantType_PARTICIPANT_TYPE_BUILDER {
+					registerBuilderIdentityForTest(t, f, operator, 1)
+				} else {
+					registerCortexNodeIdentityForTest(t, f, operator.Address, operator, 2*testServiceBondMinInitial, 1, 1)
+				}
+				server := keeper.NewMsgServerImpl(f.keeper)
+				rotate := func(key hubTestIdentity, nonce uint64) error {
+					proof := serviceKeyRotationProofBytes(sdk.UnwrapSDKContext(f.ctx).ChainID(), role, sdk.MustAccAddressFromBech32(operator.Address), key.PubKey, nonce, nonce+1)
+					_, err := server.RotateServiceKey(f.ctx, &types.MsgRotateServiceKey{ParticipantType: role, OperatorAddress: operator.Address,
+						ExpectedCurrentServiceAuthorizationNonce: nonce, NewServicePubkey: key.PubKey, NewServiceKeyProof: hubSign(t, key, proof)})
+					return err
+				}
+				address := sdk.MustAccAddressFromBech32(next.Address)
+				require.NoError(t, rotate(next, 1))
+				require.Nil(t, f.auth.GetAccount(f.ctx, address), "a rotation that is not in force makes no account")
+				require.Error(t, rotate(hubIdentity(t, 223), 1), "one rotation waits at a time")
+				endBlockThatRotates(t, f, role, operator.Address)
+				require.Equal(t, waived, f.auth.GetAccount(f.ctx, address) != nil)
+				require.ErrorContains(t, rotate(hubIdentity(t, 223), 2), "still protected", "the next one waits for the previous key")
+			})
+		}
+	}
+}
+
+func TestRotationKeepsAnAccountThatExists(t *testing.T) {
+	f := waivedFixture(t)
+	operator, next := hubIdentity(t, 221), hubIdentity(t, 222)
+	registerBuilderIdentityForTest(t, f, operator, 1)
+	address := sdk.MustAccAddressFromBech32(next.Address)
+	account := f.auth.NewAccountWithAddress(f.ctx, address)
+	require.NoError(t, account.SetSequence(7))
+	f.auth.SetAccount(f.ctx, account)
+	requestBuilderRotation(t, f, operator, next)
+	endBlockThatRotates(t, f, shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, operator.Address)
+	require.Equal(t, uint64(7), f.auth.GetAccount(f.ctx, address).GetSequence())
+}
+
+func TestRegisteredBuilderHasAServiceAccount(t *testing.T) {
+	f := waivedFixture(t)
+	operator, service := hubIdentity(t, 224), hubIdentity(t, 225)
+	proof := serviceRegistrationProofBytes(sdk.UnwrapSDKContext(f.ctx).ChainID(), shared.ParticipantType_PARTICIPANT_TYPE_BUILDER, operator.Address, service.PubKey)
+	_, err := keeper.NewMsgServerImpl(f.keeper).RegisterBuilder(f.ctx, &types.MsgRegisterBuilder{
+		BuilderOperatorAddress: operator.Address, ServicePubkey: service.PubKey, ServiceKeyProof: hubSign(t, service, proof),
+		Descriptor_: types.ServiceDescriptorV1{Endpoints: []types.ServiceEndpointV1{{
+			EndpointKind: types.ServiceEndpointKind_SERVICE_ENDPOINT_KIND_NEXUS_GRPC, Uri: "https://builder.invalid", ProtocolVersion: "v1",
+		}}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, f.auth.GetAccount(f.ctx, sdk.MustAccAddressFromBech32(service.Address)))
+}

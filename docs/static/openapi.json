@@ -7482,6 +7482,15 @@
           "format": "uint64",
           "type": "string"
         },
+        "max_omission_compensations_per_order": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "max_omission_penalties_per_order": {
+          "description": "Limits of what upheld OMISSION challenges against one order cost its Task\nBuilder, however many members and rounds they are about. The penalties of the\norder add up to at most max_omission_penalties_per_order times the OMISSION\namount of dispatch_fault_penalty_by_kind, and the compensations to at most\nmax_omission_compensations_per_order times the most one Worker can earn from the\norder. What was in fact taken and paid counts, first come first served. A\nchallenge beyond a limit is still upheld and recorded, with the amount that is\nleft or zero. Zero: no limit. As with the penalty amounts, the values frozen for\nthe task apply. Fields 36 and 37 are framed together in the params hash, only\nwhen at least one of them is set.",
+          "format": "int64",
+          "type": "integer"
+        },
         "max_order_lifetime_blocks": {
           "description": "Maximum order_expire_height - earliest_submit_height at order admission,\nincluding takeover registration. Positive and at most 10800 blocks in V1;\nthe Session freezes this policy. Compensation does not reauthorize orders.",
           "format": "uint64",
