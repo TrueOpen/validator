@@ -38,7 +38,6 @@ const (
 
 	rcReasonNotRegistered = types.RecheckReasonV1_RECHECK_REASON_V1_NOT_REGISTERED
 	rcReasonUnreachable   = types.RecheckReasonV1_RECHECK_REASON_V1_UNREACHABLE
-	rcReasonReference     = types.RecheckReasonV1_RECHECK_REASON_V1_REFERENCE_REPORTS
 
 	rcCountNone          = types.RecheckCountReasonV1_RECHECK_COUNT_REASON_V1_UNSPECIFIED
 	rcCountNotRegistered = types.RecheckCountReasonV1_RECHECK_COUNT_REASON_V1_NOT_REGISTERED
@@ -85,22 +84,6 @@ func (r v1RecheckReports) unreachable(v types.VerificationParamsV1) bool {
 	return v.RecheckCountReferenceReports != 0 && r.seats == rcMinSeatReports-1 && r.references > 0
 }
 
-// unseatedUnreachable is unreachable for an order whose panel has no seat, which
-// only the reference group can report.
-func (r v1RecheckReports) unseatedUnreachable(v types.VerificationParamsV1) bool {
-	return v.RecheckUnseatedReferenceReports != 0 && r.references >= v.RecheckUnseatedReferenceReports
-}
-
-// v1PanelUnseated returns the panel of a task and whether it went to the reference
-// group without having had a seat.
-func (k Keeper) v1PanelUnseated(ctx context.Context, taskKey types.TaskKey) (types.V1PanelAssignmentState, bool, error) {
-	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
-	if errIsNotFound(err) {
-		return panel, false, nil
-	}
-	return panel, err == nil && panel.AwaitingReferenceArb && len(panel.PrimaryVerifiers) == 0, err
-}
-
 // v1RecheckReported starts the recheck of an order once enough Verifiers report its
 // material unavailable.
 func (k Keeper) v1RecheckReported(ctx context.Context, taskKey types.TaskKey, params types.TaskParamsV1, height uint64) error {
@@ -111,40 +94,7 @@ func (k Keeper) v1RecheckReported(ctx context.Context, taskKey types.TaskKey, pa
 	if reports.unreachable(params.Verification) {
 		return k.v1RecheckTrigger(ctx, taskKey, rcReasonUnreachable, height)
 	}
-	if !reports.unseatedUnreachable(params.Verification) {
-		return nil
-	}
-	if _, unseated, err := k.v1PanelUnseated(ctx, taskKey); err != nil || !unseated {
-		return err
-	}
-	return k.v1RecheckTrigger(ctx, taskKey, rcReasonReference, height)
-}
-
-// v1RecheckNotStarted reports an order without panel seats that ended without its
-// material, and that too few reference Verifiers reported for a recheck.
-func (k Keeper) v1RecheckNotStarted(ctx context.Context, meta types.TaskAuditMetaState, params types.TaskParamsV1) error {
-	required := params.Verification.RecheckUnseatedReferenceReports
-	if required == 0 || meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_RECHECK ||
-		meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE {
-		return nil
-	}
-	taskKey := types.NewTaskKey(meta.TaskId)
-	panel, unseated, err := k.v1PanelUnseated(ctx, taskKey)
-	if err != nil || !unseated {
-		return err
-	}
-	reports, err := k.v1CountRecheckReports(ctx, taskKey)
-	if err != nil || reports.references >= required {
-		return err
-	}
-	inService, err := k.v1CoveringReferences(ctx, panel.ModelId, panel.RequiredEnvClassId)
-	if err != nil {
-		return err
-	}
-	return emitTypedEvent(ctx, &types.EventRecheckNotStarted{
-		TaskId: v1CloneBytes(taskKey), Worker: meta.Worker, ReferenceReports: reports.references,
-		Required: required, InService: uint32(len(inService)),
-	})
+	return nil
 }
 
 // v1CountRecheckReports counts the standing reports on a task's material. An
@@ -208,8 +158,7 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 	if err != nil && !errIsNotFound(err) {
 		return err
 	}
-	// Reference reports alone have no new order audited.
-	mustAudit := params.Verification.MustAuditOn() && reason != rcReasonReference
+	mustAudit := params.Verification.MustAuditOn()
 	if err == nil {
 		if trigger.OriginClosed || trigger.MustAuditActive {
 			return nil
@@ -401,11 +350,7 @@ func (k Keeper) v1RecheckMaterialLocked(ctx context.Context, taskKey types.TaskK
 // removed.
 func (k Keeper) v1RecheckOriginConcluded(ctx context.Context, meta types.TaskAuditMetaState, params types.TaskParamsV1, height uint64) error {
 	taskKey := types.NewTaskKey(meta.TaskId)
-	trigger, err := k.V1RC.Trigger.Get(ctx, taskKey)
-	if errIsNotFound(err) {
-		return k.v1RecheckNotStarted(ctx, meta, params)
-	}
-	if err != nil {
+	if found, err := k.V1RC.Trigger.Has(ctx, taskKey); err != nil || !found {
 		return err
 	}
 	unavailable := meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE
@@ -424,9 +369,6 @@ func (k Keeper) v1RecheckOriginConcluded(ctx context.Context, meta types.TaskAud
 		if reports.seats >= rcMinSeatReports && reports.all >= rcMinCountReports {
 			count = rcCountReported
 		}
-	case unavailable && trigger.Reason == rcReasonReference:
-		// Never counts.
-		audit = reports.unseatedUnreachable(params.Verification)
 	}
 	return k.v1RecheckCloseOrigin(ctx, taskKey, audit, count, reports, params, height)
 }

@@ -30,6 +30,7 @@
   - New event `EventV1PanelUnresolved`, for an order that got no seats in time or no
     majority. An order that ends at its lifecycle cap or at the limit of outage
     extensions does not have it.
+  - `recheck_unseated_reference_reports` has no effect any more.
   - The recommended `max_audit_lifecycle_blocks` with `material_lock_rule` 1 is 200,000.
   - The queue of tasks without a panel has a new store prefix. A chain that upgrades in
     place needs that queue to be empty.
