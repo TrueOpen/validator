@@ -19,6 +19,7 @@ import (
 //	DISPATCH_CONTRADICTION            freeze_min_seconds are over (reviewFreeze)
 //	MATERIAL                          the audit of the order, or its recheck, ends
 //	PENDING_PENALTY                   the penalty is withdrawn
+//	any of them                       a penalty of the Worker is executed (forfeit.go)
 //
 // The authority of the cheat reviews can dismiss any of them but the last. A cause that
 // follows from another one is added before that is closed: the freeze stays the same.
@@ -333,6 +334,13 @@ func (k Keeper) moveEscalationOrigin(ctx context.Context, worker types.AddrKey, 
 // dismissMaterial has the recheck of an order let go of what it holds. An audit it has
 // started goes on: the order can be bad for itself.
 func (k Keeper) dismissMaterial(ctx context.Context, worker types.AddrKey, taskKey types.TaskKey, height uint64) error {
+	if err := k.stopRecheck(ctx, taskKey, height); err != nil {
+		return err
+	}
+	return k.undoMaterialPause(ctx, worker, taskKey, height)
+}
+
+func (k Keeper) stopRecheck(ctx context.Context, taskKey types.TaskKey, height uint64) error {
 	trigger, err := k.V1RC.Trigger.Get(ctx, taskKey)
 	if err != nil && !errIsNotFound(err) {
 		return err
@@ -344,9 +352,7 @@ func (k Keeper) dismissMaterial(ctx context.Context, worker types.AddrKey, taskK
 		if err != nil {
 			return err
 		}
-		if err := k.v1RecheckCloseOrigin(ctx, taskKey, false, rcCountNone, v1RecheckReports{}, params, height); err != nil {
-			return err
-		}
+		return k.v1RecheckCloseOrigin(ctx, taskKey, false, rcCountNone, v1RecheckReports{}, params, height)
 	case trigger.AuditOrders:
 		trigger.AuditOrders = false
 		if err := k.v1RecheckLeaveSelection(ctx, taskKey, &trigger, height); err != nil {
@@ -356,9 +362,7 @@ func (k Keeper) dismissMaterial(ctx context.Context, worker types.AddrKey, taskK
 		if err := k.V1RC.CloseQueue.Set(ctx, types.NewDeadlineIndexKey(trigger.TriggerHeight, taskKey)); err != nil {
 			return err
 		}
-		if err := k.V1RC.Trigger.Set(ctx, taskKey, trigger); err != nil {
-			return err
-		}
+		return k.V1RC.Trigger.Set(ctx, taskKey, trigger)
 	}
-	return k.undoMaterialPause(ctx, worker, taskKey, height)
+	return nil
 }

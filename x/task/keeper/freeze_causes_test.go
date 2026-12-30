@@ -342,29 +342,6 @@ func (f *rcFixture) escalationGenesis(t *testing.T) types.GenesisState {
 	return genesis
 }
 
-// A penalty is neither executed by its time nor by x/gov.
-func TestFreezePenaltyIsNotExecuted(t *testing.T) {
-	f := newFreezeFixture(t, 1, nil)
-	f.passes(t, f.origin, c3Pass())
-	effect := f.cheat(t, f.orders[0])
-	f.run(t, effect.ExecuteAtHeight+10)
-	require.Len(t, f.pendingEffects(t), 1)
-	require.Zero(t, f.st.c2.securityFund)
-	require.Zero(t, f.batch(t).PendingCheatHoldCount)
-	require.Equal(t, batchQueued, f.batch(t).Status)
-	require.Equal(t, causeCount{freezePenalty: 1}, f.causes(t))
-	_, err := f.server.ResolvePendingCheatEffect(f.at(int64(f.last)), &types.MsgResolvePendingCheatEffect{
-		EffectIds: []uint64{effect.EffectId}, Action: types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY,
-		Reason: "review", Authority: f.authority,
-	})
-	require.ErrorContains(t, err, "executes no penalty")
-	f.withdraw(t, effect)
-	_, frozen := f.freeze(t)
-	require.False(t, frozen, "a withdrawn penalty leaves no freeze")
-	f.settled(t)
-	require.Equal(t, 2*v1WorkerNet, f.st.earnings[f.worker])
-}
-
 // ---- orders taken during a freeze ---------------------------------------------------------
 
 func TestFreezeInflightCap(t *testing.T) {

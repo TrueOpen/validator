@@ -72,7 +72,7 @@ func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.Ta
 	k.v1Step(ctx, "penalty_days", func(c context.Context) error { return k.notePenaltyDay(c, params, height) })
 	k.v1Step(ctx, "infer_timeout_pauses", func(c context.Context) error { return k.endInferTimeoutPauses(c, height, limit) })
 	k.v1Step(ctx, "material_pauses", func(c context.Context) error { return k.endMaterialPauses(c, height, limit) })
-	// Nothing executes a penalty under freeze_rule 1 yet; it holds the pay meanwhile.
+	// Under freeze_rule 1 freezeEndBlock does it.
 	executes := !params.Verification.FreezeOn()
 	if executes {
 		k.v1Step(ctx, "penalty_waits", func(c context.Context) error { return k.endPenaltyWaits(c, params, height, limit) })
@@ -365,9 +365,15 @@ func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit in
 		}
 		worker := key.K2()
 		if hits, err := k.V1C2.SporadicHits.Get(ctx, worker); err == nil {
+			var used map[uint64]bool
+			if v.FreezeOn() {
+				if used, err = k.incidentsInUse(ctx, worker); err != nil {
+					return err
+				}
+			}
 			kept := hits.Hits[:0:0]
 			for _, hit := range hits.Hits {
-				if inWindow(hit.Height, v.CheatRollingWindowBlocks) {
+				if inWindow(hit.Height, v.CheatRollingWindowBlocks) || used[hit.IncidentId] {
 					kept = append(kept, hit)
 				}
 			}
@@ -376,6 +382,9 @@ func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit in
 			} else {
 				hits.Hits = kept
 				err = k.V1C2.SporadicHits.Set(ctx, worker, hits)
+			}
+			if err == nil && v.FreezeOn() {
+				err = k.forgetConvictions(ctx, worker)
 			}
 			if err != nil {
 				return err

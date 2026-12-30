@@ -100,6 +100,11 @@ func (k Keeper) freezeEndBlock(ctx context.Context, height uint64, params types.
 	if !params.Verification.FreezeOn() {
 		return
 	}
+	// Before the time limits of the cases: a penalty takes them over.
+	k.v1Step(ctx, "penalty_waits", func(c context.Context) error { return k.endPenaltyWaits(c, params, height, types.V1C2DueItemsPerBlock) })
+	k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {
+		return k.v1ProcessPendingEffects(c, height, types.V1MaxPendingEffectsPerBlock)
+	})
 	k.v1Step(ctx, "review_wake", func(c context.Context) error { return k.wakeReviews(c, height, types.V1DueItemsPerBlock) })
 	k.v1Step(ctx, "freeze_wake", func(c context.Context) error { return k.wakeFreezes(c, height, types.V1DueItemsPerBlock) })
 	k.v1Step(ctx, "freeze_retries", func(c context.Context) error { return k.retrySorting(c, height, sortRetriesPerBlock) })

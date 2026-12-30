@@ -193,24 +193,38 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		}
 		return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0)
 	}
+	// C2: what the pool paid for this audit beyond the user's verify share is
+	// the period's subsidy, which a later cheat slash pays back.
+	recordSubsidy := func() error {
+		verifyIn := uint64(0)
+		if pay && units > 0 {
+			share, err := v1VerifyShareOf(core.TaskType, budget, infer.GeneratedTokenCount, units)
+			if err != nil {
+				return err
+			}
+			verifyIn = share
+		}
+		return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, verifyIn)
+	}
+	// An order that is forfeited pays it back itself, so it is recorded first.
+	recorded := inReview // concludeReviewed does
+	if !inReview {
+		if recorded, err = k.auditedOrderForfeited(ctx, meta); err != nil {
+			return err
+		}
+		if recorded {
+			if err := recordSubsidy(); err != nil {
+				return err
+			}
+		}
+	}
 	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, outcome.Fees, height); err != nil {
 		return err
 	}
-	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
+	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil || recorded {
 		return err
 	}
-	if inReview {
-		return nil // concludeReviewed has recorded the subsidy
-	}
-	// C2: what the pool paid for this audit beyond the user's verify share is
-	// the period's subsidy, which a later cheat slash pays back.
-	verifyIn := uint64(0)
-	if pay && units > 0 {
-		if verifyIn, err = v1VerifyShareOf(core.TaskType, budget, infer.GeneratedTokenCount, units); err != nil {
-			return err
-		}
-	}
-	return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, verifyIn)
+	return recordSubsidy()
 }
 
 // v1VerifyShareOf is what the user of a task that is billed for units pays towards its
@@ -279,6 +293,9 @@ func (k Keeper) v1RecordAuditSubsidy(ctx context.Context, meta types.TaskAuditMe
 		return err
 	}
 	subsidy.PoolSubsidyPaid = shared.NewAmount(v1SaturatingAdd(before, paid-verifyIn))
+	if err := k.reopenAdvance(ctx, worker, meta.DispatchPeriod); err != nil {
+		return err
+	}
 	return k.V1C2.AuditSubsidy.Set(ctx, key, subsidy)
 }
 
@@ -320,7 +337,11 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	if err != nil {
 		return err
 	}
-	inputs.CheckerFees, inputs.SettleTo = fees, to
+	covered, err := k.auditedOrderForfeited(ctx, *meta)
+	if err != nil {
+		return err
+	}
+	inputs.CheckerFees, inputs.SettleTo, inputs.Forfeits = fees, to, to.forfeits() || covered
 	if _, err := k.executeLoadedTaskSettlement(ctx, inputs, height); err != nil {
 		return err
 	}
@@ -341,7 +362,7 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	if pay {
 		meta.SettledUnits = units
 	}
-	if pay && !to.forfeits() {
+	if pay && !inputs.Forfeits {
 		if err := k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable); err != nil {
 			return err
 		}

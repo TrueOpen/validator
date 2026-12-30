@@ -2,7 +2,6 @@ package types
 
 import (
 	"fmt"
-	"testing"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -94,10 +93,6 @@ func (v VerificationParamsV1) freezeFieldsUnset() bool {
 		len(v.SettlementReviewWarningSeconds) == 0 && v.SettlementReviewAuthority == ""
 }
 
-// freezeRuleAllowed keeps the rule off every chain until the version that also sorts
-// the orders at the end of a freeze and executes penalties under it.
-var freezeRuleAllowed = testing.Testing
-
 // validateFreeze checks fields 253-264 and what they require of the rest.
 func (v VerificationParamsV1) validateFreeze() error {
 	switch v.FreezeRule {
@@ -109,9 +104,6 @@ func (v VerificationParamsV1) validateFreeze() error {
 	case FreezeRuleHold:
 	default:
 		return fmt.Errorf("verification.freeze_rule must be %d or %d", FreezeRuleOff, FreezeRuleHold)
-	}
-	if !freezeRuleAllowed() {
-		return fmt.Errorf("verification.freeze_rule %d is not supported by this version", FreezeRuleHold)
 	}
 	for _, need := range []struct {
 		name string

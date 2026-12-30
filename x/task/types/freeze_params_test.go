@@ -52,15 +52,6 @@ func TestFreezeParams(t *testing.T) {
 	require.NoError(t, last.validateFreeze())
 }
 
-// Outside a test program the rule is refused, whatever else is set.
-func TestFreezeRuleIsNotForChains(t *testing.T) {
-	was := freezeRuleAllowed
-	defer func() { freezeRuleAllowed = was }()
-	freezeRuleAllowed = func() bool { return false }
-	require.ErrorContains(t, freezeTestParams().Validate(), "not supported by this version")
-	require.NoError(t, v1TestParams().Validate())
-}
-
 func TestFreezeRuleIsSetByGenesisOnly(t *testing.T) {
 	on, off := freezeTestParams().Verification, v1TestParams().Verification
 	require.NoError(t, CheckFreezeRuleChange(on, on))

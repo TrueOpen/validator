@@ -225,6 +225,20 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			return err
 		}
 		key := collections.Join(due.K2(), due.K3())
+		advanced := false
+		if params.Verification.FreezeOn() {
+			var err error
+			if advanced, err = k.advancesInUse(ctx, key.K1(), key.K2()); err != nil {
+				return err
+			}
+		}
+		lookLater := func() error {
+			later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
+			if overflow {
+				return nil
+			}
+			return k.V1C2.BatchPruneDue.Set(ctx, collections.Join3(later, key.K1(), key.K2()))
+		}
 		batch, err := k.WorkerBatch.Get(ctx, key)
 		if err != nil && !errIsNotFound(err) {
 			return err
@@ -249,15 +263,8 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 				}
 			}
 			if holds || !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 ||
-				batch.RecheckHeldCount != 0 || batch.RecheckSelectingCount != 0 || hasMembers || pending {
-				later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
-				if overflow {
-					return nil
-				}
-				if err := k.V1C2.BatchPruneDue.Set(ctx, collections.Join3(later, key.K1(), key.K2())); err != nil {
-					return err
-				}
-				return nil
+				batch.RecheckHeldCount != 0 || batch.RecheckSelectingCount != 0 || hasMembers || pending || advanced {
+				return lookLater()
 			}
 			if batch.PublicationEndHeight != 0 {
 				if err := k.V1C2.BatchPubDue.Remove(ctx, collections.Join3(batch.PublicationEndHeight, key.K1(), key.K2())); err != nil {
@@ -270,6 +277,9 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			if err := k.WorkerOpenBatchIndex.Remove(ctx, key); err != nil {
 				return err
 			}
+		}
+		if advanced {
+			return lookLater()
 		}
 		if err := k.V1C2.AuditSubsidy.Remove(ctx, key); err != nil {
 			return err

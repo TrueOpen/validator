@@ -233,13 +233,30 @@ func (k Keeper) convertEscalations(ctx context.Context, params types.TaskParamsV
 	return nil
 }
 
-func (k Keeper) convertPenalties(ctx context.Context, _ types.TaskParamsV1, height uint64) error {
+// convertPenalties also has a penalty that waits do so anew: the rule knows other limits,
+// and tries one that failed again itself.
+func (k Keeper) convertPenalties(ctx context.Context, params types.TaskParamsV1, height uint64) error {
+	if err := k.Penalty.WaitDue.Clear(ctx, nil); err != nil {
+		return err
+	}
 	effects, err := collectMapValues(ctx, k.V1C2.PendingEffect)
 	if err != nil {
 		return err
 	}
 	for _, effect := range effects {
-		effect.BatchHoldApplied = false
+		effect.BatchHoldApplied, effect.ExecutionFailed = false, false
+		effect.FixedAmount, effect.LockReduced, effect.LockReleased = nil, false, false
+		if effect.WaitingSinceHeight != 0 {
+			effect.WaitingSinceHeight = height
+		}
+		if end := v1WaitEnd(effect, params.Verification); end != 0 {
+			if err := k.Penalty.WaitDue.Set(ctx, collections.Join(end, effect.EffectId)); err != nil {
+				return err
+			}
+		}
+		if err := k.V1C2.PendingEffectDue.Set(ctx, collections.Join(penaltyDueAt(effect), effect.EffectId)); err != nil {
+			return err
+		}
 		if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
 			return err
 		}

@@ -25,6 +25,10 @@ import (
 //     penalty of the whole bond keeps all of it, for penalty_lock_max_blocks, which
 //     governance can extend once; then it holds nothing and waits for governance.
 //
+// Under freeze_rule 1 a penalty takes part of the bond only when it is executed, so it
+// keeps all of it until then. One that is not held has penalty_lock_max_blocks, which
+// nobody can extend, and is withdrawn after that (endPenaltyWait).
+//
 // The Worker gets no new orders meanwhile. Without the parameters an effect waits as
 // long as it takes and is computed when it is executed.
 
@@ -42,6 +46,10 @@ func v1WholeBond(effect types.PendingCheatEffectState) bool {
 // not wait or has had it. A wait that began under the limits keeps them when they are
 // taken away later.
 func v1WaitEnd(effect types.PendingCheatEffectState, v types.VerificationParamsV1) uint64 {
+	if v.FreezeOn() {
+		// Nothing lets go of a part: the whole time, and once more for a hold only.
+		return penaltyWaitEnd(v, effect.WaitingSinceHeight, effect.ManualHold, true, effect.ManualHold && effect.Extended)
+	}
 	if effect.LockReduced || effect.LockReleased {
 		return 0
 	}
@@ -134,6 +142,8 @@ func (k Keeper) endPenaltyWaits(ctx context.Context, params types.TaskParamsV1, 
 			return nil
 		case end > height:
 			return k.Penalty.WaitDue.Set(ctx, collections.Join(end, effect.EffectId))
+		case params.Verification.FreezeOn():
+			return k.endPenaltyWait(ctx, effect, height)
 		case effect.ManualHold:
 			return k.v1HoldExpired(ctx, effect, height)
 		}
@@ -160,8 +170,10 @@ func (k Keeper) endPenaltyWaits(ctx context.Context, params types.TaskParamsV1, 
 }
 
 func (k Keeper) v1HoldExpired(ctx context.Context, effect types.PendingCheatEffectState, height uint64) error {
-	if err := k.countExpiredHold(ctx, effect.HeldByAddress); err != nil {
-		return err
+	if effect.ManualHold {
+		if err := k.countExpiredHold(ctx, effect.HeldByAddress); err != nil {
+			return err
+		}
 	}
 	if err := k.v1CancelEffect(ctx, effect, height); err != nil {
 		return err
@@ -210,7 +222,7 @@ func (k Keeper) v1HoldEffect(ctx context.Context, v types.VerificationParamsV1, 
 // v1ExtendWait gives a hold, or the lock of a penalty of the whole bond, its time once
 // more.
 func (k Keeper) v1ExtendWait(ctx context.Context, v types.VerificationParamsV1, effect types.PendingCheatEffectState) error {
-	if v1WaitEnd(effect, v) == 0 || effect.Extended || !effect.ManualHold && !v1WholeBond(effect) {
+	if v1WaitEnd(effect, v) == 0 || effect.Extended || !effect.ManualHold && (v.FreezeOn() || !v1WholeBond(effect)) {
 		return errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d has no wait to extend", effect.EffectId)
 	}
 	effect.Extended = true

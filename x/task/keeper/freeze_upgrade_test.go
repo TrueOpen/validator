@@ -168,11 +168,10 @@ func TestFreezeUpgradeWithAPendingPenalty(t *testing.T) {
 		require.False(t, effect.BatchHoldApplied)
 		require.Equal(t, causeCount{freezePenalty: 1}, f.causes(t))
 		f.run(t, effect.ExecuteAtHeight+1)
-		require.Len(t, f.pendingEffects(t), 1)
-		require.Zero(t, f.st.earnings[f.worker])
-		f.withdraw(t, effect)
+		require.Empty(t, f.pendingEffects(t), "it is executed as one of the rule")
 		f.allFinal(t)
-		require.Equal(t, 3*v1WorkerNet, f.st.earnings[f.worker])
+		require.Zero(t, f.st.earnings[f.worker])
+		require.Equal(t, 3*v1WorkerNet, f.batchForfeited(t))
 	})
 	t.Run("orders of a paid batch wait for it", func(t *testing.T) {
 		f := newUpgradeFixture(t, 3, func(v *types.VerificationParamsV1) { v.RecheckUnpaidOrders = 2 })
@@ -369,7 +368,7 @@ func TestFreezeUpgradeRandomSteps(t *testing.T) {
 				f.requireSound(t)
 			}
 			f.upgrade(t)
-			f.randomFreezeSteps(t, random, 600)
+			f.randomFreezeSteps(t, random, 600, true)
 		})
 	}
 }

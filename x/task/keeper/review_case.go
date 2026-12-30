@@ -22,6 +22,10 @@ import (
 // counts for every order at once (decisionOn), before the sweep has reached them. An
 // order whose audit is running can be decided, and is carried out when the audit ends.
 //
+// A penalty of the Worker takes its cases over when its execution starts. It forfeits what
+// is not carried out, a decision to pay among it; refunds and forfeitures stand, and an
+// order whose audit is running waits for the end of that.
+//
 // An order that was not settled (settled = false) keeps its reservation in the session
 // until then, and is settled as any other. The pay of a settled one is held in its batch
 // or in a row of its own.
@@ -35,6 +39,7 @@ const (
 	reviewByReviewer = types.SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_REVIEWER
 	reviewByAudit    = types.SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_AUDIT
 	reviewByExpiry   = types.SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_EXPIRED
+	reviewByPenalty  = types.SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_PENALTY
 
 	reviewBuilding  = types.SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_BUILDING
 	reviewOpen      = types.SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_OPEN
@@ -102,7 +107,7 @@ func (k Keeper) reviewOf(ctx context.Context, taskKey types.TaskKey) (types.Addr
 // comes first, when it is over and wakeReviews has not got to the case.
 func (k Keeper) reviewInTime(ctx context.Context, taskKey types.TaskKey, height uint64) (types.AddrKey, types.SettlementReviewCaseState, types.SettlementReviewOrderState, error) {
 	worker, review, order, err := k.reviewOf(ctx, taskKey)
-	if err != nil || review.Status != reviewOpen || reviewTimeOver(review) {
+	if err != nil || review.Status != reviewOpen || review.PenaltyEffectId != 0 || reviewTimeOver(review) {
 		return worker, review, order, err
 	}
 	clock, err := k.freezeClock(ctx)
@@ -195,6 +200,8 @@ func reviewTimeOver(review types.SettlementReviewCaseState) bool {
 func (k Keeper) saveReview(ctx context.Context, worker types.AddrKey, review *types.SettlementReviewCaseState, height uint64) error {
 	if review.Status != reviewBuilding {
 		switch {
+		case review.Kind == convictionReview && review.Conviction == 0:
+			review.Status = reviewOpen
 		case review.RestDecision != reviewUndecided:
 			review.Status = reviewExecuting
 		case undecidedOrders(*review) != 0:
@@ -220,7 +227,7 @@ func (k Keeper) indexReview(ctx context.Context, worker types.AddrKey, review ty
 		return err
 	}
 	at := uint64(0)
-	if review.Status == reviewOpen && !reviewTimeOver(review) {
+	if review.Status == reviewOpen && review.PenaltyEffectId == 0 && !reviewTimeOver(review) {
 		clock, err := k.freezeClock(ctx)
 		if err != nil {
 			return err
@@ -340,6 +347,10 @@ func (k Keeper) wakeReview(ctx context.Context, review types.SettlementReviewCas
 		if !over {
 			continue
 		}
+		if review.Kind == convictionReview {
+			_, err := k.closeConviction(ctx, review, types.EventConvictionReviewDecided{Decision: dismiss, Source: reviewByExpiry}, height)
+			return err
+		}
 		if orders := undecidedOrders(review) - review.OpenAudits; orders != 0 {
 			startRestDecision(&review, reviewPay, reviewByExpiry, height)
 			if err := emitTypedEvent(ctx, &types.EventSettlementReviewDecided{
@@ -371,10 +382,14 @@ func (r reviewRuling) made() bool { return r.decision != reviewUndecided }
 // decisionOn is the decision that stands on an order now, whether or not the sweep of a
 // decision on the rest has reached it.
 func decisionOn(review types.SettlementReviewCaseState, order types.SettlementReviewOrderState, height uint64) reviewRuling {
-	if order.Decision != reviewUndecided {
+	penalized := review.PenaltyEffectId != 0
+	if order.Decision != reviewUndecided && !takenByPenalty(review, order) {
 		return reviewRuling{order.Decision, order.Source, order.DecidedHeight}
 	}
 	switch {
+	case penalized && (order.Decision != reviewUndecided || review.RestSource != reviewByReviewer ||
+		order.BillingUnproven && review.RestDecision != reviewRefund):
+		return penaltyRuling(review, order, height)
 	case review.RestSource == reviewByReviewer:
 		if review.RestDecision != reviewRefund && (order.BillingUnproven || order.LeftOutHeight == review.RestDecidedHeight) {
 			return reviewRuling{}
@@ -390,6 +405,35 @@ func decisionOn(review types.SettlementReviewCaseState, order types.SettlementRe
 		return reviewRuling{reviewRefund, reviewByExpiry, height}
 	}
 	return reviewRuling{reviewPay, reviewByExpiry, height}
+}
+
+// takenByPenalty reports a decision to pay that is not carried out and that the penalty of
+// the Worker overrules.
+func takenByPenalty(review types.SettlementReviewCaseState, order types.SettlementReviewOrderState) bool {
+	return review.PenaltyEffectId != 0 && order.Decision == reviewPay && !order.Executed
+}
+
+// penaltyRuling is what a penalty decides about an order of a case. An open audit goes
+// first. Nobody but the Worker says what an unproven order costs: the user gets it back.
+func penaltyRuling(review types.SettlementReviewCaseState, order types.SettlementReviewOrderState, height uint64) reviewRuling {
+	if order.Reason == reviewAuditOpen {
+		return reviewRuling{}
+	}
+	if review.RestSource == reviewByPenalty {
+		height = review.RestDecidedHeight
+	}
+	if order.BillingUnproven {
+		return reviewRuling{reviewRefund, reviewByPenalty, height}
+	}
+	return reviewRuling{reviewForfeit, reviewByPenalty, height}
+}
+
+// under has a penalty that took the case over overrule a decision to pay.
+func (r reviewRuling) under(review types.SettlementReviewCaseState) reviewRuling {
+	if review.PenaltyEffectId != 0 && r.decision == reviewPay {
+		return reviewRuling{reviewForfeit, reviewByPenalty, r.height}
+	}
+	return r
 }
 
 func (r reviewRuling) on(order types.SettlementReviewOrderState) types.SettlementReviewOrderState {
@@ -473,6 +517,7 @@ func (k Keeper) concludeReviewed(ctx context.Context, taskKey types.TaskKey, met
 				ruling = decisionOn(review, order, height) // the time can be over
 			}
 		}
+		ruling = ruling.under(review)
 		if ruling.made() {
 			if err := emitReviewDecided(ctx, review, taskKey, ruling); err != nil {
 				return err
@@ -530,6 +575,7 @@ func (k Keeper) concludeRecheckedReview(ctx context.Context, taskKey types.TaskK
 		} else {
 			order.Reason = old.Reason
 		}
+		ruling = ruling.under(review)
 		if ruling.made() {
 			if err := emitReviewDecided(ctx, review, taskKey, ruling); err != nil {
 				return 0, err
@@ -657,6 +703,8 @@ func (k Keeper) carryOutReviewed(ctx context.Context, taskKey types.TaskKey, hei
 	if !reviewOrderDue(order) {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "an order without a decision to carry out is in the queue")
 	}
+	old := order
+	order = decisionOn(review, order, height).on(order)
 	if order.Settled {
 		err = k.moveReviewed(ctx, taskKey, order)
 	} else {
@@ -665,7 +713,6 @@ func (k Keeper) carryOutReviewed(ctx context.Context, taskKey types.TaskKey, hei
 	if err != nil {
 		return err
 	}
-	old := order
 	order.Executed = true
 	if err := k.putReviewOrder(ctx, worker, &review, &old, order); err != nil {
 		return err
@@ -824,18 +871,25 @@ func (k Keeper) sweepRest(ctx context.Context, worker types.AddrKey, review type
 	}
 	for _, order := range orders {
 		review.Cursor.TaskId = order.TaskId
-		if order.Decision != reviewUndecided {
+		if order.Decision != reviewUndecided && !takenByPenalty(review, order) {
 			continue
 		}
-		if ruling := decisionOn(review, order, height); ruling.made() {
+		// A decision to pay an order whose audit is running is taken back.
+		if ruling := decisionOn(review, order, height); ruling.made() || order.Decision != reviewUndecided {
 			if err := k.putReviewOrder(ctx, worker, &review, &order, ruling.on(order)); err != nil {
 				return 0, err
 			}
 		}
 	}
 	if len(orders) < limit {
+		penaltyNext := review.PenaltyEffectId != 0 && review.RestSource != reviewByPenalty
 		review.RestDecision, review.RestSource, review.RestDecidedHeight = 0, 0, 0
 		review.Cursor = types.SettlementSweepCursorV1{}
+		if penaltyNext {
+			if err := startPenaltyDecision(ctx, &review, height); err != nil {
+				return 0, err
+			}
+		}
 	}
 	return max(len(orders), 1), k.saveReview(ctx, worker, &review, height)
 }
@@ -868,7 +922,10 @@ func (k Keeper) retryReviewed(ctx context.Context, height uint64, limit int) err
 			if err := k.carryOutReviewed(ctx, types.NewTaskKey(row.K3()), height); err != nil {
 				return err
 			}
-			return k.Freeze.ReviewFailed.Remove(ctx, row)
+			if err := k.Freeze.ReviewFailed.Remove(ctx, row); err != nil {
+				return err
+			}
+			return k.noteSweepWork(ctx, row.K1())
 		}, nil)
 }
 

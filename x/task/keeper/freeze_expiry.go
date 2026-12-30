@@ -39,7 +39,7 @@ const (
 	sortRetriesPerBlock = 64
 )
 
-// freezeSweep is one of the two sweeps of a freeze; the value is part of SortFailed.
+// freezeSweep is one of the two sweeps of a freeze, or that of a penalty (forfeitSweep); the value is part of SortFailed.
 type freezeSweep uint32
 
 const (
@@ -107,8 +107,7 @@ func (k Keeper) expireFreeze(ctx context.Context, worker types.AddrKey, freeze t
 		}); err != nil {
 			return err
 		}
-		if err := k.v1RecordSporadicHit(ctx, params, escalation.Worker, escalation.IncidentId, escalation.OriginTaskId,
-			escalation.TriggerPeriod, escalation.ModelId, height); err != nil {
+		if err := k.v1RecordSporadicHit(ctx, params, escalation.Worker, escalationHit(escalation), height); err != nil {
 			return err
 		}
 		if penalty, err := k.hasPendingPenalty(ctx, worker); err != nil {
@@ -326,8 +325,12 @@ func (k Keeper) orderPayCreated(ctx context.Context, taskKey types.TaskKey) (typ
 }
 
 // sortOrder decides about one order. The status of its money tells whether it was sorted
-// already, so an order can come here more than once.
+// already, so an order can come here more than once. An order that a penalty covers is
+// forfeited when it is settled.
 func (k Keeper) sortOrder(ctx context.Context, worker types.AddrKey, taskKey types.TaskKey, sweep freezeSweep) error {
+	if sweep == forfeitSweep {
+		return k.forfeitOrder(ctx, worker, taskKey)
+	}
 	freeze, err := k.Freeze.Row.Get(ctx, worker)
 	if err != nil {
 		return err
@@ -359,6 +362,9 @@ func (k Keeper) sortOrder(ctx context.Context, worker types.AddrKey, taskKey typ
 	}
 	if !sweepCovers(through, meta) {
 		return nil
+	}
+	if _, covered, err := k.forfeitedRange(ctx, worker, meta.RecordHeight); err != nil || covered {
+		return err
 	}
 	to := payReviewHeld
 	order := types.SettlementReviewOrderState{TaskId: v1CloneBytes(taskKey), Settled: true, Amount: money.amount}
@@ -578,6 +584,11 @@ func (k Keeper) noteSweepWork(ctx context.Context, worker types.AddrKey) error {
 		return err
 	}
 	if !work {
+		if work, err = k.hasForfeitWork(ctx, worker); err != nil {
+			return err
+		}
+	}
+	if !work {
 		_, work, err = k.nextSweep(ctx, worker)
 	}
 	if err != nil {
@@ -685,6 +696,9 @@ func (k Keeper) sweepWorker(ctx context.Context, worker types.AddrKey, height ui
 			if did, err = k.sweepReviews(ctx, worker, height, limit-used); err != nil || did != 0 {
 				return err
 			}
+			if did, err = k.forfeitStep(ctx, worker, height, limit-used); err != nil || did != 0 {
+				return err
+			}
 			sweep, runs, err := k.nextSweep(ctx, worker)
 			if err != nil || !runs {
 				return err
@@ -732,16 +746,8 @@ func (k Keeper) sweepStep(ctx context.Context, worker types.AddrKey, sweep freez
 			cursor = types.SettlementSweepCursorV1{Stage: sweepHeldPay}
 			break
 		}
-		if period != cursor.Period {
-			cursor.Period, cursor.TaskId = period, nil
-		}
-		if tasks, err = k.batchTasksAfter(ctx, worker, period, cursor.TaskId, limit); err != nil {
+		if tasks, cursor, err = k.batchPage(ctx, worker, cursor, period, limit); err != nil {
 			return 0, err
-		}
-		if len(tasks) == limit {
-			cursor.TaskId = v1CloneBytes(tasks[len(tasks)-1])
-		} else {
-			cursor.Period, cursor.TaskId = period+1, nil
 		}
 		read = len(tasks)
 		k.sortOrders(ctx, worker, tasks, sweep)
@@ -792,12 +798,29 @@ func (k Keeper) sortOrders(ctx context.Context, worker types.AddrKey, tasks []ty
 		if cause == nil {
 			continue
 		}
-		sdk.UnwrapSDKContext(ctx).Logger().Error("an order of a freeze could not be sorted and is tried again",
+		sdk.UnwrapSDKContext(ctx).Logger().Error("an order of a frozen or penalized Worker could not be handled and is tried again",
 			"task_id", hex.EncodeToString(taskKey), "error", cause.Error())
 		if err := k.Freeze.SortFailed.Set(ctx, collections.Join3(worker, uint32(sweep), types.Hash32Key(taskKey))); err != nil {
 			panic(err) // the store
 		}
 	}
+}
+
+// batchPage lists the next orders of a batch and moves the cursor behind them.
+func (k Keeper) batchPage(ctx context.Context, worker types.AddrKey, cursor types.SettlementSweepCursorV1, period uint64, limit int) ([]types.TaskKey, types.SettlementSweepCursorV1, error) {
+	if period != cursor.Period {
+		cursor.Period, cursor.TaskId = period, nil
+	}
+	tasks, err := k.batchTasksAfter(ctx, worker, period, cursor.TaskId, limit)
+	if err != nil {
+		return nil, cursor, err
+	}
+	if len(tasks) == limit {
+		cursor.TaskId = v1CloneBytes(tasks[len(tasks)-1])
+	} else {
+		cursor.Period, cursor.TaskId = period+1, nil
+	}
+	return tasks, cursor, nil
 }
 
 func (k Keeper) batchTasksAfter(ctx context.Context, worker types.AddrKey, period uint64, after []byte, limit int) ([]types.TaskKey, error) {
@@ -857,7 +880,7 @@ func (k Keeper) retrySorting(ctx context.Context, height uint64, limit int) erro
 			worker := bytes.Clone(row.K1())
 			if penalty, err := k.hasPendingPenalty(ctx, worker); err != nil {
 				return err
-			} else if penalty {
+			} else if penalty && freezeSweep(row.K2()) != forfeitSweep {
 				return errorsmod.Wrap(types.ErrInvariantBroken, "a pending penalty goes before the sorting of an order")
 			}
 			if err := k.sortOrder(ctx, worker, types.NewTaskKey(row.K3()), freezeSweep(row.K2())); err != nil {

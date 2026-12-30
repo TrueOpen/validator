@@ -46,6 +46,9 @@ type settlementInputs struct {
 	AnchorSlashWithheld bool
 	// SettleTo is set for an order of a review case: where its pay goes.
 	SettleTo *settledTo
+	// Forfeits marks an order whose net does not go to the Worker, by a review or because a
+	// penalty covers it: it counts nothing in its favour.
+	Forfeits bool
 	// CheckerFees are the verification fees the audit pool pays for this task;
 	// fee rule 5 reports them to the day ledger.
 	CheckerFees []V1VerifierFee

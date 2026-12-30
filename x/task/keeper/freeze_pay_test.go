@@ -330,12 +330,30 @@ func TestFreezeRandomSteps(t *testing.T) {
 			random := rand.New(rand.NewSource(seed))
 			f := newFreezeFixture(t, 4, nil)
 			f.passes(t, f.origin, c3Pass())
-			f.randomFreezeSteps(t, random, 2_500)
+			f.randomFreezeSteps(t, random, 2_500, false)
 		})
 	}
 }
 
-func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int) {
+// The same steps with penalties that are executed: at the end every order is paid, refunded
+// or forfeited once, and nothing is left behind.
+func TestPenaltyRandomSteps(t *testing.T) {
+	executed := make([]bool, 6)
+	t.Run("seeds", func(t *testing.T) {
+		for seed := range executed {
+			t.Run(fmt.Sprint(seed), func(t *testing.T) {
+				t.Parallel()
+				f := newFreezeFixture(t, 4, func(v *types.VerificationParamsV1) { v.CheatTombstoneAt = 3; slowSweep(v) })
+				f.passes(t, f.origin, c3Pass())
+				f.randomFreezeSteps(t, rand.New(rand.NewSource(int64(seed))), 1_500, true)
+				executed[seed] = len(f.st.c2.penalties) != 0 && f.batchForfeited(t) != 0
+			})
+		}
+	})
+	require.Contains(t, executed, true)
+}
+
+func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int, execute bool) {
 	t.Helper()
 	kinds := []types.FreezeCauseKindV1{freezeHardReject, freezeMaterial, freezeDispatch, freezeEquivocation}
 	next, settled := byte(100), 0
@@ -355,7 +373,11 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 		case 3:
 			f.moveClock(t, uint64(random.Intn(100_000)))
 		case 4:
-			if effects := f.pendingEffects(t); len(effects) != 0 {
+			if _, running := f.forfeit(t); running {
+				require.Error(t, f.resolvePenalty(f.pendingEffects(t)[0].EffectId, types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL))
+			} else if effects := f.pendingEffects(t); len(effects) != 0 && execute && random.Intn(3) != 0 {
+				f.rush(t, effects[0])
+			} else if len(effects) != 0 {
 				f.withdraw(t, effects[0])
 			} else if random.Intn(4) == 0 {
 				f.cheat(t, f.orders[0])
@@ -398,6 +420,9 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 		}
 		require.NoError(t, types.ValidateFreezeGenesis(f.freezeGenesis(t)), "step %d", step)
 		f.requireSound(t)
+	}
+	if _, running := f.forfeit(t); running {
+		f.executed(t)
 	}
 	for _, effect := range f.pendingEffects(t) {
 		f.withdraw(t, effect)

@@ -35,6 +35,16 @@ func (q *queryServer) WorkerFreeze(ctx context.Context, req *types.QueryWorkerFr
 	if out.ReviewCaseIds, err = q.k.openReviewsOf(ctx, worker); err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
+	if forfeit, err := q.k.Freeze.Forfeit.Get(ctx, worker); err == nil {
+		out.Forfeit = &forfeit
+	} else if !errIsNotFound(err) {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	if forfeited, err := q.k.Freeze.ForfeitedThrough.Get(ctx, worker); err == nil && len(forfeited.Ranges) != 0 {
+		out.ForfeitedThroughHeight = forfeited.Ranges[len(forfeited.Ranges)-1].ThroughHeight
+	} else if err != nil && !errIsNotFound(err) {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
 	if watched, err := q.k.Freeze.Watched.Get(ctx, worker); err == nil {
 		out.WatchedOrders = watched.OpenOrders
 	} else if !errIsNotFound(err) {

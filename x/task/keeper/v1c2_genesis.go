@@ -257,10 +257,12 @@ func (k Keeper) initV1C2Genesis(ctx context.Context, genesis types.GenesisState)
 				return err
 			}
 		}
-		if !effect.ExecutionFailed || effect.WaitingSinceHeight != 0 {
+		if effect.Executing && effect.NextAttemptHeight == 0 {
+			// Its orders are forfeited first; the end of that enters it.
+		} else if !effect.ExecutionFailed || effect.WaitingSinceHeight != 0 {
 			// An effect whose execution failed waits for governance, also
 			// after an import (code audit round 1, 问题 8).
-			if err := k.V1C2.PendingEffectDue.Set(ctx, collections.Join(effect.ExecuteAtHeight, effect.EffectId)); err != nil {
+			if err := k.V1C2.PendingEffectDue.Set(ctx, collections.Join(penaltyDueAt(effect), effect.EffectId)); err != nil {
 				return err
 			}
 		}

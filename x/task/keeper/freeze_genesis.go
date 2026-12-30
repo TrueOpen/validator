@@ -39,6 +39,24 @@ func (k Keeper) exportFreezeGenesis(ctx context.Context, genesis *types.GenesisS
 	if err := k.exportUnsorted(ctx, genesis, rows.Freezes); err != nil {
 		return err
 	}
+	if rows.Forfeits, err = collectMapValues(ctx, k.Freeze.Forfeit); err != nil {
+		return err
+	}
+	for i := range rows.Forfeits {
+		// As exportUnsorted: what is forfeited stays so.
+		worker, err := k.v1WorkerKey(rows.Forfeits[i].Worker)
+		if err != nil {
+			return err
+		}
+		if failed, err := k.sortFailures(ctx, worker, forfeitSweep); err != nil {
+			return err
+		} else if failed {
+			rows.Forfeits[i].Cursor = types.SettlementSweepCursorV1{Stage: sweepBatches}
+		}
+	}
+	if rows.ForfeitedThrough, err = collectMapValues(ctx, k.Freeze.ForfeitedThrough); err != nil {
+		return err
+	}
 	if rows.ReviewCases, err = collectMapValues(ctx, k.Freeze.Review); err != nil {
 		return err
 	}
@@ -219,6 +237,27 @@ func (k Keeper) initFreezeGenesis(ctx context.Context, genesis types.GenesisStat
 	if err := k.importReviews(ctx, genesis, *rows); err != nil {
 		return err
 	}
+	for _, row := range rows.ForfeitedThrough {
+		worker, err := k.v1WorkerKey(row.Worker)
+		if err != nil {
+			return err
+		}
+		if err := k.Freeze.ForfeitedThrough.Set(ctx, worker, row); err != nil {
+			return err
+		}
+	}
+	for _, row := range rows.Forfeits {
+		worker, err := k.v1WorkerKey(row.Worker)
+		if err != nil {
+			return err
+		}
+		if err := k.Freeze.Forfeit.Set(ctx, worker, row); err != nil {
+			return err
+		}
+		if err := k.noteSweepWork(ctx, worker); err != nil {
+			return err
+		}
+	}
 	if err := k.checkPenaltiesFrozen(ctx, genesis); err != nil {
 		return err
 	}
@@ -288,8 +327,9 @@ func (k Keeper) importFreeze(ctx context.Context, row types.WorkerFreezeState, c
 	} else if changed {
 		return fmt.Errorf("the freeze of %s and its service bond disagree on the stop of its dispatch", row.Worker)
 	}
-	if row.Phase == freezeExpiring {
-		return k.noteSweepWork(ctx, worker)
+	// A freeze can also carry what the one before it left to sort.
+	if err := k.noteSweepWork(ctx, worker); err != nil || row.Phase == freezeExpiring {
+		return err
 	}
 	// Looked at in the first block, which finds the next point in time itself.
 	return k.setFreezeWake(ctx, worker, max(clock.RunMs, 1))
@@ -414,9 +454,13 @@ func (k Keeper) importReviewOrder(ctx context.Context, order types.SettlementRev
 	return k.Freeze.ReviewDue.Set(ctx, collections.Join3(worker, order.CaseId, types.Hash32Key(taskKey)))
 }
 
-// checkPenaltiesFrozen checks that every pending penalty holds the pay of its Worker.
+// checkPenaltiesFrozen checks that every pending penalty holds the pay of its Worker. One
+// that is executed has ended the freeze.
 func (k Keeper) checkPenaltiesFrozen(ctx context.Context, genesis types.GenesisState) error {
 	for _, effect := range genesis.GetV1Consequences().GetPendingCheatEffects() {
+		if effect.Executing {
+			continue
+		}
 		worker, err := k.v1WorkerKey(effect.Worker)
 		if err != nil {
 			return err

@@ -3,6 +3,7 @@ package keeper
 import (
 	"bytes"
 	"context"
+	"slices"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -447,13 +448,21 @@ func (k Keeper) v1CloseEscalationSafely(ctx context.Context, worker types.AddrKe
 	}); err != nil {
 		return err
 	}
-	if err := k.v1RecordSporadicHit(ctx, params, escalation.Worker, escalation.IncidentId, escalation.OriginTaskId,
-		escalation.TriggerPeriod, escalation.ModelId, height); err != nil || !freezeRuleEscalation(escalation) {
+	if err := k.v1RecordSporadicHit(ctx, params, escalation.Worker, escalationHit(escalation), height); err != nil || !freezeRuleEscalation(escalation) {
 		return err
 	}
 	return k.closeCauses(ctx, worker, freezeCleared, height, func(cause types.FreezeCauseV1) bool {
 		return escalatedCause(cause) && cause.EscalationId == escalation.EscalationId
 	})
+}
+
+// escalationHit is the hit of an escalation that ends without a second hard reject. The one
+// it began with is hard evidence.
+func escalationHit(escalation types.MinerEscalationState) types.SporadicHitEntryV1 {
+	return types.SporadicHitEntryV1{
+		IncidentId: escalation.IncidentId, OriginTaskId: escalation.OriginTaskId, TriggerPeriod: escalation.TriggerPeriod,
+		ModelId: escalation.ModelId, HardEvidence: true,
+	}
 }
 
 // v1EscalationDeadline moves an escalation past a phase deadline (§3.1 第 6
@@ -513,10 +522,13 @@ func (k Keeper) v1EscalationDeadline(ctx context.Context, worker types.AddrKey, 
 // v1RecordSporadicHit books one sporadic hit for an incident, once per
 // incident; reaching sporadic_hit_cheat_threshold distinct incidents inside
 // cheat_rolling_window_blocks confirms a cheat. The hits that confirmed it are
-// consumed.
-func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParamsV1, worker string, incident uint64, originTask []byte,
-	period uint64, modelID []byte, height uint64,
-) error {
+// consumed. Under freeze_rule 1 hits without hard evidence open a case instead
+// (conviction.go).
+func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParamsV1, worker string, hit types.SporadicHitEntryV1, height uint64) error {
+	freezes := params.Verification.FreezeOn()
+	if !freezes {
+		hit.HardEvidence, hit.ProbeTaskIds = false, nil
+	}
 	key, err := k.v1WorkerKey(worker)
 	if err != nil {
 		return err
@@ -525,71 +537,86 @@ func (k Keeper) v1RecordSporadicHit(ctx context.Context, params types.TaskParams
 	if err != nil && !errIsNotFound(err) {
 		return err
 	}
+	var used map[uint64]bool
+	if freezes {
+		if used, err = k.incidentsInUse(ctx, key); err != nil {
+			return err
+		}
+	}
 	state.Worker = worker
 	window := params.Verification.CheatRollingWindowBlocks
 	kept := state.Hits[:0:0]
-	for _, hit := range state.Hits {
-		if hit.IncidentId == incident {
+	for i, seen := range state.Hits {
+		if seen.IncidentId == hit.IncidentId {
 			// One hit per incident, also once it was consumed by a
 			// confirmation (code audit round 1, 问题 4).
-			return nil
+			if !freezes {
+				return nil
+			}
+			mergeHit(&state.Hits[i], hit)
+			return k.V1C2.SporadicHits.Set(ctx, key, state)
 		}
-		if window != 0 && height-min(height, hit.Height) >= window {
+		if window != 0 && height-min(height, seen.Height) >= window && !used[seen.IncidentId] {
 			continue
 		}
-		kept = append(kept, hit)
+		kept = append(kept, seen)
 	}
 	if len(kept) >= types.V1HitEntriesMax {
-		kept = kept[1:]
+		oldest := slices.IndexFunc(kept, func(seen types.SporadicHitEntryV1) bool { return !used[seen.IncidentId] })
+		kept = slices.Delete(kept, max(oldest, 0), max(oldest, 0)+1)
 	}
-	kept = append(kept, types.SporadicHitEntryV1{
-		IncidentId: incident, OriginTaskId: append([]byte(nil), originTask...), TriggerPeriod: period, Height: height,
-		ModelId: append([]byte(nil), modelID...),
-	})
+	hit.OriginTaskId, hit.ModelId = append([]byte(nil), hit.OriginTaskId...), append([]byte(nil), hit.ModelId...)
+	hit.Height = height
+	kept = append(kept, hit)
 	state.Hits = kept
-	live := uint32(0)
+	live, hard := uint32(0), false
 	for _, hit := range kept {
 		if !hit.Consumed {
 			live++
+			hard = hard || hit.HardEvidence
 		}
 	}
-	if err := emitTypedEvent(ctx, &types.EventSporadicHitRecorded{Worker: worker, IncidentId: incident, HitsInWindow: live}); err != nil {
+	if err := emitTypedEvent(ctx, &types.EventSporadicHitRecorded{Worker: worker, IncidentId: hit.IncidentId, HitsInWindow: live}); err != nil {
 		return err
 	}
-	if live >= params.Verification.SporadicHitCheatThreshold {
+	confirmed := live >= params.Verification.SporadicHitCheatThreshold
+	var incidents []uint64
+	switch {
+	case confirmed && freezes && !hard:
+		confirmed = false
+		if err := k.openConviction(ctx, params, key, &state, hit.ModelId, height); err != nil {
+			return err
+		}
+	case confirmed:
 		// The hits that confirm the cheat stay, consumed, for the
 		// deduplication of their incidents; they no longer count.
-		for i := range state.Hits {
-			state.Hits[i].Consumed = true
+		if incidents = useUpHits(&state, 0); !freezes {
+			incidents = nil
 		}
-		if err := k.V1C2.SporadicHits.Set(ctx, key, state); err != nil {
-			return err
-		}
-		if err := k.v1ScheduleFaultLedgerPrune(ctx, key, height, window); err != nil {
-			return err
-		}
-		var trigger types.TaskKey
-		if len(originTask) == types.Hash32Len {
-			trigger = types.NewTaskKey(originTask)
-		} else {
-			// A probe batch has no single trigger task: the batch of the
-			// current period is the one that answers for it.
-			if period, _, err = k.periodOf(ctx, height, params); err != nil {
-				return err
-			}
-		}
-		return k.v1ConfirmCheat(ctx, params, worker, modelID, period, trigger, height)
 	}
 	if err := k.V1C2.SporadicHits.Set(ctx, key, state); err != nil {
 		return err
 	}
-	return k.v1ScheduleFaultLedgerPrune(ctx, key, height, window)
+	if err := k.v1ScheduleFaultLedgerPrune(ctx, key, height, window); err != nil || !confirmed {
+		return err
+	}
+	var trigger types.TaskKey
+	period := hit.TriggerPeriod
+	if len(hit.OriginTaskId) == types.Hash32Len {
+		trigger = types.NewTaskKey(hit.OriginTaskId)
+	} else if period, _, err = k.periodOf(ctx, height, params); err != nil {
+		// A probe batch has no single trigger task: the batch of the
+		// current period is the one that answers for it.
+		return err
+	}
+	_, err = k.confirmCheat(ctx, params, worker, hit.ModelId, period, trigger, incidents, height)
+	return err
 }
 
 // v1RehomeSporadicHit renames the incident of a hit whose origin task turned
 // out to be a gray review or watch probe (§3.1 第 5 条): the hit and the probe
 // batch then count once together.
-func (k Keeper) v1RehomeSporadicHit(ctx context.Context, worker types.AddrKey, originTask []byte, incident uint64) error {
+func (k Keeper) v1RehomeSporadicHit(ctx context.Context, worker types.AddrKey, originTask []byte, incident uint64, freezes bool) error {
 	state, err := k.V1C2.SporadicHits.Get(ctx, worker)
 	if errIsNotFound(err) {
 		return nil
@@ -600,6 +627,11 @@ func (k Keeper) v1RehomeSporadicHit(ctx context.Context, worker types.AddrKey, o
 	changed := false
 	for i := range state.Hits {
 		if bytes.Equal(state.Hits[i].OriginTaskId, originTask) && state.Hits[i].IncidentId != incident {
+			if freezes {
+				if err := k.renameIncident(ctx, worker, state.Hits[i].IncidentId, incident); err != nil {
+					return err
+				}
+			}
 			state.Hits[i].IncidentId = incident
 			changed = true
 		}
@@ -608,13 +640,16 @@ func (k Keeper) v1RehomeSporadicHit(ctx context.Context, worker types.AddrKey, o
 		return nil
 	}
 	// Two entries may now share an incident: keep the first.
-	seen := map[uint64]bool{}
+	seen := map[uint64]int{}
 	kept := state.Hits[:0:0]
 	for _, hit := range state.Hits {
-		if seen[hit.IncidentId] {
+		if first, found := seen[hit.IncidentId]; found {
+			if freezes {
+				mergeHit(&kept[first], hit)
+			}
 			continue
 		}
-		seen[hit.IncidentId] = true
+		seen[hit.IncidentId] = len(kept)
 		kept = append(kept, hit)
 	}
 	state.Hits = kept
@@ -803,7 +838,11 @@ func (k Keeper) v1CompleteGrayReview(ctx context.Context, params types.TaskParam
 		return err
 	}
 	if review.BadProbes > rates.ProbeTriggerCount {
-		return k.v1RecordSporadicHit(ctx, params, review.Worker, review.IncidentId, nil, 0, review.ModelId, height)
+		hit, err := k.probeHit(ctx, review.IncidentId, review.ModelId, review.BadProbeTaskIds)
+		if err != nil {
+			return err
+		}
+		return k.v1RecordSporadicHit(ctx, params, review.Worker, hit, height)
 	}
 	return nil
 }

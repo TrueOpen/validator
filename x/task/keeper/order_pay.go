@@ -1,7 +1,6 @@
 package keeper
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -98,11 +97,11 @@ func orderPayStatus(member types.WorkerBatchTaskState, batch types.WorkerBatchSt
 // orderPayMoves are the steps moveOrderPay takes.
 var orderPayMoves = map[types.OrderPayStatusV1][]types.OrderPayStatusV1{
 	payOpen:        {payOpenReview, payBatchDue, payLateDue, payRefunded, payForfeited},
-	payBatchDue:    {payRecheckHeld, payReviewHeld, payReleased, payRefunded},
-	payLateDue:     {payRecheckHeld, payReviewHeld, payReleased, payRefunded, payPaid},
-	payRecheckHeld: {payReviewHeld, payBatchDue, payLateDue, payRefunded},
+	payBatchDue:    {payRecheckHeld, payReviewHeld, payReleased, payRefunded, payForfeited},
+	payLateDue:     {payRecheckHeld, payReviewHeld, payReleased, payRefunded, payForfeited, payPaid},
+	payRecheckHeld: {payReviewHeld, payBatchDue, payLateDue, payRefunded, payForfeited},
 	payReviewHeld:  {payLateDue, payReleased, payRefunded, payForfeited},
-	payReleased:    {payRefunded, payPaid},
+	payReleased:    {payRefunded, payForfeited, payPaid},
 }
 
 func orderPayCanMove(from, to types.OrderPayStatusV1) bool {
@@ -117,8 +116,6 @@ func batchTakesPay(batch types.WorkerBatchStatusV1, from, to types.OrderPayStatu
 		return !workerBatchEnded(batch)
 	case to == payLateDue && from != payReviewHeld:
 		return workerBatchEnded(batch)
-	case to == payForfeited && from != payReviewHeld:
-		return workerBatchForfeited(batch)
 	}
 	return true
 }
@@ -239,8 +236,8 @@ func emitOrderPay(ctx context.Context, taskKey types.TaskKey, worker string, per
 
 // closeOrderPay is closeWorkerBatchTask under freeze_rule 1: the order is settled and
 // what it earned waits in the batch, or for a payment of its own when the batch is paid
-// already. No batch is forfeited: that is up to the penalty of the Worker. An order of a
-// batch that was forfeited before the chain had the rule goes the same way as the batch.
+// already. An order that a penalty covers is forfeited. One of a batch that was forfeited
+// before the chain had the rule goes the same way as the batch.
 func (k Keeper) closeOrderPay(ctx context.Context, key collections.Pair[types.AddrKey, uint64], member types.WorkerBatchTaskState, batch types.WorkerBatchState, workerNet uint64, audited bool, height uint64) error {
 	if member.Final {
 		if member.PayStatus != payOpen {
@@ -260,10 +257,23 @@ func (k Keeper) closeOrderPay(ctx context.Context, key collections.Pair[types.Ad
 	}
 	leaveBatchOpenCount(&batch, audited)
 	member.Final, member.WorkerNet = true, shared.NewAmount(workerNet)
+	recorded, err := k.auditRecordHeight(ctx, types.NewTaskKey(member.TaskId))
+	if err != nil {
+		return err
+	}
+	_, covered, err := k.forfeitedRange(ctx, key.K1(), recorded)
+	if err != nil {
+		return err
+	}
 	to := payBatchDue
 	switch {
 	case workerNet == 0:
 		to = payRefunded
+	case covered:
+		to = payForfeited
+		if err := k.forfeitNet(ctx, key.K1(), member.Period, recorded, workerNet); err != nil {
+			return err
+		}
 	case batch.Status == batchSettled:
 		to = payLateDue
 	case workerBatchForfeited(batch.Status):
@@ -369,8 +379,14 @@ func (k Keeper) holdOrderPay(ctx context.Context, taskKey types.TaskKey, worker 
 	} else if !errIsNotFound(err) {
 		return err
 	}
+	if _, covered, err := k.forfeitedRange(ctx, key, row.RecordHeight); err != nil {
+		return err
+	} else if covered {
+		to = &settledTo{status: payForfeited, caseID: to.caseID}
+		row.Status, row.ReviewPaid = to.status, false
+	}
 	if to.forfeits() {
-		if err := k.forfeitReviewed(ctx, key, row.Period, amount); err != nil {
+		if err := k.forfeitNet(ctx, key, row.Period, row.RecordHeight, amount); err != nil {
 			return err
 		}
 	}
@@ -449,7 +465,11 @@ func (k Keeper) moveOrderMoney(ctx context.Context, money orderMoney, to types.O
 		if err != nil {
 			return err
 		}
-		if err := k.forfeitReviewed(ctx, money.worker, money.period, amount); err != nil {
+		recorded, err := k.orderMoneyRecordHeight(ctx, money)
+		if err != nil {
+			return err
+		}
+		if err := k.forfeitNet(ctx, money.worker, money.period, recorded, amount); err != nil {
 			return err
 		}
 	}
@@ -478,43 +498,6 @@ func (k Keeper) moveOrderMoney(ctx context.Context, money orderMoney, to types.O
 		return nil
 	}
 	return k.enterPayQueue(ctx, money.worker)
-}
-
-// forfeitReviewed takes the net of an order from the Worker: what the audit pool paid for
-// the audits of its period goes back to the pool first, the rest is for the security fund.
-func (k Keeper) forfeitReviewed(ctx context.Context, worker types.AddrKey, period, amount uint64) error {
-	key := collections.Join(worker, period)
-	subsidy, err := k.V1C2.AuditSubsidy.Get(ctx, key)
-	if err != nil && !errIsNotFound(err) {
-		return err
-	}
-	if err == nil {
-		paid, err := shared.ParseAmount(subsidy.PoolSubsidyPaid)
-		if err != nil {
-			return err
-		}
-		reimbursed, err := shared.ParseAmount(subsidy.PoolSubsidyReimbursed)
-		if err != nil {
-			return err
-		}
-		if back := min(paid-min(paid, reimbursed), amount); back != 0 {
-			if err := k.moveHeldBatchFunds(ctx, types.AuditPoolModuleName, back); err != nil {
-				return err
-			}
-			if err := k.v1PoolCredit(ctx, back); err != nil {
-				return err
-			}
-			subsidy.PoolSubsidyReimbursed = shared.NewAmount(reimbursed + back)
-			if err := k.V1C2.AuditSubsidy.Set(ctx, key, subsidy); err != nil {
-				return err
-			}
-			amount -= back
-		}
-	}
-	if amount == 0 {
-		return nil
-	}
-	return k.v1ForfeitToSecurityFund(ctx, amount)
 }
 
 // refundEquivocalOrder gives an order whose Worker signed two outputs back to the user,
@@ -565,8 +548,8 @@ func (k Keeper) holdOrderForRecheck(ctx context.Context, key collections.Pair[ty
 }
 
 // letGoOfRecheckedOrder ends the hold of a recheck: the order goes back to its batch,
-// or waits for a payment of its own, or is refunded. Nothing is paid here. When a review
-// case took the order meanwhile, the case has the money.
+// or waits for a payment of its own, or is refunded, or forfeited if a penalty covers it.
+// Nothing is paid here. When a review case took the order meanwhile, the case has the money.
 func (k Keeper) letGoOfRecheckedOrder(ctx context.Context, taskKey types.TaskKey, order types.RecheckOrderState, refund bool) error {
 	money, found, err := k.orderMoneyOf(ctx, taskKey)
 	if err != nil {
@@ -591,10 +574,20 @@ func (k Keeper) letGoOfRecheckedOrder(ctx context.Context, taskKey types.TaskKey
 		}
 		return k.v1RecheckEndOrder(ctx, taskKey, order, status)
 	}
+	recorded, err := k.auditRecordHeight(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	_, covered, err := k.forfeitedRange(ctx, money.worker, recorded)
+	if err != nil {
+		return err
+	}
 	to, status := payBatchDue, rcOrderReleased
 	switch {
 	case refund:
 		to, status = payRefunded, rcOrderRefunded
+	case covered:
+		to, status = payForfeited, rcOrderForfeited
 	case money.batch.Status == batchSettled:
 		to = payLateDue
 	}
@@ -726,53 +719,6 @@ func (k Keeper) orderMoneyEnded(ctx context.Context, money orderMoney) (bool, er
 		return true, nil // removed with the pay of the order
 	}
 	return err == nil && order.Executed, err
-}
-
-// freezeKeepsTask reports an order whose rows are still needed: its pay is not at its
-// end, its review case is not closed, or a freeze waits for what comes of it.
-func (k Keeper) freezeKeepsTask(ctx context.Context, taskKey types.TaskKey) (bool, error) {
-	if on, err := k.settlementHoldsWorkerNet(ctx, taskKey); err != nil || !on {
-		return false, err
-	}
-	money, found, err := k.orderMoneyOf(ctx, taskKey)
-	if err != nil {
-		return false, err
-	}
-	if found {
-		if ended, err := k.orderMoneyEnded(ctx, money); err != nil || !ended {
-			return true, err
-		}
-	}
-	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
-	if errIsNotFound(err) || (err == nil && meta.Worker == "") {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if meta.ReviewCaseId != 0 {
-		review, err := k.Freeze.Review.Get(ctx, meta.ReviewCaseId)
-		if err == nil && review.Status != reviewClosed {
-			return true, nil
-		}
-		if err != nil && !errIsNotFound(err) {
-			return false, err
-		}
-	}
-	worker, err := k.v1WorkerKey(meta.Worker)
-	if err != nil {
-		return false, err
-	}
-	freeze, frozen, err := k.workerFreeze(ctx, worker)
-	if err != nil || !frozen {
-		return false, err
-	}
-	for _, cause := range allFreezeCauses(freeze) {
-		if bytes.Equal(cause.TaskId, taskKey) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // cleanupHeldPay removes the pay row of an order with the rest of its evidence, and its

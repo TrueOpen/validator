@@ -734,7 +734,7 @@ func (k Keeper) applySettlementPlan(
 			return types.TaskSettlementState{}, err
 		}
 		units := plan.GeneratedTokenCount
-		if inputs.SettleTo.forfeits() {
+		if inputs.Forfeits {
 			units, compute = 0, 0
 		}
 		settlement.EmissionAmount, settlement.EmissionExclusionReason, settlement.EmissionDay = k.reportOrderFinal(ctx, inputs.Core, inputs.Budget,
@@ -932,7 +932,7 @@ func (k Keeper) applySettlementPlan(
 			return types.TaskSettlementState{}, errorsmod.Wrap(types.ErrInvariantBroken, err.Error())
 		}
 	}
-	if !inputs.SettleTo.forfeits() {
+	if !inputs.Forfeits {
 		// An order whose net was taken from the Worker counts nothing in its favour.
 		if err := k.recordTaskSupportCompletions(ctx, inputs, facts, finalityHeight); err != nil {
 			return types.TaskSettlementState{}, err

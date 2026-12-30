@@ -79,6 +79,11 @@ type freezeStores struct {
 	ReviewWakeAt collections.Map[uint64, uint64]
 	ReviewDue    collections.KeySet[collections.Triple[types.AddrKey, uint64, types.Hash32Key]]
 	ReviewFailed collections.KeySet[collections.Triple[types.AddrKey, uint64, types.Hash32Key]]
+
+	// Forfeit is the penalty of a Worker that is executed now, and ForfeitedThrough what the
+	// executed ones cover, for good (forfeit.go).
+	Forfeit          collections.Map[types.AddrKey, types.WorkerForfeitState]
+	ForfeitedThrough collections.Map[types.AddrKey, types.WorkerForfeitedThroughState]
 }
 
 func newFreezeStores(sb *collections.SchemaBuilder, cdc codec.Codec) freezeStores {
@@ -127,5 +132,8 @@ func newFreezeStores(sb *collections.SchemaBuilder, cdc codec.Codec) freezeStore
 		ReviewWakeAt: collections.NewMap(sb, types.ReviewWakeAtKey, "review_wake_at", collections.Uint64Key, collections.Uint64Value),
 		ReviewDue:    collections.NewKeySet(sb, types.ReviewDueKey, "review_due", workerNumberTask),
 		ReviewFailed: collections.NewKeySet(sb, types.ReviewFailedKey, "review_failed", workerNumberTask),
+		Forfeit:      collections.NewMap(sb, types.FreezeForfeitKey, "freeze_forfeit", types.AddrKeyCodec, codec.CollValue[types.WorkerForfeitState](cdc)),
+		ForfeitedThrough: collections.NewMap(sb, types.FreezeForfeitedThroughKey, "freeze_forfeited_through", types.AddrKeyCodec,
+			codec.CollValue[types.WorkerForfeitedThroughState](cdc)),
 	}
 }

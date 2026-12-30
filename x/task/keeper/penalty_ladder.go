@@ -110,6 +110,10 @@ func v1SetLadderStep(effect *types.PendingCheatEffectState, v types.Verification
 	default:
 		effect.SlashBps, effect.JailBlocks, effect.Tier = v.TransitionCheatSlashTier1Bps, v.TransitionCheatJailTier1Blocks, 1
 	}
+	if v.FreezeOn() && step >= v.CheatTombstoneAt {
+		// How often a Worker can cheat is set apart from what it costs.
+		effect.Tombstone, effect.JailBlocks = true, 0
+	}
 }
 
 // v1CountedBefore drops the faults with evidence of their own that a cheat with

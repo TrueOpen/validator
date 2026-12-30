@@ -40,12 +40,18 @@ func validateReviews(rows FreezeGenesisState) error {
 }
 
 func validateReviewCase(row SettlementReviewCaseState, rows FreezeGenesisState) error {
-	if row.Kind != SettlementReviewKindV1_SETTLEMENT_REVIEW_KIND_V1_SETTLEMENT || row.PenaltyEffectId != 0 || row.Conviction != 0 ||
-		len(row.IncidentIds) != 0 || len(row.ModelId) != 0 {
-		return fmt.Errorf("it is of a kind that this version does not support")
-	}
-	if row.Worker == "" || row.FreezeId == 0 || row.FreezeId >= rows.NextFreezeId || row.OpenedHeight == 0 {
+	conviction := row.Kind == SettlementReviewKindV1_SETTLEMENT_REVIEW_KIND_V1_CONVICTION
+	if row.Worker == "" || row.OpenedHeight == 0 || row.FreezeId >= max(rows.NextFreezeId, 1) || conviction != (row.FreezeId == 0) {
 		return fmt.Errorf("it is malformed")
+	}
+	if conviction {
+		_, known := ConvictionReviewDecisionV1_name[int32(row.Conviction)]
+		if !known || row.PenaltyEffectId != 0 || len(row.IncidentIds) == 0 || !ascendingIDs(row.IncidentIds) || len(row.ModelId) != Hash32Len ||
+			row.RestDecision != 0 || row.Status == SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_BUILDING {
+			return fmt.Errorf("it is a malformed conviction case")
+		}
+	} else if row.Kind != SettlementReviewKindV1_SETTLEMENT_REVIEW_KIND_V1_SETTLEMENT || row.Conviction != 0 || len(row.IncidentIds) != 0 || len(row.ModelId) != 0 {
+		return fmt.Errorf("it is of no kind, or has fields of another one")
 	}
 	building := row.Status == SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_BUILDING
 	switch row.Status {
@@ -69,7 +75,9 @@ func validateReviewCase(row SettlementReviewCaseState, rows FreezeGenesisState) 
 	sweeps := row.Cursor.Stage == SettlementSweepStageV1_SETTLEMENT_SWEEP_STAGE_V1_CASE_ORDERS
 	bySource := row.RestSource == SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_REVIEWER ||
 		(row.RestSource == SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_EXPIRED &&
-			row.RestDecision == SettlementReviewDecisionV1_SETTLEMENT_REVIEW_DECISION_V1_PAY && int(row.WarningsSent) == len(row.WarningSeconds)+1)
+			row.RestDecision == SettlementReviewDecisionV1_SETTLEMENT_REVIEW_DECISION_V1_PAY && int(row.WarningsSent) == len(row.WarningSeconds)+1) ||
+		(row.RestSource == SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_PENALTY &&
+			row.RestDecision == SettlementReviewDecisionV1_SETTLEMENT_REVIEW_DECISION_V1_FORFEIT && row.PenaltyEffectId != 0)
 	if _, known := SettlementReviewDecisionV1_name[int32(row.RestDecision)]; !known || rest != bySource || rest != (row.RestDecidedHeight != 0) || rest != sweeps ||
 		(!rest && (row.Cursor.Stage != 0 || row.RestSource != 0)) || (len(row.Cursor.TaskId) != 0 && len(row.Cursor.TaskId) != Hash32Len) ||
 		row.Cursor.Period != 0 || (rest && row.Cursor.CaseId != row.CaseId) || (rest && building) {
@@ -81,6 +89,7 @@ func validateReviewCase(row SettlementReviewCaseState, rows FreezeGenesisState) 
 type reviewTotals struct {
 	reserved, settled, unproven orderTotal
 	audits, unexecuted, orders  uint64
+	penalized                   bool
 }
 
 // orderTotal is OrderTotalV1 as numbers.
@@ -106,9 +115,10 @@ func (t *reviewTotals) add(row SettlementReviewOrderState) error {
 	_, source := SettlementReviewSourceV1_name[int32(row.Source)]
 	_, reason := SettlementReviewReasonV1_name[int32(row.Reason)]
 	if !decision || !source || !reason || row.Reason == 0 || decided != (row.Source != 0) || decided != (row.DecidedHeight != 0) ||
-		(row.Executed && !decided) || (row.Settled && row.BillingUnproven) || row.Source == SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_PENALTY {
+		(row.Executed && !decided) || (row.Settled && row.BillingUnproven) {
 		return fmt.Errorf("it is malformed")
 	}
+	t.penalized = t.penalized || row.Source == SettlementReviewSourceV1_SETTLEMENT_REVIEW_SOURCE_V1_PENALTY
 	if decided {
 		if !row.Executed {
 			t.unexecuted++
@@ -142,8 +152,12 @@ func (t *reviewTotals) check(row SettlementReviewCaseState) error {
 			return fmt.Errorf("its totals disagree with its orders")
 		}
 	}
-	if row.OpenAudits != t.audits || row.UnexecutedOrders != t.unexecuted || t.orders == 0 {
+	if row.OpenAudits != t.audits || row.UnexecutedOrders != t.unexecuted ||
+		(t.orders == 0) != (row.Kind == SettlementReviewKindV1_SETTLEMENT_REVIEW_KIND_V1_CONVICTION) {
 		return fmt.Errorf("its totals disagree with its orders")
+	}
+	if t.penalized && row.PenaltyEffectId == 0 {
+		return fmt.Errorf("a penalty decided about its orders and has not taken it over")
 	}
 	undecided, rest := t.reserved.orders+t.settled.orders != 0, row.RestDecision != 0
 	want := SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_CLOSED
@@ -152,7 +166,7 @@ func (t *reviewTotals) check(row SettlementReviewCaseState) error {
 		return nil
 	case rest, !undecided && t.unexecuted != 0:
 		want = SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_EXECUTING
-	case undecided:
+	case undecided, t.orders == 0 && row.Conviction == 0:
 		want = SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_OPEN
 	}
 	if row.Status != want || (want == SettlementReviewStatusV1_SETTLEMENT_REVIEW_STATUS_V1_CLOSED) != (row.ClosedHeight != 0) {

@@ -25,10 +25,6 @@ func ValidateFreezeGenesis(gs GenesisState) error {
 	if rows == nil {
 		rows = &FreezeGenesisState{}
 	}
-	// Written by a version that executes penalties.
-	if len(rows.Forfeits)+len(rows.ForfeitedThrough) != 0 {
-		return fmt.Errorf("freeze holds rows that this version does not support")
-	}
 	if rows.Clock.Reading.OutageMs > rows.Clock.Reading.RunMs {
 		return fmt.Errorf("freeze.clock counts more outage than time")
 	}
@@ -36,6 +32,9 @@ func ValidateFreezeGenesis(gs GenesisState) error {
 		return err
 	}
 	if err := validateReviews(*rows); err != nil {
+		return err
+	}
+	if err := validateForfeits(gs, *rows); err != nil {
 		return err
 	}
 	seen := make(map[string]struct{})
@@ -145,8 +144,30 @@ func validateNoFreezeRows(gs GenesisState) error {
 			return fmt.Errorf("material_pauses[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
 		}
 	}
+	for i, effect := range gs.GetV1Consequences().GetPendingCheatEffects() {
+		if effect.Executing || effect.ExecutionFailures != 0 || effect.NextAttemptHeight != 0 || len(effect.IncidentIds) != 0 {
+			return fmt.Errorf("pending_cheat_effects[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
+		}
+	}
+	for i, hits := range gs.GetV1Consequences().GetMinerSporadicHits() {
+		for _, hit := range hits.Hits {
+			if hit.HardEvidence || hit.ReviewCaseId != 0 || len(hit.ProbeTaskIds) != 0 {
+				return fmt.Errorf("miner_sporadic_hits[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
+			}
+		}
+	}
+	for i, review := range gs.GetV1Consequences().GetMinerGrayReviews() {
+		if len(review.BadProbeTaskIds) != 0 {
+			return fmt.Errorf("miner_gray_reviews[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
+		}
+	}
+	for i, watch := range gs.GetV1Consequences().GetMinerGrayWatches() {
+		if len(watch.BadProbeTaskIds) != 0 {
+			return fmt.Errorf("miner_gray_watches[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
+		}
+	}
 	for i, meta := range gs.TaskAuditMetas {
-		if meta.FreezeAuditRequired || meta.Watched || meta.ReviewCaseId != 0 {
+		if meta.FreezeAuditRequired || meta.Watched || meta.ReviewCaseId != 0 || meta.EvidenceKeptUntilHeight != 0 {
 			return fmt.Errorf("task_audit_metas[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
 		}
 	}

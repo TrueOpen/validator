@@ -4,8 +4,7 @@
 
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
-  states and parameter hashes. This version accepts 1 in tests only: the execution of
-  penalties under the rule is not in it. At 1:
+  states and parameter hashes. At 1:
   - A hard reject, two signed outputs, a ticket both accepted and refused, missing audit
     material and a pending penalty each freeze the pay of the Worker, in every batch and
     also for orders settled later. It is paid on when every cause is closed, after
@@ -29,6 +28,23 @@
     `SettlementReviews` and `SettlementReviewOrders` are the queries.
   - `MsgDismissFreezeCause` lets `cheat_review_authority` close a cause as a mistake.
     `WorkerFreeze` and `OrderPay` are the queries.
+  - A penalty that is executed stops the Worker first and can then not be withdrawn. Every
+    unpaid order dispatched up to its confirmation is forfeited, at most
+    `freeze_sweep_orders_per_block` in a block, also those of a review case. An order that
+    is still audited or not settled waits for its end; a bad one, one without material and
+    one that only the Worker bills are refunded. What is forfeited repays the audit pool
+    for the audits of the Worker, the rest goes to the security fund. The bond is slashed
+    last. Penalties of a Worker are executed one after the other.
+  - `cheat_review_authority` can hold a penalty for `withdraw_hold_max_blocks`, governance
+    once more. One that the brake or a failure keeps from its execution is withdrawn after
+    `penalty_lock_max_blocks`.
+  - Repeated incidents are a penalty only when one of them has hard evidence. Otherwise a
+    conviction case is opened: the orders of the Worker are all audited, its pay is not
+    held, and `MsgResolveConvictionReview` convicts or dismisses. It is dismissed when
+    nobody decides. An incident that was used counts no more.
+  - The evidence of an order is kept while a case, a cause, a penalty, an incident or an
+    unpaid order refers to it, and for the retention period after that. `EvidenceUse` says
+    what does.
   - The evidence of an order that a recheck refunded is kept until its batch has ended,
     also under 0: the upgrade has to know it.
   - Governance cannot switch the rule. Genesis sets it, or an upgrade does and converts

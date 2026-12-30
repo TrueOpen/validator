@@ -266,6 +266,8 @@ func (f *rcFixture) freezeRows(t *testing.T) map[string]any {
 	out["review_wake"] = allKeys(t, f, s.ReviewWake)
 	out["review_wake_at"] = allValues(t, f, s.ReviewWakeAt)
 	out["review_due"] = allKeys(t, f, s.ReviewDue)
+	out["forfeits"] = allValues(t, f, s.Forfeit)
+	out["forfeited_through"] = allValues(t, f, s.ForfeitedThrough)
 	return out
 }
 
@@ -295,6 +297,7 @@ func (f *rcFixture) freezeGenesis(t *testing.T) types.GenesisState {
 	genesis.WorkerBatchTasks = allValues(t, f, f.keeper.WorkerBatchTask)
 	genesis.TaskAuditMetas = allValues(t, f, f.keeper.V1.AuditMeta)
 	genesis.V1Consequences.MinerEscalations = allValues(t, f, f.keeper.V1C2.Escalation)
+	genesis.V1Consequences.MinerSporadicHits = allValues(t, f, f.keeper.V1C2.SporadicHits)
 	genesis.V1Consequences.PendingCheatEffects, err = collectMapValues(f.ctx, f.keeper.V1C2.PendingEffect)
 	require.NoError(t, err)
 	return genesis
@@ -308,7 +311,7 @@ func (f *rcFixture) clearFreeze(t *testing.T) {
 	require.NoError(t, s.NextPay.Remove(f.ctx))
 	for _, store := range []interface {
 		Clear(context.Context, collections.Ranger[types.AddrKey]) error
-	}{s.Row, s.Carry, s.WakeAt, s.Watched, s.PayQueue} {
+	}{s.Row, s.Carry, s.WakeAt, s.Watched, s.PayQueue, s.Forfeit, s.ForfeitedThrough} {
 		require.NoError(t, store.Clear(f.ctx, nil))
 	}
 	require.NoError(t, s.Wake.Clear(f.ctx, nil))

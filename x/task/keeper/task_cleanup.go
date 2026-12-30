@@ -188,6 +188,9 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	} else if needed, err := k.anchorRowsStillNeeded(ctx, taskKey, height); err != nil || needed {
 		return needed, err
 	}
+	if needed, err := k.freezeKeepsTask(ctx, taskKey); err != nil || needed {
+		return needed, err
+	}
 	// A member of a Worker batch keeps its rows, the audit among them, until
 	// the batch is paid or forfeited.
 	if _, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey); err != nil {
@@ -196,9 +199,6 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 		return true, nil
 	}
 	if needed, err := k.v1RecheckKeepsTask(ctx, taskKey); err != nil || needed {
-		return needed, err
-	}
-	if needed, err := k.freezeKeepsTask(ctx, taskKey); err != nil || needed {
 		return needed, err
 	}
 	// Finalized Tasks still own proof authority until their frozen challenge

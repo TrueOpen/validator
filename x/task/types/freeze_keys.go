@@ -39,4 +39,7 @@ var (
 	ReviewDueKey            = MustVersionedStorePrefix("review_due", CurrentStoreSchemaVersion)
 	ReviewFailedKey         = MustVersionedStorePrefix("review_failed", CurrentStoreSchemaVersion)
 	FreezeRecheckCloseAtKey = MustVersionedStorePrefix("freeze_recheck_close_at", CurrentStoreSchemaVersion)
+
+	FreezeForfeitKey          = MustVersionedStorePrefix("freeze_forfeit", CurrentStoreSchemaVersion)
+	FreezeForfeitedThroughKey = MustVersionedStorePrefix("freeze_forfeited_through", CurrentStoreSchemaVersion)
 )
