@@ -36,8 +36,7 @@
   the two limits do not affect each other. A challenge beyond a limit is upheld and
   recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
   then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
-  recorded with. Pinned wire 59f9fe0f, which also names the refusal of a stopped winner and has
-  the messages of a later `x/issuance`: they are refused.
+  recorded with. Pinned wire 59f9fe0f, which also names the refusal of a stopped winner.
 
 - **Consensus-breaking: limits of the dispatch compensation.** Off while the
   parameters below are zero, which is the default. A chain that leaves them at zero
