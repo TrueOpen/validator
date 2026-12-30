@@ -166,6 +166,7 @@ func (q queryServer) CurrentServiceKey(ctx context.Context, req *types.QueryCurr
 	if identity.RevokedHeight != 0 {
 		view.XRevokedHeight = &types.CurrentServiceKeyViewV1_RevokedHeight{RevokedHeight: identity.RevokedHeight}
 	}
+	view.PreviousKeyRevoked = identity.PreviousKeyRevoked
 	if identity.PreviousAuthorizationNonce != 0 {
 		view.XPreviousServicePubkey = &types.CurrentServiceKeyViewV1_PreviousServicePubkey{PreviousServicePubkey: bytes.Clone(identity.PreviousServicePubkey)}
 		view.XPreviousServiceAuthorizationNonce = &types.CurrentServiceKeyViewV1_PreviousServiceAuthorizationNonce{PreviousServiceAuthorizationNonce: identity.PreviousAuthorizationNonce}

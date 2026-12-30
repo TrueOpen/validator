@@ -182,6 +182,11 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 		if err := k.V1C3.Penalty.Set(ctx, penalty.PenaltyId, penalty); err != nil {
 			return err
 		}
+		if end := v1VerifierWaitEnd(penalty, genesis.Params.Verification); end != 0 {
+			if err := k.Penalty.VerifierWaitDue.Set(ctx, collections.Join(end, penalty.PenaltyId)); err != nil {
+				return err
+			}
+		}
 		if !penalty.ManualHold {
 			if err := k.V1C3.PenaltyDue.Set(ctx, collections.Join(penalty.ExecuteAtHeight, penalty.PenaltyId)); err != nil {
 				return err

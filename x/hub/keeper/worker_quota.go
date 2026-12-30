@@ -7,6 +7,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	internaltypes "github.com/TrueOpen/node/x/hub/internal/types"
@@ -228,7 +229,7 @@ func (k Keeper) requireNoOpenWorkerObligations(ctx context.Context, operatorAddr
 	if !params.Service.UnbondRequiresNoOpenTasks || k.workerSettlement == nil {
 		return nil
 	}
-	open, err := k.workerSettlement.WorkerHasOpenObligations(ctx, operatorAddress)
+	_, open, err := k.workerWithdrawalLock(ctx, operatorAddress)
 	if err != nil {
 		return err
 	}
@@ -236,6 +237,34 @@ func (k Keeper) requireNoOpenWorkerObligations(ctx context.Context, operatorAddr
 		return errorsmod.Wrap(types.ErrPendingResponsibility, "service unbonding cannot be withdrawn while the operator has tasks that are not final")
 	}
 	return nil
+}
+
+// workerWithdrawalLock is what the pending penalties of an operator keep of its own
+// bond, or blocked when none of it can leave.
+func (k Keeper) workerWithdrawalLock(ctx context.Context, operatorAddress string) (uint64, bool, error) {
+	if limited, ok := k.workerSettlement.(interface {
+		WorkerWithdrawalLock(ctx context.Context, operator string) (uint64, bool, error)
+	}); ok {
+		return limited.WorkerWithdrawalLock(ctx, operatorAddress)
+	}
+	open, err := k.workerSettlement.WorkerHasOpenObligations(ctx, operatorAddress)
+	return 0, open, err
+}
+
+// withdrawableBond is how much of the operator's own bond may leave.
+func (k Keeper) withdrawableBond(ctx context.Context, bond types.ServiceBondState) (uint64, error) {
+	own, err := checkedAdd(bond.ActiveBond, bond.PendingUnbondingTotal)
+	if err != nil {
+		return 0, err
+	}
+	// The caller paid for the same reads when it asked for open obligations.
+	ctx = sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
+	params, err := k.Params.Get(ctx)
+	if err != nil || !params.Service.UnbondRequiresNoOpenTasks || k.workerSettlement == nil {
+		return own, err
+	}
+	locked, _, err := k.workerWithdrawalLock(ctx, bond.OperatorAddress)
+	return own - min(own, locked), err
 }
 
 func (k Keeper) exportWorkerQuotas(ctx context.Context) ([]types.WorkerQuotaState, error) {

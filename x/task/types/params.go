@@ -1433,7 +1433,7 @@ func canonicalIsolatedSessionParamsFields(p IsolatedSessionParamsV1) []shared.Ca
 // canonicalTaskFeeParamsFields frames the fee section by the body's own fee
 // rule: a fee rule 2 body frames fields 1-7 only, so a historical body keeps
 // the commitment it was published with, fee rule 3 appends fields 8-9 and fee
-// rule 5 fields 8-15.
+// rule 5 fields 8-15, and field 16 when it is set.
 func canonicalTaskFeeParamsFields(p TaskFeeParamsV1) []shared.CanonicalFieldV1 {
 	fields := shared.RawCanonicalFieldsV1(
 		shared.Uint64BE(p.FeeRuleVersion), shared.Uint32BE(p.MaintenanceRateBps),
