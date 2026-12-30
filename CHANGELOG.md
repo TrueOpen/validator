@@ -16,6 +16,7 @@
     arrears, else from the security fund, else it joins the arrears of the pool and is
     paid in their order. The Worker's earnings do not wait for it. New event
     `EventVerificationFeeRefunded`.
+  - A recheck that rejects the order (`GRAY`, `HARD_REJECT`) returns the fee the same way.
   - Seats that voted are paid as before.
   - The revenue of an order that stays unverified no longer counts toward the lower
     audit rates. Its receipt still counts.

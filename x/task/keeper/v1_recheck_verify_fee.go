@@ -14,8 +14,8 @@ import (
 )
 
 // The verification fee of a rechecked order. The order was settled as not drawn, so
-// its user paid the fee into the audit pool. If the recheck ends without a
-// verification the user gets it back, whatever becomes of the Worker's earnings.
+// its user paid the fee into the audit pool. If the recheck does not confirm the
+// order the user gets it back, whatever becomes of the Worker's earnings.
 //
 // The amount is what the settlement of the order recorded as paid into the pool. It
 // is paid from one place, the first that covers all of it:
@@ -39,7 +39,15 @@ const (
 // with conclusion gets the verification fee back.
 func v1RecheckReturnsVerifyFee(conclusion types.AuditConclusionV1) bool {
 	return conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT ||
-		conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE
+		conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE ||
+		v1RecheckRejected(conclusion)
+}
+
+// v1RecheckRejected reports a recheck that found the order wrong: its user gets the
+// fee back like the user of an order rejected by its first audit.
+func v1RecheckRejected(conclusion types.AuditConclusionV1) bool {
+	return conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY ||
+		conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT
 }
 
 // v1RecheckReturnVerifyFee gives the verification fee of an order whose audit ended
