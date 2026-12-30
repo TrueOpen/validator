@@ -3,6 +3,7 @@ package types
 import (
 	"crypto/sha256"
 
+	"cosmossdk.io/collections"
 	"cosmossdk.io/errors"
 )
 
@@ -12,7 +13,7 @@ import (
 var (
 	V1C3PanelKey              = MustVersionedStorePrefix("v1_panel_assign", CurrentStoreSchemaVersion)
 	V1C3PanelDueKey           = MustVersionedStorePrefix("v1_panel_due", CurrentStoreSchemaVersion)
-	V1C3AssignQueueKey        = MustVersionedStorePrefix("v1_panel_assign_queue", CurrentStoreSchemaVersion)
+	V1C3AssignQueueKey        = MustVersionedStorePrefix("v1_panel_pair_queue", CurrentStoreSchemaVersion)
 	V1C3VoteKey               = MustVersionedStorePrefix("v1_panel_vote", CurrentStoreSchemaVersion)
 	V1C3InflightKey           = MustVersionedStorePrefix("verifier_inflight_cnt", CurrentStoreSchemaVersion)
 	V1C3VerifierTaskIdxKey    = MustVersionedStorePrefix("v1_verifier_task_idx", CurrentStoreSchemaVersion)
@@ -51,6 +52,16 @@ const (
 func V1EnvClassHash(envClassID string) []byte {
 	sum := sha256.Sum256([]byte(envClassID))
 	return sum[:]
+}
+
+// V1PanelQueueKey = (pair, sampled_height, task_id): the panel queue of a (model,
+// environment class), in the order the tasks were sampled.
+type V1PanelQueueKey = collections.Triple[Hash32Key, uint64, Hash32Key]
+
+// NewV1PanelQueueKey is the queue row of a panel that has no seats yet.
+func NewV1PanelQueueKey(panel V1PanelAssignmentState) V1PanelQueueKey {
+	pair := sha256.Sum256(append(append([]byte(nil), panel.ModelId...), V1EnvClassHash(panel.RequiredEnvClassId)...))
+	return collections.Join3(Hash32Key(pair[:]), panel.SampledHeight, Hash32Key(panel.TaskId))
 }
 
 var (

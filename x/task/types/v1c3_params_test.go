@@ -18,9 +18,37 @@ func TestV1C3RecommendedParametersAreValidAndDefaultsUnset(t *testing.T) {
 	require.Equal(t, v.VerifierWrongVoteSlashTier1Bps, v.ResultRevealMissingSlashBps, "R3-01")
 	floor, ok := v.V1AuditLifecycleFloor()
 	require.True(t, ok)
-	require.Equal(t, uint64(192_825), floor, "R4-3: 225 + 2,400 + 150 + 172,800 + 2,400 + 450 + 14,400")
+	require.Equal(t, uint64(193_745), floor, "225 + 2,400 + 150 + 172,800 + 2,400 + 450 + 920 + 14,400")
 	require.GreaterOrEqual(t, v.MaxAuditLifecycleBlocks, floor)
 	require.NoError(t, ValidateV1C3Lifecycle(params))
+}
+
+// The life cap covers the wait for seats and the round of the one substitute, and
+// under material_lock_rule 1 one more commit window.
+func TestV1AuditLifecycleFloorCountsTheSupplementaryRound(t *testing.T) {
+	params := DefaultTaskParams().WithV1Recommended(2).WithRecommendedMaterialLock()
+	require.NoError(t, params.Validate())
+	v := &params.Verification
+	require.Equal(t, uint64(2), uint64(v.BackupVerifierCount))
+	supplement, ok := v.V1SupplementBlocks()
+	require.True(t, ok)
+	require.Equal(t, RecommendedBackupCommitWindowBlocks+V1RevealMarginBlocks, supplement)
+	require.Equal(t, uint64(920), supplement)
+	floor, ok := v.V1AuditLifecycleFloor()
+	require.True(t, ok)
+	require.Equal(t, uint64(193_745)+RecommendedPrimaryCommitWindowBlocks, floor)
+	require.GreaterOrEqual(t, v.MaxAuditLifecycleBlocks, floor)
+	v.MaxAuditLifecycleBlocks = floor
+	require.NoError(t, ValidateV1C3Lifecycle(params))
+	v.MaxAuditLifecycleBlocks--
+	require.Error(t, ValidateV1C3Lifecycle(params))
+	v.BackupVerifierCount = 1
+	one, ok := v.V1AuditLifecycleFloor()
+	require.True(t, ok)
+	require.Equal(t, floor, one, "a second substitute only stands in for the first")
+	v.BackupCommitWindowBlocks = ^uint64(0)
+	_, ok = v.V1AuditLifecycleFloor()
+	require.False(t, ok, "an overflow is no floor")
 }
 
 func TestV1C3ParamRanges(t *testing.T) {
@@ -47,7 +75,7 @@ func TestV1C3ParamRanges(t *testing.T) {
 		"consecutive evict 0":                 func(p *TaskParamsV1) { p.Verification.VerifierConsecutiveMissEvict = 0 },
 		"idle share 9.99%":                    func(p *TaskParamsV1) { p.Verification.MinAvailEntityShareBpsPure = 999 },
 		"reveal-missing slash differs":        func(p *TaskParamsV1) { p.Verification.ResultRevealMissingSlashBps = 1_000 },
-		"life cap below the full worst path":  func(p *TaskParamsV1) { p.Verification.MaxAuditLifecycleBlocks = 192_824 },
+		"life cap below the full worst path":  func(p *TaskParamsV1) { p.Verification.MaxAuditLifecycleBlocks = 193_744 },
 		"silent threshold at the upload line": func(p *TaskParamsV1) { p.Verification.BuilderSilentOutageThresholdBlocks = 225 },
 	}
 	for name, mutate := range cases {

@@ -263,23 +263,33 @@ func sweepDueRows[K any](ctx context.Context, k Keeper, set collections.KeySet[K
 		return err
 	}
 	for _, row := range rows {
-		cause := blockstep.Run(ctx, func(ctx context.Context) error { return run(ctx, row.key) })
-		if cause != nil && putOff != nil {
-			if err := blockstep.Run(ctx, func(ctx context.Context) error { return putOff(ctx, row.key, cause) }); err == nil {
-				if err := k.reportSweepRow(ctx, row.ref.index, hex.EncodeToString(row.ref.key), 0, height, 0, cause); err != nil {
-					return err
-				}
-				cause = nil
-			}
+		if err := runSweepRow(ctx, k, row, height, run, putOff); err != nil {
+			return err
 		}
-		if cause != nil {
-			if err := k.holdSweepRow(ctx, row.ref, height, cause); err != nil {
+	}
+	return nil
+}
+
+// runSweepRow runs one due row, see sweepDueRows.
+func runSweepRow[K any](ctx context.Context, k Keeper, row dueSweepRow[K], height uint64,
+	run func(context.Context, K) error, putOff func(context.Context, K, error) error,
+) error {
+	cause := blockstep.Run(ctx, func(ctx context.Context) error { return run(ctx, row.key) })
+	if cause != nil && putOff != nil {
+		if err := blockstep.Run(ctx, func(ctx context.Context) error { return putOff(ctx, row.key, cause) }); err == nil {
+			if err := k.reportSweepRow(ctx, row.ref.index, hex.EncodeToString(row.ref.key), 0, height, 0, cause); err != nil {
 				return err
 			}
-		} else if row.ref.attempts != 0 {
-			if err := k.Sweep.RowHolds.Remove(ctx, row.ref.holdKey()); err != nil {
-				return err
-			}
+			cause = nil
+		}
+	}
+	if cause != nil {
+		if err := k.holdSweepRow(ctx, row.ref, height, cause); err != nil {
+			return err
+		}
+	} else if row.ref.attempts != 0 {
+		if err := k.Sweep.RowHolds.Remove(ctx, row.ref.holdKey()); err != nil {
+			return err
 		}
 	}
 	return nil

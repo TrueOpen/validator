@@ -118,9 +118,9 @@ func TestV1C2LifeCapMustCoverTheWorstPath(t *testing.T) {
 	params := DefaultTaskParamsForC2Test(t)
 	params.Verification.MaxAuditLifecycleBlocks = 187_200
 	require.Error(t, params.Validate())
-	params.Verification.MaxAuditLifecycleBlocks = 192_824
+	params.Verification.MaxAuditLifecycleBlocks = 193_744
 	require.Error(t, params.Validate())
-	params.Verification.MaxAuditLifecycleBlocks = 192_825
+	params.Verification.MaxAuditLifecycleBlocks = 193_745
 	require.NoError(t, params.Validate())
 }
 

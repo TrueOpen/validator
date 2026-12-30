@@ -432,11 +432,11 @@ func TestCF1StandingSubstitutesAreOpenObligations(t *testing.T) {
 	for i, verifier := range primaries {
 		require.NoError(t, f.commit(t, verifier, c3Pass(), 20+uint64(i)))
 	}
-	// Round 1 L2: once the reveals are open no substitute can be woken, so
-	// the standing substitutes are released at once, before the conclusion.
+	// The reveals may end without a majority, so the standing substitutes stay bound
+	// until the conclusion.
 	require.True(t, f.panel(t).EarlyRevealOpen)
 	for _, substitute := range panel.BackupIndependentVerifiers {
-		require.False(t, cf1Open(t, f, substitute), "%s is released when the reveals open", substitute)
+		require.True(t, cf1Open(t, f, substitute), "%s may still be woken", substitute)
 	}
 	for _, verifier := range primaries {
 		require.True(t, cf1Open(t, f, verifier), "a seat stays an obligation until the conclusion")
@@ -608,12 +608,7 @@ func TestCF1DigestClueIsRevealableOnlyOnASuspectedMismatch(t *testing.T) {
 
 	g := newV1C3Fixture(t)
 	primaries = cf1CluePanel(t, g, results, true)
-	for i, verifier := range primaries {
-		require.NoError(t, g.reveal(t, verifier, results[i], uint64(30+i)))
-	}
-	panel := g.panel(t)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, panel.Stage)
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS, panel.ReferenceArbReason)
+	g.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS)
 	vote, _, err = g.keeper.v1GetVote(g.ctx, g.taskID, primaries[2])
 	require.NoError(t, err)
 	require.True(t, vote.Revealed)
@@ -650,9 +645,7 @@ func TestCF1ReferenceVerdictOnADigestClue(t *testing.T) {
 		t.Run(finding.String(), func(t *testing.T) {
 			f := newV1C3Fixture(t)
 			primaries := cf1CluePanel(t, f, results, true)
-			for i, verifier := range primaries {
-				require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-			}
+			f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS)
 			require.ErrorContains(t, verdict(f, types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB, finding),
 				"never a digest clue")
 			require.ErrorContains(t, verdict(f, passed, types.DigestMismatchFindingV1(7)), "not a known finding")
@@ -690,10 +683,7 @@ func TestCF1ReferenceVerdictOnADigestClue(t *testing.T) {
 	outlier.mean = 400_000
 	others := [3]c3Result{c3Pass(), c3Pass(), outlier}
 	primaries := cf1CluePanel(t, g, others, false)
-	for i, verifier := range primaries {
-		require.NoError(t, g.reveal(t, verifier, others[i], uint64(30+i)))
-	}
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, g.panel(t).Stage)
+	g.revealToReference(t, primaries, others, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED)
 	require.ErrorContains(t, verdict(g, passed, confirmed), "digest_mismatch_finding applies only")
 	require.ErrorContains(t, verdict(g, passed, notConfirmed), "digest_mismatch_finding applies only")
 	require.NoError(t, verdict(g, passed, unspecified))
@@ -711,7 +701,9 @@ func TestCF1APausedOutageClockExcusesAnUnconfirmedClue(t *testing.T) {
 	require.NoError(t, err)
 	clock.ManualOutageActive = true
 	require.NoError(t, f.keeper.V1.OutageClock.Set(f.ctx, clock))
+	require.NoError(t, f.keeper.v1SetVote(f.ctx, types.V1PanelVoteState{TaskId: f.taskID, Verifier: c3Addr(0x9f), CommitHash: bytes32(0x9f)}))
 	require.NoError(t, f.reveal(t, primaries[2], results[2], 32))
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS, 33)
 	vote, _, err := f.keeper.v1GetVote(f.ctx, f.taskID, primaries[2])
 	require.NoError(t, err)
 	require.True(t, vote.OutagePausedAtReveal)
@@ -736,7 +728,7 @@ func TestCF1AClueDoesNotEscalateAnUnrevealedCommit(t *testing.T) {
 	require.NoError(t, f.reveal(t, primaries[0], results[0], 30))
 	require.NoError(t, f.reveal(t, primaries[1], results[1], 31))
 	f.quietBlocks(t, 32, f.panel(t).VerifyDeadlineHeight)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion, "a clue is counted by its metrics")
 	standing := f.standing(t, primaries[2])
 	require.Len(t, standing.UnrevealedCommitPeriods_90D, 1)
 	require.Equal(t, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS, standing.UnrevealedCommitPeriods_90D[0].Level)
@@ -789,11 +781,11 @@ func TestCF1VerifierTasksAndPanelVoteQueries(t *testing.T) {
 	require.Equal(t, []types.V1VerifierTaskEntryV1{{TaskId: f.taskID, Seated: true}}, got.Tasks)
 	require.Empty(t, got.ReferenceScanNext)
 	backup := panel.BackupIndependentVerifiers[0]
-	// The three commits opened the reveals: no substitute can be woken any
-	// more, so none is listed (round 1 L2).
+	// The three commits opened the reveals: a substitute may still be woken after
+	// them.
 	got, err = q.V1VerifierTasks(f.ctx, &types.QueryV1VerifierTasksRequest{Verifier: backup})
 	require.NoError(t, err)
-	require.Empty(t, got.Tasks, "substitutes are released once the reveals open")
+	require.Equal(t, []types.V1VerifierTaskEntryV1{{TaskId: f.taskID}}, got.Tasks)
 	got, err = q.V1VerifierTasks(f.ctx, &types.QueryV1VerifierTasksRequest{Verifier: c3Addr(0xe1)})
 	require.NoError(t, err)
 	require.Empty(t, got.Tasks, "the panel is not with the reference group yet")
@@ -821,12 +813,8 @@ func TestCF1VerifierTasksAndPanelVoteQueries(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, none.Found)
 
-	// The outlier sends the task to the reference group: the covering
-	// reference Verifier now lists it.
-	for i, verifier := range primaries {
-		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-	}
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	// With the reference group: the covering reference Verifier lists it.
+	f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED)
 	got, err = q.V1VerifierTasks(f.ctx, &types.QueryV1VerifierTasksRequest{Verifier: c3Addr(0xe1)})
 	require.NoError(t, err)
 	require.Equal(t, []types.V1VerifierTaskEntryV1{{TaskId: f.taskID, IsReference: true, ReferenceStage: true}}, got.Tasks)
@@ -898,8 +886,8 @@ func TestCF1SubstitutesFollowThePanelStage(t *testing.T) {
 	panel := f.panel(t)
 	require.NotEmpty(t, panel.BackupIndependentVerifiers)
 	substitute := panel.BackupIndependentVerifiers[0]
-	// The three commits opened the reveals: released.
-	require.False(t, cf1Open(t, f, substitute))
+	// The reveals are open: they may still end without a majority.
+	require.True(t, cf1Open(t, f, substitute))
 
 	g := newV1C3Fixture(t)
 	gp := pbPurePanel(t, g)
@@ -914,12 +902,8 @@ func TestCF1SubstitutesFollowThePanelStage(t *testing.T) {
 	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, g.panel(t).Stage)
 	require.True(t, cf1Open(t, g, gSub), "a panel waiting for the re-upload may still wake its substitutes")
 
-	// The reveals of f's panel send it to the reference group; nothing is
-	// re-bound there.
-	for i, verifier := range primaries {
-		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-	}
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	// f's panel is with the reference group: released.
+	f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED)
 	require.False(t, cf1Open(t, f, substitute))
 
 	// The genesis import binds exactly the substitutes a panel may still wake.
@@ -947,50 +931,42 @@ func TestCF1SubstitutesFollowThePanelStage(t *testing.T) {
 	require.False(t, open, "a substitute of a panel with the reference group is not re-bound by the import")
 }
 
-// Round 1 H2 with round 2 N1: a material locked while the task waits for its
-// panel draw (the per-block draw cap is full), on a step-sampled task that
-// gets no panel, is noted as locked when the task goes to the reference
-// group; the reference group waits for the step seed, and its window runs
-// from the block that draws it.
-func TestCF1ALockBeforeThePanelDrawStillReachesTheReferenceGroup(t *testing.T) {
+// Round 1 H2 with round 2 N1: a material locked while a step-sampled task waits for its
+// panel draw (the queue ahead of it is full) is seen by the draw: the panel waits for
+// the step seed, and its verify window runs from the block that draws it.
+func TestCF1ALockBeforeThePanelDrawStillOpensThePanel(t *testing.T) {
 	f := newV1C3Fixture(t)
 	cf1StepSampled(f)
-	f.addReference(t, c3Addr(0xe1)) // no independent Verifier: no panel
+	for _, tag := range []byte{0xe1, 0xe2, 0xe3} {
+		f.addReference(t, c3Addr(tag))
+	}
 	// A full draw queue ahead of the task: earlier entries, none of which can be
-	// drawn, take every slot of each block. An entry that fails is held, so each
-	// block needs V1PanelAssignPerBlock of its own.
-	for i := 0; i < 20*types.V1PanelAssignPerBlock; i++ {
+	// drawn, take every read of each block.
+	for i := 0; i < types.V1PanelQueuePerBlock; i++ {
 		blocker := bytes32(byte(i))
 		blocker[0] = byte(i >> 8)
-		require.NoError(t, f.keeper.V1C3.AssignQueue.Set(f.ctx, types.NewDeadlineIndexKey(1, blocker)))
+		require.NoError(t, f.keeper.V1C3.AssignQueue.Set(f.ctx, types.NewV1PanelQueueKey(types.V1PanelAssignmentState{
+			TaskId: blocker, ModelId: f.modelID, RequiredEnvClassId: c3Env, SampledHeight: 1,
+		})))
 	}
 	f.dispatch(t, 5)
 	f.sample(t)
 	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT, f.panel(t).Stage, "the draw queue held the task back")
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
 	panel := f.panel(t)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, panel.Stage)
+	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL, panel.Stage)
 	require.Equal(t, uint64(15), panel.MaterialLockedHeight)
 	require.Equal(t, uint64(15), panel.StepSeedHeight)
 	require.Empty(t, panel.StepSeed)
-	require.Zero(t, panel.ReferenceArbDeadlineHeight, "no reference window before the seed")
-	verdict := func(height uint64) error {
-		_, err := f.server.SubmitReferenceVerdict(f.at(int64(height)), &types.MsgSubmitReferenceVerdict{
-			TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), StepPrimaryMetricsFp_1E6: []uint32{1_000},
-			BillingCheckVerdict: types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, VerifiedBillingUnits: anchorOnlyGenerated,
-		})
-		return err
-	}
-	require.ErrorContains(t, verdict(16), "step seed is not drawn yet")
+	require.Zero(t, panel.VerifyDeadlineHeight, "no verify window before the seed")
 	r17, r18 := bytes32(0x37), bytes32(0x38)
 	f.setBeacon(17, "valcons-a", r17)
 	f.setBeacon(18, "valcons-b", r18)
 	f.quietBlocks(t, 16, 18)
 	panel = f.panel(t)
 	require.Equal(t, types.V1StepSeed(f.chainID(), f.taskID, 15, v1DualSeed(f.chainID(), 15, 17, "valcons-a", r17, 18, "valcons-b", r18), false), panel.StepSeed)
-	require.Equal(t, uint64(18+types.RecommendedReferenceWindowBlocks), panel.ReferenceArbDeadlineHeight, "the reference window runs from the seed")
-	require.NoError(t, verdict(20), "the reference group rules on the locked material")
-	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
+	require.Equal(t, 18+f.v1Params.Verification.VerifyWindowBlocks, panel.VerifyDeadlineHeight, "the verify window runs from the seed")
+	require.Equal(t, stageVerifying, panel.Stage)
 }
 
 // Round 1 H1: the model audit rules of the V1 switch are checked when the
