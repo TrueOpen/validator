@@ -389,7 +389,7 @@ one may be in flight.
 
 ```bash
 # 1. Read the current nonce. A first registration has no record; use 1.
-noded query hub vrf-key <operator-address> -o json | jq '.vrf_authorization_nonce'
+noded query hub vrf-key <operator-address> --participant-type validator -o json | jq '.vrf_authorization_nonce'
 
 # 2. Produce the proof of possession. The nonce must be exactly one above the
 #    chain's value; any other value is rejected. The digest binds the chain-id,
@@ -398,7 +398,7 @@ noded beacon vrf-pop <operator-address> <nonce> --chain-id <chain-id> --home ~/.
 
 # 3. Broadcast. The operator address comes from the signing account, so --from
 #    must be that same operator account.
-noded tx hub register-vrf-key \
+noded tx hub register-vrf-key --participant-type validator \
   --vrf-pubkey <vrf_pubkey_hex> \
   --vrf-key-pop <vrf_key_pop_hex> \
   --vrf-authorization-nonce <nonce> \

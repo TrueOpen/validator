@@ -13,21 +13,18 @@ import (
 func TestReservedParametersAreRefused(t *testing.T) {
 	require.NoError(t, DefaultTaskParamsV2().Validate())
 	for name, set := range map[string]func(*TaskParamsV1){
-		"232":         func(p *TaskParamsV1) { p.Verification.ObjectiveFaultLadderKinds = 1 },
-		"233":         func(p *TaskParamsV1) { p.Verification.InferTimeoutPauseFree = 1 },
-		"234":         func(p *TaskParamsV1) { p.Verification.InferTimeoutPauseWindowBlocks = 1 },
-		"235":         func(p *TaskParamsV1) { p.Verification.InferTimeoutPauseBlocks = 1 },
-		"236":         func(p *TaskParamsV1) { p.Verification.WithdrawHoldMaxBlocks = 1 },
-		"237":         func(p *TaskParamsV1) { p.Verification.PenaltyLockMaxBlocks = 1 },
-		"246":         func(p *TaskParamsV1) { p.Verification.TimeoutFaultRule = 1 },
-		"247":         func(p *TaskParamsV1) { p.Verification.MaterialPauseBlocks = 1 },
-		"248":         func(p *TaskParamsV1) { p.Verification.MaterialPauseWindowBlocks = 1 },
-		"249":         func(p *TaskParamsV1) { p.Verification.MaterialPauseMaxBlocks = 1 },
-		"251":         func(p *TaskParamsV1) { p.Verification.MaxRefusedReceiptRecordsPerPeriod = 1 },
-		"dispatch 33": func(p *TaskParamsV1) { p.Dispatch.UnbondingClaimExclusionHeight = 1 },
-		"dispatch 34": func(p *TaskParamsV1) { p.Dispatch.WorkerClaimWindowBlocks = 1 },
-		"dispatch 35": func(p *TaskParamsV1) { p.Dispatch.MaxWorkerClaimsPerWindow = 1 },
-		"fee 16":      func(p *TaskParamsV1) { p.Fee.QuotaRetryIntervalBlocks = 1 },
+		"232":    func(p *TaskParamsV1) { p.Verification.ObjectiveFaultLadderKinds = 1 },
+		"233":    func(p *TaskParamsV1) { p.Verification.InferTimeoutPauseFree = 1 },
+		"234":    func(p *TaskParamsV1) { p.Verification.InferTimeoutPauseWindowBlocks = 1 },
+		"235":    func(p *TaskParamsV1) { p.Verification.InferTimeoutPauseBlocks = 1 },
+		"236":    func(p *TaskParamsV1) { p.Verification.WithdrawHoldMaxBlocks = 1 },
+		"237":    func(p *TaskParamsV1) { p.Verification.PenaltyLockMaxBlocks = 1 },
+		"246":    func(p *TaskParamsV1) { p.Verification.TimeoutFaultRule = 1 },
+		"247":    func(p *TaskParamsV1) { p.Verification.MaterialPauseBlocks = 1 },
+		"248":    func(p *TaskParamsV1) { p.Verification.MaterialPauseWindowBlocks = 1 },
+		"249":    func(p *TaskParamsV1) { p.Verification.MaterialPauseMaxBlocks = 1 },
+		"251":    func(p *TaskParamsV1) { p.Verification.MaxRefusedReceiptRecordsPerPeriod = 1 },
+		"fee 16": func(p *TaskParamsV1) { p.Fee.QuotaRetryIntervalBlocks = 1 },
 	} {
 		for _, schema := range []uint32{TaskParamsSchemaVersionV2, TaskParamsSchemaVersionV3} {
 			params := DefaultTaskParamsV2()

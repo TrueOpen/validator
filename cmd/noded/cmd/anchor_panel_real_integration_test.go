@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"testing"
+	"time"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/log"
@@ -53,10 +54,12 @@ func newRealOperator(index int) realOperator {
 }
 
 type realPanelChain struct {
-	t         *testing.T
-	app       *nodeapp.App
-	valHash   []byte
-	height    int64
+	t       *testing.T
+	app     *nodeapp.App
+	valHash []byte
+	height  int64
+	// now is the time of the blocks; only governance reads it.
+	now       time.Time
 	operators []realOperator
 	builders  []string
 	modelID   []byte
@@ -171,7 +174,7 @@ func (c *realPanelChain) block(source *realPanelChain) {
 		c.height++
 		hash := sha256.Sum256([]byte(fmt.Sprintf("block-%d", c.height)))
 		_, err = c.app.FinalizeBlock(&abci.RequestFinalizeBlock{
-			Height: c.height, Hash: hash[:], NextValidatorsHash: c.valHash, ProposerAddress: c.proposer, Txs: [][]byte{sentinel},
+			Height: c.height, Time: c.now, Hash: hash[:], NextValidatorsHash: c.valHash, ProposerAddress: c.proposer, Txs: [][]byte{sentinel},
 		})
 		require.NoError(c.t, err)
 		_, err = c.app.Commit()
@@ -182,7 +185,7 @@ func (c *realPanelChain) block(source *realPanelChain) {
 // ctx is a context of the block being built on top of the last commit; what a
 // message handler writes through it is committed with the next block.
 func (c *realPanelChain) ctx() sdk.Context {
-	return c.app.NewUncachedContext(false, cmtproto.Header{ChainID: realPanelChainID, Height: c.height + 1})
+	return c.app.NewUncachedContext(false, cmtproto.Header{ChainID: realPanelChainID, Height: c.height + 1, Time: c.now})
 }
 
 // tuneRealPanelGenesis sets the task parameters the panel audit needs and

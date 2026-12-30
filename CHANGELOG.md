@@ -14,6 +14,82 @@
   must set them. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
 
+- **Consensus-breaking: limits of the omission charges of one order.** Task parameters
+  `dispatch.max_omission_penalties_per_order` and
+  `dispatch.max_omission_compensations_per_order` limit how many times the penalty of an
+  omission and the compensation of one Worker all upheld omission challenges against one
+  order add up to. Zero, the default, is no limit and changes nothing: no params hash,
+  no state, no gas. What was in fact taken and paid counts, first come first served, and
+  the two limits do not affect each other. A challenge beyond a limit is upheld and
+  recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
+  then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
+  recorded with. Pinned wire 0de3800a.
+
+- **Consensus-breaking: limits of the dispatch compensation.** Off while the
+  parameters below are zero, which is the default. A chain that leaves them at zero
+  keeps its params hash, its state and the gas of every transaction. The chain reads
+  the current values, not those a Session froze.
+  - Task parameter `dispatch.unbonding_claim_exclusion_height`: from this height on, a
+    record refused because of its winner's own unbonding leaves a winner-ineligible
+    receipt with reason `UNBONDING`, and its ticket carries no dispatch compensation.
+    The receipt is no fault and no performance count. A refusal for another pause, a
+    raised floor or a slash is compensated as before. From the same height on, a record
+    past its deadline leaves no receipt of any reason and no fault, and the ticket keeps
+    its compensation. The same holds once the accept has expired. Where the record would
+    have left a receipt it is refused as `RECORD_LATE`; another refusal that comes before
+    the check of the deadline keeps its own code.
+  - Task parameters `dispatch.worker_claim_window_blocks` and
+    `dispatch.max_worker_claims_per_window`: how many compensation claims one Worker
+    registers in that many blocks, with or without a bond. A claim above the limit is
+    refused with `COMPENSATION_CLAIM_LIMIT`, needs the ordinary fee until the window has
+    moved on, and can be sent again in its claim window. A dismissed claim still counts.
+    The new index `dispatch_claim_by_worker` has the claims written while the limit is
+    on; a genesis import with the limit on fills it from all claims.
+- **Consensus-breaking: a winner refused for its open orders is refused alone.**
+  Ships with the next coordinated upgrade; no migration, store or module version
+  change. All validators have to change versions at the same height.
+  - A winner at `unstaked_inflight_cap` gets the receipt that leaves its ticket
+    out of dispatch compensation. It is neither a fault nor a counted refusal, and
+    the other records of the batch go on. This needs stakeless admission.
+  - With `no_bond.waived_bond` set, the same holds for a winner whose bond would
+    cover the order if nothing of it were reserved. A bond too small in itself,
+    unbonding or tombstoned is still a fault. With the amount at 0 nothing changes.
+- **Consensus-breaking: every round of an order can start at the first rank of
+  the draw.** Upgrade plan `v0.6.20-task-lifecycle`; no migration, store or
+  module version change. All validators have to change versions at the upgrade
+  height. While the height is unset a dispatch challenge and a compensation
+  rebuttal use the same gas as before. A chain that has already executed a plan
+  of this name needs a new one.
+  - New Task parameter `dispatch.full_walk_height`, 0 for unset. At 0 orders are
+    dispatched as before and the parameter hash is the same.
+  - Orders with an `earliest_submit_height` at or above it are dispatched again
+    from rank 0, over the members not asked yet. A draw challenge then counts
+    every rank up to the last one asked in the last round. Voided and revoked
+    attempts count towards `max_skips` for these orders.
+  - `DispatchRecordV1.walk_rule` states the rule the Builder followed: unset or
+    1 below the height, 2 from it on. A record that states the wrong rule is
+    refused on its own.
+  - The chain reads the current value, not the one a session froze. The height
+    has to be set at least 28800 blocks ahead, and cannot be moved or cleared
+    within 28800 blocks of it or after it.
+  - Set the height only when every active Builder states rule 1 in its records.
+    A Builder that does not know the later rule has its records refused from the
+    height on, and owes compensation for the tickets it sent.
+  - A genesis may carry any height. Every Builder then has to know the later rule
+    from its first order.
+  - While stakeless admission is on, a record whose later pass starts at a
+    lower rank is accepted; earlier versions refuse it.
+- **Consensus-breaking: a closer bound on the handraise roots of an omission
+  proof.** Same plan, in force from the upgrade. A root newer than the round's
+  own counts for the last round only, and has to be ten blocks below
+  `earliest_submit_height` instead of two.
+- **`noded validator-change`.** Prepares the proposal that adds or removes one validator:
+  `candidate` prints the public data of a new one, `add` and `remove` write the file for
+  `tx gov submit-proposal`. The steps are in `docs/runbooks/validator_change.md`.
+- **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
+  `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
+  what a node earns and stays a parameter of the genesis and of governance.
+
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
   is signed by the service address, which holds no funds. It is free only alone in its
@@ -59,12 +135,15 @@
   `x/timelock` and puts Hub parameter schema
   version 4 in force. The `economics` section of a genesis seed writes the values of a
   mainnet in `uusdc`. See `docs/UPGRADING_usdc.md`.
+  A seeded model can carry its audit configuration and needs no registration fee, so a
+  chain can start with models and without a coin. The shielded pool starts paused; a
+  mainnet genesis that leaves it open is refused.
   The recommended transaction policy charges 1/200 `uusdc` per gas, and a mainnet genesis
   with another price is refused.
 
 - **Pinned wire aa0f234c, with its new fields reserved.** The parameters, genesis rows
   and messages of rules that this version does not have yet are refused: Task
-  verification 232-237, 246-249 and 251, dispatch 33-35, fee 16
+  verification 232-237, 246-249 and 251, fee 16
   and Hub economics 7 have to be zero, and `MsgChallengeDispatchInputMismatch`,
   `MsgClaimGatewayFaultPay` and `MsgDecideQuotaRefunds` answer that they are not
   enabled. The params hash frames every one of these groups and is compared with

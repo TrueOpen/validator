@@ -134,6 +134,19 @@ func (k Keeper) ApplyDispatchFault(ctx context.Context, request types.DispatchFa
 	return fault, true, nil
 }
 
+// GetDispatchFault returns the receipt of a fault, if it is still kept.
+func (k Keeper) GetDispatchFault(ctx context.Context, builder string, faultID []byte) (types.DispatchFaultState, bool, error) {
+	stored, err := k.DispatchFault.Get(ctx, collections.Join(builder, bytes.Clone(faultID)))
+	if errors.Is(err, collections.ErrNotFound) {
+		return types.DispatchFaultState{}, false, nil
+	}
+	if err != nil {
+		return types.DispatchFaultState{}, false, err
+	}
+	row, err := k.projectDispatchFault(stored)
+	return row, err == nil, err
+}
+
 func (k Keeper) writeDispatchFault(ctx context.Context, row types.DispatchFaultState) error {
 	if err := row.Validate(); err != nil {
 		return err
