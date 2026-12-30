@@ -342,7 +342,7 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 	for step := 0; step < steps; step++ {
 		freeze, frozen := f.freeze(t)
 		earned, before := f.st.earnings[f.worker], f.payStatuses(t)
-		held := f.stillHeld(t)
+		held, sorted := f.stillHeld(t), f.batch(t).SortedFreezeId
 		ran := false
 		switch random.Intn(13) {
 		case 0:
@@ -384,11 +384,12 @@ func (f *rcFixture) randomFreezeSteps(t *testing.T, random *rand.Rand, steps int
 		if !ran {
 			require.Equal(t, earned, f.st.earnings[f.worker], "step %d", step)
 		} else if (frozen || held) && f.stillHeld(t) {
-			// An order can be released and paid in one block.
+			// A block can begin a sweep, end it and pay what it released.
 			now, _ := f.freeze(t)
 			sorting := func(freeze types.WorkerFreezeState) bool { return freeze.Phase == freezeExpiring || freeze.CarriedCursor != nil }
+			swept := sorting(freeze) || sorting(now) || f.batch(t).SortedFreezeId != sorted
 			for id, status := range f.payStatuses(t) {
-				if status == payPaid && before[id] != payPaid && !sorting(freeze) && !sorting(now) {
+				if status == payPaid && before[id] != payPaid && !swept {
 					require.Equal(t, payReleased, before[id], "step %d", step)
 				}
 			}
