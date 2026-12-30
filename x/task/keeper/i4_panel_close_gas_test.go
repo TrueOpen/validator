@@ -87,10 +87,7 @@ func TestI4ReferenceVerdictDoesNotPayForTheConclusion(t *testing.T) {
 	setup := func() (*v1C3Fixture, *types.MsgSubmitReferenceVerdict) {
 		f := newV1C3Fixture(t)
 		primaries := threePanel(t, f, results)
-		for i, verifier := range primaries {
-			require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-		}
-		require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+		f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED)
 		ref := c3Pass()
 		return f, &types.MsgSubmitReferenceVerdict{TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: ref.summary(),
 			BillingCheckVerdict: ref.billing, VerifiedBillingUnits: ref.units}

@@ -42,7 +42,7 @@ func TestAdmissionCheckOrderStartsNoRecheck(t *testing.T) {
 		}
 		record.AdmissionCheck = check
 		require.NoError(t, f.keeper.DispatchRecord.Set(f.ctx, f.origin2key(), record))
-		for _, reason := range []types.RecheckReasonV1{rcReasonNotRegistered, rcReasonUnreachable, rcReasonReference} {
+		for _, reason := range []types.RecheckReasonV1{rcReasonNotRegistered, rcReasonUnreachable} {
 			require.NoError(t, f.keeper.v1RecheckTrigger(f.ctx, f.origin2key(), reason, 14))
 		}
 		_, found = f.trigger(t)

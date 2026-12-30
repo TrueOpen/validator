@@ -29,8 +29,8 @@ func TestV1ChainHighRateBacklogAndGrayReview(t *testing.T) {
 	c, err := bootV1ChainWith(t, func(task *tasktypes.GenesisState, _ *hubtypes.GenesisState) {
 		v := &task.Params.Verification
 		v.Tier2AuditRateBps, v.Tier3AuditRateBps = 10_000, 10_000
-		// Two active references with one seat each: two arbitrations in
-		// flight pause the pair.
+		// Two active references with one seat each serve one panel: two more tasks
+		// wait for seats and pause the pair.
 		v.DefaultVerifierMaxConcurrent, v.MinRefBacklogPauseFloor = 1, 2
 		v.GrayProbeOrders = 8 // above the default gray watch trigger (7)
 	})
@@ -61,40 +61,33 @@ func TestV1ChainHighRateBacklogAndGrayReview(t *testing.T) {
 	c.run(1)
 	conserved := func() { c.t.Helper(); c.requireConserved(session) }
 
-	// ---- K. two arbitrations in flight pause the pair; a ruling releases it ----
-	var arbitrated []*v1Task
-	for i := 0; i < 2; i++ {
+	// ---- K. two tasks that wait for seats pause the pair; the seats go to them in order ----
+	var tasks []*v1Task
+	for i := 0; i < 3; i++ {
 		task := c.sampledWithPanel(session, c.workers[i], false)
 		c.attest(task)
-		panel := c.panel(task)
-		if !panel.AwaitingReferenceArb {
-			votes := c.allVotes(task, v1PassVote())
-			for j, seat := range panel.PrimaryVerifiers {
-				if panel.PrimaryIsReference[j] {
-					votes[seat] = v1Vote{mean: 200_000, billing: tasktypes.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, units: v1cGenerated}
-					break
-				}
-			}
-			c.voteSeats(task, votes)
-			c.run(1)
-		}
-		require.True(t, c.panel(task).AwaitingReferenceArb, "task %d is with the reference group", i)
-		arbitrated = append(arbitrated, task)
+		tasks = append(tasks, task)
 	}
+	seated := func(task *v1Task) bool { return len(c.panel(task).PrimaryVerifiers) == 3 }
+	require.True(t, seated(tasks[0]))
+	require.False(t, seated(tasks[1]))
+	require.False(t, seated(tasks[2]))
 	backlog := c.backlog()
-	t.Logf("backlog with two arbitrations %+v", backlog)
+	t.Logf("backlog with two waiting tasks %+v", backlog)
 	require.Equal(t, uint64(2), backlog.RefArbInflight)
-	require.True(t, backlog.PausedNewDispatch, "the reference backlog pauses new dispatch")
+	require.True(t, backlog.PausedNewDispatch, "the backlog pauses new dispatch")
 	c.run(int(v1cRecordGraceProbe))
-	_, refused := c.dispatchTaskResult(c.users[0], session, c.workers[2])
+	_, refused := c.dispatchTaskResult(c.users[0], session, c.workers[4])
 	t.Logf("dispatch while the backlog pause holds: %+v", refused)
 	require.NotEqual(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, refused.Status)
-	for _, task := range arbitrated {
-		require.NoError(t, c.referenceVerdict(task, c.references[0], v1PassVote()))
-		require.True(t, c.concluded(task))
-	}
+	c.passAll(tasks[0])
+	c.runUntil(5, "the seats of the second task", func() bool { return seated(tasks[1]) })
+	require.False(t, seated(tasks[2]), "the task sampled first is seated first")
+	c.passAll(tasks[1])
+	c.runUntil(5, "the seats of the third task", func() bool { return seated(tasks[2]) })
+	c.passAll(tasks[2])
 	backlog = c.backlog()
-	t.Logf("backlog after the rulings %+v", backlog)
+	t.Logf("backlog after the audits %+v", backlog)
 	require.Zero(t, backlog.RefArbInflight)
 	require.False(t, backlog.PausedNewDispatch, "the pause lifts once the backlog drains")
 	conserved()

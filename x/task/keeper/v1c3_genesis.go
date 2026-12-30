@@ -125,12 +125,11 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 		return err
 	}
 	for _, panel := range in.Panels {
-		taskKey := types.NewTaskKey(panel.TaskId)
 		if err := k.v1SavePanel(ctx, panel, 0); err != nil {
 			return err
 		}
 		if panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT {
-			if err := k.V1C3.AssignQueue.Set(ctx, types.NewDeadlineIndexKey(panel.SampledHeight, taskKey)); err != nil {
+			if err := k.V1C3.AssignQueue.Set(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
 				return err
 			}
 		}
