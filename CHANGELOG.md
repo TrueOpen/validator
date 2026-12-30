@@ -100,6 +100,26 @@
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
     A mainnet genesis has to start with it.
+- **Consensus-breaking: the verification fee is charged only for a verification.**
+  Pinned wire 456e764c. No new parameter; all validators change versions at the same
+  height.
+  - A drawn order whose audit ends as `UNVERIFIED_TIMEOUT` leaves its verify share with
+    the user. The Worker is paid as before and the audit pool receives nothing of the
+    share. The plan records it in `waived_verify_share`, which is in the plan hash only
+    when it is not zero, so every earlier plan keeps its hash. The same holds for an
+    order paid later under a billing hold.
+  - An order settled as not drawn and rechecked later gets the fee its settlement paid
+    into the pool back if the recheck ends as `UNVERIFIED_TIMEOUT` or
+    `MATERIAL_UNAVAILABLE`. It is paid whole from the audit pool if the pool has no
+    arrears, else from the security fund, else it joins the arrears of the pool and is
+    paid in their order. The Worker's earnings do not wait for it. New event
+    `EventVerificationFeeRefunded`.
+  - A recheck that rejects the order (`GRAY`, `HARD_REJECT`) returns the fee the same way.
+  - Seats that voted are paid as before.
+  - The revenue of an order that stays unverified no longer counts toward the lower
+    audit rates. Its receipt still counts.
+  - Genesis import checks the new kind of arrears row and refuses a rechecked order
+    whose owed fee has no row.
 - **The panel fee of a speech order follows its price.** The seats and the reference were
   paid for the milliseconds of the receipt at the price of a work unit, many times the
   configured share. They are now paid for the work units of the whole receipt.
@@ -113,7 +133,7 @@
   the two limits do not affect each other. A challenge beyond a limit is upheld and
   recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
   then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
-  recorded with. Pinned wire 4a8952aa, which also names the refusal of a stopped winner.
+  recorded with. Pinned wire e8cc5368, which also names the refusal of a stopped winner.
 
 - **Consensus-breaking: limits of the dispatch compensation.** Off while the
   parameters below are zero, which is the default. A chain that leaves them at zero
@@ -222,7 +242,7 @@
   its current service address, neither proposes, approves nor cancels it. A review names
   at most 64 orders. Accounts 1 and 3 list the three actions, and the check of a mainnet
   genesis asks for them where the task parameters name the account, also while the freeze
-  rule is off. Governance may give neither review to a single key. Pinned wire 9cf8ca3e.
+  rule is off. Governance may give neither review to a single key. Pinned wire 02f2d419.
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it

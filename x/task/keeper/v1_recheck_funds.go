@@ -13,7 +13,8 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-// The money of a held order. Holding moves the Worker's net of the order from
+// The money of a held order. What happens to its verification fee is in
+// v1_recheck_verify_fee.go. Holding moves the Worker's net of the order from
 // worker_due to recheck_held_amount of its batch; no coin moves, the funds stay in
 // the holding account of the batches. Every order leaves again in one of three
 // ways, and for every V1 batch, while its member rows are kept:
@@ -153,6 +154,8 @@ func (k Keeper) v1RecheckRelease(ctx context.Context, taskKey types.TaskKey, ord
 			return err
 		}
 		if pending {
+			// The verification fee does not wait with the earnings.
+			k.v1RecheckReturnVerifyFee(ctx, taskKey, &order)
 			order.Status = rcOrderReleaseWait
 			if err := k.V1RC.ReleaseWait.Set(ctx, collections.Join3(key.K1(), order.Period, types.Hash32Key(taskKey))); err != nil {
 				return err
@@ -239,9 +242,12 @@ func (k Keeper) v1RecheckRefund(ctx context.Context, taskKey types.TaskKey, orde
 // order stays until the cleanup of the task.
 func (k Keeper) v1RecheckEndOrder(ctx context.Context, taskKey types.TaskKey, order types.RecheckOrderState, status types.RecheckOrderStatusV1) error {
 	audited := order.AuditHeight != 0
+	k.v1RecheckReturnVerifyFee(ctx, taskKey, &order)
+	returned, owed := v1VerifyFeeOfEndedOrder(order)
 	if err := emitTypedEvent(ctx, &types.EventRecheckOrderEnded{
 		TaskId: v1CloneBytes(taskKey), TriggerTaskId: v1CloneBytes(order.TriggerTaskId), Worker: order.Worker,
 		Status: status, Audited: audited, Amount: order.HeldAmount,
+		VerificationFeeRefund: returned, VerificationFeeRefundArrears: owed,
 	}); err != nil {
 		return err
 	}
@@ -374,9 +380,8 @@ func (k Keeper) v1RecheckReleaseWaiting(ctx context.Context, key collections.Pai
 	return k.V1RC.ReleaseCheck.Remove(ctx, key)
 }
 
-// v1RefundUser returns held earnings of a settled order to its user: to the
-// balance of the order's session, or to where the session refunds once it is
-// closed. The session's rows outlive the order's.
+// v1RefundUser returns held earnings of a settled order to its user, out of the
+// holding account of the batches. The session's rows outlive the order's.
 func (k Keeper) v1RefundUser(ctx context.Context, taskKey types.TaskKey, amount uint64) error {
 	if amount == 0 {
 		return nil
@@ -385,43 +390,61 @@ func (k Keeper) v1RefundUser(ctx context.Context, taskKey types.TaskKey, amount 
 	if err != nil {
 		return err
 	}
-	sessionKey, err := sessionStoreKey(core.SessionId)
-	if err != nil {
-		return err
-	}
-	return k.v1RefundSession(ctx, sessionKey, nil, amount)
+	_, err = k.v1RefundSession(ctx, shared.TaskChallengeEffectModuleName, core.SessionId, nil, amount)
+	return err
 }
 
-// v1RefundSession is v1RefundUser for an order that may be gone. target is where the
-// refund goes when the session is gone as well, or nil when it has to be there.
-func (k Keeper) v1RefundSession(ctx context.Context, sessionKey types.SessionStoreKey, target *types.SessionRefundTargetV1, amount uint64) error {
-	stream, err := k.ReadStream(ctx, sessionKey)
-	if errIsNotFound(err) && target != nil {
-		stream = types.StreamState{
-			SessionId: v1CloneBytes(sessionKey), Status: types.SessionStatus_SESSION_STATUS_CLOSED,
-			XRefundTarget: &types.StreamState_RefundTarget{RefundTarget: target},
-		}
-	} else if err != nil {
-		return err
+// v1RefundSession pays amount out of the module account from to the user of a
+// session: to the balance of the session, or to where the session refunds once it is
+// closed. A payment that comes late brings that target along, for the case that the
+// session is cleaned up. It reports whether the balance was paid. The caller books
+// the amount on the ledger of from.
+func (k Keeper) v1RefundSession(ctx context.Context, from string, sessionID []byte, stored *types.SessionRefundTargetV1, amount uint64) (bool, error) {
+	sessionKey, err := sessionStoreKey(sessionID)
+	if err != nil {
+		return false, err
 	}
-	if stream.Status != types.SessionStatus_SESSION_STATUS_CLOSED {
-		if err := k.moveHeldBatchFunds(ctx, shared.TaskEscrowModuleName, amount); err != nil {
-			return err
+	stream, err := k.ReadStream(ctx, sessionKey)
+	if err != nil && (stored == nil || !errIsNotFound(err)) {
+		return false, err
+	}
+	if err == nil && stream.Status != types.SessionStatus_SESSION_STATUS_CLOSED {
+		if err := k.v1SendModule(ctx, from, shared.TaskEscrowModuleName, amount); err != nil {
+			return false, err
 		}
 		balance, err := shared.ParseAmount(stream.Balance)
 		if err != nil {
-			return err
+			return false, err
 		}
 		next, overflow := checkedAddUint64(balance, amount)
 		if overflow {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "session balance overflows")
+			return false, errorsmod.Wrap(types.ErrInvariantBroken, "session balance overflows")
 		}
 		previous := stream
 		stream.Balance = shared.NewAmount(next)
-		return k.replaceStreamState(ctx, previous, stream)
+		return true, k.replaceStreamState(ctx, previous, stream)
 	}
-	refund := stream.GetRefundTarget()
-	if refund != nil && refund.Kind == types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE {
+	if stored == nil {
+		stored = v1SessionRefundTarget(stream)
+	}
+	return false, k.v1RefundTarget(ctx, from, sessionID, stored, amount)
+}
+
+// v1SessionRefundTarget is where a session refunds once it is closed: its own target,
+// or the account of its owner.
+func v1SessionRefundTarget(stream types.StreamState) *types.SessionRefundTargetV1 {
+	if target := stream.GetRefundTarget(); target != nil {
+		return cloneRefundTarget(target)
+	}
+	return &types.SessionRefundTargetV1{
+		Kind:        types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT,
+		Destination: &types.SessionRefundTargetV1_AccountAddress{AccountAddress: stream.OwnerUserAddress},
+	}
+}
+
+func (k Keeper) v1RefundTarget(ctx context.Context, from string, sessionID []byte, refund *types.SessionRefundTargetV1, amount uint64) error {
+	switch refund.Kind {
+	case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE:
 		hook := k.getShieldRefundHook()
 		if hook == nil {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "SHIELD_NOTE session refund hook is not wired")
@@ -431,27 +454,23 @@ func (k Keeper) v1RefundSession(ctx context.Context, sessionKey types.SessionSto
 		if err := hook.ReserveShieldPartialWithdrawSlot(ctx); err != nil {
 			return err
 		}
-		if err := k.moveHeldBatchFunds(ctx, shared.ShieldPoolModuleName, amount); err != nil {
+		if err := k.v1SendModule(ctx, from, shared.ShieldPoolModuleName, amount); err != nil {
 			return err
 		}
-		return hook.OnShieldSessionRefund(ctx, stream.SessionId, refund.GetNoteCommitment(), amount, false)
-	}
-	address := stream.OwnerUserAddress
-	if refund != nil {
-		if refund.Kind != types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT {
-			return errorsmod.Wrapf(types.ErrInvariantBroken, "unsupported session refund kind %d", refund.Kind)
+		return hook.OnShieldSessionRefund(ctx, sessionID, refund.GetNoteCommitment(), amount, false)
+	case types.SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
+		recipient, err := k.sessionAddressToStore("recheck refund target", refund.GetAccountAddress())
+		if err != nil {
+			return err
 		}
-		address = refund.GetAccountAddress()
+		coins, err := k.sessionCoins(ctx, amount)
+		if err != nil {
+			return err
+		}
+		return k.bankKeeper.SendCoinsFromModuleToAccount(ctx, from, sdk.AccAddress(recipient), coins)
+	default:
+		return errorsmod.Wrapf(types.ErrInvariantBroken, "unsupported session refund kind %d", refund.Kind)
 	}
-	recipient, err := k.sessionAddressToStore("recheck refund target", address)
-	if err != nil {
-		return err
-	}
-	coins, err := k.sessionCoins(ctx, amount)
-	if err != nil {
-		return err
-	}
-	return k.bankKeeper.SendCoinsFromModuleToAccount(ctx, shared.TaskChallengeEffectModuleName, sdk.AccAddress(recipient), coins)
 }
 
 // v1AnyRow reports whether the range holds a row.

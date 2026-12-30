@@ -213,7 +213,11 @@ func validateFeeRule5Settlements(gs GenesisState) error {
 		if _, ok := compacting[tid]; ok {
 			continue
 		}
-		sum, overflow := shared.CheckedSumUint64(v["worker_net"], v["verify_pool_amount"], payouts[tid])
+		waived, err := amountOrUnset(s.WaivedVerifyShare)
+		if err != nil {
+			return fmt.Errorf("task settlement %s waived_verify_share: %w", tid, err)
+		}
+		sum, overflow := shared.CheckedSumUint64(v["worker_net"], v["verify_pool_amount"], waived, payouts[tid])
 		if overflow || sum != v["compute_amount"] {
 			return fmt.Errorf("task settlement %s parts do not add up to compute_amount", tid)
 		}

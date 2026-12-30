@@ -525,7 +525,7 @@ func (k Keeper) concludeReviewed(ctx context.Context, taskKey types.TaskKey, met
 		}
 	}
 	settled := uint64(0)
-	if ruling.made() && ruling.decision != reviewRefund {
+	if ruling.made() && ruling.decision != reviewRefund && !v1WaivesVerifyShare(*meta) {
 		settled = units
 	}
 	share, err := k.v1VerifyShare(ctx, taskKey, settled)
@@ -541,8 +541,16 @@ func (k Keeper) concludeReviewed(ctx context.Context, taskKey types.TaskKey, met
 			return err
 		}
 		order.Executed = true
-	} else if err := k.V1.AuditMeta.Set(ctx, taskKey, *meta); err != nil {
-		return err
+	} else {
+		// The reviewer can take long: the revenue nobody verified does not count until then.
+		if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT {
+			if err := k.v1TakeBackRevenue(ctx, meta); err != nil {
+				return err
+			}
+		}
+		if err := k.V1.AuditMeta.Set(ctx, taskKey, *meta); err != nil {
+			return err
+		}
 	}
 	if err := k.putReviewOrder(ctx, worker, &review, &old, order); err != nil {
 		return err

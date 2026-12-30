@@ -250,10 +250,18 @@ func CheckFeeRule5Plan(plan SettlementPlanV1) error {
 	if err != nil {
 		return err
 	}
+	waived, err := amountOrUnset(plan.WaivedVerifyShare)
+	if err != nil {
+		return fmt.Errorf("waived_verify_share: %w", err)
+	}
+	if waived > v["refund_amount"] {
+		return fmt.Errorf("waived_verify_share exceeds refund_amount")
+	}
 	if v["worker_maintenance"] != 0 || v["worker_net"] != v["worker_gross"] {
 		return fmt.Errorf("fee rule %d takes no maintenance from the Worker", TaskFeeRuleVersionV5)
 	}
-	compute := []uint64{v["worker_net"], v["verify_pool_amount"]}
+	// A waived share is a part of the price that the user did not pay.
+	compute := []uint64{v["worker_net"], v["verify_pool_amount"], waived}
 	for i, payout := range plan.VerifierPayouts {
 		p, err := parseNamedAmounts(namedAmount{"gross", payout.Gross}, namedAmount{"maintenance", payout.Maintenance}, namedAmount{"net", payout.Net})
 		if err != nil {
@@ -264,7 +272,7 @@ func CheckFeeRule5Plan(plan SettlementPlanV1) error {
 		}
 		compute = append(compute, p["net"])
 	}
-	total := []uint64{v["compute_amount"], v["protocol_fee"], v["refund_amount"]}
+	total := []uint64{v["compute_amount"], v["protocol_fee"], v["refund_amount"] - waived}
 	for i, item := range plan.GasReimbursements {
 		value, err := shared.ParseAmount(item.ReimbursedAmount)
 		if err != nil {
@@ -371,6 +379,13 @@ func validateFeeRule5Settlement(state TaskSettlementState) error {
 		split.Treasury != v["treasury_fee"] || split.Inference != v["worker_gross"] {
 		return fmt.Errorf("the settlement amounts are not the split of compute_amount at its rates")
 	}
+	waived, err := amountOrUnset(state.WaivedVerifyShare)
+	if err != nil {
+		return fmt.Errorf("waived_verify_share: %w", err)
+	}
+	if waived != 0 && waived != split.Verify {
+		return fmt.Errorf("waived_verify_share is not the verify share of compute_amount")
+	}
 	if v["worker_maintenance"] != 0 || v["worker_net"] != v["worker_gross"] || v["verify_pool_amount"] > split.Verify {
 		return fmt.Errorf("the settlement parts exceed compute_amount")
 	}
@@ -387,7 +402,7 @@ func validateFeeRule5Settlement(state TaskSettlementState) error {
 }
 
 // FeeRule5PlanOfSettlement returns a plan with the fee fields of a settlement
-// row, SettlementPlanV1 fields 20-42.
+// row, SettlementPlanV1 fields 20-44.
 func FeeRule5PlanOfSettlement(s TaskSettlementState) SettlementPlanV1 {
 	plan := SettlementPlanV1{
 		FeeRuleVersion: s.FeeRuleVersion, MaintenanceFee: s.MaintenanceFee,
@@ -400,8 +415,8 @@ func FeeRule5PlanOfSettlement(s TaskSettlementState) SettlementPlanV1 {
 	return plan
 }
 
-// CopyFeeRule5SettlementFields copies TaskSettlementState fields 39-52 and 56 into
-// SettlementPlanV1 fields 29-43.
+// CopyFeeRule5SettlementFields copies TaskSettlementState fields 39-52, 56 and 57 into
+// SettlementPlanV1 fields 29-44. Fee rule 3 has the last one too.
 func CopyFeeRule5SettlementFields(plan *SettlementPlanV1, s TaskSettlementState) {
 	plan.ComputeAmount, plan.InQuotaAmount = s.ComputeAmount, s.InQuotaAmount
 	plan.FeeInQuotaBps, plan.FeeOverQuotaBps, plan.ProtocolFee = s.FeeInQuotaBps, s.FeeOverQuotaBps, s.ProtocolFee
@@ -409,10 +424,11 @@ func CopyFeeRule5SettlementFields(plan *SettlementPlanV1, s TaskSettlementState)
 	plan.ValidatorFeeBps, plan.ValidatorFee, plan.TreasuryFee = s.ValidatorFeeBps, s.ValidatorFee, s.TreasuryFee
 	plan.VerifyShareBps, plan.VerifyPoolAmount, plan.ChannelAddress = s.VerifyShareBps, s.VerifyPoolAmount, s.ChannelAddress
 	plan.GatewayFeeToSecurityFund = s.GatewayFeeToSecurityFund
+	plan.WaivedVerifyShare = s.WaivedVerifyShare
 }
 
-// CopyFeeRule5PlanFields copies SettlementPlanV1 fields 29-43 into
-// TaskSettlementState fields 39-52 and 56, so the plan can be rebuilt from the row.
+// CopyFeeRule5PlanFields copies SettlementPlanV1 fields 29-44 into
+// TaskSettlementState fields 39-52, 56 and 57, so the plan can be rebuilt from the row.
 func CopyFeeRule5PlanFields(s *TaskSettlementState, plan SettlementPlanV1) {
 	s.ComputeAmount, s.InQuotaAmount = plan.ComputeAmount, plan.InQuotaAmount
 	s.FeeInQuotaBps, s.FeeOverQuotaBps, s.ProtocolFee = plan.FeeInQuotaBps, plan.FeeOverQuotaBps, plan.ProtocolFee
@@ -420,4 +436,5 @@ func CopyFeeRule5PlanFields(s *TaskSettlementState, plan SettlementPlanV1) {
 	s.ValidatorFeeBps, s.ValidatorFee, s.TreasuryFee = plan.ValidatorFeeBps, plan.ValidatorFee, plan.TreasuryFee
 	s.VerifyShareBps, s.VerifyPoolAmount, s.ChannelAddress = plan.VerifyShareBps, plan.VerifyPoolAmount, plan.ChannelAddress
 	s.GatewayFeeToSecurityFund = plan.GatewayFeeToSecurityFund
+	s.WaivedVerifyShare = plan.WaivedVerifyShare
 }
