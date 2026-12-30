@@ -260,7 +260,9 @@ func TestGovernanceKeepsTheReviewOfPenaltiesWithSeveralPeople(t *testing.T) {
 		return func(p *tasktypes.TaskParamsV1) { p.Verification.CheatReviewAuthority = address }
 	}
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to(account)), "custody 1 may not CUSTODY_ACTION_KIND_REVIEW_PENALTIES")
-	custody.AllowedActions = []custodytypes.CustodyActionKind{custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES}
+	custody.AllowedActions = penaltyReviewActions[:1]
+	require.ErrorContains(t, update("trueopen-1", 5, 3, to(account)), "custody 1 may not CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW")
+	custody.AllowedActions = penaltyReviewActions
 	require.NoError(t, update("trueopen-1", 5, 3, to(account)))
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to(member(1))), "is not a custody account")
 	require.ErrorContains(t, update("trueopen-1", 5, 3, to("")), "is not a custody account")

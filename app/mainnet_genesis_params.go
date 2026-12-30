@@ -593,9 +593,10 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		needs         []kind
 	}
 	seats := []seat{
-		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority, needs: []kind{
-			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
-		}},
+		// Also without the freeze rule: the upgrade that turns it on gives this account the
+		// settlement reviews as well.
+		{name: "verification.cheat_review_authority", address: task.Params.Verification.CheatReviewAuthority,
+			needs: append(slices.Clone(penaltyReviewActions), settlementReviewActions...)},
 		{name: "timelock canceller_address", address: timelock.Params.CancellerAddress, needs: []kind{
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
 			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
@@ -603,9 +604,7 @@ func checkMainnetSeats(custody custodytypes.GenesisState, timelock timelocktypes
 		}},
 	}
 	if v := task.Params.Verification; v.FreezeOn() {
-		seats = append(seats, seat{name: "verification.settlement_review_authority", address: v.SettlementReviewAuthority, needs: []kind{
-			custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
-		}})
+		seats = append(seats, seat{name: "verification.settlement_review_authority", address: v.SettlementReviewAuthority, needs: settlementReviewActions})
 	}
 	accounts := map[string]custodytypes.Custody{}
 	for _, account := range custody.Custodies {

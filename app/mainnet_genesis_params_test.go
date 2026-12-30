@@ -307,8 +307,17 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES": func(g *mainnetGenesis) {
 			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 		},
+		"custody 3 must be allowed to CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW)
+		},
+		"custody 3 must be allowed to CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW)
+		},
+		"custody 3 must be allowed to CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE)
+		},
 		"custody 2: threshold must be at least 3 for 5 members": func(g *mainnetGenesis) { custodyOf(g, 2).Threshold = 2 },
-		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES], got 1": func(g *mainnetGenesis) {
+		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW], got 1": func(g *mainnetGenesis) {
 			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 		},
 		"timelock canceller_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED CUSTODY_ACTION_KIND_VETO_EMERGENCY CUSTODY_ACTION_KIND_ACCEPT_CANCELLER], got 1": func(g *mainnetGenesis) {

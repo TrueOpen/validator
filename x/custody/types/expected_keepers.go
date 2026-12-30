@@ -67,3 +67,19 @@ type IssuanceKeeper interface {
 type PenaltyReviewer interface {
 	ReviewPenaltiesFor(ctx context.Context, authority string, review CustodyReviewPenalties) error
 }
+
+// WorkerReviewer lets a custody account decide what becomes of a Worker and of its unpaid
+// orders, as the settlement or the cheat review authority of x/task. That module checks
+// that the account is the authority.
+type WorkerReviewer interface {
+	ResolveSettlementReviewFor(ctx context.Context, authority string, review CustodyResolveSettlementReview) error
+	ResolveConvictionReviewFor(ctx context.Context, authority string, review CustodyResolveConvictionReview) error
+	DismissFreezeCauseFor(ctx context.Context, authority string, cause CustodyDismissFreezeCause) error
+
+	// SettlementCaseWorker and ConvictionCaseWorker return the Worker of a review case, and
+	// ErrNotFound when there is no case of that kind.
+	SettlementCaseWorker(ctx context.Context, caseID uint64) (worker string, err error)
+	ConvictionCaseWorker(ctx context.Context, caseID uint64) (worker string, err error)
+	// IsWorkerSigner reports whether address is the operator worker or its service address.
+	IsWorkerSigner(ctx context.Context, worker, address string) (bool, error)
+}

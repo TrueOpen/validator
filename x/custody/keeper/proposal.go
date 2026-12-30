@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"cosmossdk.io/collections"
@@ -26,6 +27,9 @@ func (k Keeper) propose(ctx context.Context, member string, custodyID uint64, ac
 		return none, types.ErrInvalidAction.Wrap(err.Error())
 	}
 	if err := k.checkAction(ctx, custody, action); err != nil {
+		return none, err
+	}
+	if err := k.checkOwnWorker(ctx, member, action); err != nil {
 		return none, err
 	}
 	if err := k.checkOpenProposals(ctx, custodyID, member, action); err != nil {
@@ -120,6 +124,11 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT, types.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE, types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS:
 		return k.checkIssuance(ctx, custody, action)
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE:
+		_, err := k.reviewedWorker(ctx, action)
+		return err
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS:
 		content := action.GetSetMembers()
 		if content.Threshold == custody.Threshold && slices.Equal(content.MemberAddresses, custody.MemberAddresses) {
@@ -148,6 +157,45 @@ func (k Keeper) checkAction(ctx context.Context, custody types.Custody, action t
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// reviewedWorker returns the Worker an action decides about, or nothing for another action.
+func (k Keeper) reviewedWorker(ctx context.Context, action types.CustodyAction) (string, error) {
+	if !types.WorkerReviewActionKind(action.Kind()) {
+		return "", nil
+	}
+	if k.late.workers == nil {
+		return "", types.ErrNotImplemented.Wrap("reviews of a Worker")
+	}
+	if review := action.GetResolveSettlementReview(); review != nil {
+		return k.late.workers.SettlementCaseWorker(ctx, review.CaseId)
+	}
+	if review := action.GetResolveConvictionReview(); review != nil {
+		return k.late.workers.ConvictionCaseWorker(ctx, review.CaseId)
+	}
+	return action.GetDismissFreezeCause().WorkerAddress, nil
+}
+
+// checkOwnWorker keeps a member out of a decision about the Worker it runs. x/task sees
+// only the account. A case that is closed and pruned while a proposal is open names no
+// Worker any more and nothing can be decided about it: the proposal can still be cancelled,
+// or fail at its last approval, and need not hold its place until it expires.
+func (k Keeper) checkOwnWorker(ctx context.Context, member string, action types.CustodyAction) error {
+	worker, err := k.reviewedWorker(ctx, action)
+	if errors.Is(err, types.ErrNotFound) {
+		return nil
+	}
+	if err != nil || worker == "" {
+		return err
+	}
+	own, err := k.late.workers.IsWorkerSigner(ctx, worker, member)
+	if err != nil {
+		return err
+	}
+	if own {
+		return types.ErrOwnWorker.Wrap(worker)
 	}
 	return nil
 }
@@ -276,6 +324,9 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
 		return 0, nil
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT, types.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT:
@@ -332,6 +383,9 @@ func (k Keeper) approve(ctx context.Context, msg *types.MsgCustodyApprove) (type
 	if p.Status != types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_OPEN {
 		return p, types.ErrProposalClosed.Wrap("already approved")
 	}
+	if err := k.checkOwnWorker(ctx, msg.MemberAddress, p.Action); err != nil {
+		return p, err
+	}
 	return k.addApproval(ctx, custody, p, msg.MemberAddress)
 }
 
@@ -342,6 +396,9 @@ func (k Keeper) cancel(ctx context.Context, msg *types.MsgCustodyCancel) (types.
 	}
 	if slices.Contains(p.CancelAddresses, msg.MemberAddress) {
 		return p.Status, nil
+	}
+	if err := k.checkOwnWorker(ctx, msg.MemberAddress, p.Action); err != nil {
+		return p.Status, err
 	}
 	needsThreshold := types.CancelNeedsThreshold(p.Kind)
 	if limits := p.Action.GetSetLimits(); limits != nil && k.rules.TighteningCancelNeedsThreshold {

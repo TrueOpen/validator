@@ -32,6 +32,8 @@ const (
 
 	maxReasonBytes = 256
 	maxPenaltyIDs  = 64
+	// maxReviewedOrders is what one decision of x/task takes.
+	maxReviewedOrders = 64
 )
 
 // Validate checks the limits of the account at self. allowed are its actions.

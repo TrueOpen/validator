@@ -214,6 +214,16 @@
   must set them. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
 
+- **Consensus-breaking: a custody account decides the cases of a Worker.** Three actions
+  of `x/custody` (kinds 20 to 22) forward to `x/task`:
+  resolve a settlement review, resolve a conviction review and dismiss a freeze cause.
+  They run as soon as the threshold agrees, take no delay and carry no fee, and only the
+  full threshold cancels one. A member who is the Worker of the case, by its operator or
+  its current service address, neither proposes, approves nor cancels it. A review names
+  at most 64 orders. Accounts 1 and 3 list the three actions, and the check of a mainnet
+  genesis asks for them where the task parameters name the account, also while the freeze
+  rule is off. Governance may give neither review to a single key. Pinned wire 9cf8ca3e.
+
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
   is signed by the service address, which holds no funds. It is free only alone in its

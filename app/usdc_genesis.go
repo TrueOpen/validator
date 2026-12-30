@@ -119,7 +119,7 @@ type CustodyMembers struct {
 }
 
 // mainnetCustodyActions is what each custody account may do. It is fixed at genesis. A
-// second account can take over the seat of the canceller and that of the review.
+// second account can take over the seat of the canceller and those of the reviews.
 var mainnetCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 	custodytypes.IssuerCustodyID: {
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
@@ -131,6 +131,9 @@ var mainnetCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE,
 	},
 	custodytypes.OperationsCustodyID: {
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
@@ -143,6 +146,9 @@ var mainnetCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE,
 	},
 }
 
