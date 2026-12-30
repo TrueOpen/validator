@@ -894,6 +894,11 @@ func (k Keeper) v1OnRetroactiveOutage(ctx context.Context, fromHeight, height, a
 			return err
 		}
 		lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
+		if err == nil && lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+			if err := k.excuseFreezeOfLateMaterial(ctx, taskKey, height); err != nil {
+				return err
+			}
+		}
 		if err != nil || lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE || lock.LateOpenedHeight != key.K1() {
 			continue
 		}

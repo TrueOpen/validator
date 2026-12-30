@@ -1,7 +1,6 @@
 package keeper
 
 import (
-	"bytes"
 	"context"
 	"slices"
 
@@ -247,11 +246,16 @@ func (k Keeper) faultPauseEnded(ctx context.Context, key faultPauseKey, row type
 func (k Keeper) excuseFaults(ctx context.Context, from, height uint64) error {
 	free := withoutGas(ctx)
 	var keys []faultPauseKey
+	type rowID struct {
+		operator string
+		kind     uint32
+	}
+	seen := map[rowID]bool{}
 	for at := from; at < height; at++ {
 		if err := k.Penalty.FaultPauseFaults.Walk(free, collections.NewPrefixedTripleRange[uint64, types.AddrKey, uint32](at), func(at faultPauseAt) (bool, error) {
-			key := collections.Join(at.K2(), at.K3())
-			if !slices.ContainsFunc(keys, func(seen faultPauseKey) bool { return seen.K2() == key.K2() && bytes.Equal(seen.K1(), key.K1()) }) {
-				keys = append(keys, key)
+			if id := (rowID{string(at.K2()), at.K3()}); !seen[id] {
+				seen[id] = true
+				keys = append(keys, collections.Join(at.K2(), at.K3()))
 			}
 			return false, nil
 		}); err != nil {

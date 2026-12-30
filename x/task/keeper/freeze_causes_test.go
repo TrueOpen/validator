@@ -713,3 +713,30 @@ func TestFreezeEndsWithoutAnOutageClock(t *testing.T) {
 	_, frozen := f.freeze(t)
 	require.False(t, frozen)
 }
+
+// The material was late because of an outage that is only declared once it is there: the
+// freeze goes with the recheck, unless reports say that the material cannot be had.
+func TestOutageEndsTheFreezeOfMaterialThatCame(t *testing.T) {
+	for _, reported := range []bool{false, true} {
+		f := newFreezeFixture(t, 10, nil)
+		opened := f.triggered(t).TriggerHeight
+		require.Equal(t, causeCount{freezeMaterial: 1}, f.causes(t))
+		lock, err := f.keeper.V1C2.MaterialLock.Get(f.ctx, f.origin2key())
+		require.NoError(t, err)
+		require.Equal(t, opened, lock.LateOpenedHeight)
+		old := lock.DueHeight
+		lock.Phase, lock.DueHeight = types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED, 0
+		require.NoError(t, f.keeper.v1SetMaterial(f.ctx, f.origin2key(), lock, old))
+		if reported {
+			row, _ := f.trigger(t)
+			row.Reason = rcReasonUnreachable
+			require.NoError(t, f.keeper.V1RC.Trigger.Set(f.ctx, f.origin2key(), row))
+		}
+		require.NoError(t, f.keeper.v1OnRetroactiveOutage(f.at(int64(opened+2)), opened, opened+2, 2))
+		_, frozen := f.freeze(t)
+		require.Equal(t, reported, frozen)
+		row, _ := f.trigger(t)
+		require.Equal(t, !reported, row.OriginClosed)
+		require.False(t, row.AuditOrders)
+	}
+}

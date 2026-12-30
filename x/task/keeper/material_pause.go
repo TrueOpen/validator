@@ -118,6 +118,24 @@ func (k Keeper) excuseLateMaterial(ctx context.Context, taskKey types.TaskKey, h
 	return k.undoMaterialPause(ctx, worker, taskKey, types.FaultPauseEndV1_FAULT_PAUSE_END_V1_OUTAGE, height)
 }
 
+// excuseFreezeOfLateMaterial ends, under freeze_rule 1, the recheck and the freeze that such
+// an order brought, when its material has come since. One that is still missing keeps them
+// until its window is given back, and reports that it cannot be had stand for themselves.
+func (k Keeper) excuseFreezeOfLateMaterial(ctx context.Context, taskKey types.TaskKey, height uint64) error {
+	params, err := k.ParamsForTask(ctx, taskKey)
+	if err != nil || !params.Verification.FreezeOn() {
+		return err
+	}
+	trigger, err := k.V1RC.Trigger.Get(ctx, taskKey)
+	if errIsNotFound(err) || (err == nil && (trigger.OriginClosed || trigger.Reason != rcReasonNotRegistered)) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return k.v1RecheckCancel(ctx, taskKey, height)
+}
+
 // materialPauseDue is the height the row is looked at next: the end of the stop, then
 // the first height at which a further stop is a first one again.
 func materialPauseDue(row types.MaterialPauseState) uint64 {

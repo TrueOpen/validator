@@ -239,7 +239,7 @@ func (p TaskParamsV1) validateV1C2Params() error {
 		if !p.v1C2FieldsUnset() || !p.Verification.lateUnsubmittedFieldsUnset() || !p.Verification.materialLockFieldsUnset() ||
 			!p.Verification.receiptWindowFieldsUnset() || !p.Verification.penaltyFieldsUnset() ||
 			!p.Verification.recheckFieldsUnset() || !p.Verification.timeoutFaultFieldsUnset() ||
-			!p.Verification.freezeFieldsUnset() {
+			!p.Verification.freezeFieldsUnset() || len(p.Verification.FaultPauseRules) != 0 {
 			return fmt.Errorf("V1 protocol parameters require schema_version %d", TaskParamsSchemaVersionV3)
 		}
 		return nil

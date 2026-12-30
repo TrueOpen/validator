@@ -37,3 +37,9 @@ func TestFaultPauseRules(t *testing.T) {
 	ready.FaultPauseRules = nil
 	require.NoError(t, ready.validateFaultPauses())
 }
+
+func TestFaultPauseRulesNeedTheV1Schema(t *testing.T) {
+	params := DefaultTaskParamsV2()
+	params.Verification.FaultPauseRules = RecommendedFaultPauseRules()
+	require.ErrorContains(t, params.Validate(), "schema_version")
+}
