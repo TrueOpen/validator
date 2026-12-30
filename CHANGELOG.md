@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Upgrade plan `v0.7.1-version-only` for a chain that started with v0.7: it changes the
-  program at one height and migrates nothing. All validators change at that height.
-
+- **The panel fee of a speech order follows its price.** The seats and the reference were
+  paid for the milliseconds of the receipt at the price of a work unit, many times the
+  configured share. They are now paid for the work units of the whole receipt.
+  Orders of other types are paid as before. Consensus-breaking.
 - **Consensus-breaking: limits of the omission charges of one order.** Task parameters
   `dispatch.max_omission_penalties_per_order` and
   `dispatch.max_omission_compensations_per_order` limit how many times the penalty of an
@@ -99,6 +100,9 @@
 - **`noded validator-change`.** Prepares the proposal that adds or removes one validator:
   `candidate` prints the public data of a new one, `add` and `remove` write the file for
   `tx gov submit-proposal`. The steps are in `docs/runbooks/validator_change.md`.
+- Upgrade plan `v0.7.1-version-only` for a chain that started with v0.7: it changes the
+  program at one height and migrates nothing. All validators change at that height.
+
 - **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
   `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
   what a node earns and stays a parameter of the genesis and of governance.
