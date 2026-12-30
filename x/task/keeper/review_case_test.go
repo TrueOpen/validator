@@ -547,3 +547,22 @@ func TestReviewMessageWithoutTheRule(t *testing.T) {
 	require.Equal(t, codes.Unimplemented, status.Code(err))
 	require.Zero(t, ctx.GasMeter().GasConsumed())
 }
+
+// An order nobody could verify waits for the reviewer without its revenue: it does not
+// lower the audit rate meanwhile, and the ruling takes nothing twice.
+func TestReviewOfAnUnverifiedOrderTakesItsRevenueBackAtOnce(t *testing.T) {
+	for _, decision := range []types.SettlementReviewDecisionV1{reviewPay, reviewRefund, reviewForfeit} {
+		f := newFreezeFixture(t, 1, nil)
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		require.NotZero(t, mustAmount(f.meta(t).FenwickRevenue))
+		f.expire(t)
+		require.NoError(t, f.conclude(t, f.last, V1AuditOutcome{
+			Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, Fees: f.seatFees(),
+		}))
+		require.Zero(t, mustAmount(f.meta(t).FenwickRevenue))
+		_, revenue := f.prefix(t, f.meta(t).DispatchSeq)
+		f.decide(t, decision, f.origin)
+		_, after := f.prefix(t, f.meta(t).DispatchSeq)
+		require.Equal(t, revenue, after)
+	}
+}
