@@ -368,7 +368,7 @@ func TestMaterialAReferenceReportOpensTheSources(t *testing.T) {
 	f := newWorkerRuleFixture(t)
 	seats := refPanel(t, f)
 	f.mustReport(t, 20, pbEvidence, seats[2])
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, 21)
 	deadline := f.panel(t).ReferenceArbDeadlineHeight
 	f.mustReport(t, 100, pbUnavailable, c3Addr(0xe1))
 	lock := f.lock(t)
@@ -384,7 +384,9 @@ func TestMaterialAReferenceReportOpensTheSources(t *testing.T) {
 func TestMaterialOneReferenceDoesNotConvict(t *testing.T) {
 	f := newWorkerRuleFixture(t)
 	seats := refPanel(t, f)
-	f.mustReport(t, 20, pbEvidence, seats[2], c3Addr(0xe1))
+	f.mustReport(t, 20, pbEvidence, seats[2])
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, 21)
+	f.mustReport(t, 21, pbEvidence, c3Addr(0xe1))
 	f.runOut(t, 23)
 	f.requireRefunded(t, whyUnconfirmed, seats...)
 }
@@ -392,7 +394,9 @@ func TestMaterialOneReferenceDoesNotConvict(t *testing.T) {
 func TestMaterialTwoReferencesConvict(t *testing.T) {
 	f := newWorkerRuleFixture(t)
 	seats := refPanel(t, f)
-	f.mustReport(t, 20, pbEvidence, seats[2], c3Addr(0xe1))
+	f.mustReport(t, 20, pbEvidence, seats[2])
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, 21)
+	f.mustReport(t, 21, pbEvidence, c3Addr(0xe1))
 	// A repeated report is not a second reference.
 	_, _, err := f.pbReport(22, c3Addr(0xe1), pbEvidence)
 	require.NoError(t, err)

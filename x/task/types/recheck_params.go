@@ -18,7 +18,9 @@ const (
 	RecommendedRecheckUnpaidOrders = uint32(20)
 	// 30 days at 2.5 blocks per second.
 	RecommendedMustAuditDecayBlocks = uint64(6_480_000)
-	// RecommendedRecheckUnseatedReferenceReports is also the least that can be set.
+	// recheck_unseated_reference_reports is not used any more: an order without panel
+	// seats waits for them and no Verifier reports its material. It stays in the params
+	// hash. RecommendedRecheckUnseatedReferenceReports is also the least that can be set.
 	RecommendedRecheckUnseatedReferenceReports = uint32(3)
 
 	mustAuditOrdersMaximum = uint32(10_000)

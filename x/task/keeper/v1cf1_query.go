@@ -175,7 +175,10 @@ func (q *queryServer) V1VerifierTasks(ctx context.Context, req *types.QueryV1Ver
 			if found {
 				entry.IsReference, entry.Seated = vote.IsReference, v1IsOccupant(panel, vote)
 			} else {
-				entry.IsReference = panel.BackupReferenceVerifier == operator
+				if entry.IsReference, err = q.k.v1IsReferenceVerifier(ctx, operator); err != nil {
+					_ = iter.Close()
+					return nil, status.Error(codes.Internal, err.Error())
+				}
 			}
 			listed[string(taskID)] = len(response.Tasks)
 			response.Tasks = append(response.Tasks, entry)

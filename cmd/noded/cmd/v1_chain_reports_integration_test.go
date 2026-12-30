@@ -2,7 +2,7 @@ package cmd
 
 // V1 chain integration test, fourth part: package B (a seat's
 // material-unavailable report and the holder's ruling on it, evidence
-// reports to the reference group, the corrupt-material freeze, per-declarer
+// reports as votes, the corrupt-material freeze, per-declarer
 // manual outages) and C6 (billing anomaly classes, the digest clue, the rule
 // uncovered timeout, session withdrawal) on the same chain and message entry
 // as TestV1ChainIntegration.
@@ -26,7 +26,7 @@ func (c *v1Chain) voteSeats(task *v1Task, votes map[string]v1Vote) {
 	}
 	c.run(1)
 	for _, seat := range seats {
-		if c.concluded(task) || c.panel(task).AwaitingReferenceArb {
+		if c.concluded(task) {
 			break
 		}
 		require.NoErrorf(c.t, c.revealVote(task, c.operatorByAddress(seat), votes[seat]), "reveal of %s", seat)
@@ -43,29 +43,6 @@ func (c *v1Chain) independentSeat(task *v1Task) string {
 	}
 	c.t.Fatalf("the panel has no independent seat")
 	return ""
-}
-
-// refereeFor is a registered reference Verifier that is not on the panel.
-func (c *v1Chain) refereeFor(task *v1Task) realOperator {
-	c.t.Helper()
-	panel := c.panel(task)
-	for _, reference := range c.references {
-		on := false
-		for _, seat := range panel.SeatOccupants {
-			on = on || seat == reference.address
-		}
-		if !on {
-			return reference
-		}
-	}
-	return c.references[0]
-}
-
-func (c *v1Chain) referenceVerdict(task *v1Task, referee realOperator, vote v1Vote) error {
-	_, err := c.exec(&tasktypes.MsgSubmitReferenceVerdict{TaskId: task.id, ReferenceOperator: referee.address,
-		MetricSummary: vote.summary(), BillingCheckVerdict: vote.billing, VerifiedBillingUnits: vote.units,
-		EvidenceDigest: realHash("reference-evidence", task.id)})
-	return err
 }
 
 func (c *v1Chain) outageClock() tasktypes.OutagePauseClockState {
@@ -122,19 +99,28 @@ func TestV1ChainReportsOutagesAndBilling(t *testing.T) {
 	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(falseReport).Conclusion)
 	conserved()
 
-	// ---- PB-2. evidence reported invalid: the reference group rules; PASS books the reporter a miss ----
+	// ---- PB-2. evidence reported invalid is the seat's vote against the order: two passing votes outvote it, and it costs nothing ----
 	evidence := c.sampledWithPanel(session, c.workers[1], false)
 	c.attest(evidence)
 	reporter = c.independentSeat(evidence)
 	before := len(c.standing(reporter).MissedPeriods_30D)
 	require.NoError(t, c.reportUnavailable(evidence, reporter, evidenceInvalid))
-	panel = c.panel(evidence)
-	require.True(t, panel.AwaitingReferenceArb)
-	require.Equal(t, tasktypes.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, panel.ReferenceArbReason)
-	require.NoError(t, c.referenceVerdict(evidence, c.refereeFor(evidence), v1PassVote()))
-	require.True(t, c.concluded(evidence))
+	require.False(t, c.concluded(evidence), "one vote does not conclude")
+	var others []string
+	for _, seat := range c.panel(evidence).PrimaryVerifiers {
+		if seat != reporter {
+			others = append(others, seat)
+			require.NoError(t, c.commitVote(evidence, c.operatorByAddress(seat), v1PassVote()))
+		}
+	}
+	c.run(1)
+	for _, seat := range others {
+		require.NoError(t, c.revealVote(evidence, c.operatorByAddress(seat), v1PassVote()))
+	}
+	c.runUntil(20, "the conclusion", func() bool { return c.concluded(evidence) })
 	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(evidence).Conclusion)
-	require.Greater(t, len(c.standing(reporter).MissedPeriods_30D), before, "a seat that called valid evidence invalid is booked a miss")
+	require.Len(t, c.standing(reporter).MissedPeriods_30D, before, "a vote on the evidence is no miss")
+	require.Empty(t, c.pendingVerifierPenalties())
 	conserved()
 
 	// ---- PB-3. a corrupt-material ruling freezes the panel; the re-upload reopens full windows ----
@@ -162,7 +148,7 @@ func TestV1ChainReportsOutagesAndBilling(t *testing.T) {
 	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(frozen).Conclusion)
 	conserved()
 
-	// ---- C6-1. a suspected billing mismatch: always audited; a digest clue goes to the reference group, never a wrong vote ----
+	// ---- C6-1. a suspected billing mismatch: always audited; a digest clue counts by its metrics ----
 	clue := c.dispatchTask(c.users[0], session, c.workers[3])
 	c.run(1)
 	digest := realHash("billing-digest", clue.id)
@@ -182,16 +168,12 @@ func TestV1ChainReportsOutagesAndBilling(t *testing.T) {
 	clueVoter := c.panel(clue).SeatOccupants[0]
 	votes[clueVoter] = v1Vote{mean: v1cPassMean, billing: tasktypes.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB, units: v1cGenerated}
 	c.voteSeats(clue, votes)
-	c.run(1)
-	require.True(t, c.panel(clue).AwaitingReferenceArb, "a digest clue sends the panel to the reference group")
-	referee := c.refereeFor(clue)
-	require.Error(t, c.referenceVerdict(clue, referee, votes[clueVoter]), "the reference group does not rule with a clue")
-	require.NoError(t, c.referenceVerdict(clue, referee, v1PassVote()))
+	c.runUntil(20, "the conclusion", func() bool { return c.concluded(clue) })
 	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, c.meta(clue).Conclusion)
 	require.Empty(t, c.pendingVerifierPenalties(), "a clue is never a wrong vote")
 	conserved()
 
-	// ---- C6-2. rule uncovered: audited; a reference timeout settles at the receipt's quantity ----
+	// ---- C6-2. rule uncovered: audited; an audit without a majority settles at the receipt's quantity ----
 	uncovered := c.dispatchTask(c.users[0], session, c.workers[4])
 	c.run(1)
 	c.mustExec(&tasktypes.MsgBatchSubmitInferReceipts{SubmitterAddress: c.builders[0], Entries: []tasktypes.BatchReceiptEntryV1{{
@@ -203,13 +185,11 @@ func TestV1ChainReportsOutagesAndBilling(t *testing.T) {
 	c.runUntil(10, "the panel", func() bool { return c.hasPanel(uncovered) })
 	c.attest(uncovered)
 	balance := c.sessionBalance(session)
-	votes = c.allVotes(uncovered, v1PassVote())
-	votes[c.panel(uncovered).PrimaryVerifiers[1]] = v1Vote{mean: 200_000, billing: tasktypes.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED, units: v1cGenerated}
-	c.voteSeats(uncovered, votes)
-	c.runUntil(int(v1cReference)+40, "the reference timeout", func() bool { return c.concluded(uncovered) })
+	c.splitPanel(uncovered, v1PassVote(), v1HardRejectVote())
+	c.runUntil(int(2*(v1cBackupCommit+tasktypes.V1RevealMarginBlocks))+10, "the end without a majority", func() bool { return c.concluded(uncovered) })
 	require.Equal(t, tasktypes.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, c.meta(uncovered).Conclusion)
 	charged := balance - c.sessionBalance(session)
-	t.Logf("rule-uncovered task settled on a reference timeout, session charged %d", charged)
+	t.Logf("rule-uncovered task settled without a majority, session charged %d", charged)
 	require.Equal(t, v1cGenerated*v1cPriceBid/1_000_000, charged, "the receipt's quantity is billed, never zero, and no verify share")
 	conserved()
 
