@@ -149,12 +149,8 @@ type CurrentServiceKeySnapshot struct {
 	PreviousAuthorizationNonce uint64
 	PreviousRetiredHeight      uint64
 	RevokedHeight              uint64
-	// PreviousRevoked is set for a Task Builder whose previous generation was
-	// retired by a revocation rather than by an ordinary rotation (C4 code
-	// audit round 1 M2): a rotation folds a revoke height into
-	// PreviousRetiredHeight, which then lies before the activation height of
-	// the current key. Proof-only consumers that must not trust a revoked
-	// generation (the material self-rescue) refuse it.
+	// PreviousRevoked is set when the previous generation was revoked rather
+	// than retired by an ordinary rotation.
 	PreviousRevoked bool
 }
 

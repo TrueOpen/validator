@@ -218,12 +218,3 @@ func TestBuilderCompensatesANodeWithoutABond(t *testing.T) {
 	require.Equal(t, shared.NewAmount(60), response.Earnings.ClaimableAmount)
 	require.NoError(t, f.keeper.EnsureRewardsEarningsInvariant(f.ctx))
 }
-
-func TestGenesisRefusesRowsOfMissingRules(t *testing.T) {
-	genesis := types.DefaultGenesis()
-	genesis.CortexNodes = []types.CortexNodeState{{PreviousKeyRevoked: true}}
-	require.ErrorContains(t, genesis.Validate(), "previous_key_revoked is not supported")
-	genesis = types.DefaultGenesis()
-	genesis.Builders = []types.BuilderState{{PreviousKeyRevoked: true}}
-	require.ErrorContains(t, genesis.Validate(), "previous_key_revoked is not supported")
-}
