@@ -91,7 +91,8 @@ func (k Keeper) ApplyTaskRoleFault(ctx context.Context, fact types.TaskRoleFault
 		len(fact.TaskID) != 32 || bytes.Equal(fact.TaskID, make([]byte, 32)) ||
 		len(fact.EvidenceDigest) != 32 || bytes.Equal(fact.EvidenceDigest, make([]byte, 32)) ||
 		!types.IsValidDuty(fact.Duty) || strings.TrimSpace(fact.FaultType) == "" ||
-		uint64(fact.SlashBps) > types.ObjectiveForgerySlashDenom || fact.Height == 0 {
+		uint64(fact.SlashBps) > types.ObjectiveForgerySlashDenom || fact.Height == 0 ||
+		fact.CountOnly && (fact.SlashBps != 0 || fact.RequestedAmount != 0) {
 		return types.RoleFaultState{}, fmt.Errorf("task role fault fact is incomplete or invalid")
 	}
 	if err := validateRoleFaultClassificationSource(fact.FaultType, fact.ClassificationSource); err != nil {
@@ -105,7 +106,7 @@ func (k Keeper) ApplyTaskRoleFault(ctx context.Context, fact types.TaskRoleFault
 		ctx, fact.OperatorAddress, role, fact.FaultType,
 		hex.EncodeToString(fact.SessionID), hex.EncodeToString(fact.TaskID), hex.EncodeToString(fact.EvidenceDigest),
 		fact.ClassificationSource, fact.SlashBps, fact.Height, fact.RequestedAmount,
-		dutyTiming{Assigned: fact.DutyAssignedHeight, Missed: fact.DutyMissHeight},
+		dutyTiming{Assigned: fact.DutyAssignedHeight, Missed: fact.DutyMissHeight, countOnly: fact.CountOnly},
 	)
 	if err != nil {
 		return types.RoleFaultState{}, err
@@ -176,9 +177,10 @@ func roleFromDuty(duty shared.Duty) (string, error) {
 }
 
 // dutyTiming is when the duty a fault is about was assigned and missed;
-// zero values are unknown.
+// zero values are unknown. countOnly is TaskRoleFaultFact.CountOnly.
 type dutyTiming struct {
 	Assigned, Missed uint64
+	countOnly        bool
 }
 
 func (k Keeper) applyRoleFaultAtomic(ctx context.Context, operatorAddress, role, faultType, sessionID, taskID, evidenceDigest string, classificationSource shared.FailureClassificationSource, slashBps uint32, height uint64, requestedAmount uint64, timing dutyTiming) (roleFaultApplyResult, error) {
@@ -352,7 +354,7 @@ func (k Keeper) applyRoleFault(ctx context.Context, roleAddress, role, faultType
 		return roleFaultApplyResult{}, err
 	}
 	result := roleFaultApplyResult{Created: created, Slash: slash.Applied, Unfilled: slash.Unfilled, State: prospective}
-	if !created {
+	if !created || timing.countOnly {
 		jail, err := k.GetJail(ctx, roleAddress, role)
 		result.Jail = jail
 		return result, err

@@ -191,14 +191,16 @@ func (app *App) plannedUpgrades() []upgrade {
 			return app.TaskKeeper.QueueUnrefundedTasks(ctx)
 		}},
 		// v0.6.20: parameters for the submission of audit material, and
-		// material committed by the Worker. No migration, store, module
-		// version or parameter change: late_unsubmitted_rule and
-		// material_lock_rule stay 0, the rules in force before, until
-		// governance changes them.
+		// material committed by the Worker. No store, module version or
+		// parameter change: late_unsubmitted_rule and material_lock_rule stay
+		// 0, the rules in force before, until governance changes them. The
+		// plan fills previous_key_revoked in the rows written before it.
 		//
 		// COORDINATED VALIDATOR UPGRADE REQUIRED (NEVER ROLLING RESTART): an
 		// old binary refuses a parameter update that carries the new fields.
-		{name: TaskLifecycleUpgradeName},
+		{name: TaskLifecycleUpgradeName, afterMigrations: func(ctx sdk.Context) error {
+			return app.HubKeeper.MigratePreviousKeyEnding(ctx)
+		}},
 		// v0.6.21: blocks can enforce the transaction policy (x/hub
 		// TxPolicyParamsV1). The plan writes nothing and a chain without the
 		// parameters keeps its old rules, gas included; governance turns the
@@ -230,7 +232,7 @@ const RecordIsolationUpgradeName = "v0.6.19-record-isolation"
 
 // TaskLifecycleUpgradeName is the governance plan name of the
 // upgrade to the binary with the parameters for the submission of audit
-// material. It runs no migration of its own.
+// material. It records how the replaced service keys ended.
 const TaskLifecycleUpgradeName = "v0.6.20-task-lifecycle"
 
 // ServiceVerdictShieldGuardUpgradeName is the governance plan name of the

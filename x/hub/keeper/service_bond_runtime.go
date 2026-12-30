@@ -284,6 +284,10 @@ func (k Keeper) withdrawServiceUnbondingRows(ctx context.Context, chainID, opera
 	if bond.BondVersion == math.MaxUint64 {
 		return WithdrawServiceUnbondedResult{}, fmt.Errorf("service bond version overflow")
 	}
+	free, err := k.withdrawableBond(ctx, bond)
+	if err != nil {
+		return WithdrawServiceUnbondedResult{}, err
+	}
 	var result WithdrawServiceUnbondedResult
 	result.Status = shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED
 	for i := range rows {
@@ -298,6 +302,13 @@ func (k Keeper) withdrawServiceUnbondingRows(ctx context.Context, chainID, opera
 		if err != nil {
 			return WithdrawServiceUnbondedResult{}, err
 		}
+		// A pending penalty keeps its amount here; the row stays with the rest.
+		kept := remaining - min(remaining, free)
+		if kept != 0 && free == 0 {
+			break
+		}
+		remaining -= kept
+		free -= remaining
 		if bond.PendingUnbondingTotal < remaining {
 			return WithdrawServiceUnbondedResult{}, fmt.Errorf("service pending unbonding total underflow")
 		}
@@ -308,9 +319,20 @@ func (k Keeper) withdrawServiceUnbondingRows(ctx context.Context, chainID, opera
 		}
 		result.WithdrawnItems++
 		result.LastUnbonding = row
+		if kept != 0 {
+			row.Amount -= remaining
+			if err := k.WriteUnbondingValue(ctx, types.NewUnbondingKey(operatorAddress, shared.Hash32Key(row.UnbondingId)), row); err != nil {
+				return WithdrawServiceUnbondedResult{}, err
+			}
+			result.LastUnbonding = row
+			break
+		}
 		if err := k.terminateServiceUnbonding(ctx, chainID, row, remaining, height); err != nil {
 			return WithdrawServiceUnbondedResult{}, err
 		}
+	}
+	if result.WithdrawnItems == 0 {
+		return WithdrawServiceUnbondedResult{}, errorsmod.Wrap(types.ErrPendingResponsibility, "a pending penalty keeps what is left of the service bond")
 	}
 	bond.BondVersion++
 	if bond.PendingUnbondingTotal == 0 {

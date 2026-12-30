@@ -19,6 +19,14 @@ var (
 	EconForfeitDayKey        = MustVersionedStorePrefix("econ_forfeit_day", CurrentStoreSchemaVersion)
 	EconUnreportedOrderKey   = MustVersionedStorePrefix("econ_unreported_order", CurrentStoreSchemaVersion)
 	EconUnreportedDueKey     = MustVersionedStorePrefix("econ_unreported_due", CurrentStoreSchemaVersion)
+
+	// Penalty rules; see keeper/penalty_store.go.
+	PenaltyDayStartKey        = MustVersionedStorePrefix("penalty_day_start", CurrentStoreSchemaVersion)
+	PenaltyInferTimeoutKey    = MustVersionedStorePrefix("penalty_infer_timeout", CurrentStoreSchemaVersion)
+	PenaltyInferPauseDueKey   = MustVersionedStorePrefix("penalty_infer_pause_due", CurrentStoreSchemaVersion)
+	PenaltyWaitDueKey         = MustVersionedStorePrefix("penalty_wait_due", CurrentStoreSchemaVersion)
+	PenaltyVerifierWaitDueKey = MustVersionedStorePrefix("penalty_verifier_wait_due", CurrentStoreSchemaVersion)
+	PenaltyExpiredHoldsKey    = MustVersionedStorePrefix("penalty_expired_holds", CurrentStoreSchemaVersion)
 )
 
 // EventTypeEconHookFailed is emitted when a call into another economic module

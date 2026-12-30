@@ -206,6 +206,26 @@ func TestWorkerEvidenceSingleFileOutput(t *testing.T) {
 	}
 }
 
+// On the ladder the Hub only counts the fault; the penalty waits as one of a cheat.
+func TestWorkerEvidenceOnTheLadder(t *testing.T) {
+	fileA := sha256.Sum256([]byte("the file the user was handed"))
+	f := newSingleFileEvidenceFixture(t, shared.TaskType_TASK_TYPE_IMAGE_GENERATION)
+	params, err := f.keeper.Params.Get(f.ctx)
+	require.NoError(t, err)
+	params.Verification.ObjectiveFaultLadderKinds = 1
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	response, err := f.submit(20, v1TestAddress(0x99), f.evidence(t, f.priv, sdkChainID(f.ctx), fileA[:], f.receipt.OutputHash))
+	require.NoError(t, err)
+	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, response.Status)
+	require.Empty(t, *f.applied, "no slash of its own")
+	effects := f.pendingEffects(t)
+	require.Len(t, effects, 1)
+	require.Equal(t, types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION, effects[0].EffectKind)
+	require.Equal(t, params.Verification.TransitionCheatSlashTier1Bps, effects[0].SlashBps)
+	require.True(t, effects[0].KeepBatch)
+	require.Equal(t, uint64(20), effects[0].ConfirmedHeight)
+}
+
 // Evidence is accepted while the task is not final and, once it is, until
 // task_finality_height + evidence_retention_blocks_snapshot; not after.
 func TestWorkerEvidenceSingleFileRetentionWindow(t *testing.T) {

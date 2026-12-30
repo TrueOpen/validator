@@ -98,5 +98,6 @@ func TestV1PenaltyWaterfallConservesFunds(t *testing.T) {
 
 func TestV1PendingCheatPauseReasonIsDefined(t *testing.T) {
 	require.Equal(t, uint32(8), types.WorkerPauseReasonPendingCheat)
-	require.Equal(t, uint32(1|2|4|8), types.WorkerPauseReasonsMask)
+	require.Equal(t, uint32(16), types.WorkerPauseReasonTimeout)
+	require.Equal(t, uint32(1|2|4|8|16), types.WorkerPauseReasonsMask)
 }

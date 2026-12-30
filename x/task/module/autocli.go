@@ -101,7 +101,6 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 				},
 				// Rules that this version does not have.
 				{RpcMethod: "QuotaOvercharge", Skip: true},
-				{RpcMethod: "PenaltyHoldCount", Skip: true},
 				{RpcMethod: "WorkerRefusedReceipts", Skip: true},
 				{
 					RpcMethod:      "AnchorAudit",
@@ -313,6 +312,12 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Use:            "gateway-standing [builder-address]",
 					Short:          "Shows the heights at which a gateway could not record orders",
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "builder_address"}},
+				},
+				{
+					RpcMethod:      "PenaltyHoldCount",
+					Use:            "penalty-hold-count [authority-address]",
+					Short:          "Shows how many penalty holds of an account ran out undecided",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "authority_address"}},
 				},
 				{
 					RpcMethod:      "EvidenceCleanup",

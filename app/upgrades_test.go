@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubmodule "github.com/TrueOpen/node/x/hub/module"
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	taskmodule "github.com/TrueOpen/node/x/task/module"
 )
 
@@ -333,18 +334,38 @@ func TestUpgrade_VersionOnlyPlanIsANoOp(t *testing.T) {
 	advanceBlock(t, app, valHash)
 }
 
-// The v0.6.20 plan carries no migration: the parameters it makes possible stay
-// unset until governance sets them.
-func TestUpgrade_TaskLifecyclePlanIsANoOp(t *testing.T) {
+// The v0.6.20 plan only fills previous_key_revoked: the parameters it makes
+// possible stay unset until governance sets them.
+func TestUpgrade_TaskLifecyclePlan(t *testing.T) {
 	app, valHash := bootUpgradeApp(t)
 	registered := false
 	for _, planned := range app.plannedUpgrades() {
 		if planned.name == TaskLifecycleUpgradeName {
-			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil && planned.afterMigrationsWithPlan == nil
+			registered = planned.storeUpgrades == nil && planned.afterMigrations != nil && planned.afterMigrationsWithPlan == nil
 		}
 	}
-	require.True(t, registered, "the v0.6.20 plan must be registered without store upgrades or a post-migration step")
+	require.True(t, registered, "the v0.6.20 plan must be registered without store upgrades and with its post-migration step")
 	require.True(t, app.UpgradeKeeper.HasHandler(TaskLifecycleUpgradeName))
+
+	// A Builder that replaced its key before the plan, and one that never did.
+	pubkey := func(label string) *secp256k1.PubKey {
+		return secp256k1.GenPrivKeyFromSecret([]byte(label)).PubKey().(*secp256k1.PubKey)
+	}
+	replaced, first := sdk.AccAddress(pubkey("replaced").Address()).String(), sdk.AccAddress(pubkey("first").Address()).String()
+	for _, state := range []hubtypes.BuilderState{
+		{BuilderAddress: first, ServiceAuthorizationNonce: 1},
+		{
+			BuilderAddress: replaced, ServiceAuthorizationNonce: 2,
+			XPreviousServicePubkey:             &hubtypes.BuilderState_PreviousServicePubkey{PreviousServicePubkey: pubkey("previous").Bytes()},
+			XPreviousServiceAuthorizationNonce: &hubtypes.BuilderState_PreviousServiceAuthorizationNonce{PreviousServiceAuthorizationNonce: 1},
+			XPreviousRetiredHeight:             &hubtypes.BuilderState_PreviousRetiredHeight{PreviousRetiredHeight: 1},
+		},
+	} {
+		state.SchemaVersion, state.CurrentDescriptorVersion, state.RegisteredHeight = 1, 1, 1
+		state.CurrentServiceAddress, state.CurrentServicePubkey = state.BuilderAddress, pubkey("current").Bytes()
+		state.CurrentServiceKeyStatus = hubtypes.ServiceKeyStatusActive
+		require.NoError(t, app.HubKeeper.StoreBuilder(upgradeCtx(app), state.BuilderAddress, state))
+	}
 
 	versionsBefore, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
 	require.NoError(t, err)
@@ -358,5 +379,10 @@ func TestUpgrade_TaskLifecyclePlanIsANoOp(t *testing.T) {
 	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(upgradeCtx(app))
 	require.NoError(t, err)
 	require.Equal(t, versionsBefore, versionsAfter)
+	for address, want := range map[string]bool{replaced: true, first: false} {
+		state, err := app.HubKeeper.GetBuilderState(upgradeCtx(app), address)
+		require.NoError(t, err)
+		require.Equal(t, want, state.PreviousKeyRevoked)
+	}
 	advanceBlock(t, app, valHash)
 }
