@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The panel fee of a speech order follows its price.** The seats and the reference were
+  paid for the milliseconds of the receipt at the price of a work unit, many times the
+  configured share. They are now paid for the work units of the whole receipt.
+  Orders of other types are paid as before. Consensus-breaking.
 - **Consensus-breaking: limits of the omission charges of one order.** Task parameters
   `dispatch.max_omission_penalties_per_order` and
   `dispatch.max_omission_compensations_per_order` limit how many times the penalty of an
