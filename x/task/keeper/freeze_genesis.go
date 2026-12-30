@@ -288,8 +288,9 @@ func (k Keeper) importFreeze(ctx context.Context, row types.WorkerFreezeState, c
 	} else if changed {
 		return fmt.Errorf("the freeze of %s and its service bond disagree on the stop of its dispatch", row.Worker)
 	}
-	if row.Phase == freezeExpiring {
-		return k.noteSweepWork(ctx, worker)
+	// A freeze can also carry what the one before it left to sort.
+	if err := k.noteSweepWork(ctx, worker); err != nil || row.Phase == freezeExpiring {
+		return err
 	}
 	// Looked at in the first block, which finds the next point in time itself.
 	return k.setFreezeWake(ctx, worker, max(clock.RunMs, 1))
