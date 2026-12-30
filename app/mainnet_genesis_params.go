@@ -265,6 +265,10 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 		{"verification.gray_watch_blocks", verification.GrayWatchBlocks, mainnetMonthBlocks},
 		{"verification.verifier_miss_window_blocks", verification.VerifierMissWindowBlocks, mainnetMonthBlocks},
 		{"verification.verifier_wrong_vote_window_blocks", verification.VerifierWrongVoteWindowBlocks, mainnetWrongVoteWindowBlocks},
+		{"verification.reference_window_blocks", verification.ReferenceWindowBlocks, mainnetReferenceWindowBlocks},
+		{"verification.max_audit_lifecycle_blocks", verification.MaxAuditLifecycleBlocks, mainnetAuditLifecycleBlocks},
+		{"verification.recheck_hold_max_blocks", verification.RecheckHoldMaxBlocks, mainnetAuditLifecycleBlocks},
+		{"verification.recheck_max_order_age_blocks", verification.RecheckMaxOrderAgeBlocks, mainnetMinSettlementBlocks + mainnetDayBlocks + mainnetAuditLifecycleBlocks},
 	} {
 		if window.blocks < window.min {
 			return fmt.Errorf("%s must be at least %d, got %d", window.name, window.min, window.blocks)

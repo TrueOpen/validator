@@ -39,11 +39,13 @@ func TestPayFreezeUpgrade(t *testing.T) {
 		require.ErrorContains(t, run(), want)
 	}
 	ready.Verification.CheatRollingWindowBlocks = 7_000_000
+	ready.Verification.WithdrawHoldMaxBlocks, ready.Verification.PenaltyLockMaxBlocks = 4_000_000, 4_000_000
 	set(ready)
 	require.NoError(t, run())
 	after, err := app.TaskKeeper.Params.Get(ctx)
 	require.NoError(t, err)
 	require.Equal(t, MainnetFreezeParams(ready), after)
+	require.Equal(t, uint64(8_000_000), after.Verification.PenaltyLockMaxBlocks)
 	require.Equal(t, after.Verification.CheatReviewAuthority, after.Verification.SettlementReviewAuthority)
 	require.NoError(t, app.EnsureCrossModuleReferences(ctx))
 	require.NoError(t, run(), "a second time changes nothing")

@@ -107,7 +107,7 @@ func setWindows(task *tasktypes.GenesisState) {
 	v.BatchPublicationWindowBlocks, v.ProbeRefusalWindowBlocks = 259_200, 259_200
 	v.CheatRollingWindowBlocks, v.GrayWatchBlocks, v.VerifierMissWindowBlocks = 7_776_000, 7_776_000, 7_776_000
 	v.VerifierWrongVoteWindowBlocks = 23_328_000
-	v.RecheckMaxOrderAgeBlocks = 675_200
+	v.ReferenceWindowBlocks, v.MaxAuditLifecycleBlocks, v.RecheckHoldMaxBlocks, v.RecheckMaxOrderAgeBlocks = 2_400, 200_000, 200_000, 675_200
 }
 
 func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage {
@@ -567,6 +567,10 @@ func TestMainnetWindowsAreNotTooShort(t *testing.T) {
 		"gray_watch_blocks":                 func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.GrayWatchBlocks },
 		"verifier_miss_window_blocks":       func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.VerifierMissWindowBlocks },
 		"verifier_wrong_vote_window_blocks": func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.VerifierWrongVoteWindowBlocks },
+		"reference_window_blocks":           func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.ReferenceWindowBlocks },
+		"max_audit_lifecycle_blocks":        func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.MaxAuditLifecycleBlocks },
+		"recheck_hold_max_blocks":           func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.RecheckHoldMaxBlocks },
+		"recheck_max_order_age_blocks":      func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.RecheckMaxOrderAgeBlocks },
 	} {
 		changed := params
 		*field(&changed)++
