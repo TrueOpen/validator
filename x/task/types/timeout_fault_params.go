@@ -29,7 +29,7 @@ const (
 
 // WithTimeoutFaultsRecorded switches the parameters to TimeoutFaultRuleRecord at the
 // values of a new chain, with the material rule it requires. It is not part of
-// WithV1Recommended.
+// WithV1Recommended. The rules of field 252 are RecommendedFaultPauseRules.
 func (p TaskParamsV1) WithTimeoutFaultsRecorded() TaskParamsV1 {
 	p = p.WithRecommendedMaterialLock()
 	v := &p.Verification

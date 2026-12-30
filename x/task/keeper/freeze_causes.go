@@ -337,7 +337,7 @@ func (k Keeper) dismissMaterial(ctx context.Context, worker types.AddrKey, taskK
 	if err := k.stopRecheck(ctx, taskKey, height); err != nil {
 		return err
 	}
-	return k.undoMaterialPause(ctx, worker, taskKey, height)
+	return k.undoMaterialPause(ctx, worker, taskKey, types.FaultPauseEndV1_FAULT_PAUSE_END_V1_WITHDRAWN, height)
 }
 
 func (k Keeper) stopRecheck(ctx context.Context, taskKey types.TaskKey, height uint64) error {

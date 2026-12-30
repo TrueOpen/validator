@@ -29,6 +29,10 @@ var (
 	PenaltyExpiredHoldsKey    = MustVersionedStorePrefix("penalty_expired_holds", CurrentStoreSchemaVersion)
 	PenaltyMaterialPauseKey   = MustVersionedStorePrefix("penalty_material_pause", CurrentStoreSchemaVersion)
 	PenaltyMaterialPauseDue   = MustVersionedStorePrefix("penalty_material_pause_due", CurrentStoreSchemaVersion)
+
+	PenaltyFaultPauseKey       = MustVersionedStorePrefix("penalty_fault_pause", CurrentStoreSchemaVersion)
+	PenaltyFaultPauseDueKey    = MustVersionedStorePrefix("penalty_fault_pause_due", CurrentStoreSchemaVersion)
+	PenaltyFaultPauseFaultsKey = MustVersionedStorePrefix("penalty_fault_pause_faults", CurrentStoreSchemaVersion)
 )
 
 // EventTypeEconHookFailed is emitted when a call into another economic module

@@ -527,6 +527,28 @@ func TestMainnetFreezeRuleIsWholeOrOff(t *testing.T) {
 	}
 }
 
+// A mainnet pauses after every kind of repeated fault or after none, and never after orders
+// that were not finished.
+func TestMainnetFaultPausesAreWholeOrOff(t *testing.T) {
+	params := MainnetTaskParams(tasktypes.DefaultTaskParams().WithTimeoutFaultsRecorded())
+	require.Len(t, params.Verification.FaultPauseRules, 4)
+	require.NoError(t, params.Validate())
+	require.NoError(t, checkMainnetTaskParams(params))
+	infer := &tasktypes.FaultPauseRuleV1{Kind: tasktypes.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_INFER_TIMEOUT, WindowBlocks: 1, BaseBlocks: 1, MaxBlocks: 1}
+	for name, rules := range map[string][]*tasktypes.FaultPauseRuleV1{
+		"one is missing":     params.Verification.FaultPauseRules[1:],
+		"unfinished orders":  append([]*tasktypes.FaultPauseRuleV1{infer}, params.Verification.FaultPauseRules...),
+		"instead of another": append([]*tasktypes.FaultPauseRuleV1{infer}, params.Verification.FaultPauseRules[1:]...),
+	} {
+		changed := params
+		changed.Verification.FaultPauseRules = rules
+		require.NoError(t, changed.Validate(), name)
+		require.ErrorContains(t, checkMainnetTaskParams(changed), "fault_pause_rules", name)
+	}
+	params.Verification.FaultPauseRules = nil
+	require.NoError(t, checkMainnetTaskParams(params))
+}
+
 // The times that the rules need are at least as long as the blocks they are given in at
 // three blocks a second.
 func TestMainnetWindowsAreNotTooShort(t *testing.T) {

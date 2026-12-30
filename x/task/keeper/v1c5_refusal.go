@@ -400,7 +400,7 @@ func (k Keeper) v1OutageSince(ctx context.Context, start uint64) (bool, error) {
 // probe_refusal_window_blocks number probe_refusal_threshold, this refusal and
 // every further one inside the window each book one late submission (C5 code
 // audit round 1, 裁定 3: no merging per settlement period). Each of them also extends
-// the open reviews; under timeout_fault_rule 1 that is all it does. It returns the
+// the open reviews; under timeout_fault_rule 1 it books nothing and can pause. It returns the
 // refusals inside the window and whether this one booked a late submission.
 func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParamsV1, workerKey types.AddrKey, worker string,
 	taskID, modelID []byte, issued, height uint64,
@@ -449,6 +449,11 @@ func (k Keeper) v1RecordProbeRefusal(ctx context.Context, params types.TaskParam
 	}
 	if extends {
 		if err := k.v1ExtendProbeObligations(ctx, params, workerKey, modelID, height); err != nil {
+			return 0, false, err
+		}
+	}
+	if v.TimeoutFaultsRecordedOnly() {
+		if err := k.noteFault(ctx, types.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_PROBE_REFUSAL, worker, types.FaultPauseEntryV1{Height: height, TaskId: v1CloneBytes(taskID)}, nil); err != nil {
 			return 0, false, err
 		}
 	}

@@ -27,7 +27,6 @@ func (v VerificationParamsV1) refuseReservedFields() error {
 		set  bool
 	}{
 		{"251", len(refusedReceiptCanonicalFields(v)) != 0},
-		{"252", len(v.FaultPauseRules) != 0},
 	} {
 		if group.set {
 			return fmt.Errorf("verification fields %s are not supported by this version", group.name)
@@ -40,9 +39,6 @@ func (v VerificationParamsV1) refuseReservedFields() error {
 func (gs GenesisState) refuseReservedGenesis() error {
 	if len(gs.WorkerRefusedReceiptCounts)+len(gs.RefusedReceiptTaskIds) != 0 {
 		return fmt.Errorf("worker_refused_receipt_counts and refused_receipt_task_ids are not supported by this version")
-	}
-	if gs.FaultPauses != nil {
-		return fmt.Errorf("fault_pauses are not supported by this version")
 	}
 	return nil
 }

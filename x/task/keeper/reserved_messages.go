@@ -36,8 +36,3 @@ func (q *queryServer) QuotaOvercharge(context.Context, *types.QueryQuotaOverchar
 func (q *queryServer) WorkerRefusedReceipts(context.Context, *types.QueryWorkerRefusedReceiptsRequest) (*types.QueryWorkerRefusedReceiptsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "WorkerRefusedReceipts is not enabled in this version")
 }
-
-// OperatorPauses refuses every request.
-func (q *queryServer) OperatorPauses(context.Context, *types.QueryOperatorPausesRequest) (*types.QueryOperatorPausesResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "OperatorPauses is not enabled in this version")
-}

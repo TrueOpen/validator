@@ -241,6 +241,9 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if v := params.Verification; !v.TimeoutFaultsRecordedOnly() || v.MaterialPauseBlocks == 0 {
 		return fmt.Errorf("verification.timeout_fault_rule must be %d with the material_pause fields set", tasktypes.TimeoutFaultRuleRecord)
 	}
+	if err := checkMainnetFaultPauses(params.Verification.FaultPauseRules); err != nil {
+		return err
+	}
 	if kinds := params.Verification.ObjectiveFaultLadderKinds; kinds != 0 {
 		return fmt.Errorf("verification.objective_fault_ladder_kinds must be 0, got %d", kinds)
 	}
@@ -312,6 +315,20 @@ func checkMainnetFreeze(v tasktypes.VerificationParamsV1) error {
 	if v.WithdrawHoldMaxBlocks < mainnetWithdrawHoldBlocks || v.PenaltyLockMaxBlocks < mainnetPenaltyLockBlocks {
 		return fmt.Errorf("verification.withdraw_hold_max_blocks must be at least %d and penalty_lock_max_blocks %d, got %d and %d",
 			mainnetWithdrawHoldBlocks, mainnetPenaltyLockBlocks, v.WithdrawHoldMaxBlocks, v.PenaltyLockMaxBlocks)
+	}
+	return nil
+}
+
+// checkMainnetFaultPauses requires a pause for every kind of repeated fault or for none, and
+// never for an order that was not finished: the chain cannot tell yet whether it was the
+// GPU node or the gateway that kept the answer.
+func checkMainnetFaultPauses(rules []*tasktypes.FaultPauseRuleV1) error {
+	if len(rules) == 0 {
+		return nil
+	}
+	want := tasktypes.RecommendedFaultPauseRules()
+	if !slices.EqualFunc(rules, want, func(a, b *tasktypes.FaultPauseRuleV1) bool { return a != nil && a.Kind == b.Kind }) {
+		return fmt.Errorf("verification.fault_pause_rules must be empty or have the %d kinds from MISSED_VERIFICATION to PROBE_REFUSAL, without INFER_TIMEOUT", len(want))
 	}
 	return nil
 }

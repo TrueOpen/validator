@@ -131,7 +131,12 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 				// Rules that this version does not have.
 				{RpcMethod: "QuotaOvercharge", Skip: true},
 				{RpcMethod: "WorkerRefusedReceipts", Skip: true},
-				{RpcMethod: "OperatorPauses", Skip: true},
+				{
+					RpcMethod:      "OperatorPauses",
+					Use:            "operator-pauses [operator-address]",
+					Short:          "Shows why a GPU Worker gets no new orders or a Verifier no new audits",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}},
+				},
 				{RpcMethod: "EvidenceUse", Skip: true},
 				{
 					RpcMethod:      "AnchorAudit",

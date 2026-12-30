@@ -139,11 +139,6 @@ func validateNoFreezeRows(gs GenesisState) error {
 			return fmt.Errorf("miner_escalations[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
 		}
 	}
-	for i, pause := range gs.GetPenaltyRules().GetMaterialPauses() {
-		if len(pause.TaskId) != 0 {
-			return fmt.Errorf("material_pauses[%d] has fields of freeze_rule %d", i, FreezeRuleHold)
-		}
-	}
 	for i, effect := range gs.GetV1Consequences().GetPendingCheatEffects() {
 		if effect.Executing || effect.ExecutionFailures != 0 || effect.NextAttemptHeight != 0 || len(effect.IncidentIds) != 0 {
 			return fmt.Errorf("pending_cheat_effects[%d] has fields of freeze_rule %d", i, FreezeRuleHold)

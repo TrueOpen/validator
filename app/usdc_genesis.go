@@ -77,6 +77,9 @@ func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 		verification.RecheckMaxOrderAgeBlocks = mainnetMinSettlementBlocks + mainnetDayBlocks + mainnetAuditLifecycleBlocks
 		verification.RecheckHoldMaxBlocks = mainnetAuditLifecycleBlocks
 	}
+	if verification.TimeoutFaultsRecordedOnly() {
+		verification.FaultPauseRules = tasktypes.RecommendedFaultPauseRules()
+	}
 	dispatch := &params.Dispatch
 	dispatch.DispatchChallengeWindowBlocks = tasktypes.RecommendedDispatchChallengeWindowBlocks
 	dispatch.DispatchChallengeResponseBlocks = tasktypes.RecommendedDispatchChallengeResponseBlocks

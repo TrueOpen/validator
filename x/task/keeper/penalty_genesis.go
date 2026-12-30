@@ -54,6 +54,19 @@ func (k Keeper) initPenaltyGenesis(ctx context.Context, rows *types.PenaltyRules
 	return nil
 }
 
+func (k Keeper) initFaultPauses(ctx context.Context, rows *types.FaultPauseGenesisState) error {
+	for _, row := range rows.GetPauses() {
+		operator, err := k.sessionAddressToStore("fault pause operator_address", row.OperatorAddress)
+		if err != nil {
+			return err
+		}
+		if err := k.setFaultPause(ctx, collections.Join(types.AddrKey(operator), uint32(row.Kind)), types.FaultPauseState{}, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (k Keeper) exportPenaltyGenesis(ctx context.Context, genesis *types.GenesisState) error {
 	var rows types.PenaltyRulesGenesisState
 	if err := k.Penalty.DayStart.Walk(ctx, nil, func(day, height uint64) (bool, error) {
@@ -68,6 +81,13 @@ func (k Keeper) exportPenaltyGenesis(ctx context.Context, genesis *types.Genesis
 	}
 	if rows.MaterialPauses, err = collectMapValues(ctx, k.Penalty.MaterialPauses); err != nil {
 		return err
+	}
+	pauses, err := collectMapValues(ctx, k.Penalty.FaultPauses)
+	if err != nil {
+		return err
+	}
+	if len(pauses) != 0 {
+		genesis.FaultPauses = &types.FaultPauseGenesisState{Pauses: pauses}
 	}
 	if err := k.Penalty.ExpiredHolds.Walk(ctx, nil, func(authority string, total uint64) (bool, error) {
 		rows.PenaltyHoldCounts = append(rows.PenaltyHoldCounts, types.PenaltyHoldCountState{AuthorityAddress: authority, ExpiredTotal: total})

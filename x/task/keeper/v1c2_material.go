@@ -861,6 +861,9 @@ func (k Keeper) v1OnRetroactiveOutage(ctx context.Context, fromHeight, height, a
 	if added == 0 {
 		return nil
 	}
+	if err := k.excuseFaults(ctx, fromHeight, height); err != nil {
+		return err
+	}
 	// Range iteration over the back-dated heights only (code audit round 1,
 	// 问题 3): at most V1OutageRetroactiveMaxBlocks heights.
 	var keys []types.DeadlineIndexKey
@@ -886,6 +889,10 @@ func (k Keeper) v1OnRetroactiveOutage(ctx context.Context, fromHeight, height, a
 			return err
 		}
 		taskKey := types.NewTaskKey(key.K2())
+		// Whatever became of the order, its material was not late.
+		if err := k.excuseLateMaterial(withoutGas(ctx), taskKey, height); err != nil {
+			return err
+		}
 		lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
 		if err != nil || lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE || lock.LateOpenedHeight != key.K1() {
 			continue

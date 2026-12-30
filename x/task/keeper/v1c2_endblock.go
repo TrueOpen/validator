@@ -72,6 +72,7 @@ func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.Ta
 	k.v1Step(ctx, "penalty_days", func(c context.Context) error { return k.notePenaltyDay(c, params, height) })
 	k.v1Step(ctx, "infer_timeout_pauses", func(c context.Context) error { return k.endInferTimeoutPauses(c, height, limit) })
 	k.v1Step(ctx, "material_pauses", func(c context.Context) error { return k.endMaterialPauses(c, height, limit) })
+	k.v1Step(ctx, "fault_pauses", func(c context.Context) error { return k.endFaultPauses(c, height, limit) })
 	// Under freeze_rule 1 freezeEndBlock does it.
 	executes := !params.Verification.FreezeOn()
 	if executes {

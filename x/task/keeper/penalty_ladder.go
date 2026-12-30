@@ -328,7 +328,8 @@ func (k Keeper) notePenaltyDay(ctx context.Context, params types.TaskParamsV1, h
 // a Worker that has too many of them. They have to come from two gateways at least.
 func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1, core types.TaskCoreState, operator string, height uint64) error {
 	v := params.Verification
-	if v.InferTimeoutPauseBlocks == 0 {
+	rule := v.FaultPauseRule(types.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_INFER_TIMEOUT)
+	if v.InferTimeoutPauseBlocks == 0 && rule == nil {
 		return nil
 	}
 	recorded, err := k.v1RecordHeight(ctx, types.NewTaskKey(core.TaskId))
@@ -348,6 +349,9 @@ func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1,
 	gateway, err := k.sessionAddressFromStore("builder_address", record.BuilderAddress)
 	if err != nil {
 		return err
+	}
+	if rule != nil {
+		return k.noteFault(ctx, rule.Kind, operator, types.FaultPauseEntryV1{Height: height, TaskId: v1CloneBytes(core.TaskId), GatewayAddress: gateway}, nil)
 	}
 	worker, err := k.v1WorkerKey(operator)
 	if err != nil {
@@ -409,6 +413,9 @@ func (k Keeper) refreshTimeoutPause(ctx context.Context, worker string, workerKe
 	paused, err := k.inferTimeoutPaused(withoutGas(ctx), workerKey, height)
 	if err == nil && !paused {
 		paused, err = k.materialPaused(withoutGas(ctx), workerKey, height)
+	}
+	if err == nil && !paused {
+		paused, err = k.faultPaused(ctx, workerKey, false, height)
 	}
 	if err != nil {
 		return err

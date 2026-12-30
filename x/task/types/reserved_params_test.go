@@ -14,7 +14,6 @@ func TestReservedParametersAreRefused(t *testing.T) {
 	require.NoError(t, DefaultTaskParamsV2().Validate())
 	for name, set := range map[string]func(*TaskParamsV1){
 		"251":    func(p *TaskParamsV1) { p.Verification.MaxRefusedReceiptRecordsPerPeriod = 1 },
-		"252":    func(p *TaskParamsV1) { p.Verification.FaultPauseRules = []*FaultPauseRuleV1{{}} },
 		"fee 16": func(p *TaskParamsV1) { p.Fee.QuotaRetryIntervalBlocks = 1 },
 	} {
 		for _, schema := range []uint32{TaskParamsSchemaVersionV2, TaskParamsSchemaVersionV3} {
@@ -38,6 +37,5 @@ func TestReservedParametersAreRefused(t *testing.T) {
 func TestReservedGenesisIsRefused(t *testing.T) {
 	require.NoError(t, GenesisState{}.refuseReservedGenesis())
 	require.Error(t, GenesisState{WorkerRefusedReceiptCounts: []WorkerRefusedReceiptCountState{{}}}.refuseReservedGenesis())
-	require.Error(t, GenesisState{FaultPauses: &FaultPauseGenesisState{}}.refuseReservedGenesis())
 	require.Error(t, GenesisState{RefusedReceiptTaskIds: [][]byte{{1}}}.refuseReservedGenesis())
 }

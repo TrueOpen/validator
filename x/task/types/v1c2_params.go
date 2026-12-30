@@ -263,6 +263,9 @@ func (p TaskParamsV1) validateV1C2Params() error {
 	if err := v.validateTimeoutFaults(); err != nil {
 		return err
 	}
+	if err := v.validateFaultPauses(); err != nil {
+		return err
+	}
 	if err := v.validateFreeze(); err != nil {
 		return err
 	}

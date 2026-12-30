@@ -105,6 +105,9 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.initPenaltyGenesis(cache, genesis.PenaltyRules); err != nil {
 		return err
 	}
+	if err := k.initFaultPauses(cache, genesis.FaultPauses); err != nil {
+		return err
+	}
 	if err := k.initFreezeGenesis(cache, genesis); err != nil {
 		return err
 	}

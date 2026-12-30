@@ -55,7 +55,7 @@ func (k Keeper) noteLateMaterial(ctx context.Context, params types.TaskParamsV1,
 		}
 	}
 	next := types.MaterialPauseState{WorkerAddress: meta.Worker, PausedUntilHeight: until, LastPauseBlocks: blocks, RepeatUntilHeight: repeat}
-	if v.FreezeOn() {
+	if v.FreezeOn() || len(v.FaultPauseRules) != 0 {
 		next.TaskId, next.PausedHeight = v1CloneBytes(meta.TaskId), height
 		next.PreviousPauseBlocks, next.PreviousRepeatUntilHeight = last.LastPauseBlocks, last.RepeatUntilHeight
 	}
@@ -72,7 +72,7 @@ func (k Keeper) noteLateMaterial(ctx context.Context, params types.TaskParamsV1,
 
 // undoMaterialPause takes the last stop back when it came from taskKey. The next one is
 // as long as if it had never been.
-func (k Keeper) undoMaterialPause(ctx context.Context, worker types.AddrKey, taskKey types.TaskKey, height uint64) error {
+func (k Keeper) undoMaterialPause(ctx context.Context, worker types.AddrKey, taskKey types.TaskKey, end types.FaultPauseEndV1, height uint64) error {
 	row, err := k.Penalty.MaterialPauses.Get(ctx, worker)
 	if errIsNotFound(err) || (err == nil && !bytes.Equal(row.TaskId, taskKey)) {
 		return nil
@@ -94,7 +94,28 @@ func (k Keeper) undoMaterialPause(ctx context.Context, worker types.AddrKey, tas
 	if err != nil {
 		return err
 	}
-	return k.refreshTimeoutPause(ctx, row.WorkerAddress, worker, height)
+	if err := k.refreshTimeoutPause(ctx, row.WorkerAddress, worker, height); err != nil || row.PausedUntilHeight == 0 {
+		return err
+	}
+	// The kinds of field 252 do not name this pause.
+	return emitTypedEvent(ctx, &types.EventFaultPauseEnded{OperatorAddress: row.WorkerAddress, Height: height, End: end})
+}
+
+// excuseLateMaterial undoes the last stop if it came from an order whose window ran out in
+// an outage that is only declared now.
+func (k Keeper) excuseLateMaterial(ctx context.Context, taskKey types.TaskKey, height uint64) error {
+	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	worker, err := k.v1WorkerKey(meta.Worker)
+	if err != nil {
+		return err
+	}
+	return k.undoMaterialPause(ctx, worker, taskKey, types.FaultPauseEndV1_FAULT_PAUSE_END_V1_OUTAGE, height)
 }
 
 // materialPauseDue is the height the row is looked at next: the end of the stop, then
