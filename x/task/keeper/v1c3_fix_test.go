@@ -69,10 +69,9 @@ func TestV1C3FixChangingTheClassCannotDodgeTheAudit(t *testing.T) {
 
 // ---- H1 -----------------------------------------------------------------------
 
-// A Verifier that reports 0 measured units cannot make the honest Worker
-// bill 0 (L5: on a billing-pending task, where the audit's units are what
-// the Worker is paid for): on the reference-majority panel the reference
-// units are billed and the independent member is a wrong voter.
+// A Verifier that reports 0 measured units cannot make the honest Worker bill 0 (L5: on
+// a billing-pending task, where the audit's units are what the Worker is paid for): the
+// quantity the two others agree on is billed, and nobody is a wrong voter.
 func TestV1C3FixOneVerifierReportingZeroUnitsCannotZeroTheWorker(t *testing.T) {
 	f := newV1C3Fixture(t)
 	f.addVerifier(t, c3Addr(0xb1))
@@ -100,16 +99,13 @@ func TestV1C3FixOneVerifierReportingZeroUnitsCannotZeroTheWorker(t *testing.T) {
 	}
 	meta := f.meta(t)
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, meta.Conclusion)
-	require.Equal(t, uint64(anchorOnlyGenerated), meta.SettledUnits, "the billing-pending task bills the reference units, not 0")
-	penalties := f.penalties(t)
-	require.Len(t, penalties, 1)
-	require.Equal(t, primaries[2], penalties[0].Verifier, "a units figure off by more than the tolerance is a wrong vote")
+	require.Equal(t, uint64(anchorOnlyGenerated), meta.SettledUnits, "the billing-pending task bills the agreed units, not 0")
+	require.Empty(t, f.penalties(t), "the vote of the minority is not charged")
 	f.requireC2Conserved(t)
 }
 
-// On a purely random panel a units split beyond the tolerance goes to the
-// reference group; inside the tolerance it concludes with the smallest of
-// the agreeing figures.
+// Units are apart beyond the tolerance only. The panel concludes with the smallest
+// figure of the votes that agree.
 func TestV1C3FixUnitsAreComparedWithATolerance(t *testing.T) {
 	cfg := types.V1JudgeConfig{Deviation: hubtypes.VerifierDeviationConfigV1{TolVerifiedBillingUnits: 2}}
 	passed := types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_PASSED
@@ -121,11 +117,13 @@ func TestV1C3FixUnitsAreComparedWithATolerance(t *testing.T) {
 	require.True(t, cfg.BillingDiffers(sample(10), sample(0)))
 	verdicts := []types.V1SampleVerdictV1{types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS, types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS,
 		types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_PASS}
-	agg := cfg.AggregateV1Panel([]types.V1Sample{sample(10), sample(12), sample(0)}, verdicts, false)
-	require.False(t, agg.Conclude)
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS, agg.ReferReason)
-	agg = cfg.AggregateV1Panel([]types.V1Sample{sample(10), sample(12), sample(11)}, verdicts, false)
+	agg := cfg.AggregateV1Panel([]types.V1Sample{sample(10), sample(12), sample(0)}, verdicts, true)
 	require.True(t, agg.Conclude)
+	require.True(t, agg.Disagree)
+	require.Equal(t, uint64(10), agg.Units, "the outlier does not set the quantity")
+	agg = cfg.AggregateV1Panel([]types.V1Sample{sample(10), sample(12), sample(11)}, verdicts, true)
+	require.True(t, agg.Conclude)
+	require.False(t, agg.Disagree)
 	require.Equal(t, uint64(10), agg.Units)
 
 	f := newV1C3Fixture(t)
@@ -136,7 +134,9 @@ func TestV1C3FixUnitsAreComparedWithATolerance(t *testing.T) {
 	for i, verifier := range primaries {
 		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
 	}
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS, f.panel(t).ReferenceArbReason)
+	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion)
+	require.Equal(t, uint64(anchorOnlyGenerated), f.meta(t).SettledUnits, "an order not in dispute is billed by its receipt")
+	require.Empty(t, f.penalties(t))
 }
 
 // ---- H2 -----------------------------------------------------------------------
@@ -204,18 +204,18 @@ func TestV1C3FixPoolMembershipIsTheSnapshot(t *testing.T) {
 	require.Equal(t, []bool{true, true, true}, g.panel(t).PrimaryIsReference, "a paused snapshot member is skipped")
 }
 
-// No snapshot at or below the anchor: the task goes to the reference group.
-func TestV1C3FixNoSnapshotBeforeTheAnchorGoesToTheReferenceGroup(t *testing.T) {
+// No snapshot at or below the anchor: no independent Verifier is a candidate.
+func TestV1C3FixNoSnapshotBeforeTheAnchorDrawsReferencesOnly(t *testing.T) {
 	f := newV1C3Fixture(t)
 	f.addVerifier(t, c3Addr(0xb1))
 	f.addReference(t, c3Addr(0xe1))
 	f.addReference(t, c3Addr(0xe2))
+	f.addReference(t, c3Addr(0xe3))
 	f.dispatch(t, 5)
 	require.NoError(t, f.keeper.V1C3.PoolSnapshot.Clear(f.ctx, nil))
 	f.sample(t)
 	panel := f.panel(t)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, panel.Stage)
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_POOL_SNAPSHOT, panel.ReferenceArbReason)
+	require.Equal(t, []bool{true, true, true}, panel.PrimaryIsReference)
 }
 
 // Snapshots are refreshed at most every V1PoolSnapshotIntervalBlocks and
@@ -349,8 +349,8 @@ func TestV1C3FixSubstitutesLeaveARevealWindow(t *testing.T) {
 
 	// Woken close to the verify deadline.
 	params := f.v1Params
-	late := types.V1PanelAssignmentState{TaskId: f.taskID, VerifyDeadlineHeight: 1_015, SeatOccupants: []string{""},
-		SeatIsReference: []bool{false}, BackupIndependentVerifiers: []string{c3Addr(0xc1)}, BackupIndActivated: []bool{false},
+	late := types.V1PanelAssignmentState{TaskId: f.taskID, VerifyDeadlineHeight: 1_015, SeatOccupants: []string{"", c3Addr(0xc2)},
+		SeatIsReference: []bool{false, false}, BackupIndependentVerifiers: []string{c3Addr(0xc1)}, BackupIndActivated: []bool{false},
 		Stage: types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING}
 	g := newV1C3Fixture(t)
 	g.addVerifier(t, c3Addr(0xc1))
@@ -427,15 +427,16 @@ func TestV1C3FixTheJudgeConfigurationIsFrozenAtSampling(t *testing.T) {
 	near.mean = 5_000
 	results := [3]c3Result{c3Pass(), c3Pass(), near}
 	primaries := threePanel(t, f, results)
-	require.Equal(t, uint32(50_000), f.panel(t).Judge.TolMeanLogprobDiffFp_1E6)
 	config := f.st.configs[string(f.modelID)]
 	config.DeviationConfig = &hubtypes.VerifierDeviationConfigV1{TolMeanLogprobDiffFp_1E6: 1}
 	f.st.configs[string(f.modelID)] = config
+	frozen := f.panel(t).Judge.TolMeanLogprobDiffFp_1E6
 	for i, verifier := range primaries {
 		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
 	}
 	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS, f.meta(t).Conclusion,
-		"with the live tolerance of 1 the third reveal would be an outlier")
+		"the panel concludes")
+	require.Equal(t, uint32(50_000), frozen)
 }
 
 // ---- M2 -----------------------------------------------------------------------
@@ -617,9 +618,12 @@ func TestV1C3FixTheSecondTierUsesTheCommitHeight(t *testing.T) {
 	require.NoError(t, f.keeper.v1FaultWrongVote(f.at(25), wrong, bytes32(0x77), 24, f.v1Params, 25))
 	require.Len(t, f.penalties(t), 1)
 	later := 25 + v1PeriodBlocks
+	release := f.holdPanel(t)
 	for i, verifier := range primaries {
 		require.NoError(t, f.reveal(t, verifier, results[i], later-10+uint64(i)))
 	}
+	release()
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED, later-1)
 	_, err := f.server.SubmitReferenceVerdict(f.at(int64(later)), &types.MsgSubmitReferenceVerdict{
 		TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: c3Pass().summary(),
 		BillingCheckVerdict: c3Pass().billing, VerifiedBillingUnits: c3Pass().units,
@@ -644,7 +648,7 @@ func TestV1C3FixAMissingFrozenClassIsAnInvariantBreach(t *testing.T) {
 	panel := f.panel(t)
 	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT, panel.Stage)
 	require.Greater(t, panel.SampledHeight, uint64(13), "the failed draw of the sampling block was pushed back")
-	queued, err := f.keeper.V1C3.AssignQueue.Has(f.ctx, types.NewDeadlineIndexKey(panel.SampledHeight, f.taskKey))
+	queued, err := f.keeper.V1C3.AssignQueue.Has(f.ctx, types.NewV1PanelQueueKey(panel))
 	require.NoError(t, err)
 	require.True(t, queued, "the failed draw is retried from the queue")
 	cache, _ := sdk.UnwrapSDKContext(f.at(14)).CacheContext()

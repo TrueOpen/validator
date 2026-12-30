@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"slices"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -13,8 +14,8 @@ import (
 )
 
 // V1 protocol, C3: the panel's life after the draw — the verify window on a
-// locked material, substitutes, the move to the reference group and the
-// release of the panel when the task concludes.
+// locked material, substitutes and the release of the panel when the task
+// concludes.
 
 // v1PanelVotes returns the seats of a panel in seat order (seat index, then
 // backups after primaries of the same seat by operator key order).
@@ -85,8 +86,7 @@ func (k Keeper) v1ReleaseSeat(ctx context.Context, vote *types.V1PanelVoteState)
 }
 
 // v1PanelOnMaterialLocked opens (or reopens after a re-upload) the verify
-// window, or starts the reference window of a task already with the
-// reference group.
+// window, or starts the time a task without seats may wait for them.
 func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskKey, verifyDeadline uint64) error {
 	panel, err := k.V1C3.Panel.Get(ctx, taskKey)
 	if errIsNotFound(err) {
@@ -109,6 +109,10 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 		// frozen class stays in the queue (L4).
 		if _, hasFrozen, err := k.v1FrozenTaskEnv(ctx, taskKey); err != nil || !hasFrozen {
 			return err
+		}
+		if panel.ReferenceRequestedHeight != 0 {
+			// It waits for free seats and keeps its place in the queue.
+			return k.v1PanelWait(ctx, taskKey, panel, params, height)
 		}
 		return k.v1PanelAssign(ctx, taskKey, height)
 	}
@@ -146,8 +150,8 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 }
 
 // v1PanelStartVerify opens the primary commit window of the current seats.
-// A re-locked material clears every unrevealed commit without fault: it was
-// made on the previous bundle.
+// A re-locked material clears every unrevealed commit, and every vote on the
+// material itself, without fault: it was made on the previous bundle.
 //
 // A step-sampled panel opens it only once its step seed is drawn
 // (v1PanelSeedDue).
@@ -165,6 +169,26 @@ func (k Keeper) v1PanelStartVerify(ctx context.Context, panel *types.V1PanelAssi
 		return err
 	}
 	for _, vote := range votes {
+		if types.V1VoteOnMaterial(vote) && !v1IsOccupant(*panel, vote) {
+			// Its seat went to a substitute: the vote falls with the old material.
+			vote.Revealed, vote.RevealHeight, vote.Missed = false, 0, true
+			vote.SampleVerdict = types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED
+			if err := k.v1SetVote(ctx, vote); err != nil {
+				return err
+			}
+			continue
+		}
+		if types.V1VoteOnMaterial(vote) {
+			raw, err := k.v1C3AddrKey("verifier", vote.Verifier)
+			if err != nil {
+				return err
+			}
+			if err := k.v1AddInflight(ctx, raw, 1); err != nil {
+				return err
+			}
+			vote.Revealed, vote.RevealHeight, vote.HoldsInflight = false, 0, true
+			vote.SampleVerdict = types.V1SampleVerdictV1_V1_SAMPLE_VERDICT_V1_UNSPECIFIED
+		}
 		if vote.Missed || vote.Revealed || !v1IsOccupant(*panel, vote) {
 			continue
 		}
@@ -327,48 +351,6 @@ func v1IsOccupant(panel types.V1PanelAssignmentState, vote types.V1PanelVoteStat
 	return int(vote.SeatIndex) < len(panel.SeatOccupants) && panel.SeatOccupants[vote.SeatIndex] == vote.Verifier
 }
 
-// v1PanelToReference hands the task to the reference group. The reference
-// window runs from the material lock (now, when the material is locked).
-// Every in-flight slot of the panel is released (§2.2).
-func (k Keeper) v1PanelToReference(ctx context.Context, panel *types.V1PanelAssignmentState, reason types.ReferenceArbReasonV1, params types.TaskParamsV1, height uint64) error {
-	panel.Stage, panel.AwaitingReferenceArb, panel.ReferenceArbReason = types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, true, reason
-	// No substitute is woken with the reference group: release them.
-	if err := k.v1SyncSubstituteIndex(ctx, *panel); err != nil {
-		return err
-	}
-	panel.ReferenceRequestedHeight, panel.NextDueHeight = height, 0
-	if v1StepSeedPending(*panel) {
-		// The reference window runs from the step seed (v1PanelSeedDue).
-		panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = 0, v1StepSeedPollHeight(*panel, height)
-	} else if panel.MaterialLockedHeight != 0 {
-		deadline, overflow := checkedHeightAdd(height, params.Verification.ReferenceWindowBlocks)
-		if overflow {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "reference window overflows")
-		}
-		panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = deadline, deadline
-	}
-	votes, err := k.v1PanelVotes(ctx, panel.TaskId)
-	if err != nil {
-		return err
-	}
-	for _, vote := range votes {
-		if vote.HoldsInflight {
-			if err := k.v1ReleaseSeat(ctx, &vote); err != nil {
-				return err
-			}
-			if err := k.v1SetVote(ctx, vote); err != nil {
-				return err
-			}
-		}
-	}
-	if err := k.v1BacklogReferenceEnter(ctx, panel.ModelId, panel.RequiredEnvClassId, params, height); err != nil {
-		return err
-	}
-	return emitTypedEvent(ctx, &types.EventV1ReferenceArbRequested{
-		TaskId: v1CloneBytes(panel.TaskId), Reason: reason, DeadlineHeight: panel.ReferenceArbDeadlineHeight,
-	})
-}
-
 // v1PanelClose releases a concluded panel: in-flight slots, seat indexes,
 // deadlines and the backlog counts; the panel and its seats are deleted
 // (their outcome is in the events).
@@ -422,7 +404,7 @@ func (k Keeper) v1PanelClose(ctx context.Context, taskKey types.TaskKey) error {
 			return err
 		}
 	}
-	if err := k.V1C3.AssignQueue.Remove(ctx, types.NewDeadlineIndexKey(panel.SampledHeight, taskKey)); err != nil {
+	if err := k.V1C3.AssignQueue.Remove(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
 		return err
 	}
 	if err := k.v1BacklogPanelClosed(ctx, panel, params, height); err != nil {
@@ -508,15 +490,27 @@ func (k Keeper) v1MissSeat(ctx context.Context, panel *types.V1PanelAssignmentSt
 	return err
 }
 
-// v1ActivateBackups fills vacated seats with substitutes of the same kind
-// (§3.2 第 1 条): a reference seat only with the reference substitute; an
-// independent seat with an independent substitute first, else with the
-// reference substitute. A woken substitute commits within
-// backup_commit_window_blocks, never after the verify deadline.
+// v1ActivateBackups gives a vacated seat to a substitute while the panel takes commits
+// (§3.2 第 1 条). A woken substitute commits within backup_commit_window_blocks, never
+// after the verify deadline. One is woken for a task at most, and only if its vote could
+// still make a majority with those of the seats that are not vacated.
 func (k Keeper) v1ActivateBackups(ctx context.Context, panel *types.V1PanelAssignmentState, params types.TaskParamsV1, height uint64) error {
-	if panel.EarlyRevealOpen {
-		// H4: once the reveals are open no substitute is woken.
+	if panel.EarlyRevealOpen || v1PanelSupplementing(*panel) {
+		// H4: no substitute is woken while others reveal. Reveals that end without a
+		// majority wake one, with a whole window of its own (v1PanelNoMajority).
 		return nil
+	}
+	occupied := 0
+	for _, occupant := range panel.SeatOccupants {
+		if occupant != "" {
+			occupied++
+		}
+	}
+	if occupied+1 < types.V1PanelMajority {
+		return nil
+	}
+	if woken, err := k.v1SubstituteWoken(ctx, panel.TaskId); err != nil || woken {
+		return err
 	}
 	deadline, overflow := checkedHeightAdd(height, params.Verification.BackupCommitWindowBlocks)
 	if overflow {
@@ -531,91 +525,181 @@ func (k Keeper) v1ActivateBackups(ctx context.Context, panel *types.V1PanelAssig
 	} else {
 		deadline = min(deadline, height+types.V1BackupMinCommitBlocks)
 	}
-	activated := false
-	for seat := range panel.SeatOccupants {
-		if panel.SeatOccupants[seat] != "" {
-			continue
-		}
-		substitute, isReference, err := k.v1NextSubstitute(ctx, panel, panel.SeatIsReference[seat])
-		if err != nil {
-			return err
-		}
-		if substitute == "" {
-			continue
-		}
-		if _, taken, err := k.v1GetVote(ctx, panel.TaskId, substitute); err != nil || taken {
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		if err := k.v1OpenSeat(ctx, panel.TaskId, substitute, uint32(seat), isReference, true); err != nil {
-			return err
-		}
-		vote, _, err := k.v1GetVote(ctx, panel.TaskId, substitute)
-		if err != nil {
-			return err
-		}
-		vote.CommitDeadlineHeight = deadline
-		if err := k.v1SetVote(ctx, vote); err != nil {
-			return err
-		}
-		panel.SeatOccupants[seat] = substitute
-		panel.SeatIsReference[seat] = isReference
-		activated = true
-		if err := emitTypedEvent(ctx, &types.EventV1PanelBackupActivated{
-			TaskId: v1CloneBytes(panel.TaskId), SeatIndex: uint32(seat), Verifier: substitute, CommitDeadlineHeight: deadline,
-		}); err != nil {
+	pick, found, err := k.v1PickSubstitute(ctx, panel)
+	if err != nil || !found {
+		return err
+	}
+	return k.v1SeatSubstitute(ctx, panel, pick, deadline)
+}
+
+// v1SubstituteWoken reports whether the task has had its substitute.
+func (k Keeper) v1SubstituteWoken(ctx context.Context, taskID []byte) (bool, error) {
+	votes, err := k.v1PanelVotes(ctx, taskID)
+	return slices.ContainsFunc(votes, func(vote types.V1PanelVoteState) bool { return vote.IsBackup }), err
+}
+
+// v1PanelSupplementing reports whether the panel's first reveals ended without a
+// majority and it now collects the vote of a substitute. The height that began is
+// kept in reference_requested_height, which a panel leaves at zero when it is seated.
+func v1PanelSupplementing(panel types.V1PanelAssignmentState) bool {
+	return panel.ReferenceRequestedHeight != 0 && panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT &&
+		panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE
+}
+
+// v1PanelNoMajority goes on with a panel whose reveals ended without a majority, short
+// votes away from one. If one more vote could give a conclusion and the task has not had
+// its substitute, one takes an empty seat: the reveals close, it commits within
+// backup_commit_window_blocks, and the reveals open again as soon as it has. The votes
+// already revealed stand. If every seat has voted, which leaves only the billed quantity
+// open, it takes the seat of a vote. Otherwise the task ends unverified.
+func (k Keeper) v1PanelNoMajority(ctx context.Context, panel types.V1PanelAssignmentState, params types.TaskParamsV1, short int, height uint64) error {
+	woken, err := k.v1SubstituteWoken(ctx, panel.TaskId)
+	if err != nil {
+		return err
+	}
+	if woken || short > 1 {
+		return k.v1PanelUnresolved(ctx, panel, types.V1PanelUnresolvedReasonV1_V1_PANEL_UNRESOLVED_REASON_V1_NO_MAJORITY)
+	}
+	if !slices.Contains(panel.SeatOccupants, "") {
+		// The seat of an independent Verifier is open to every substitute.
+		seat := max(slices.Index(panel.SeatIsReference, false), 0)
+		panel.SeatOccupants = slices.Clone(panel.SeatOccupants)
+		panel.SeatOccupants[seat] = ""
+	}
+	oldDue := panel.NextDueHeight
+	pick, found, err := k.v1PickSubstitute(ctx, &panel)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return k.v1PanelUnresolved(ctx, panel, types.V1PanelUnresolvedReasonV1_V1_PANEL_UNRESOLVED_REASON_V1_NO_MAJORITY)
+	}
+	if panel.ReferenceRequestedHeight == 0 {
+		panel.ReferenceRequestedHeight = height
+		if err := k.v1BacklogReferenceEnter(ctx, panel.ModelId, panel.RequiredEnvClassId, params, height); err != nil {
 			return err
 		}
 	}
-	if activated {
-		panel.BackupCommitDeadlineHeight = max(panel.BackupCommitDeadlineHeight, deadline)
-		if panel.NextDueHeight == 0 || deadline < panel.NextDueHeight {
-			panel.NextDueHeight = deadline
+	commit, overflow := checkedHeightAdd(height, params.Verification.BackupCommitWindowBlocks)
+	if overflow {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "supplementary commit window overflows")
+	}
+	verify, overflow := checkedHeightAdd(commit, types.V1RevealMarginBlocks)
+	if overflow {
+		return errorsmod.Wrap(types.ErrInvariantBroken, "supplementary round overflows")
+	}
+	panel.EarlyRevealOpen, panel.RevealOpenHeight = false, 0
+	panel.VerifyDeadlineHeight, panel.BackupCommitDeadlineHeight, panel.NextDueHeight = verify, 0, 0
+	if err := k.v1SeatSubstitute(ctx, &panel, pick, commit); err != nil {
+		return err
+	}
+	return k.v1SavePanel(ctx, panel, oldDue)
+}
+
+// v1SubstitutePick is a substitute for an empty seat.
+type v1SubstitutePick struct {
+	seat        int
+	operator    string
+	isReference bool
+}
+
+// v1PickSubstitute takes the next substitute for an empty seat of the panel. One that
+// cannot serve when it is reached is passed over (v1NextSubstitute).
+func (k Keeper) v1PickSubstitute(ctx context.Context, panel *types.V1PanelAssignmentState) (v1SubstitutePick, bool, error) {
+	panel.BackupIndActivated = append([]bool(nil), panel.BackupIndActivated...)
+	for seat, occupant := range panel.SeatOccupants {
+		if occupant != "" {
+			continue
 		}
+		operator, isReference, err := k.v1NextSubstitute(ctx, panel, panel.SeatIsReference[seat])
+		if err != nil || operator != "" {
+			return v1SubstitutePick{seat: seat, operator: operator, isReference: isReference}, err == nil, err
+		}
+	}
+	return v1SubstitutePick{}, false, nil
+}
+
+// v1SeatSubstitute gives the picked substitute its seat, with its commit due at deadline.
+func (k Keeper) v1SeatSubstitute(ctx context.Context, panel *types.V1PanelAssignmentState, pick v1SubstitutePick, deadline uint64) error {
+	if err := k.v1OpenSeat(ctx, panel.TaskId, pick.operator, uint32(pick.seat), pick.isReference, true); err != nil {
+		return err
+	}
+	vote, _, err := k.v1GetVote(ctx, panel.TaskId, pick.operator)
+	if err != nil {
+		return err
+	}
+	vote.CommitDeadlineHeight = deadline
+	if err := k.v1SetVote(ctx, vote); err != nil {
+		return err
+	}
+	panel.SeatOccupants[pick.seat], panel.SeatIsReference[pick.seat] = pick.operator, pick.isReference
+	if err := emitTypedEvent(ctx, &types.EventV1PanelBackupActivated{
+		TaskId: v1CloneBytes(panel.TaskId), SeatIndex: uint32(pick.seat), Verifier: pick.operator, CommitDeadlineHeight: deadline,
+	}); err != nil {
+		return err
+	}
+	panel.BackupCommitDeadlineHeight = max(panel.BackupCommitDeadlineHeight, deadline)
+	if panel.NextDueHeight == 0 || deadline < panel.NextDueHeight {
+		panel.NextDueHeight = deadline
 	}
 	return nil
 }
 
+// v1IsReferenceVerifier reports whether the operator is in the reference group. The
+// substitutes in backup_independent_verifiers are of either kind.
+func (k Keeper) v1IsReferenceVerifier(ctx context.Context, operator string) (bool, error) {
+	raw, err := k.addressCodec.StringToBytes(operator)
+	if err != nil {
+		return false, nil
+	}
+	return k.V1C3.Reference.Has(ctx, raw)
+}
+
 // v1NextSubstitute takes the next substitute for a vacated seat: for a
-// reference seat only the reference substitute; for an independent seat the
-// independent substitutes in draw order, then the reference substitute. A
-// substitute is re-checked when it is reached (CHAINFIX1, package C audit
-// 15): one no longer eligible is passed over for good, leaves the panel's
-// obligations, and the next one is tried. It returns "" when none is left.
+// reference seat only a reference Verifier; for an independent seat the
+// independent ones first. Each kind goes in draw order. A substitute is
+// re-checked when it is reached (CHAINFIX1, package C audit 15): one no longer
+// eligible is passed over for good, leaves the panel's obligations, and the next
+// one is tried. It returns "" when none is left.
 func (k Keeper) v1NextSubstitute(ctx context.Context, panel *types.V1PanelAssignmentState, referenceSeat bool) (string, bool, error) {
-	takeReference := func() (string, bool, error) {
-		if panel.BackupRefActivated || panel.BackupReferenceVerifier == "" {
-			return "", false, nil
-		}
-		panel.BackupRefActivated = true
-		eligible, err := k.v1SubstituteEligible(ctx, *panel, panel.BackupReferenceVerifier, true)
+	take := func(operator string, taken *bool, isReference bool) (bool, error) {
+		*taken = true
+		eligible, err := k.v1SubstituteEligible(ctx, *panel, operator, isReference)
 		if err != nil || eligible {
-			return panel.BackupReferenceVerifier, true, err
+			return eligible, err
 		}
-		return "", false, k.v1UnindexSubstitute(ctx, panel.TaskId, panel.BackupReferenceVerifier)
+		return false, k.v1UnindexSubstitute(ctx, panel.TaskId, operator)
 	}
-	if referenceSeat {
-		return takeReference()
+	listed := func(wantReference bool) (string, error) {
+		for i, operator := range panel.BackupIndependentVerifiers {
+			if i >= len(panel.BackupIndActivated) || panel.BackupIndActivated[i] {
+				continue
+			}
+			isReference, err := k.v1IsReferenceVerifier(ctx, operator)
+			if err != nil {
+				return "", err
+			}
+			if isReference != wantReference {
+				continue
+			}
+			if ok, err := take(operator, &panel.BackupIndActivated[i], isReference); err != nil || ok {
+				return operator, err
+			}
+		}
+		return "", nil
 	}
-	for i, backup := range panel.BackupIndependentVerifiers {
-		if i >= len(panel.BackupIndActivated) || panel.BackupIndActivated[i] {
-			continue
-		}
-		panel.BackupIndActivated[i] = true
-		eligible, err := k.v1SubstituteEligible(ctx, *panel, backup, false)
-		if err != nil {
-			return "", false, err
-		}
-		if eligible {
-			return backup, false, nil
-		}
-		if err := k.v1UnindexSubstitute(ctx, panel.TaskId, backup); err != nil {
-			return "", false, err
+	if !referenceSeat {
+		if operator, err := listed(false); err != nil || operator != "" {
+			return operator, false, err
 		}
 	}
-	return takeReference()
+	if operator := panel.BackupReferenceVerifier; operator != "" && !panel.BackupRefActivated {
+		if ok, err := take(operator, &panel.BackupRefActivated, true); err != nil || ok {
+			return operator, true, err
+		}
+	}
+	operator, err := listed(true)
+	return operator, true, err
 }
 
 // v1SubstituteEligible re-checks a substitute when it is to be woken. The
@@ -692,7 +776,9 @@ func (k Keeper) v1SubstituteEligible(ctx context.Context, panel types.V1PanelAss
 }
 
 // v1RefreshRevealOpen opens the reveals once every current seat has
-// committed (§3.2 第 1 条: the third commit opens them at once).
+// committed (§3.2 第 1 条: the third commit opens them at once). When all of them
+// have voted already nothing is left to reveal, and the panel is resolved at the end
+// of this block.
 func (k Keeper) v1RefreshRevealOpen(ctx context.Context, panel *types.V1PanelAssignmentState, height uint64) error {
 	if panel.EarlyRevealOpen || panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING {
 		return nil
@@ -701,20 +787,30 @@ func (k Keeper) v1RefreshRevealOpen(ctx context.Context, panel *types.V1PanelAss
 	if err != nil {
 		return err
 	}
-	occupied := 0
+	occupied, toReveal := 0, 0
 	for _, vote := range votes {
 		if !v1IsOccupant(*panel, vote) {
 			continue
 		}
 		occupied++
+		if vote.Revealed {
+			continue
+		}
 		if len(vote.CommitHash) == 0 {
 			return nil
 		}
+		toReveal++
 	}
 	if occupied == 0 {
 		return nil
 	}
-	return k.v1OpenReveals(ctx, panel, height)
+	if err := k.v1OpenReveals(ctx, panel, height); err != nil {
+		return err
+	}
+	if toReveal == 0 {
+		panel.NextDueHeight = height
+	}
+	return nil
 }
 
 // v1OpenReveals opens the reveals at height. The verify deadline is moved
@@ -725,10 +821,6 @@ func (k Keeper) v1RefreshRevealOpen(ctx context.Context, panel *types.V1PanelAss
 // margin before the verify deadline by the parameter rules.
 func (k Keeper) v1OpenReveals(ctx context.Context, panel *types.V1PanelAssignmentState, height uint64) error {
 	panel.EarlyRevealOpen, panel.RevealOpenHeight = true, height
-	// No substitute is woken once the reveals are open: release them.
-	if err := k.v1SyncSubstituteIndex(ctx, *panel); err != nil {
-		return err
-	}
 	if floor, overflow := checkedHeightAdd(height, types.V1RevealMarginBlocks); !overflow && panel.VerifyDeadlineHeight < floor {
 		panel.VerifyDeadlineHeight = floor
 	}

@@ -25,9 +25,10 @@ import (
 //     Seats and the reference group may then fetch from the Worker, and the
 //     windows of those still without a result run once more.
 //   - A Task Builder's ruling moves no fault to anybody.
-//   - An audit that ends without a result while such a report stands, with the
-//     billing quantity in dispute, or without any material, concludes
-//     MATERIAL_UNAVAILABLE: the user is refunded, nobody is paid or charged.
+//   - An audit that ends without a result while such a report stands, with a
+//     billing quantity in dispute that no Task Builder gave a figure for, or
+//     without any material, concludes MATERIAL_UNAVAILABLE: the user is
+//     refunded, nobody is paid or charged.
 
 func (k Keeper) v1MaterialByWorker(ctx context.Context, taskKey types.TaskKey) bool {
 	params, err := k.ParamsForTask(ctx, taskKey)
@@ -216,7 +217,11 @@ func (k Keeper) v1RestartPanelWindow(ctx context.Context, taskKey types.TaskKey,
 	// The life cap counts one more commit window, so the verify deadline moves
 	// by at most that.
 	verify := max(panel.VerifyDeadlineHeight, min(full, moved), least)
-	if last, overflow := checkedHeightAdd(verify, v.ReferenceWindowBlocks); overflow || last > end {
+	supplement, ok := v.V1SupplementBlocks()
+	if !ok {
+		return false, errorsmod.Wrap(types.ErrInvariantBroken, "supplementary round overflows")
+	}
+	if last, overflow := checkedHeightAdd(verify, supplement); overflow || last > end {
 		return false, nil
 	}
 	votes, err := k.v1PanelVotes(ctx, panel.TaskId)
@@ -498,7 +503,9 @@ func (k Keeper) v1ReferenceMaterialFault(ctx context.Context, taskKey types.Task
 
 // v1UnresolvedOutcome is the outcome of an audit that ended without a result
 // on a locked material. byReference is set when a reference Verifier reported
-// it unavailable.
+// it unavailable. An order whose billing quantity is in dispute is billed the
+// smaller of the two figures if a Task Builder reported one, and refunded
+// otherwise.
 func (k Keeper) v1UnresolvedOutcome(ctx context.Context, taskKey types.TaskKey) (outcome V1AuditOutcome, byReference bool, err error) {
 	outcome.Conclusion = types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT
 	if !k.v1MaterialByWorker(ctx, taskKey) {
@@ -513,7 +520,7 @@ func (k Keeper) v1UnresolvedOutcome(ctx context.Context, taskKey types.TaskKey) 
 		return outcome, false, err
 	}
 	reason := types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNSPECIFIED
-	if meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING {
+	if meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING && !meta.HasBuilderAttestation {
 		reason = types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_BILLING_DISPUTED
 	}
 	for _, report := range rows {

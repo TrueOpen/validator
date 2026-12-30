@@ -82,7 +82,7 @@ func (k Keeper) planV1PanelCommit(ctx context.Context, commit types.VerifyCommit
 	if panel.Stage != types.V1PanelStageV1_V1_PANEL_STAGE_V1_VERIFYING || panel.EarlyRevealOpen {
 		return plan, errorsmod.Wrap(types.ErrInvalidV1PanelVote, "the panel is not accepting commits")
 	}
-	if vote.Missed || !v1IsOccupant(panel, vote) || vote.CommitDeadlineHeight == 0 || height > vote.CommitDeadlineHeight {
+	if vote.Missed || vote.Revealed || !v1IsOccupant(panel, vote) || vote.CommitDeadlineHeight == 0 || height > vote.CommitDeadlineHeight {
 		return plan, errorsmod.Wrap(types.ErrInvalidV1PanelVote, "the seat's commit window is closed")
 	}
 	if err := k.requireCurrentCortexAuthorization(ctx, sdkCtx, operatorBytes, operator, commit.ServiceAuthorizationNonce); err != nil {
@@ -230,7 +230,7 @@ func (k Keeper) planV1PanelResult(ctx context.Context, receipt types.ResultRecei
 	if sample.BillingCheckVerdict == types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_DIGEST_CLUE_REFER_ARB {
 		// C6 (N-11), CHAINFIX1: a digest clue is the reading of a task whose
 		// Task Builder suspected a mismatch and attested its digest; anywhere
-		// else it is not a reading but a free pass to the reference group.
+		// else it is not a reading.
 		meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 		if err != nil {
 			return plan, errorsmod.Wrap(types.ErrInvariantBroken, "V1 task has no audit record")

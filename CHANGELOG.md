@@ -45,6 +45,40 @@
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
     A mainnet genesis has to start with it.
+- **Consensus-breaking: two equal votes of a panel conclude an audit, and a substitute
+  decides when there are none.** Pinned wire 28d7c713. No new parameter and no state
+  field. All validators change versions at the same height.
+  - A vote is for or against the order: `GRAY` and `HARD_REJECT` both count against it.
+    Two votes for one side conclude the task; two `HARD_REJECT` votes make the result
+    `HARD_REJECT`, otherwise it is `GRAY`. How far the measured values are apart no
+    longer matters, and the vote of the minority costs nothing.
+  - Only the votes on the side of the conclusion are paid, three at most: the first panel
+    by seat, then the substitute.
+  - One substitute at most votes for a task, within `backup_commit_window_blocks`: for a
+    seat that did not commit, or once the reveals ended without a conclusion. It is woken
+    only if one more vote could give one. The second substitute stands in if the first
+    cannot serve when it is reached. Without a conclusion after that the order ends as
+    `UNVERIFIED_TIMEOUT`.
+  - An order that is paid for the quantity the audit measured passes only if two passing
+    votes are within `tol_verified_billing_units` of each other. The smallest figure of
+    the largest such group is billed. If there is none, the substitute is asked for.
+    Only the votes of that group are paid.
+  - An order that ends as `UNVERIFIED_TIMEOUT` pays no seat.
+  - `WORKER_EVIDENCE_INVALID` from a seat is its vote against the order. It no longer
+    ends the panel, and is no miss if the majority passes the order.
+  - A task that finds too few free seats waits for them, for at most
+    `reference_window_blocks` from the lock of its material. Tasks of one (model,
+    environment class) are seated in the order they were sampled, and those of different
+    ones take turns. Waiting tasks count toward the pause of new dispatches.
+  - No panel is sent to the reference group any more. Its messages and queries still
+    serve a task that is already with it.
+  - New event `EventV1PanelUnresolved`, for an order that got no seats in time or no
+    majority. An order that ends at its lifecycle cap or at the limit of outage
+    extensions does not have it.
+  - `recheck_unseated_reference_reports` has no effect any more.
+  - The recommended `max_audit_lifecycle_blocks` with `material_lock_rule` 1 is 200,000.
+  - The queue of tasks without a panel has a new store prefix. A chain that upgrades in
+    place needs that queue to be empty.
 - **Consensus-breaking: the verification fee is charged only for a verification.**
   Pinned wire 456e764c. No new parameter; all validators change versions at the same
   height.
@@ -78,7 +112,7 @@
   the two limits do not affect each other. A challenge beyond a limit is upheld and
   recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
   then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
-  recorded with. Pinned wire e8cc5368, which also names the refusal of a stopped winner.
+  recorded with. Pinned wire c16245e4, which also names the refusal of a stopped winner.
 
 - **Consensus-breaking: limits of the dispatch compensation.** Off while the
   parameters below are zero, which is the default. A chain that leaves them at zero

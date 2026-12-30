@@ -158,13 +158,11 @@ func TestV1C3TheWorkerAndItsLinkedAddressesAreNeverDrawn(t *testing.T) {
 
 // ---- reference group -------------------------------------------------------------
 
-func TestV1C3NoPanelGoesToTheReferenceGroupAndTimesOutUnverified(t *testing.T) {
+func TestV1C3AReferenceStageThatIsNotArbitratedEndsUnverified(t *testing.T) {
 	f := newV1C3Fixture(t)
-	f.addReference(t, c3Addr(0xe1)) // one idle reference: no initial panel
+	f.addReference(t, c3Addr(0xe1))
 	f.sampleAndLock(t)
-	panel := f.panel(t)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, panel.Stage)
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL, panel.ReferenceArbReason)
+	panel := f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL, 15)
 	require.Equal(t, uint64(15+types.RecommendedReferenceWindowBlocks), panel.ReferenceArbDeadlineHeight)
 	backlog, err := f.keeper.v1Backlog(f.ctx, f.modelID, c3Env)
 	require.NoError(t, err)
@@ -197,18 +195,13 @@ func threePanel(t *testing.T, f *v1C3Fixture, results [3]c3Result) []string {
 	return primaries
 }
 
-func TestV1C3AnOutlierGoesToTheReferenceGroupWhichJudgesTheWrongVoter(t *testing.T) {
+func TestV1C3AReferenceVerdictJudgesTheWrongVoter(t *testing.T) {
 	f := newV1C3Fixture(t)
 	outlier := c3Pass()
 	outlier.mean = 400_000
 	results := [3]c3Result{c3Pass(), c3Pass(), outlier}
 	primaries := threePanel(t, f, results)
-	for i, verifier := range primaries {
-		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-	}
-	panel := f.panel(t)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, panel.Stage, "§14: no direct finding, the reference group recomputes")
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED, panel.ReferenceArbReason)
+	f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED)
 	require.Empty(t, f.penalties(t))
 
 	ref := c3Pass()
@@ -239,9 +232,7 @@ func TestV1C3TheReferenceGroupVindicatesTheDiligentMinority(t *testing.T) {
 	diligent.mean = 400_000
 	results := [3]c3Result{c3Pass(), c3Pass(), diligent}
 	primaries := threePanel(t, f, results)
-	for i, verifier := range primaries {
-		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-	}
+	f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_OUTLIER_DETECTED)
 	_, err := f.server.SubmitReferenceVerdict(f.at(40), &types.MsgSubmitReferenceVerdict{
 		TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: diligent.summary(),
 		BillingCheckVerdict: diligent.billing, VerifiedBillingUnits: diligent.units,
@@ -254,20 +245,16 @@ func TestV1C3TheReferenceGroupVindicatesTheDiligentMinority(t *testing.T) {
 	require.ElementsMatch(t, primaries[:2], wrong)
 }
 
-// R3-04: two PASSED and one MISMATCH with agreeing metrics never concludes
-// by two thirds; the reference group's MISMATCH is a hard reject and the two
-// PASSED members are wrong voters.
-func TestV1C3ABillingSplitAlwaysGoesToTheReferenceGroup(t *testing.T) {
+// R3-04: the reference group's MISMATCH is a hard reject and the two PASSED members are
+// wrong voters.
+func TestV1C3TheReferenceGroupRulesOnABillingSplit(t *testing.T) {
 	f := newV1C3Fixture(t)
 	mismatch := c3Pass()
 	mismatch.billing = types.BillingCheckVerdictV1_BILLING_CHECK_VERDICT_V1_MISMATCH
 	mismatch.units = 7
 	results := [3]c3Result{c3Pass(), c3Pass(), mismatch}
 	primaries := threePanel(t, f, results)
-	for i, verifier := range primaries {
-		require.NoError(t, f.reveal(t, verifier, results[i], uint64(30+i)))
-	}
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS, f.panel(t).ReferenceArbReason)
+	f.revealToReference(t, primaries, results, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_SPLIT_VERDICTS)
 	_, err := f.server.SubmitReferenceVerdict(f.at(40), &types.MsgSubmitReferenceVerdict{
 		TaskId: f.taskID, ReferenceOperator: c3Addr(0xe1), MetricSummary: mismatch.summary(),
 		BillingCheckVerdict: mismatch.billing, VerifiedBillingUnits: 7,
@@ -287,6 +274,7 @@ func TestV1C3OnlyACoveringReferenceMayArbitrate(t *testing.T) {
 	f := newV1C3Fixture(t)
 	f.addReference(t, c3Addr(0xe1))
 	f.sampleAndLock(t)
+	f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_NO_INITIAL_PANEL, 15)
 	ref := c3Pass()
 	_, err := f.server.SubmitReferenceVerdict(f.at(20), &types.MsgSubmitReferenceVerdict{
 		TaskId: f.taskID, ReferenceOperator: c3Addr(0xb1), MetricSummary: ref.summary(), BillingCheckVerdict: ref.billing,
@@ -359,7 +347,7 @@ func TestV1C3AnUnrevealedCommitIsEscalatedOnlyWhenTheRevealsDisagree(t *testing.
 	require.NoError(t, f.reveal(t, primaries[0], c3Pass(), 30))
 	require.NoError(t, f.reveal(t, primaries[1], outlier, 31))
 	f.quietBlocks(t, 32, f.panel(t).VerifyDeadlineHeight)
-	require.Equal(t, types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE, f.panel(t).Stage)
+	require.Equal(t, 1, woken(f.panel(t)), "a substitute decides")
 	penalties := f.penalties(t)
 	require.Len(t, penalties, 1)
 	require.Equal(t, primaries[2], penalties[0].Verifier)
@@ -372,7 +360,7 @@ func TestV1C3AnUnrevealedCommitIsEscalatedOnlyWhenTheRevealsDisagree(t *testing.
 	require.NoError(t, g.reveal(t, primaries[0], c3Pass(), 30))
 	g.quietBlocks(t, 31, g.panel(t).VerifyDeadlineHeight)
 	panel := g.panel(t)
-	require.Equal(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_INSUFFICIENT_REVEALS, panel.ReferenceArbReason)
+	require.True(t, v1PanelSupplementing(panel))
 	require.Empty(t, g.penalties(t), "R4-1: two silent members of the same room are misses, not wrong voters")
 	for _, verifier := range primaries[1:] {
 		require.Equal(t, types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS,

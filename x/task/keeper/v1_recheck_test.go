@@ -718,24 +718,29 @@ func TestRecheckReferenceReports(t *testing.T) {
 		"off: a seat and a reference": {on: 0, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbUnavailable, seats[0])
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats))
 		}},
 		"off: two references": {on: 0, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats), seats[0])
 		}},
 		"on: a seat and a reference": {on: 1, want: true, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbUnavailable, seats[0])
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats))
 		}},
 		"on: two references": {on: 1, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, spare(seats), seats[0])
 		}},
 		"on: one Verifier twice": {on: 1, report: func(f *rcFixture, t *testing.T, seats []string) {
 			f.mustReport(t, f.last, pbUnavailable, seats[0])
 			f.mustReport(t, f.last, pbEvidence, seats[2])
+			f.toReference(t, types.ReferenceArbReasonV1_REFERENCE_ARB_REASON_V1_WORKER_EVIDENCE_INVALID, f.last)
 			f.mustReport(t, f.last+1, pbUnavailable, seats[0])
 		}},
 	} {
@@ -744,176 +749,6 @@ func TestRecheckReferenceReports(t *testing.T) {
 			c.report(f, t, f.panelOfOrigin(t))
 			_, found := f.trigger(t)
 			require.Equal(t, c.want, found)
-		})
-	}
-}
-
-// busy takes n places of every Verifier, or gives them back.
-func (f *rcFixture) busy(t *testing.T, n int) {
-	t.Helper()
-	step := 1
-	if n < 0 {
-		step, n = -1, -n
-	}
-	for _, tag := range []byte{0xb1, 0xe1, 0xe2, 0xe3} {
-		raw, err := f.keeper.addressCodec.StringToBytes(c3Addr(tag))
-		require.NoError(t, err)
-		for i := 0; i < n; i++ {
-			require.NoError(t, f.keeper.v1AddInflight(f.ctx, raw, step))
-		}
-	}
-}
-
-// newUnseatedFixture has the fixture's own order drawn while no Verifier has a
-// place, and its material locked.
-func newUnseatedFixture(t *testing.T, n int, change func(*types.VerificationParamsV1)) *rcFixture {
-	t.Helper()
-	f := newRCFixtureDrawn(t, n, change, func(f *rcFixture, draw func()) {
-		places := int(f.v1Params.Verification.DefaultVerifierMaxConcurrent)
-		f.busy(t, places)
-		draw()
-		f.busy(t, -places)
-	})
-	require.Empty(t, f.panelOfOrigin(t))
-	require.True(t, f.panel(t).AwaitingReferenceArb)
-	return f
-}
-
-// The panel had no seat: three different reference Verifiers start a recheck. It
-// audits the picked orders, has no new order audited and never counts.
-func TestRecheckOfAnOrderWithoutSeats(t *testing.T) {
-	f := newUnseatedFixture(t, 3, nil)
-	f.ctx = sdk.UnwrapSDKContext(f.ctx).WithEventManager(sdk.NewEventManager())
-	f.mustReport(t, f.last, pbUnavailable, c3Addr(0xe1), c3Addr(0xe2))
-	_, found := f.trigger(t)
-	require.False(t, found, "two are not enough")
-	f.mustReport(t, f.last+2, pbUnavailable, c3Addr(0xe3))
-	row, found := f.trigger(t)
-	require.True(t, found)
-	require.Equal(t, rcReasonReference, row.Reason)
-	require.False(t, row.MustAuditActive)
-	require.Zero(t, f.must(t).ActiveRechecks)
-
-	f.auditing(t, 3)
-	row, _ = f.trigger(t)
-	require.Equal(t, rcCountNone, row.CountReason)
-	require.Zero(t, f.must(t).Level)
-	for _, id := range f.orders {
-		f.passes(t, id, c3Pass())
-	}
-	f.settled(t)
-	require.Equal(t, 3*v1WorkerNet, f.st.earnings[f.worker])
-	require.Zero(t, f.must(t).Level)
-	require.Empty(t, f.pendingEffects(t))
-	require.Empty(t, f.c3.slashes)
-	require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE, f.meta(t).Conclusion)
-	require.Empty(t, eventsOf(sdk.UnwrapSDKContext(f.ctx), "task.v1.EventRecheckNotStarted"), "it did start")
-}
-
-// The event about a recheck that did not start names too few reports as the reason,
-// so it is not sent when there are enough of them.
-func TestRecheckNotStartedEventNeedsTooFewReports(t *testing.T) {
-	f := newUnseatedFixture(t, 3, nil)
-	f.mustReport(t, f.last, pbUnavailable, c3Addr(0xe1), c3Addr(0xe2), c3Addr(0xe3))
-	meta := f.meta(t)
-	meta.Conclusion = types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE
-	for required, events := range map[uint32]int{3: 0, 4: 1} {
-		params := f.v1Params
-		params.Verification.RecheckUnseatedReferenceReports = required
-		ctx := sdk.UnwrapSDKContext(f.at(int64(f.last))).WithEventManager(sdk.NewEventManager())
-		require.NoError(t, f.keeper.v1RecheckNotStarted(ctx, meta, params))
-		require.Len(t, eventsOf(ctx, "task.v1.EventRecheckNotStarted"), events, "%d are required", required)
-	}
-}
-
-// As many reports of reference Verifiers start nothing when the panel has a seat.
-func TestRecheckOfAnOrderWithSeatsNeedsASeat(t *testing.T) {
-	f := newRCFixture(t, 3, nil)
-	require.NotEmpty(t, f.panelOfOrigin(t))
-	for _, tag := range []byte{0xd1, 0xd2, 0xd3} {
-		raw, err := f.keeper.addressCodec.StringToBytes(c3Addr(tag))
-		require.NoError(t, err)
-		const stage = types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_REFERENCE
-		require.NoError(t, f.keeper.V1PB.DataUnavailable.Set(f.ctx, v1DataUnavailableKey(types.NewTaskKey(f.origin), raw, stage), types.V1DataUnavailableReportState{
-			TaskId: f.origin, Reporter: c3Addr(tag), Stage: stage, ReportHeight: f.last,
-			Reason: types.DataUnavailableReasonV1_DATA_UNAVAILABLE_REASON_V1_BUILDER_UNAVAILABLE,
-		}))
-	}
-	reports, err := f.keeper.v1CountRecheckReports(f.ctx, types.NewTaskKey(f.origin))
-	require.NoError(t, err)
-	require.True(t, reports.unseatedUnreachable(f.v1Params.Verification))
-	require.NoError(t, f.keeper.v1RecheckReported(f.at(int64(f.last)), types.NewTaskKey(f.origin), f.v1Params, f.last))
-	_, found := f.trigger(t)
-	require.False(t, found)
-}
-
-// One reference Verifier that gets the material after all ends the order with a
-// verdict, and everything held is let go unaudited.
-func TestRecheckOfAnOrderWithoutSeatsThatIsServed(t *testing.T) {
-	f := newUnseatedFixture(t, 3, nil)
-	f.mustReport(t, f.last, pbUnavailable, c3Addr(0xe1), c3Addr(0xe2), c3Addr(0xe3))
-	_, found := f.trigger(t)
-	require.True(t, found)
-	f.run(t, f.last+4)
-	f.pbReferencePass(t, f.last)
-	f.until(t, "the recheck did not end", func() bool { _, found := f.trigger(t); return !found })
-	require.Empty(t, f.with(t, rcOrderAuditing))
-	require.Empty(t, f.with(t, rcOrderRefunded))
-	f.settled(t)
-	require.Zero(t, f.must(t).Level)
-}
-
-// Reference reports start nothing when the parameter is 0, when one is missing, or
-// when the panel has seats. Only the second is reported with an event.
-func TestRecheckReferenceReportsThatStartNothing(t *testing.T) {
-	const event = "task.v1.EventRecheckNotStarted"
-	for name, c := range map[string]struct {
-		required uint32
-		seats    bool
-		left     byte
-		who      []byte
-		events   int
-	}{
-		"off":               {who: []byte{0xe1, 0xe2, 0xe3}},
-		"two of three":      {required: 3, who: []byte{0xe1, 0xe2}, events: 1},
-		"one of three":      {required: 3, who: []byte{0xe1}, events: 1},
-		"two in service":    {required: 3, left: 0xe3, who: []byte{0xe1, 0xe2}, events: 1},
-		"four are required": {required: 4, who: []byte{0xe1, 0xe2, 0xe3}, events: 1},
-		"seats":             {required: 3, seats: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newUnseatedFixture
-			if c.seats {
-				fixture = newRCFixture
-			}
-			f := fixture(t, 2, func(v *types.VerificationParamsV1) { v.RecheckUnseatedReferenceReports = c.required })
-			f.ctx = sdk.UnwrapSDKContext(f.ctx).WithEventManager(sdk.NewEventManager())
-			if c.seats {
-				seats := f.panelOfOrigin(t)
-				f.mustReport(t, f.last, pbUnavailable, seats[0])
-			}
-			inService := "3"
-			if c.left != 0 {
-				inService = "2"
-				_, err := f.server.SetReferenceVerifiers(f.at(int64(f.last)), &types.MsgSetReferenceVerifiers{Authority: f.authority, Entries: []types.ReferenceVerifierEntry{{
-					OperatorAddress: c3Addr(c.left), ModelIds: [][]byte{f.modelID}, EnvClassIds: []string{c3Env},
-				}}})
-				require.NoError(t, err)
-			}
-			for i, tag := range c.who {
-				f.mustReport(t, f.last+uint64(i), pbUnavailable, c3Addr(tag))
-			}
-			f.until(t, "the order did not end", func() bool { return !f.hasPanel(t) })
-			require.Equal(t, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE, f.meta(t).Conclusion)
-			_, found := f.trigger(t)
-			require.False(t, found)
-			events := eventsOf(sdk.UnwrapSDKContext(f.ctx), event)
-			require.Len(t, events, c.events)
-			if c.events == 1 {
-				require.Equal(t, fmt.Sprint(len(c.who)), attribute(t, events[0], "reference_reports"))
-				require.Equal(t, fmt.Sprint(c.required), attribute(t, events[0], "required"))
-				require.Equal(t, inService, attribute(t, events[0], "in_service"))
-			}
 		})
 	}
 }
