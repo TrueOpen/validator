@@ -68,4 +68,6 @@ message TaskSettlementStoreState {
   uint64 emission_day = 56;
   // TaskSettlementState field 56.
   bool gateway_fee_to_security_fund = 57;
+  // TaskSettlementState field 57.
+  string waived_verify_share_atomic_units = 58;
 }

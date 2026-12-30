@@ -218,7 +218,38 @@ func validateArrearsRow(row VerifierArrearsState, nextSeq uint64) (uint64, error
 	if row.Seq == 0 || row.Seq >= nextSeq || len(row.TaskId) != Hash32Len || len(row.SessionId) != Hash32Len {
 		return 0, fmt.Errorf("arrears row is malformed")
 	}
+	switch row.Kind {
+	case ArrearsKindV1_ARREARS_KIND_V1_UNSPECIFIED:
+		if row.RefundTarget != nil {
+			return 0, fmt.Errorf("a verification fee owed to a Verifier has no refund target")
+		}
+	case ArrearsKindV1_ARREARS_KIND_V1_USER_REFUND:
+		if row.Verifier != "" || row.Beneficiary != "" || maint != 0 || net == 0 {
+			return 0, fmt.Errorf("a refund owed to a user names a Verifier or no amount")
+		}
+		if err := validateArrearsRefundTarget(row.RefundTarget); err != nil {
+			return 0, err
+		}
+	default:
+		return 0, fmt.Errorf("arrears kind %d is not registered", row.Kind)
+	}
 	return net + maint, nil
+}
+
+func validateArrearsRefundTarget(target *SessionRefundTargetV1) error {
+	if target != nil {
+		switch target.Kind {
+		case SessionRefundKindV1_SESSION_REFUND_KIND_V1_ACCOUNT:
+			if target.GetAccountAddress() != "" {
+				return nil
+			}
+		case SessionRefundKindV1_SESSION_REFUND_KIND_V1_SHIELD_NOTE:
+			if len(target.GetNoteCommitment()) == Hash32Len {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("a refund owed to a user has no usable refund target")
 }
 
 func validateV1GenesisMetaBilling(meta TaskAuditMetaState) error {

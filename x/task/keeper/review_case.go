@@ -525,7 +525,7 @@ func (k Keeper) concludeReviewed(ctx context.Context, taskKey types.TaskKey, met
 		}
 	}
 	settled := uint64(0)
-	if ruling.made() && ruling.decision != reviewRefund {
+	if ruling.made() && ruling.decision != reviewRefund && !v1WaivesVerifyShare(*meta) {
 		settled = units
 	}
 	share, err := k.v1VerifyShare(ctx, taskKey, settled)
