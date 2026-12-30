@@ -207,6 +207,20 @@ func (k Keeper) importRecheckOrder(ctx context.Context, row types.RecheckOrderSt
 	if err != nil {
 		return err
 	}
+	if row.VerificationFeeRefundStatus == vfOwed {
+		// The arrears are imported before.
+		queued, err := k.V1.Arrears.Has(ctx, row.VerificationFeeArrearsSeq)
+		if err != nil {
+			return err
+		}
+		held, err := k.V1.ArrearsQuarantine.Has(ctx, row.VerificationFeeArrearsSeq)
+		if err != nil {
+			return err
+		}
+		if !queued && !held {
+			return fmt.Errorf("the verification fee owed for order %X has no arrears row", row.TaskId)
+		}
+	}
 	if err := k.V1RC.Order.Set(ctx, taskKey, row); err != nil {
 		return err
 	}

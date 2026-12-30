@@ -20,6 +20,11 @@ import (
 //	user pays  = G + protocol fee(G, quota reserved at admission) + gas
 //	G          = Worker net + Verifier payouts + verification pool
 //	refund     = reservation - user pays
+//
+// When nobody could verify the order, its verify share is waived: it goes to the
+// refund instead of the pool. The protocol fee is still that of G. Whether a waived
+// or returned share takes its part of the protocol fee along is not decided; it does
+// not matter while the fee rates are zero.
 func (k Keeper) buildFeeRule5Plan(
 	ctx context.Context,
 	inputs settlementInputs,
@@ -74,7 +79,11 @@ func (k Keeper) buildFeeRule5Plan(
 			return fail(fmt.Errorf("gas reimbursement total overflows"))
 		}
 	}
-	spent, ok := checkedAddU64(split.UserPays, gas)
+	waived := uint64(0)
+	if inputs.V1Draw && inputs.WaiveVerifyShare {
+		waived = split.Verify - paidVerifiers
+	}
+	spent, ok := checkedAddU64(split.UserPays-waived, gas)
 	if !ok || spent > reserved {
 		return fail(fmt.Errorf("settlement spend exceeds the reserved escrow"))
 	}
@@ -89,7 +98,8 @@ func (k Keeper) buildFeeRule5Plan(
 	if plan.GatewayFeeToSecurityFund, err = k.gatewayShareToSecurityFund(ctx, inputs.Core.TaskId); err != nil {
 		return fail(err)
 	}
-	plan.VerifyPoolAmount = shared.NewAmount(split.Verify - paidVerifiers)
+	plan.VerifyPoolAmount = shared.NewAmount(split.Verify - paidVerifiers - waived)
+	plan.WaivedVerifyShare = shared.NewAmount(waived)
 	if reserved == mustAmount(inputs.Budget.OriginalReservedAmount) {
 		if err := types.CheckFeeRule5Plan(plan); err != nil {
 			return fail(err)
@@ -145,6 +155,7 @@ func setPlanFeeRule5(plan *types.SettlementPlanV1, budget types.TaskBudgetState,
 	plan.ValidatorFeeBps, plan.ValidatorFee = budget.ValidatorFeeBpsSnapshot, shared.NewAmount(split.Validator)
 	plan.TreasuryFee, plan.VerifyShareBps = shared.NewAmount(split.Treasury), budget.VerifyRatioBpsSnapshot
 	plan.VerifyPoolAmount, plan.ChannelAddress = shared.NewAmount(split.Verify), budget.ChannelAddress
+	plan.WaivedVerifyShare = shared.NewAmount(0)
 }
 
 // gatewayShareToSecurityFund reports whether the Worker did what the Task Builders
