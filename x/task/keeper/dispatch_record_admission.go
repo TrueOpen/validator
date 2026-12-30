@@ -60,9 +60,9 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 		return admission, state, liability, err
 	}
 	excludeUnbonding := params.Dispatch.UnbondingClaimExclusionOn(height)
-	liability, err = k.dispatchWinnerLiability(ctx, &admission, ticket, pool, excludeUnbonding, height)
+	liability, err = k.dispatchWinnerLiability(ctx, &admission, ticket, pool, excludeUnbonding, params.Verification.TimeoutFaultsRecordedOnly(), height)
 	if err != nil {
-		if excludeUnbonding {
+		if excludeUnbonding || refusedForPause(err) {
 			err = k.onTimeWinnerRefusal(ctx, err, order, ticket, accept, height)
 		}
 		return admission, state, liability, err
@@ -130,7 +130,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	return admission, state, liability, nil
 }
 
-func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, excludeUnbonding bool, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
+func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, excludeUnbonding, excludePaused bool, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
 	var empty hubtypes.FrozenFactLiabilityRequest
 	target := ticket.Target
 	if target == nil {
@@ -187,9 +187,13 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 	belowMultiple := func(bond hubtypes.ServiceBondSnapshot) error {
 		return dispatchWinnerOrderMultipleRefusal(bond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple)
 	}
+	paused := excludePaused && !stakeless && pausedForBeingLate(bond)
 	if err := belowMultiple(bond); err != nil {
 		if excludeUnbonding && refusedForOwnUnbonding(bond, belowMultiple) {
 			return empty, unbondingWinnerRefusal()
+		}
+		if paused {
+			return empty, pausedWinnerRefusal()
 		}
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
 	}
@@ -215,6 +219,9 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 	// read before the support row, which the same unbonding may have suspended.
 	if excludeUnbonding && !stakeless && bond.PauseReasons&hubtypes.WorkerPauseReasonUnbonding != 0 {
 		return empty, unbondingWinnerRefusal()
+	}
+	if paused {
+		return empty, pausedWinnerRefusal()
 	}
 	epochLength := hubParams.EpochLengthBlocks
 	if epochLength == 0 {

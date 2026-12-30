@@ -16,6 +16,10 @@
     the deadlines as before, and the check of a registration stops nothing.
     `EventMaterialPaused` names the order. The stop shares bit 16 of
     `pause_reasons` with the one for orders without a result.
+  - A record in time that is refused because its winner is stopped after a fault of being
+    late, or waits for a late submission, leaves a winner-ineligible receipt with reason
+    `PAUSED`. It is no fault and no performance count, and the ticket carries no dispatch
+    compensation. A record past its deadline is refused as `RECORD_LATE` and leaves none.
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
     A mainnet genesis has to start with it.
@@ -50,7 +54,7 @@
   the two limits do not affect each other. A challenge beyond a limit is upheld and
   recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
   then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
-  recorded with. Pinned wire 0de3800a.
+  recorded with. Pinned wire 933125ac, which also names the refusal of a stopped winner.
 
 - **Consensus-breaking: limits of the dispatch compensation.** Off while the
   parameters below are zero, which is the default. A chain that leaves them at zero

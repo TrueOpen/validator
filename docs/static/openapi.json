@@ -7778,14 +7778,15 @@
     },
     "task.v1.DispatchWinnerIneligibleReasonV1": {
       "default": "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED",
-      "description": "DispatchWinnerIneligibleReasonV1 is the closed DispatchWinnerIneligibleReasonV1 registry.\n\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT: BOND_INSUFFICIENT is the bond insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT: LIABILITY_INSUFFICIENT is the liability insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING: UNBONDING is the unbonding value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED: TOMBSTONED is the tombstoned value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL: UNSTAKED_INFLIGHT_FULL means a winner with no bond is already at the\nin-flight duty cap and cannot take another duty.",
+      "description": "DispatchWinnerIneligibleReasonV1 is the closed DispatchWinnerIneligibleReasonV1 registry.\n\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED: UNSPECIFIED is the unspecified value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT: BOND_INSUFFICIENT is the bond insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT: LIABILITY_INSUFFICIENT is the liability insufficient value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING: UNBONDING is the unbonding value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED: TOMBSTONED is the tombstoned value.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL: UNSTAKED_INFLIGHT_FULL means a winner with no bond is already at the\nin-flight duty cap and cannot take another duty.\n - DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED: PAUSED means the chain has stopped new orders for the winner, for example because\nits audit material was late. The ticket carries no compensation. It is not a fault\nand not a performance count.",
       "enum": [
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSPECIFIED",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_LIABILITY_INSUFFICIENT",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING",
         "DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED",
-        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL"
+        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL",
+        "DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED"
       ],
       "type": "string"
     },
