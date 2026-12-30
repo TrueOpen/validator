@@ -179,6 +179,13 @@ func (q *dispatchDeadlineQueue) prune(ctx context.Context, height uint64) error 
 			if err := q.k.DispatchClaimByTicket.Remove(ctx, id); err != nil {
 				return err
 			}
+			state, err := q.k.dispatchClaimToStore(row)
+			if err != nil {
+				return err
+			}
+			if err := q.k.unindexDispatchClaimByWorker(ctx, state); err != nil {
+				return err
+			}
 			return q.k.DispatchCompensationClaim.Remove(ctx, types.NewOrderSequenceStateKey(row.SessionId, row.OrderSequence))
 		}
 	case dispatchChallengePruning:

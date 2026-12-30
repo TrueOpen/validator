@@ -41,20 +41,21 @@ func ValidateDispatchRecord(row DispatchRecordState) error {
 		return fmt.Errorf("empty sticky snapshot contains an anchor")
 	}
 	seen := map[string]bool{}
-	var previous uint32
-	count, accepted := 0, 0
+	ranks := map[uint32]bool{}
+	accepted := 0
 	for i, round := range row.Rounds {
 		if round == nil || round.DispatchRound != uint32(i) || len(round.HandraiseRootDigest) != Hash32Len || len(round.RosterHash) != Hash32Len || len(round.Attempts) == 0 {
 			return fmt.Errorf("dispatch round structure is invalid")
 		}
 		for j, attempt := range round.Attempts {
-			if attempt == nil || len(attempt.DispatchTicketHash) != Hash32Len || len(attempt.RejectDigestOrZero32) != Hash32Len || count != 0 && attempt.Rank <= previous || seen[string(attempt.DispatchTicketHash)] {
+			// Ranks increase within a round; admission holds the record to its walk rule.
+			if attempt == nil || len(attempt.DispatchTicketHash) != Hash32Len || len(attempt.RejectDigestOrZero32) != Hash32Len || j != 0 && attempt.Rank <= round.Attempts[j-1].Rank || ranks[attempt.Rank] || seen[string(attempt.DispatchTicketHash)] {
 				return fmt.Errorf("dispatch attempt rank or ticket identity is invalid")
 			}
 			if err := validateMember(attempt.Member); err != nil {
 				return err
 			}
-			previous, count = attempt.Rank, count+1
+			ranks[attempt.Rank] = true
 			seen[string(attempt.DispatchTicketHash)] = true
 			if attempt.Outcome < DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_ACCEPTED || attempt.Outcome > DispatchAttemptOutcomeV1_DISPATCH_ATTEMPT_OUTCOME_V1_REVOKED {
 				return fmt.Errorf("unknown dispatch attempt outcome")
@@ -178,7 +179,7 @@ func ValidateDispatchClaimSessionScope(row DispatchCompensationClaimState, strea
 
 // ValidateDispatchWinnerIneligible checks the authenticated exclusion receipt.
 func ValidateDispatchWinnerIneligible(row DispatchWinnerIneligibleState) error {
-	if len(row.DispatchTicketHash) != Hash32Len || len(row.TaskId) != Hash32Len || row.RejectedHeight == 0 || row.ClaimWindowCloseHeight == 0 || row.Reason < DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT || row.Reason > DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_TOMBSTONED {
+	if len(row.DispatchTicketHash) != Hash32Len || len(row.TaskId) != Hash32Len || row.RejectedHeight == 0 || row.ClaimWindowCloseHeight == 0 || row.Reason < DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_BOND_INSUFFICIENT || row.Reason > DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNSTAKED_INFLIGHT_FULL {
 		return fmt.Errorf("winner ineligibility receipt is invalid")
 	}
 	_, err := requireCanonicalNonEmpty("dispatch Worker", row.WorkerOperatorAddress)

@@ -60,6 +60,9 @@ func (m *msgServer) UpdateTaskParams(ctx context.Context, req *types.MsgUpdateTa
 	if err != nil {
 		return nil, err
 	}
+	if err := checkFullWalkHeight(current.Dispatch.FullWalkHeight, req.Params.Dispatch.FullWalkHeight, height); err != nil {
+		return nil, err
+	}
 	if err := m.k.checkInputAttestationUpdate(ctx, current.Dispatch, req.Params.Dispatch, height); err != nil {
 		return nil, err
 	}
