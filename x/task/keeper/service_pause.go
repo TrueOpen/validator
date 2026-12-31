@@ -75,7 +75,15 @@ func (k Keeper) checkServicePause(ctx context.Context, req *types.MsgSetWorkerSe
 	if req.Paused {
 		// Its orders are what these are decided by. A Worker that stopped before may
 		// always come back for them.
-		if reason, err := k.unresolvedFault(ctx, types.AddrKey(raw)); err != nil {
+		params, err := k.Params.Get(withoutGas(ctx))
+		if err != nil {
+			return "", 0, false, err
+		}
+		limit, err := withdrawalLimitNow(ctx, params)
+		if err != nil {
+			return "", 0, false, err
+		}
+		if reason, err := k.unresolvedFault(ctx, types.AddrKey(raw), limit); err != nil {
 			return "", 0, false, err
 		} else if reason != "" {
 			return "", 0, false, status.Errorf(codes.FailedPrecondition, "a Worker cannot stop its orders while %s", reason)
@@ -84,8 +92,9 @@ func (k Keeper) checkServicePause(ctx context.Context, req *types.MsgSetWorkerSe
 	return operator, bond.PauseReasons, true, nil
 }
 
-// unresolvedFault says which question about the Worker is open, if any.
-func (k Keeper) unresolvedFault(ctx context.Context, worker types.AddrKey) (string, error) {
+// unresolvedFault says which question about the Worker is open, if any. A gray review is
+// none after limit.
+func (k Keeper) unresolvedFault(ctx context.Context, worker types.AddrKey, limit withdrawalLimit) (string, error) {
 	for _, open := range []struct {
 		is  func() (bool, error)
 		say string
@@ -97,12 +106,12 @@ func (k Keeper) unresolvedFault(ctx context.Context, worker types.AddrKey) (stri
 		}, "a review case of it is open"},
 		{func() (bool, error) { _, active, err := k.v1Escalation(ctx, worker); return active, err }, "its orders are audited after a fault"},
 		{func() (bool, error) {
-			found := false
-			err := k.V1C2.GrayReview.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker), func(collections.Pair[types.AddrKey, types.Hash32Key], types.MinerGrayReviewState) (bool, error) {
-				found = true
-				return true, nil
-			})
-			return found, err
+			// As for a withdrawal (v1WorkerOpenObligations): the row outlives its gate.
+			holds, err := k.v1GateHolds(ctx, worker)
+			if err != nil || !holds {
+				return false, err
+			}
+			return k.v1GrayReviewHolds(ctx, worker, limit)
 		}, "a gray review of it is open"},
 	} {
 		if is, err := open.is(); err != nil || is {
@@ -124,7 +133,11 @@ func (k Keeper) WorkerExitBlocked(ctx context.Context, operator string, leaves b
 	if err != nil {
 		return "", err
 	}
-	if reason, err := k.unresolvedFault(ctx, worker); err != nil || reason != "" || !leaves {
+	limit, err := withdrawalLimitNow(ctx, params)
+	if err != nil {
+		return "", err
+	}
+	if reason, err := k.unresolvedFault(ctx, worker, limit); err != nil || reason != "" || !leaves {
 		return reason, err
 	}
 	if unpaid, err := v1AnyRow(ctx, k.Freeze.FundsBatch, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker)); err != nil {
@@ -132,7 +145,7 @@ func (k Keeper) WorkerExitBlocked(ctx context.Context, operator string, leaves b
 	} else if unpaid {
 		return "it has orders that are not paid", nil
 	}
-	if open, err := k.WorkerHasOpenObligations(ctx, operator); err != nil {
+	if open, err := k.workerOpenObligations(ctx, operator, limit); err != nil {
 		return "", err
 	} else if open {
 		return "it has orders or audits that are not final", nil

@@ -241,8 +241,8 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 	if v := params.Verification; v.InferTimeoutPauseFree != 0 || v.InferTimeoutPauseWindowBlocks != 0 || v.InferTimeoutPauseBlocks != 0 {
 		return fmt.Errorf("the verification.infer_timeout_pause fields must be zero: governance sets them once acceptances attest the input")
 	}
-	if v := params.Verification; !v.TimeoutFaultsRecordedOnly() || v.MaterialPauseBlocks == 0 {
-		return fmt.Errorf("verification.timeout_fault_rule must be %d with the material_pause fields set", tasktypes.TimeoutFaultRuleRecord)
+	if v := params.Verification; !v.TimeoutFaultsRecordedOnly() {
+		return fmt.Errorf("verification.timeout_fault_rule must be %d, got %d", tasktypes.TimeoutFaultRuleRecord, v.TimeoutFaultRule)
 	}
 	if err := checkMainnetFaultPauses(params.Verification.FaultPauseRules); err != nil {
 		return err
@@ -386,6 +386,11 @@ func checkMainnetHubParams(params hubtypes.HubParamsV2) error {
 	}
 	if most, err := shared.ParseAmount(params.Economics.TreasuryAnnualSpendCap); err != nil || most == 0 {
 		return fmt.Errorf("economics.treasury_annual_spend_cap must be positive: zero sets no limit")
+	}
+	// Zero, the default, stops the chain after 100 failing blocks, less than a minute.
+	if limit := params.MaxEndBlockStepFailureSeconds; limit < hubtypes.RecommendedMaxEndBlockStepFailureSeconds {
+		return fmt.Errorf("max_end_block_step_failure_seconds must be at least %d, or a failing step stops the chain before anyone can fix it, got %d",
+			hubtypes.RecommendedMaxEndBlockStepFailureSeconds, limit)
 	}
 	// Some rules still compare this one with their own windows, next to the time of
 	// economics.service_unbonding_seconds, which the parameters themselves bound.

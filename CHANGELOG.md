@@ -16,8 +16,8 @@
     open. New orders stop `freeze_stop_dispatch_lead_seconds` before the maximum. Time in
     which the chain stood still does not count, and only so much of an outage.
   - A freeze that reaches `freeze_max_seconds` with a cause open sorts its orders, at most
-    `freeze_sweep_orders_per_block` in a block, and ends. Audited orders are paid. An order
-    whose material never came is refunded. The rest goes to a review case, and its batch
+    `freeze_sweep_orders_per_block` in a block, and ends. Audited orders are paid, and so are
+    those that nobody could verify. An order whose material never came is refunded. The rest goes to a review case, and its batch
     goes on without it. A pending penalty goes first. Orders that several freezes held for
     `freeze_max_seconds` in all are sorted while the last one goes on.
   - `MsgResolveSettlementReview` lets `settlement_review_authority` pay, refund or forfeit
@@ -52,7 +52,8 @@
     orders and sessions of before.
   - A Worker cannot begin to take out bond while its pay is frozen, or a penalty, an
     escalation, a review case or a gray review of it is open. It takes out all of it, or
-    leaves without one, only when its orders are paid and final. The refusal says why.
+    leaves without one, only when its orders are paid and final. The refusal says why. A
+    gray review keeps it for `withdraw_hold_max_blocks` at most.
   - The upgrade plan `pay-freeze` switches a chain to 1. The chain needs the rules that 1
     requires and a `cheat_review_authority`, which then reviews the frozen orders as well.
 - **Consensus-breaking: pauses after repeated faults of being late or silent.**
@@ -73,7 +74,7 @@
   comes from the operator or its service address, and needs no fee when it is alone in a
   transaction and changes something. A Worker cannot stop while a fault of it is looked
   into. What it has accepted goes on; a record that comes too late is refused without a
-  fault and without a compensation.
+  fault and without a compensation, also behind a refused one of its Session.
 - **Mainnet genesis: longer windows, and the freeze rule whole or off.** The windows are
   counted at three blocks a second: one day for the publication of a batch, the evidence
   and refused probes, thirty days for cheats, missed verifications and gray watches,
@@ -97,9 +98,13 @@
     late, or waits for a late submission, leaves a winner-ineligible receipt with reason
     `PAUSED`. It is no fault and no performance count, and the ticket carries no dispatch
     compensation. A record past its deadline is refused as `RECORD_LATE` and leaves none.
+  - An order behind a refused one of its Session in the same batch is still refused as
+    `CONFLICT`, and leaves the same receipt if its Worker is stopped for being late or, from
+    `unbonding_claim_exclusion_height` on, unbonding, or if its Worker is at
+    `freeze_inflight_cap`. Without these rules nothing changes.
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
-    A mainnet genesis has to start with it.
+    A mainnet genesis has to start with it; the stop for late material is optional.
 - **Consensus-breaking: two equal votes of a panel conclude an audit, and a substitute
   decides when there are none.** Pinned wire 28d7c713. No new parameter and no state
   field. All validators change versions at the same height.
@@ -167,7 +172,7 @@
   the two limits do not affect each other. A challenge beyond a limit is upheld and
   recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
   then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
-  recorded with. Pinned wire c16245e4, which also names the refusal of a stopped winner.
+  recorded with. Pinned wire e6bec356, which also names the refusal of a stopped winner.
 
 - **Consensus-breaking: limits of the dispatch compensation.** Off while the
   parameters below are zero, which is the default. A chain that leaves them at zero
@@ -255,6 +260,9 @@
 - **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
   `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
   what a node earns and stays a parameter of the genesis and of governance.
+- **A mainnet genesis gives five days to fix a failing end-block step.** The check refuses a
+  `max_end_block_step_failure_seconds` below 432000. At zero, the default, the chain stops
+  after 100 failing blocks. The values of a mainnet that a genesis seed fills in have it.
 
 - **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
   any address against a deposit reference, which counts once. A mint above `mint_limit`,
@@ -267,6 +275,10 @@
   wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
   must set them. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
+- **A mint can fund the treasury.** The recipient of a mint may be the account of the
+  treasury, and the books of the treasury then get the amount too. A mainnet starts
+  without coins and had no way to fill it. The limits, the approvals and the pause of a
+  mint hold. Every other module account is refused, now also those of `gov` and `mint`.
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it

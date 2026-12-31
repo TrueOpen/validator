@@ -3,6 +3,7 @@ package keeper
 import (
 	"testing"
 
+	"cosmossdk.io/collections"
 	"github.com/stretchr/testify/require"
 
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -478,8 +479,10 @@ func allDispatchFreezes(t *testing.T, f *dispatchFixture) []types.WorkerFreezeSt
 	return rows
 }
 
-// A record above the cap is refused. Nobody is at fault and nobody is owed anything.
-func TestFreezeInflightCapRefusesARecord(t *testing.T) {
+// newWatchedDispatchFixture is a fixture whose Worker is frozen, with freeze_inflight_cap
+// open orders.
+func newWatchedDispatchFixture(t *testing.T) (*dispatchFixture, types.AddrKey, types.WorkerWatchedOrdersState) {
+	t.Helper()
 	f := newDispatchFixtureAtHeight(t, 121, func(p *types.TaskParamsV1) {
 		*p = p.WithV1Recommended(1)
 		freezeOn(&p.Verification)
@@ -495,7 +498,44 @@ func TestFreezeInflightCapRefusesARecord(t *testing.T) {
 	require.NoError(t, f.keeper.addFreezeCause(f.ctx, f.worker, types.FreezeCauseV1{Kind: freezeDispatch, TaskId: bytes32(9)}, 121))
 	open := types.WorkerWatchedOrdersState{Worker: f.worker, OpenOrders: params.Verification.FreezeInflightCap}
 	require.NoError(t, f.keeper.Freeze.Watched.Set(f.ctx, worker, open))
+	return f, worker, open
+}
 
+// So is every order behind it in its Session, whatever code it is refused with. Without a
+// full count they are only refused.
+func TestFreezeInflightCapExcludesTheOrdersBehind(t *testing.T) {
+	for _, full := range []bool{true, false} {
+		f, worker, open := newWatchedDispatchFixture(t)
+		if !full {
+			open.OpenOrders--
+			require.NoError(t, f.keeper.Freeze.Watched.Set(f.ctx, worker, open))
+		}
+		entries, results := f.recordRun(t, 3, !full)
+		if full {
+			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT, results[0].RejectCode)
+		}
+		for i := 1; i < len(entries); i++ {
+			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT, results[i].RejectCode)
+			row, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entries[i].Accept.DispatchTicketHash)
+			if !full {
+				require.ErrorIs(t, err, collections.ErrNotFound)
+				continue
+			}
+			require.NoError(t, err)
+			require.EqualValues(t, types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT, row.Reason)
+		}
+		require.Empty(t, f.hub.roleFaults)
+		watched, err := f.keeper.Freeze.Watched.Get(f.ctx, worker)
+		require.NoError(t, err)
+		require.Equal(t, open, watched)
+		require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
+	}
+}
+
+// A record above the cap is refused. Nobody is at fault and nobody is owed anything.
+func TestFreezeInflightCapRefusesARecord(t *testing.T) {
+	f, worker, open := newWatchedDispatchFixture(t)
+	limit := open.OpenOrders
 	entry := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
 	result := f.recordOne(t, entry)
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, result.Status)
@@ -514,7 +554,7 @@ func TestFreezeInflightCapRefusesARecord(t *testing.T) {
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.recordOne(t, entry).Status)
 	open, err = f.keeper.Freeze.Watched.Get(f.ctx, worker)
 	require.NoError(t, err)
-	require.Equal(t, params.Verification.FreezeInflightCap, open.OpenOrders)
+	require.Equal(t, limit, open.OpenOrders)
 }
 
 // ---- two signed outputs ---------------------------------------------------------------------

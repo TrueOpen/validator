@@ -68,7 +68,7 @@ func (f *v1Fixture) closeFixtureAudit(t *testing.T) {
 // task itself is still an open member of its batch).
 func (f *v1Fixture) c2Obligations(t *testing.T) bool {
 	t.Helper()
-	open, err := f.keeper.v1WorkerHasOpenObligations(f.ctx, f.workerKey(t))
+	open, err := f.keeper.v1WorkerHasOpenObligations(f.ctx, f.workerKey(t), withdrawalLimit{})
 	require.NoError(t, err)
 	return open
 }
