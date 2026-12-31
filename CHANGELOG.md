@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Consensus-breaking: a long wait for free seats pauses new dispatches.** New Task
+  parameters `verification.pause_after_seat_wait_blocks` (265) and
+  `verification.resume_at_seat_wait_blocks` (266); 0, the default, keeps the earlier
+  rule. All validators change versions at the same height.
+  - Once a task of a (model, environment class) has waited the first number of blocks for its
+    seats, new dispatches of the pair pause. The number of waiting tasks still pauses them
+    as well, at `min_ref_backlog_pause_floor` or the seats of the reference Verifiers.
+  - They start again when the task that then waits longest has waited at most the second
+    parameter and the number is at most half of its line.
+  - The second is below the first and the first below `reference_window_blocks`. They are
+    in the params hash only when set.
 - **Consensus-breaking: two equal votes of a panel conclude an audit, and a substitute
   decides when there are none.** Pinned wire 28d7c713. No new parameter and no state
   field. All validators change versions at the same height.

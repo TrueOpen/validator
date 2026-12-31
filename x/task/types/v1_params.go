@@ -405,7 +405,9 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	fields = append(fields, receiptPendingCanonicalFields(v)...)
 	fields = append(fields, recheckCanonicalFields(v)...)
 	fields = append(fields, timeoutFaultCanonicalFields(v)...)
-	return append(fields, refusedReceiptCanonicalFields(v)...)
+	fields = append(fields, refusedReceiptCanonicalFields(v)...)
+	// Fields 265 and 266, only when set; last.
+	return append(fields, seatWaitPauseCanonicalFields(v)...)
 }
 
 func v1CleanupCanonicalFields(p TaskCleanupParamsV1) []shared.CanonicalFieldV1 {

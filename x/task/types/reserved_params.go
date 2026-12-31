@@ -25,8 +25,7 @@ func timeoutFaultCanonicalFields(v VerificationParamsV1) []shared.CanonicalField
 	)
 }
 
-// refusedReceiptCanonicalFields frames field 251 when it is set, led by its number and
-// last.
+// refusedReceiptCanonicalFields frames field 251 when it is set, led by its number.
 func refusedReceiptCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
 	if v.MaxRefusedReceiptRecordsPerPeriod == 0 {
 		return nil

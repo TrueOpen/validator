@@ -960,6 +960,9 @@ func (k Keeper) v1PanelWait(ctx context.Context, taskKey types.TaskKey, panel ty
 			return err
 		}
 	}
+	if err := k.v1PauseForSeatWait(ctx, panel, params, height); err != nil {
+		return err
+	}
 	if panel.ReferenceArbDeadlineHeight != 0 {
 		return nil
 	}

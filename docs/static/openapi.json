@@ -13943,6 +13943,11 @@
           "format": "uint64",
           "type": "string"
         },
+        "pause_after_seat_wait_blocks": {
+          "description": "New dispatch of a (model, environment class) also pauses once the task that has\nwaited longest for free seats has waited this many blocks; below\nreference_window_blocks. 0: only the number of tasks held up pauses, as before.\nFramed in the params hash with field 266 after every other optional group, led by\nthe uint32 265, only when it is set.",
+          "format": "uint64",
+          "type": "string"
+        },
         "pause_propagation_grace_blocks": {
           "description": "Propagation grace of a dispatch pause, against the order's\nearliest_submit_height.",
           "format": "uint64",
@@ -14026,6 +14031,11 @@
         "result_reveal_missing_slash_bps": {
           "format": "int64",
           "type": "integer"
+        },
+        "resume_at_seat_wait_blocks": {
+          "description": "Dispatch starts again once the longest wait is at most this and the number of tasks\nheld up is at most half of its line (min_ref_backlog_pause_floor); in\n[1, pause_after_seat_wait_blocks) with field 265, else 0.",
+          "format": "uint64",
+          "type": "string"
         },
         "reupload_window_blocks": {
           "description": "Worker re-upload window after a corrupt-material ruling.",
