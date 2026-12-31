@@ -9,12 +9,12 @@ import (
 )
 
 // seatWaitFixture has two tasks waiting for seats, the first since height 101 and the
-// second since 108, and a pause after limit blocks of waiting.
+// second since 108, a pause after limit blocks of waiting and a start again at half of it.
 func seatWaitFixture(t *testing.T, limit uint64) (f *rcFixture, block func(height uint64), free func()) {
 	t.Helper()
 	f = &rcFixture{v1C3Fixture: newV1C3Fixture(t)}
 	params := f.v1Params
-	params.Verification.PauseAfterSeatWaitBlocks = limit
+	params.Verification.PauseAfterSeatWaitBlocks, params.Verification.ResumeAtSeatWaitBlocks = limit, limit/2
 	params.Verification.MinRefBacklogPauseFloor = 1_000
 	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 	f.v1Params = params
@@ -61,7 +61,7 @@ func TestALongWaitForSeatsPausesThePair(t *testing.T) {
 	block(112)
 	require.Equal(t, backlog, f.backlog(t), "a pause begins once")
 
-	// The first one gets its seats; the next one has waited 4 blocks, at most half.
+	// The first one gets its seats; the next one has waited 4 blocks, below the 5 at which dispatch starts again.
 	free()
 	block(112)
 	require.Equal(t, uint64(1), f.backlog(t).RefArbInflight)
@@ -78,7 +78,7 @@ func TestALongWaitForSeatsPausesThePair(t *testing.T) {
 	require.False(t, f.backlog(t).PausedNewDispatch)
 }
 
-// A pause holds while the next task in the queue has waited more than half of the limit.
+// A pause holds while the next task in the queue has waited longer than resume_at_seat_wait_blocks.
 func TestAPauseForSeatWaitHoldsUntilTheQueueIsYoung(t *testing.T) {
 	f, block, free := seatWaitFixture(t, 10)
 	block(111)

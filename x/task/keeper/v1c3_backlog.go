@@ -118,14 +118,13 @@ func v1SeatWait(panel types.V1PanelAssignmentState, height uint64) uint64 {
 
 // v1MayResume reports whether the backlog pause of a pair ends: C_ref > 0,
 // ref_arb_inflight <= T_pause / 2 and, with pause_after_seat_wait_blocks, the first task
-// of its queue has waited at most half of that.
+// of its queue has waited at most resume_at_seat_wait_blocks.
 func (k Keeper) v1MayResume(ctx context.Context, backlog types.ModelEnvVerifyBacklogState, params types.TaskParamsV1, height uint64) (bool, error) {
 	line, capacity, err := k.v1PauseLine(ctx, backlog.ModelId, backlog.EnvClassId, params)
 	if err != nil || capacity == 0 || backlog.RefArbInflight > line/2 {
 		return false, err
 	}
-	limit := params.Verification.PauseAfterSeatWaitBlocks
-	if limit == 0 {
+	if params.Verification.PauseAfterSeatWaitBlocks == 0 {
 		return true, nil
 	}
 	pair := types.NewV1PanelQueueKey(types.V1PanelAssignmentState{ModelId: backlog.ModelId, RequiredEnvClassId: backlog.EnvClassId}).K1()
@@ -137,7 +136,7 @@ func (k Keeper) v1MayResume(ctx context.Context, backlog types.ModelEnvVerifyBac
 	if err != nil {
 		return false, err
 	}
-	return v1SeatWait(panel, height) <= limit/2, nil
+	return v1SeatWait(panel, height) <= params.Verification.ResumeAtSeatWaitBlocks, nil
 }
 
 // v1BacklogReferenceTimeout counts a task that ended without seats or without a
