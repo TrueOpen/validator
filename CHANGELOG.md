@@ -2,23 +2,19 @@
 
 ## Unreleased
 
-- **Consensus-breaking: a GPU node renews its model support without a fee.**
-  `MsgBatchConfirmModelSupport` from a Worker or a Verifier needs no fee when it is
-  alone in a transaction, carries only the node's own confirmation and extends the
-  support of a model. It requests at least 100,000 gas, and at most 300,000 and 150,000
-  for each model it names. The chain takes one confirmation of a node per epoch. With
-  the transaction policy on, the gas comes from the node's `challenge_quota`; when that
-  is used up the ordinary fee is due. A gateway sends batches from its own allowance as
-  before. No new parameter; a chain that lists `fee_bypass_type_urls` needs the message
-  in it while the policy is off, and a node may then request 1,000,000 gas at most.
-- **Consensus-breaking: a GPU node withdraws its model support without a fee.** The same
-  holds for `MsgWithdrawModelSupport` while the model is still declared, alone in a
-  transaction with 100,000 to 400,000 gas. The gas comes from `challenge_quota`. Declaring
-  the model again has a fee as before.
-- **Consensus-breaking: a Checker returns after a suspension without a fee.** With the
-  transaction policy on, `MsgReactivateVerifier` needs no fee once the suspension has run
-  out, alone in a transaction with 100,000 to 200,000 gas. The gas comes from
-  `challenge_quota`. With the policy off it has a fee as before.
+- **Consensus-breaking: a GPU node renews and withdraws its model support, and a Checker
+  returns after a suspension, without a fee.** `MsgBatchConfirmModelSupport`,
+  `MsgWithdrawModelSupport` and `MsgReactivateVerifier` need no fee when the message is
+  alone in a transaction with at least 100,000 gas, concerns only the node itself and
+  would change something now: the renewal extends the support of a model, which the chain
+  takes once per epoch; the model is still declared; the suspension has run out. With the
+  transaction policy on, the three share an allowance of their own for each node. It has the
+  size, the refill and the largest transaction of `challenge_quota`, and neither takes from the
+  other. When it is used up the ordinary fee is due. A gateway sends batches from its own
+  allowance as before. A node's mempool holds at most 20,000,000 gas of these messages.
+  Declaring a model has a fee as before. No new parameter. While the policy is off, a chain
+  that lists `fee_bypass_type_urls` needs the first two in it, a node may request
+  1,000,000 gas at most, and `MsgReactivateVerifier` has a fee.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:

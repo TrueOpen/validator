@@ -15,7 +15,6 @@ import (
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
-	tasktypes "github.com/TrueOpen/node/x/task/types"
 )
 
 // renewalChain has a Worker and a Checker that support the same models and own nothing but
@@ -120,11 +119,32 @@ func (c *renewalChain) deliver(sender feeExemptKey, fee sdk.Coins, gas uint64, m
 	return ctx.GasMeter().GasConsumed(), nil
 }
 
+// upkeepOf names the allowance of the node's upkeep messages.
+func (c *renewalChain) upkeepOf(node feeExemptKey) string {
+	holder, ok := c.app.txPolicy.derivedHolder("node-upkeep", node.addr.String())
+	require.True(c.t, ok)
+	return holder
+}
+
+// spendUpkeep uses up the allowance of the node's upkeep messages but for left.
+func (c *renewalChain) spendUpkeep(node feeExemptKey, left uint64) {
+	ok, err := c.app.HubKeeper.ChargeProtocolQuota(c.ctx, c.params, challengeQuota, c.upkeepOf(node), c.params.ChallengeQuotaGas-c.quotaUsed(node)-left)
+	require.NoError(c.t, err)
+	require.True(c.t, ok)
+}
+
+// quotaUsed is what the upkeep messages took. They take nothing from the challenges.
 func (c *renewalChain) quotaUsed(node feeExemptKey) uint64 {
+	used := c.usedBy(c.upkeepOf(node))
+	require.Zero(c.t, c.usedBy(node.addr.String()))
+	return used
+}
+
+func (c *renewalChain) usedBy(holder string) uint64 {
 	exported, err := c.app.HubKeeper.ExportGenesis(c.ctx)
 	require.NoError(c.t, err)
 	for _, row := range exported.ProtocolQuotas {
-		if row.HolderAddress == node.addr.String() {
+		if row.HolderAddress == holder {
 			require.Equal(c.t, challengeQuota, row.BucketKind)
 			return row.UsedAt(uint64(c.ctx.BlockHeight()), c.params.ChallengeQuotaGas, c.params.ChallengeQuotaRefillBlocks)
 		}
@@ -167,7 +187,7 @@ func TestANodeWithoutMoneyRenewsItsSupport(t *testing.T) {
 					require.ErrorIs(t, c.admit(ctx, node, nil, gas, msgs...), sdkerrors.ErrInsufficientFee, reason)
 				}
 				require.ErrorIs(t, c.admit(ctx, node, nil, minFreeClaimGas-1, own), sdkerrors.ErrInsufficientFee)
-				require.ErrorIs(t, c.admit(ctx, node, nil, gas+1, own), sdkerrors.ErrInsufficientFee)
+				require.ErrorIs(t, c.admit(ctx, node, nil, c.params.MaxChallengeTxGas+1, own), sdkerrors.ErrInsufficientFee)
 				require.ErrorIs(t, c.admit(ctx, c.stranger, nil, gas, c.message(c.stranger, node)), sdkerrors.ErrInsufficientFee, "no node")
 			}
 			require.Zero(t, c.quotaUsed(node), "a refused transaction takes nothing")
@@ -202,16 +222,13 @@ func TestAGatewayStillConfirmsForManyNodes(t *testing.T) {
 func TestARenewalWithoutAllowancePays(t *testing.T) {
 	const gas = 450_000
 	c := newRenewalChain(t, 1)
-	worker := c.worker.addr.String()
-	ok, err := c.app.HubKeeper.ChargeProtocolQuota(c.ctx, c.params, challengeQuota, worker, c.params.ChallengeQuotaGas)
-	require.NoError(t, err)
-	require.True(t, ok)
+	c.spendUpkeep(c.worker, 0)
 	own := c.message(c.worker, c.worker)
 	require.ErrorIs(t, c.admit(c.ctx, c.worker, nil, gas, own), sdkerrors.ErrInsufficientFee)
 	fee := sdk.NewCoins(sdk.NewCoin(c.app.HubKeeper.GetHubParams(c.ctx).BusinessDenom, c.params.RequiredFee(gas)))
 	require.ErrorIs(t, c.admit(c.ctx, c.worker, fee, gas, own), sdkerrors.ErrInsufficientFunds)
 	require.NoError(t, c.app.BankKeeper.SendCoins(c.ctx, c.stranger.addr, c.worker.addr, fee))
-	_, err = c.deliver(c.worker, fee, gas, own)
+	_, err := c.deliver(c.worker, fee, gas, own)
 	require.NoError(t, err)
 	require.True(t, c.app.BankKeeper.GetAllBalances(c.ctx, c.worker.addr).IsZero(), "the fee was paid")
 }
@@ -228,36 +245,5 @@ func TestRenewalWhileThePolicyIsOff(t *testing.T) {
 		_, err := c.deliver(node, nil, 450_000, c.message(node, node))
 		require.NoError(t, err)
 		require.ErrorIs(t, c.admit(mempool, node, nil, 450_000, c.message(node, node)), sdkerrors.ErrInsufficientFee)
-	}
-}
-
-// A renewal with the gas a node requests for it, its simulation and a third, leaves the
-// allowance to the challenges and claims, however many models it names: what it needed is returned.
-func TestRenewalsLeaveTheAllowanceToChallenges(t *testing.T) {
-	for _, models := range []int{1, 8, 64} {
-		c := newRenewalChain(t, models)
-		own, now := c.message(c.worker, c.worker), c.ctx
-		most := maxFreeRenewalGas(own)
-		require.ErrorIs(t, c.admit(c.ctx, c.worker, nil, most+1, own), sdkerrors.ErrInsufficientFee)
-		c.ctx, _ = now.CacheContext()
-		used, err := c.deliver(c.worker, nil, min(most, c.params.MaxChallengeTxGas), own)
-		require.NoError(t, err)
-		c.ctx = now
-		gas := used*13/10 + 20_000
-		require.LessOrEqual(t, gas, most)
-		require.NoError(t, c.admit(c.ctx, c.worker, nil, gas, own))
-		_, err = c.deliver(c.worker, nil, gas, own)
-		require.NoError(t, err)
-		t.Logf("%d models: %d gas used, %d requested, %d at most; %d of %d taken from the allowance",
-			models, used, gas, most, c.quotaUsed(c.worker), c.params.ChallengeQuotaGas)
-		require.Zero(t, c.quotaUsed(c.worker))
-
-		skip := &tasktypes.MsgChallengeDispatchSkip{ChallengerAddress: c.worker.addr.String()}
-		for range c.params.ChallengeQuotaGas / c.params.MaxChallengeTxGas {
-			cacheCtx, write := c.ctx.CacheContext()
-			_, err := c.app.AnteHandler()(cacheCtx, signFeeExemptTx(t, c.app, cacheCtx, c.worker, nil, c.params.MaxChallengeTxGas, skip), false)
-			require.NoError(t, err)
-			write()
-		}
 	}
 }

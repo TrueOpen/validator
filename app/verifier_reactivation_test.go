@@ -42,7 +42,7 @@ func TestACheckerWithoutMoneyReturnsAfterASuspension(t *testing.T) {
 		c.needsFee(node, gas, "two messages", own, own)
 		c.needsFee(node, gas, "with a withdrawal", own, c.withdrawal(node, node, 0))
 		c.needsFee(node, minFreeClaimGas-1, "too little gas", own)
-		c.needsFee(node, maxFreeReactivationGas+1, "too much gas", own)
+		c.needsFee(node, c.params.MaxChallengeTxGas+1, "too much gas", own)
 		c.setV1(false)
 		c.needsFee(node, gas, "the chain refuses it", own)
 		c.setV1(true)
@@ -65,35 +65,9 @@ func TestAReactivationWithoutAllowancePays(t *testing.T) {
 	c := newV1RenewalChain(t, 1)
 	c.suspend()
 	c.skip(100)
-	ok, err := c.app.HubKeeper.ChargeProtocolQuota(c.ctx, c.params, challengeQuota, c.checker.addr.String(), c.params.ChallengeQuotaGas)
-	require.NoError(t, err)
-	require.True(t, ok)
+	c.spendUpkeep(c.checker, 0)
 	c.needsFee(c.checker, 200_000, "no allowance", reactivation(c.checker))
 	c.pay(c.checker, 200_000, reactivation(c.checker))
-}
-
-// A withdrawal, a return and a renewal, each with the most gas it may ask for, still leave three
-// of the largest challenges and a claim.
-func TestNodeUpkeepLeavesTheAllowanceToChallenges(t *testing.T) {
-	for _, models := range []int{2, 64} {
-		c := newV1RenewalChain(t, models)
-		c.suspend()
-		c.skip(100)
-		renewal := c.message(c.checker, c.checker)
-		for _, step := range []struct {
-			gas uint64
-			msg sdk.Msg
-		}{
-			{maxFreeWithdrawalGas, c.withdrawal(c.checker, c.checker, 0)},
-			{maxFreeReactivationGas, reactivation(c.checker)},
-			{min(maxFreeRenewalGas(renewal), c.params.MaxChallengeTxGas), renewal},
-		} {
-			_, err := c.deliver(c.checker, nil, step.gas, step.msg)
-			require.NoError(t, err)
-		}
-		t.Logf("%d models: %d of %d taken from the allowance", models, c.quotaUsed(c.checker), c.params.ChallengeQuotaGas)
-		c.spendTheLargest(c.checker)
-	}
 }
 
 // The older list, for a chain with the policy off, goes by service addresses. The operator signs

@@ -96,7 +96,7 @@ func TestANodeWithoutMoneyWithdrawsItsSupport(t *testing.T) {
 			c.needsFee(node, gas, "two messages", own, c.withdrawal(node, node, 1))
 			c.needsFee(node, gas, "with a renewal", own, c.message(node, node))
 			c.needsFee(node, minFreeClaimGas-1, "too little gas", own)
-			c.needsFee(node, maxFreeWithdrawalGas+1, "too much gas", own)
+			c.needsFee(node, c.params.MaxChallengeTxGas+1, "too much gas", own)
 			c.needsFee(c.stranger, gas, "no node", c.withdrawal(c.stranger, node, 0))
 			c.setV1(false)
 			c.needsFee(node, gas, "the chain refuses it", own)
@@ -115,9 +115,7 @@ func TestANodeWithoutMoneyWithdrawsItsSupport(t *testing.T) {
 // With its allowance used up a node pays for the withdrawal.
 func TestAWithdrawalWithoutAllowancePays(t *testing.T) {
 	c := newV1RenewalChain(t, 1)
-	ok, err := c.app.HubKeeper.ChargeProtocolQuota(c.ctx, c.params, challengeQuota, c.worker.addr.String(), c.params.ChallengeQuotaGas)
-	require.NoError(t, err)
-	require.True(t, ok)
+	c.spendUpkeep(c.worker, 0)
 	c.needsFee(c.worker, 400_000, "no allowance", c.withdrawal(c.worker, c.worker, 0))
 	c.pay(c.worker, 400_000, c.withdrawal(c.worker, c.worker, 0))
 	require.False(t, c.declared(c.worker, 0))
@@ -157,28 +155,6 @@ func TestAWithdrawnModelComesBackOnlyForAFee(t *testing.T) {
 		t.Logf("round %d: %d gas without a fee for the withdrawal and %d for the renewal, %d paid for the declaration", round, withdrawn, renewed, declared)
 		c.nextEpoch()
 	}
-}
-
-// Withdrawals leave the allowance to challenges and claims, also when a node withdraws all its
-// models and asks for the most gas each time.
-func TestWithdrawalsLeaveTheAllowanceToChallenges(t *testing.T) {
-	c := newV1RenewalChain(t, 64)
-	most := uint64(0)
-	for i := range c.models {
-		own, now := c.withdrawal(c.worker, c.worker, i), c.ctx
-		c.ctx, _ = now.CacheContext()
-		used, err := c.deliver(c.worker, nil, maxFreeWithdrawalGas, own)
-		require.NoError(t, err)
-		c.ctx = now
-		gas := used*13/10 + 20_000
-		require.LessOrEqual(t, gas, uint64(maxFreeWithdrawalGas))
-		_, err = c.deliver(c.worker, nil, gas, own)
-		require.NoError(t, err)
-		most = max(most, used)
-	}
-	t.Logf("64 withdrawals: at most %d gas used; %d taken from the allowance", most, c.quotaUsed(c.worker))
-	require.Zero(t, c.quotaUsed(c.worker))
-	c.spendTheLargest(c.worker)
 }
 
 // While the policy is off, the older list lets a withdrawal into the mempool.

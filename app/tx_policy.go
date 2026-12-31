@@ -132,6 +132,9 @@ type txStanding struct {
 	// urgent is set for the urgent operations of one custody account. They have an
 	// allowance of their own, under a holder derived from the member.
 	urgent *urgentOperation
+	// upkeep is set for the message a node keeps its own standing with. These have an
+	// allowance of their own too, under a holder derived from the node.
+	upkeep bool
 	// maxGas is the limit that comes with the duty or the role.
 	maxGas uint64
 	// disabled: the policy makes these messages pay.
@@ -188,8 +191,10 @@ func (d *txPolicyDecorator) enforce(ctx sdk.Context, tx sdk.Tx, simulate bool, p
 			return ctx, err
 		}
 		if free {
-			if err := d.bookFree(ctx, standing, charge, gas); err != nil {
-				return ctx, err
+			if !standing.upkeep { // withoutFee booked it
+				if err := d.bookFree(ctx, standing, charge, gas); err != nil {
+					return ctx, err
+				}
 			}
 			if charge != nil {
 				ctx = shared.WithTxOutcome(ctx.WithValue(quotaChargeKey{}, charge), &charge.outcome)
@@ -250,6 +255,8 @@ func (d *txPolicyDecorator) bookFree(ctx sdk.Context, standing txStanding, charg
 		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitDuty(ctx, standing.duty) })
 	case standing.urgent != nil:
 		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitUrgent(ctx, *standing.urgent, standing.holder) })
+	case standing.upkeep:
+		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitUpkeep(ctx, standing.holder, gas) })
 	case charge != nil || standing.quota != 0:
 		return d.bookPool(ctx, func() (func(), error) { return d.pool.admitQuota(ctx, standing.quota, standing.holder, gas) })
 	}
@@ -307,18 +314,23 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 	}
 	var holder string
 	var urgent *urgentOperation
+	upkeep := slices.ContainsFunc(msgs, isUpkeepMsg)
 	switch quota {
 	case gatewayQuota:
 		holder, ok = d.task.GatewayOf(at, signer)
-		if _, renewal := msgs[0].(*hubtypes.MsgBatchConfirmModelSupport); !ok && renewal {
-			// A GPU node renews its own support from its own allowance.
+		if ok {
+			upkeep = false // a gateway renews for many nodes
+		} else if upkeep {
 			quota = challengeQuota
-			holder, ok = d.hub.ChallengeQuotaHolder(at, signer)
-			ok = ok && freeOnlyWhenDue(at, d.task, d.hub, tx)
+			holder, ok = d.upkeepHolder(at, signer, msgs)
 		}
 	case challengeQuota:
+		if upkeep {
+			holder, ok = d.upkeepHolder(at, signer, msgs)
+			break
+		}
 		holder, ok = d.hub.ChallengeQuotaHolder(at, signer)
-		ok = ok && freeOnlyWhenDue(at, d.task, d.hub, tx)
+		ok = ok && freeOnlyWhenDue(at, d.task, tx)
 	case custodyQuota:
 		holder, ok = signer, true
 		for _, msg := range msgs {
@@ -326,7 +338,7 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 		}
 		if ok {
 			if urgent = d.urgentOperation(at, msgs); urgent != nil {
-				holder, ok = d.urgentHolder(signer)
+				holder, ok = d.derivedHolder("urgent-custody", signer)
 			}
 		}
 	default:
@@ -339,35 +351,17 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 		return slices.Contains(params.DisabledExemptTypeUrls, sdk.MsgTypeURL(msg))
 	})
 	_, _, maxGas := params.Quota(quota)
-	return txStanding{quota: quota, holder: holder, urgent: urgent, maxGas: maxGas, disabled: disabled}
+	return txStanding{quota: quota, holder: holder, urgent: urgent, upkeep: upkeep, maxGas: maxGas, disabled: disabled}
 }
 
 // minFreeClaimGas is the least gas of a compensation claim without a fee, and of every other
-// message freeOnlyWhenDue checks, which bounds how many of them an allowance covers. A claim
-// uses more.
+// message that is checked before it goes without one, which bounds how many of them an
+// allowance covers. A claim uses more.
 const minFreeClaimGas = 100_000
 
 // maxFreePauseGas is the most gas of a request to stop or resume orders without a fee. Those
 // after the first in a block are refused there and pay nothing, but take room from others.
 const maxFreePauseGas = 500_000
-
-// maxFreeRenewalGas is the most gas of a renewal of model support without a fee, by the models
-// it names. One takes about 100,000 and 110,000 for each model.
-func maxFreeRenewalGas(msg *hubtypes.MsgBatchConfirmModelSupport) uint64 {
-	gas := uint64(300_000)
-	for _, confirmation := range msg.Confirmations {
-		gas += 150_000 * uint64(len(confirmation.SupportedModels))
-	}
-	return gas
-}
-
-// maxFreeWithdrawalGas is the most gas of a withdrawal of model support without a fee. It takes
-// more the more models the node has withdrawn before, about 260,000 with 64.
-const maxFreeWithdrawalGas = 400_000
-
-// maxFreeReactivationGas is the most gas of a Checker's return after a suspension without a fee.
-// It takes about 80,000.
-const maxFreeReactivationGas = 200_000
 
 type dispatchClaimState interface {
 	hubtypes.TaskSafetyWindowProvider
@@ -382,12 +376,11 @@ type nodeUpkeepState interface {
 	VerifierReactivationDue(ctx context.Context, windows hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgReactivateVerifier) bool
 }
 
-// freeOnlyWhenDue checks a compensation claim, a request to stop or resume the orders of a
-// Worker, a node's renewal or withdrawal of its model support, and a Checker's return after a
-// suspension, before it goes without a fee: it is alone in its transaction, and the chain would
+// freeOnlyWhenDue checks a compensation claim, and a request to stop or resume the orders of a
+// Worker, before it goes without a fee: it is alone in its transaction, and the chain would
 // carry it out at the height of ctx. One that is refused or changes nothing needs a fee. Any
 // other transaction passes. It reads without gas.
-func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, node nodeUpkeepState, tx sdk.Tx) bool {
+func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
 	msgs := tx.GetMsgs()
 	for _, msg := range msgs {
 		var due func() bool
@@ -397,12 +390,6 @@ func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, node nodeUpkeepSt
 			due = func() bool { return state.DispatchClaimDue(at, msg) }
 		case *tasktypes.MsgSetWorkerServicePause:
 			due, maxGas = func() bool { return state.WorkerServicePauseDue(at, msg) }, maxFreePauseGas
-		case *hubtypes.MsgBatchConfirmModelSupport:
-			due, maxGas = func() bool { return node.ModelSupportRenewalDue(at, msg) }, maxFreeRenewalGas(msg)
-		case *hubtypes.MsgWithdrawModelSupport:
-			due, maxGas = func() bool { return node.ModelSupportWithdrawalDue(at, state, msg) }, maxFreeWithdrawalGas
-		case *hubtypes.MsgReactivateVerifier:
-			due, maxGas = func() bool { return node.VerifierReactivationDue(at, state, msg) }, maxFreeReactivationGas
 		default:
 			continue
 		}
@@ -410,6 +397,55 @@ func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, node nodeUpkeepSt
 		return ok && len(msgs) == 1 && feeTx.GetGas() >= minFreeClaimGas && feeTx.GetGas() <= maxGas && due()
 	}
 	return true
+}
+
+// isUpkeepMsg names the messages a node keeps its own standing with: the renewal and the
+// withdrawal of its model support, and a Checker's return after a suspension.
+func isUpkeepMsg(msg sdk.Msg) bool {
+	switch msg.(type) {
+	case *hubtypes.MsgBatchConfirmModelSupport, *hubtypes.MsgWithdrawModelSupport, *hubtypes.MsgReactivateVerifier:
+		return true
+	}
+	return false
+}
+
+// upkeepDue reports whether the chain would carry out an upkeep message now and it would change
+// something. Only then does it go without a fee. It runs the message in a cache with the gas the
+// transaction has left, so it costs a node no more than the message itself.
+func upkeepDue(ctx sdk.Context, windows hubtypes.TaskSafetyWindowProvider, node nodeUpkeepState, msg sdk.Msg) (due bool) {
+	defer func() {
+		switch failure := recover().(type) {
+		case nil:
+		case storetypes.ErrorOutOfGas, storetypes.ErrorGasOverflow:
+			due = false
+		default:
+			panic(failure)
+		}
+	}()
+	at := policyContext(ctx).WithGasMeter(storetypes.NewGasMeter(ctx.GasMeter().GasRemaining()))
+	switch msg := msg.(type) {
+	case *hubtypes.MsgBatchConfirmModelSupport:
+		return node.ModelSupportRenewalDue(at, msg)
+	case *hubtypes.MsgWithdrawModelSupport:
+		return node.ModelSupportWithdrawalDue(at, windows, msg)
+	case *hubtypes.MsgReactivateVerifier:
+		return node.VerifierReactivationDue(at, windows, msg)
+	}
+	return false
+}
+
+// upkeepHolder names the allowance of the upkeep messages of the node behind signer. It has the
+// size of the one for challenges and claims, and neither can use up the other. An upkeep message
+// is alone in its transaction.
+func (d *txPolicyDecorator) upkeepHolder(at sdk.Context, signer string, msgs []sdk.Msg) (string, bool) {
+	if len(msgs) != 1 {
+		return "", false
+	}
+	node, ok := d.hub.ChallengeQuotaHolder(at, signer)
+	if !ok {
+		return "", false
+	}
+	return d.derivedHolder("node-upkeep", node)
 }
 
 // urgentOperation returns the custody account all the messages are urgent for,
@@ -426,14 +462,14 @@ func (d *txPolicyDecorator) urgentOperation(ctx sdk.Context, msgs []sdk.Msg) *ur
 	return operation
 }
 
-// urgentHolder names the allowance of a member's urgent operations: what else the
-// member sends cannot use it up, and no other member can.
-func (d *txPolicyDecorator) urgentHolder(member string) (string, bool) {
+// derivedHolder names a second allowance of an account, for one purpose: what else the
+// account sends cannot use it up, and no other account can.
+func (d *txPolicyDecorator) derivedHolder(purpose, member string) (string, bool) {
 	raw, err := d.codec.StringToBytes(member)
 	if err != nil {
 		return "", false
 	}
-	holder, err := d.codec.BytesToString(sdkaddress.Module("tx-policy", []byte("urgent-custody"), raw)[:len(raw)])
+	holder, err := d.codec.BytesToString(sdkaddress.Module("tx-policy", []byte(purpose), raw)[:len(raw)])
 	return holder, err == nil
 }
 
@@ -470,6 +506,24 @@ func (d *txPolicyDecorator) withoutFee(ctx sdk.Context, tx sdk.Tx, gas uint64, s
 		return nil, false, nil
 	}
 	at := policyContext(ctx)
+	if standing.upkeep {
+		// The message is tried last: not without allowance, nor while the mempool has no place.
+		if gas < minFreeClaimGas {
+			return nil, false, nil
+		}
+		cacheCtx, write := at.CacheContext()
+		if charged, err := d.hub.ChargeProtocolQuota(cacheCtx, params, standing.quota, standing.holder, gas); err != nil || !charged {
+			return nil, false, err
+		}
+		if err := d.bookFree(ctx, standing, nil, gas); err != nil {
+			return nil, false, err
+		}
+		if !upkeepDue(ctx, d.task, d.hub, tx.GetMsgs()[0]) {
+			return nil, false, nil
+		}
+		write()
+		return &quotaCharge{params: params, kind: standing.quota, holder: standing.holder, gas: gas}, true, nil
+	}
 	charged, err := d.hub.ChargeProtocolQuota(at, params, standing.quota, standing.holder, gas)
 	if err != nil {
 		return nil, false, err

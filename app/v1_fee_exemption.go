@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 
@@ -46,9 +47,9 @@ import (
 //     for this block stays within Phase0ParamsV1.max_bypass_gas_per_block. The
 //     signers of custody accounts are counted apart, against a total of their own,
 //     and what is urgent for one of these accounts against a total of that account;
-//   - a compensation claim, a request to stop or resume the orders of a Worker, or the renewal
-//     or withdrawal of a node's model support is alone in the transaction and would change something in the
-//     next block (freeOnlyWhenDue).
+//   - a compensation claim, or a request to stop or resume the orders of a Worker, is alone
+//     in the transaction and would change something in the next block (freeOnlyWhenDue), and
+//     so is the renewal or withdrawal of a node's model support (upkeepDue).
 //
 // A near miss is never an error: the transaction is simply not exempt and the
 // ordinary fee rule applies (a zero-fee transaction is then refused in CheckTx
@@ -318,7 +319,11 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 	if candidate.gasWanted == 0 || candidate.gasWanted > maxGas {
 		return none, false
 	}
-	if !freeOnlyWhenDue(policyContext(ctx), d.builder, d.hub, tx) {
+	if !freeOnlyWhenDue(policyContext(ctx), d.builder, tx) {
+		return none, false
+	}
+	if msgs := tx.GetMsgs(); slices.ContainsFunc(msgs, isUpkeepMsg) &&
+		(len(msgs) != 1 || candidate.gasWanted < minFreeClaimGas || !upkeepDue(ctx, d.builder, d.hub, msgs[0])) {
 		return none, false
 	}
 	return candidate, true

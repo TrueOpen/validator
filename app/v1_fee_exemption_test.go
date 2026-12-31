@@ -314,7 +314,7 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 			"not due":      zeroFeeTx(node, 300_000, &hubtypes.MsgBatchConfirmModelSupport{SubmitterAddress: address}),
 			"two renewals": zeroFeeTx(node, 300_000, renewal, renewal),
 			"too few gas":  zeroFeeTx(node, minFreeClaimGas-1, renewal),
-			"too much gas": zeroFeeTx(node, 450_001, renewal),
+			"too much gas": zeroFeeTx(node, 1_000_001, renewal),
 			"another role": zeroFeeTx(f.builder, 300_000, renewal),
 			"no role":      zeroFeeTx(f.stranger, 300_000, renewal),
 		} {
@@ -331,7 +331,7 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 			"not due":         zeroFeeTx(node, 300_000, &hubtypes.MsgWithdrawModelSupport{SubmitterAddress: address, OperatorAddress: address}),
 			"two withdrawals": zeroFeeTx(node, 300_000, withdrawal, withdrawal),
 			"too few gas":     zeroFeeTx(node, minFreeClaimGas-1, withdrawal),
-			"too much gas":    zeroFeeTx(node, maxFreeWithdrawalGas+1, withdrawal),
+			"too much gas":    zeroFeeTx(node, 1_000_001, withdrawal),
 			"another role":    zeroFeeTx(f.builder, 300_000, withdrawal),
 			"no role":         zeroFeeTx(f.stranger, 300_000, withdrawal),
 		} {
