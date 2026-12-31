@@ -505,18 +505,22 @@ func newWatchedDispatchFixture(t *testing.T) (*dispatchFixture, types.AddrKey, t
 // So is every order behind it in its Session, whatever code it is refused with. Without a
 // full count they are only refused.
 func TestFreezeInflightCapExcludesTheOrdersBehind(t *testing.T) {
-	for _, full := range []bool{true, false} {
+	for _, tc := range []struct{ full, apart bool }{{full: true}, {full: true, apart: true}, {}, {apart: true}} {
+		full, code := tc.full, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT
+		if tc.apart {
+			code = types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_STICKY_MISMATCH
+		}
 		f, worker, open := newWatchedDispatchFixture(t)
 		if !full {
 			open.OpenOrders--
 			require.NoError(t, f.keeper.Freeze.Watched.Set(f.ctx, worker, open))
 		}
-		entries, results := f.recordRun(t, 3, !full)
+		entries, results := f.recordRun(t, 3, !full, tc.apart)
 		if full {
 			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT, results[0].RejectCode)
 		}
 		for i := 1; i < len(entries); i++ {
-			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT, results[i].RejectCode)
+			require.Equal(t, code, results[i].RejectCode)
 			row, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entries[i].Accept.DispatchTicketHash)
 			if !full {
 				require.ErrorIs(t, err, collections.ErrNotFound)
@@ -531,6 +535,16 @@ func TestFreezeInflightCapExcludesTheOrdersBehind(t *testing.T) {
 		require.Equal(t, open, watched)
 		require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
 	}
+}
+
+// The same for one that starts a run of its own and comes too early in its Session.
+func TestFreezeInflightCapExcludesAnOrderOutOfTurn(t *testing.T) {
+	f, _, _ := newWatchedDispatchFixture(t)
+	entry := f.entry(t, f.signedOrder(t, 1, f.delegateKey), f.hub.builders[0])
+	require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_SEQUENCE_NOT_NEXT, f.recordOne(t, entry).RejectCode)
+	row, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entry.Accept.DispatchTicketHash)
+	require.NoError(t, err)
+	require.EqualValues(t, types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT, row.Reason)
 }
 
 // A record above the cap is refused. Nobody is at fault and nobody is owed anything.
