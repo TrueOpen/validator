@@ -174,6 +174,10 @@
   genesis of a mainnet must set them. A chain that already has mint records needs a new
   genesis for the index of the references. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
+- **The signature of a custody member can end.** The chain refuses a transaction with a
+  message of `x/custody` from the block time in its memo on, when the memo is
+  `valid until 2027-01-08T08:30:00Z`: UTC, whole seconds. The wallet signs the memo, so
+  nobody can take the time out. Any other memo has no effect.
 - **A mint can fund the treasury.** The recipient of a mint may be the account of the
   treasury, and the books of the treasury then get the amount too. A mainnet starts
   without coins and had no way to fill it. The limits, the approvals and the pause of a
