@@ -17,8 +17,8 @@
     open. New orders stop `freeze_stop_dispatch_lead_seconds` before the maximum. Time in
     which the chain stood still does not count, and only so much of an outage.
   - A freeze that reaches `freeze_max_seconds` with a cause open sorts its orders, at most
-    `freeze_sweep_orders_per_block` in a block, and ends. Audited orders are paid. An order
-    whose material never came is refunded. The rest goes to a review case, and its batch
+    `freeze_sweep_orders_per_block` in a block, and ends. Audited orders are paid, and so are
+    those that nobody could verify. An order whose material never came is refunded. The rest goes to a review case, and its batch
     goes on without it. A pending penalty goes first. Orders that several freezes held for
     `freeze_max_seconds` in all are sorted while the last one goes on.
   - `MsgResolveSettlementReview` lets `settlement_review_authority` pay, refund or forfeit

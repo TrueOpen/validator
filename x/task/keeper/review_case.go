@@ -425,12 +425,16 @@ func (k Keeper) decideReviewed(ctx context.Context, taskKey types.TaskKey, decis
 }
 
 // rulingOfAudit is what the end of an audit decides about an order that nobody decided.
-// One without a verdict stays with the reviewers: next says why.
+// One that nobody could verify counts as passed. One that was not audited, or has no
+// quantity to be paid for (pay is false), stays with the reviewers: next says why.
 func rulingOfAudit(conclusion types.AuditConclusionV1, pay bool, height uint64) (ruling reviewRuling, next types.SettlementReviewReasonV1) {
 	switch conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS:
 		return reviewRuling{}, reviewNotAudited
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
+		if pay {
+			return reviewRuling{reviewPay, reviewByAudit, height}, 0
+		}
 		return reviewRuling{}, reviewVerifierTimeout
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS:
 		if pay {
@@ -465,7 +469,8 @@ func (k Keeper) concludeReviewed(ctx context.Context, taskKey types.TaskKey, met
 	ruling := decisionOn(review, order, height)
 	if !ruling.made() {
 		var next types.SettlementReviewReasonV1
-		if ruling, next = rulingOfAudit(meta.Conclusion, pay, height); !ruling.made() {
+		priced := proven != 0 || meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS
+		if ruling, next = rulingOfAudit(meta.Conclusion, pay && priced, height); !ruling.made() {
 			order.Reason = next
 			if !order.BillingUnproven && proven == 0 {
 				ruling = reviewRuling{reviewRefund, reviewByAudit, height}
