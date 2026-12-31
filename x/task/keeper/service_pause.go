@@ -105,6 +105,7 @@ func (k Keeper) unresolvedFault(ctx context.Context, worker types.AddrKey, limit
 			return v1AnyRow(ctx, k.Freeze.OpenReview, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
 		}, "a review case of it is open"},
 		{func() (bool, error) { _, active, err := k.v1Escalation(ctx, worker); return active, err }, "its orders are audited after a fault"},
+		{func() (bool, error) { return k.v1WorkerHasRecheck(ctx, worker) }, "other orders of it are audited for missing material"},
 		{func() (bool, error) {
 			// As for a withdrawal (v1WorkerOpenObligations): the row outlives its gate.
 			holds, err := k.v1GateHolds(ctx, worker)

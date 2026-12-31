@@ -86,6 +86,23 @@ func (k Keeper) recordEquivocation(ctx context.Context, params types.TaskParamsV
 
 // ---- material ----------------------------------------------------------------------------
 
+// freezeForMaterial adds the cause of missing material to the order a recheck began with.
+func (k Keeper) freezeForMaterial(ctx context.Context, trigger types.RecheckTriggerState, awaits bool, height uint64) error {
+	return k.addFreezeCause(ctx, trigger.Worker, types.FreezeCauseV1{
+		Kind: freezeMaterial, TaskId: v1CloneBytes(trigger.TaskId), AwaitsRecheck: awaits,
+	}, height)
+}
+
+// freezeForRecheck freezes a Worker that seats could not get registered material from,
+// once a second order ends without it. Whatever was not registered froze it before, and a
+// recheck that was dismissed or stopped finds nothing any more.
+func (k Keeper) freezeForRecheck(ctx context.Context, trigger types.RecheckTriggerState, height uint64) error {
+	if trigger.Reason == rcReasonNotRegistered || !trigger.AuditOrders {
+		return nil
+	}
+	return k.freezeForMaterial(ctx, trigger, true, height)
+}
+
 // settleMaterialCause does what the conclusion of an audit means for the cause its
 // material brought. A hard reject takes it over afterwards (v1OnConclusion).
 func (k Keeper) settleMaterialCause(ctx context.Context, meta types.TaskAuditMetaState, audit bool, height uint64) error {
