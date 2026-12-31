@@ -207,6 +207,10 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 	}
 	same := func(*mainnetGenesis) {}
 	require.NoError(t, check("trueopen-1", same))
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) {
+		v := &g.task.Params.Verification
+		v.MaterialPauseBlocks, v.MaterialPauseWindowBlocks, v.MaterialPauseMaxBlocks = 0, 0, 0
+	}), "late material need not stop a Worker")
 	for name := range newMainnetGenesis().sections(cdc) {
 		if name != hubtypes.ModuleName {
 			require.ErrorContains(t, check("trueopen-1", same, name), "has no "+name+" section")
