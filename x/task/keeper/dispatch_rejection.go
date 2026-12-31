@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	sdk "github.com/cosmos/cosmos-sdk/types"
+
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -21,9 +23,9 @@ func dispatchBatchDependency(rejected map[string]uint64, order types.TaskOrderV3
 // refusalBehindRejected says why the Worker of an order could not have taken it, if that
 // excludes its ticket from compensation without a fault: the order itself is refused for
 // the one before it. The caller drops what this wrote. It takes one of the rules that
-// know such refusals; without them nothing is read.
+// know such refusals, or a Worker that stopped its orders; otherwise nothing is counted.
 func (k Keeper) refusalBehindRejected(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte) (refusal, err error) {
-	if !params.Dispatch.UnbondingClaimExclusionOn(height) && !params.Verification.TimeoutFaultsRecordedOnly() && !params.Verification.FreezeOn() {
+	if !params.Dispatch.UnbondingClaimExclusionOn(height) && !params.Verification.TimeoutFaultsRecordedOnly() && !params.Verification.FreezeOn() && !k.stoppedByItself(ctx, entry) {
 		return nil, nil
 	}
 	_, _, _, err = k.planDispatchRecord(ctx, entry, authority, params, height, identity, true)
@@ -41,6 +43,20 @@ func (k Keeper) refusalBehindRejected(ctx context.Context, entry *types.Dispatch
 		return nil, nil
 	}
 	return nil, err
+}
+
+// stoppedByItself reads, without gas, whether the Worker an entry names asked for a stop.
+func (k Keeper) stoppedByItself(ctx context.Context, entry *types.DispatchEntryV1) bool {
+	target := entry.WinnerTicket.Target
+	if target == nil {
+		return false
+	}
+	raw, _, err := k.canonicalAddress("winner_operator", target.OperatorAddress)
+	if err != nil {
+		return false
+	}
+	bond, found := k.hubKeeper.GetServiceBond(sdkContextFrom(withoutGas(ctx)), sdk.AccAddress(raw), 1, false)
+	return found && pausedByItself(bond)
 }
 
 // excludedWithoutFault reports a refusal for a stop of the Worker, its own unbonding or
