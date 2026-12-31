@@ -186,6 +186,7 @@ func TestOrdersAfterARefusedOneExcludeCompensationToo(t *testing.T) {
 	}{
 		{name: "stopped", rule: true, change: func(f *dispatchFixture) { f.hub.pauseReasons = hubtypes.WorkerPauseReasonTimeout }, want: paused},
 		{name: "stopped, the first refused for its signature", rule: true, spoiled: true, change: func(f *dispatchFixture) { f.hub.pauseReasons = hubtypes.WorkerPauseReasonLateSubmission }, want: paused},
+		{name: "stopped near the end of a freeze", rule: true, change: func(f *dispatchFixture) { f.hub.pauseReasons = hubtypes.WorkerPauseReasonFreezeEnding }, want: paused},
 		{name: "unbonding", height: 1, change: func(f *dispatchFixture) {
 			f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
 		}, want: unbonding},

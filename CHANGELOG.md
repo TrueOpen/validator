@@ -44,7 +44,8 @@
     compensation. A record past its deadline is refused as `RECORD_LATE` and leaves none.
   - An order behind a refused one of its Session in the same batch is still refused as
     `CONFLICT`, and leaves the same receipt if its Worker is stopped for being late or, from
-    `unbonding_claim_exclusion_height` on, unbonding. Without both rules nothing changes.
+    `unbonding_claim_exclusion_height` on, unbonding, or if its Worker is at
+    `freeze_inflight_cap`. Without these rules nothing changes.
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
     A mainnet genesis has to start with it; the stop for late material is optional.
@@ -115,7 +116,7 @@
   the two limits do not affect each other. A challenge beyond a limit is upheld and
   recorded with the amount that is left, or zero; `EventBuilderDispatchFaultRecorded`
   then has `penalty_capped` or `compensation_capped`. A task keeps the values it was
-  recorded with. Pinned wire c16245e4, which also names the refusal of a stopped winner.
+  recorded with. Pinned wire e6bec356, which also names the refusal of a stopped winner.
 
 - **Consensus-breaking: limits of the dispatch compensation.** Off while the
   parameters below are zero, which is the default. A chain that leaves them at zero

@@ -23,10 +23,17 @@ func dispatchBatchDependency(rejected map[string]uint64, order types.TaskOrderV3
 // the one before it. The caller drops what this wrote. It takes one of the rules that
 // know such refusals; without them nothing is read.
 func (k Keeper) refusalBehindRejected(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte) (refusal, err error) {
-	if !params.Dispatch.UnbondingClaimExclusionOn(height) && !params.Verification.TimeoutFaultsRecordedOnly() {
+	if !params.Dispatch.UnbondingClaimExclusionOn(height) && !params.Verification.TimeoutFaultsRecordedOnly() && !params.Verification.FreezeOn() {
 		return nil, nil
 	}
 	_, _, _, err = k.planDispatchRecord(ctx, entry, authority, params, height, identity, true)
+	if err == nil {
+		worker, keyErr := k.v1WorkerKey(entry.WinnerTicket.Target.OperatorAddress)
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		_, err = k.watchDispatch(ctx, worker, entry.WinnerTicket.Target.OperatorAddress, params)
+	}
 	if err == nil || excludedWithoutFault(err) {
 		return err, nil
 	}
@@ -36,8 +43,13 @@ func (k Keeper) refusalBehindRejected(ctx context.Context, entry *types.Dispatch
 	return nil, err
 }
 
-// excludedWithoutFault reports a refusal for a stop of the Worker or its own unbonding.
+// excludedWithoutFault reports a refusal for a stop of the Worker, its own unbonding or
+// the orders it has open during a freeze.
 func excludedWithoutFault(err error) bool {
+	var limit *freezeLimitError
+	if errors.As(err, &limit) {
+		return true
+	}
 	var ineligible *dispatchWinnerIneligibleError
 	return errors.As(err, &ineligible) && ineligible.receiptOnly &&
 		(refusedForPause(err) || ineligible.reason == types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING)
