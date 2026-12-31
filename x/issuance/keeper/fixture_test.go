@@ -51,6 +51,8 @@ type host struct {
 	key     storetypes.StoreKey
 	blocked string
 	bridged bool
+	// credited is what the books of the treasury were told.
+	credited uint64
 }
 
 func (h *host) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
@@ -59,7 +61,14 @@ func (h *host) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
 
 func (h *host) HasBridgeRoute(context.Context) (bool, error) { return h.bridged, nil }
 
-func (h *host) BlockedAddr(address sdk.AccAddress) bool { return address.String() == h.blocked }
+func (h *host) CreditTreasuryMint(_ context.Context, amount uint64) error {
+	h.credited += amount
+	return nil
+}
+
+func (h *host) BlockedAddr(address sdk.AccAddress) bool {
+	return address.String() == h.blocked || address.Equals(treasury)
+}
 
 func (h *host) read(ctx context.Context, key []byte) uint64 {
 	return sdk.BigEndianToUint64(sdk.UnwrapSDKContext(ctx).KVStore(h.key).Get(key))
@@ -100,6 +109,10 @@ func (h *host) BurnCoins(ctx context.Context, _ string, coins sdk.Coins) error {
 
 func (h *host) SendCoinsFromModuleToAccount(ctx context.Context, _ string, to sdk.AccAddress, coins sdk.Coins) error {
 	return h.move(ctx, moduleAcc, to, amountOf(coins))
+}
+
+func (h *host) SendCoinsFromModuleToModule(ctx context.Context, _, to string, coins sdk.Coins) error {
+	return h.move(ctx, moduleAcc, authtypes.NewModuleAddress(to), amountOf(coins))
 }
 
 func (h *host) SendCoinsFromAccountToModule(ctx context.Context, from sdk.AccAddress, _ string, coins sdk.Coins) error {
