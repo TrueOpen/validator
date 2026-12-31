@@ -48,6 +48,15 @@ func (f *rcFixture) unproven(t *testing.T, id []byte) {
 	f.changeMeta(t, id, func(meta *types.TaskAuditMetaState) { meta.HasBuilderAttestation, meta.AttestedBillingUnits = false, 0 })
 }
 
+// prove has the Task Builder confirm the quantity of the fixture's order, which is in review.
+func (f *rcFixture) prove(t *testing.T) {
+	t.Helper()
+	f.changeMeta(t, f.origin, func(meta *types.TaskAuditMetaState) {
+		meta.HasBuilderAttestation, meta.AttestedBillingUnits = true, anchorOnlyGenerated
+	})
+	require.NoError(t, f.keeper.attestReviewed(f.at(int64(f.last)), f.taskKey, f.meta(t), f.last))
+}
+
 // auditTimesOut ends the audit of the fixture's order without a verdict.
 func (f *rcFixture) auditTimesOut(t *testing.T) {
 	t.Helper()
@@ -207,14 +216,6 @@ func TestReviewOfAnUnprovenOrder(t *testing.T) {
 		require.Equal(t, uint64(1), f.review(t, 1).OpenUnproven.Orders)
 		return f
 	}
-	prove := func(t *testing.T, f *rcFixture) {
-		t.Helper()
-		f.changeMeta(t, f.origin, func(meta *types.TaskAuditMetaState) {
-			meta.HasBuilderAttestation, meta.AttestedBillingUnits = true, anchorOnlyGenerated
-		})
-		meta := f.meta(t)
-		require.NoError(t, f.keeper.attestReviewed(f.at(int64(f.last)), f.taskKey, meta, f.last))
-	}
 	t.Run("named", func(t *testing.T) {
 		f := start(t)
 		for _, decision := range []types.SettlementReviewDecisionV1{reviewPay, reviewForfeit} {
@@ -234,12 +235,12 @@ func TestReviewOfAnUnprovenOrder(t *testing.T) {
 			require.Equal(t, uint64(1), response.DecidedOrders)
 			require.Equal(t, uint64(1), response.OpenOrders)
 			if before {
-				prove(t, f)
+				f.prove(t)
 				f.requireFreezeRoundTrip(t, "proven while the rest is carried out")
 			}
 			f.run(t, f.last+3)
 			if !before {
-				prove(t, f)
+				f.prove(t)
 			}
 			f.run(t, f.last+3)
 			require.Equal(t, payPaid, f.pay(t, f.orders[0]))
@@ -261,7 +262,7 @@ func TestReviewOfAnUnprovenOrder(t *testing.T) {
 		f.auditTimesOut(t)
 		f.moveClock(t, types.RecommendedSettlementReviewSeconds)
 		require.NoError(t, f.keeper.wakeReviews(f.at(int64(f.last)), f.last, 10))
-		prove(t, f)
+		f.prove(t)
 		f.run(t, f.last+3)
 		require.Equal(t, payPaid, f.pay(t, f.orders[0]))
 		require.Equal(t, payRefunded, f.pay(t, f.origin))
@@ -311,6 +312,7 @@ func TestReviewOfAnAuditThatIsClosed(t *testing.T) {
 func TestReviewRefundThatFails(t *testing.T) {
 	f := newFreezeFixture(t, 0, nil)
 	require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+	f.unproven(t, f.origin)
 	f.expire(t)
 	f.auditTimesOut(t)
 	budget, err := f.keeper.TaskBudget.Get(f.ctx, f.taskKey)
@@ -548,21 +550,116 @@ func TestReviewMessageWithoutTheRule(t *testing.T) {
 	require.Zero(t, ctx.GasMeter().GasConsumed())
 }
 
-// An order nobody could verify waits for the reviewer without its revenue: it does not
-// lower the audit rate meanwhile, and the ruling takes nothing twice.
+// An order that nobody could verify and only the Worker states the quantity of waits for
+// the reviewer without its revenue: it does not lower the audit rate meanwhile, and the
+// ruling takes nothing twice.
 func TestReviewOfAnUnverifiedOrderTakesItsRevenueBackAtOnce(t *testing.T) {
 	for _, decision := range []types.SettlementReviewDecisionV1{reviewPay, reviewRefund, reviewForfeit} {
 		f := newFreezeFixture(t, 1, nil)
 		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
 		require.NotZero(t, mustAmount(f.meta(t).FenwickRevenue))
+		f.unproven(t, f.origin)
 		f.expire(t)
 		require.NoError(t, f.conclude(t, f.last, V1AuditOutcome{
 			Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT, Fees: f.seatFees(),
 		}))
 		require.Zero(t, mustAmount(f.meta(t).FenwickRevenue))
 		_, revenue := f.prefix(t, f.meta(t).DispatchSeq)
+		f.prove(t)
 		f.decide(t, decision, f.origin)
 		_, after := f.prefix(t, f.meta(t).DispatchSeq)
 		require.Equal(t, revenue, after)
 	}
+}
+
+// An order that nobody could verify counts as passed at the end of a freeze and after it:
+// no reviewer has to look at it.
+func TestAnUnverifiedOrderIsPaidWithoutAReviewer(t *testing.T) {
+	timesOut := V1AuditOutcome{Conclusion: types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT}
+	paid := func(t *testing.T, f *rcFixture, id []byte) {
+		t.Helper()
+		f.until(t, "not paid", func() bool { return f.pay(t, id) == payPaid })
+	}
+	t.Run("before the limit", func(t *testing.T) {
+		f := newFreezeFixture(t, 1, nil)
+		f.freezeNow(t)
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		require.NoError(t, f.conclude(t, f.last, timesOut))
+		f.expire(t)
+		paid(t, f, f.origin)
+		f.requireFreezeRoundTrip(t, "paid at the limit")
+	})
+	t.Run("in review", func(t *testing.T) {
+		f := newFreezeFixture(t, 1, nil)
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		f.expire(t)
+		require.Equal(t, payOpenReview, f.pay(t, f.origin))
+		require.NoError(t, f.conclude(t, f.last, timesOut))
+		order := f.reviewOrder(t, f.origin)
+		require.Equal(t, reviewPay, order.Decision)
+		require.Equal(t, reviewByAudit, order.Source)
+		require.True(t, order.Executed)
+		settlement, err := f.keeper.ReadTaskSettlement(f.ctx, f.taskKey)
+		require.NoError(t, err)
+		require.EqualValues(t, v1VerifyShare, mustAmount(settlement.WaivedVerifyShare), "nobody verified it")
+		require.Zero(t, mustAmount(f.meta(t).FenwickRevenue))
+		f.requireFreezeRoundTrip(t, "paid in review")
+		paid(t, f, f.origin)
+	})
+	t.Run("in review, at the smaller of two quantities", func(t *testing.T) {
+		f := newFreezeFixture(t, 1, nil)
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		f.changeMeta(t, f.origin, func(meta *types.TaskAuditMetaState) { meta.AttestedBillingUnits = anchorOnlyGenerated / 2 })
+		f.expire(t)
+		require.NoError(t, f.conclude(t, f.last, timesOut))
+		require.EqualValues(t, anchorOnlyGenerated/2, f.meta(t).SettledUnits)
+		paid(t, f, f.origin)
+	})
+	t.Run("rechecked in review", func(t *testing.T) {
+		f := newFreezeFixture(t, 2, nil)
+		f.auditing(t, 2)
+		id := f.orders[0]
+		f.expire(t)
+		require.Equal(t, payReviewHeld, f.pay(t, id))
+		require.NoError(t, f.keeper.ApplyV1AuditConclusion(f.at(int64(f.last)), id, timesOut))
+		paid(t, f, id)
+	})
+}
+
+// Two ends of an audit without a verdict are no pass: a seat that could not get the
+// material has the user refunded, and a quantity that only the Worker states is held.
+func TestAnUnverifiedOrderThatIsNotPaid(t *testing.T) {
+	unreachable := v1MaterialUnavailable(types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_UNREACHABLE)
+	t.Run("material out of reach", func(t *testing.T) {
+		f := newFreezeFixture(t, 1, nil)
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		f.expire(t)
+		require.NoError(t, f.conclude(t, f.last, unreachable))
+		f.run(t, f.last+3)
+		require.Equal(t, payRefunded, f.pay(t, f.origin))
+		require.Zero(t, f.st.earnings[f.worker])
+	})
+	t.Run("material out of reach, rechecked", func(t *testing.T) {
+		f := newFreezeFixture(t, 2, nil)
+		f.auditing(t, 2)
+		id := f.orders[0]
+		f.expire(t)
+		require.NoError(t, f.keeper.ApplyV1AuditConclusion(f.at(int64(f.last)), id, unreachable))
+		f.run(t, f.last+3)
+		require.Equal(t, payRefunded, f.pay(t, id))
+	})
+	t.Run("no quantity of the Task Builder", func(t *testing.T) {
+		f := newFreezeFixture(t, 1, nil)
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		f.unproven(t, f.origin)
+		f.changeMeta(t, f.origin, func(meta *types.TaskAuditMetaState) {
+			meta.TriggerKind = types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_BILLING_PENDING
+		})
+		f.expire(t)
+		f.auditTimesOut(t)
+		f.run(t, f.last+3)
+		require.Equal(t, payOpenReview, f.pay(t, f.origin))
+		require.False(t, f.reviewOrder(t, f.origin).Executed)
+		require.Zero(t, f.meta(t).SettledUnits)
+	})
 }

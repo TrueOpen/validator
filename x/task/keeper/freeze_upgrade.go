@@ -302,10 +302,10 @@ func (k Keeper) convertRechecks(ctx context.Context, _ types.TaskParamsV1, heigh
 		return err
 	}
 	for _, trigger := range triggers {
-		if trigger.OriginClosed {
+		if trigger.OriginClosed || trigger.Reason != rcReasonNotRegistered {
 			continue
 		}
-		if err := k.addFreezeCause(ctx, trigger.Worker, types.FreezeCauseV1{Kind: freezeMaterial, TaskId: v1CloneBytes(trigger.TaskId)}, height); err != nil {
+		if err := k.freezeForMaterial(ctx, trigger, false, height); err != nil {
 			return err
 		}
 	}

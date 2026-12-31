@@ -390,7 +390,9 @@ func (k Keeper) sortOrder(ctx context.Context, worker types.AddrKey, taskKey typ
 			}
 			order.Decision, order.Source, order.DecidedHeight, to = reviewRefund, reviewByAudit, height, payRefunded
 		}
-	case money.reviewPaid || meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS:
+	case money.reviewPaid || meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_PASS ||
+		meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT:
+		// An order that nobody could verify counts as passed.
 		if err := k.moveOrderMoney(ctx, money, payReleased, money.reviewPaid, 0); err != nil {
 			return err
 		}

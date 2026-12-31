@@ -283,7 +283,7 @@ func TestV1C2GenesisRoundTrip(t *testing.T) {
 	require.NoError(t, g.keeper.exportV1C5Genesis(g.ctx, &again))
 	require.True(t, proto.Equal(exported.V1Consequences, again.V1Consequences), "export, import, export is a fixed point")
 	// The rebuilt indexes serve the running rules.
-	open, err := g.keeper.v1WorkerHasOpenObligations(g.ctx, g.workerKey(t))
+	open, err := g.keeper.v1WorkerHasOpenObligations(g.ctx, g.workerKey(t), withdrawalLimit{})
 	require.NoError(t, err)
 	require.True(t, open)
 	has, err := g.keeper.V1C2.PendingByTrigger.Has(g.ctx, types.NewTaskKey(bytes32(0x61)))

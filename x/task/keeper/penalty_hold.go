@@ -309,13 +309,12 @@ func (k Keeper) WorkerWithdrawalLock(ctx context.Context, operator string) (lock
 	if err != nil {
 		return 0, false, err
 	}
-	height, err := currentBlockHeight(ctx)
+	limit, err := withdrawalLimitNow(ctx, params)
 	if err != nil {
 		return 0, false, err
 	}
 	key := types.AddrKey(worker)
 	letGo := func(batch types.WorkerBatchState) (bool, error) { return k.v1BatchLetGo(ctx, key, batch) }
-	limit := withdrawalLimit{height: height, blocks: params.Verification.WithdrawHoldMaxBlocks}
 	for _, open := range []func() (bool, error){
 		func() (bool, error) { return k.workerHasOpenBaseObligations(ctx, key, letGo) },
 		func() (bool, error) { return k.v1WorkerOpenObligations(ctx, key, limit) },
@@ -349,6 +348,11 @@ func (k Keeper) WorkerWithdrawalLock(ctx context.Context, operator string) (lock
 // withdrawalLimit is how long an additional audit or a gray review keeps a bond that
 // is to be withdrawn. The zero value sets no limit.
 type withdrawalLimit struct{ height, blocks uint64 }
+
+func withdrawalLimitNow(ctx context.Context, params types.TaskParamsV1) (withdrawalLimit, error) {
+	height, err := currentBlockHeight(ctx)
+	return withdrawalLimit{height: height, blocks: params.Verification.WithdrawHoldMaxBlocks}, err
+}
 
 func (l withdrawalLimit) over(since uint64) bool {
 	return l.blocks != 0 && since != 0 && l.height-min(l.height, since) >= l.blocks

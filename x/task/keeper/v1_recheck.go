@@ -136,6 +136,10 @@ func (k Keeper) v1CountRecheckReports(ctx context.Context, taskKey types.TaskKey
 // be had, once per order. A later reason on the same order goes on with the same
 // recheck and only has the Worker's orders audited again. The order of an
 // admission check starts none.
+//
+// Under freeze_rule 1 material that was not registered in time also freezes the Worker.
+// Reports that registered material cannot be had do not: they are only the word of the
+// seats, and the recheck looks into it (freezeForRecheck).
 func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, reason types.RecheckReasonV1, height uint64) error {
 	params, err := k.ParamsForTask(ctx, taskKey)
 	if err != nil || !params.Verification.RecheckOn() {
@@ -167,17 +171,25 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 		}
 		found = false
 	}
+	freezes := params.Verification.FreezeOn()
 	if found {
-		if trigger.OriginClosed || trigger.MustAuditActive {
+		late := freezes && reason == rcReasonNotRegistered && trigger.Reason != reason
+		if trigger.OriginClosed || (trigger.MustAuditActive && !late) {
 			return nil
 		}
-		trigger.Reason, trigger.MustAuditActive = reason, mustAudit
-		if trigger.MustAuditActive {
+		if !freezes || trigger.Reason != rcReasonNotRegistered {
+			trigger.Reason = reason
+		}
+		if mustAudit && !trigger.MustAuditActive {
+			trigger.MustAuditActive = true
 			if err := k.v1MustAuditRecheckActive(ctx, meta.Worker, true); err != nil {
 				return err
 			}
 		}
-		return k.V1RC.Trigger.Set(ctx, taskKey, trigger)
+		if err := k.V1RC.Trigger.Set(ctx, taskKey, trigger); err != nil || !late {
+			return err
+		}
+		return k.freezeForMaterial(ctx, trigger, false, height)
 	}
 	worker, err := k.v1WorkerKey(meta.Worker)
 	if err != nil {
@@ -188,7 +200,6 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 		TriggerHeight: height, ReceiptHeightMax: meta.DrawHeight, MustAuditActive: mustAudit,
 		SeedHeight: height + 1,
 	}
-	freezes := params.Verification.FreezeOn()
 	open := k.WorkerOpenBatchIndex
 	if freezes {
 		// A paid batch can still have orders that wait for a payment of their own.
@@ -218,8 +229,8 @@ func (k Keeper) v1RecheckTrigger(ctx context.Context, taskKey types.TaskKey, rea
 			return err
 		}
 	}
-	if freezes {
-		if err := k.addFreezeCause(ctx, meta.Worker, types.FreezeCauseV1{Kind: freezeMaterial, TaskId: v1CloneBytes(taskKey)}, height); err != nil {
+	if freezes && reason == rcReasonNotRegistered {
+		if err := k.freezeForMaterial(ctx, trigger, false, height); err != nil {
 			return err
 		}
 	}

@@ -43,6 +43,7 @@ func MainnetHubParams(params hubtypes.HubParamsV2) hubtypes.HubParamsV2 {
 	params.Beacon.VrfRequiredFromHeight = 1 // the V1 protocol draws from it
 	economics := proposedEconomics()
 	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
+	params.MaxEndBlockStepFailureSeconds = hubtypes.RecommendedMaxEndBlockStepFailureSeconds
 	service := &params.Service
 	service.WorkerQuotaPeriodValueBpsOfBond = 0
 	service.ServiceUnbondingPeriodBlocks = mainnetServiceUnbondingBlocks

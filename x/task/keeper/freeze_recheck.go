@@ -22,14 +22,18 @@ func waitingHoldKey(hold types.RecheckHoldState) collections.Triple[types.Hash32
 }
 
 // countEndedOrder counts an order of a recheck that ended with conclusion. Every end
-// without the material counts against the Worker here, whoever is to blame for it.
-func countEndedOrder(trigger *types.RecheckTriggerState, conclusion types.AuditConclusionV1) {
+// without the material counts against the Worker here, whoever is to blame for it. A hard
+// reject freezes the Worker for itself.
+func (k Keeper) countEndedOrder(ctx context.Context, trigger *types.RecheckTriggerState, conclusion types.AuditConclusionV1, height uint64) error {
 	trigger.EndedOrders++
 	switch conclusion {
-	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT,
-		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE:
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT:
 		trigger.FailedOrders++
+	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE:
+		trigger.FailedOrders++
+		return k.freezeForRecheck(ctx, *trigger, height)
 	}
+	return nil
 }
 
 // closeSharedHolds is the loop of v1RecheckCloseHolds under freeze_rule 1.
@@ -130,7 +134,9 @@ func (k Keeper) closeSharedHold(ctx context.Context, taskKey types.TaskKey, trig
 			if err != nil {
 				return err
 			}
-			countEndedOrder(trigger, meta.Conclusion)
+			if err := k.countEndedOrder(ctx, trigger, meta.Conclusion, height); err != nil {
+				return err
+			}
 		}
 	} else if err := k.Freeze.RecheckWaiting.Remove(ctx, waitingHoldKey(hold)); err != nil {
 		return err
@@ -166,14 +172,16 @@ func (k Keeper) takeWaitingHolds(ctx context.Context, orderKey types.TaskKey, or
 	return holds, nil
 }
 
-func (k Keeper) countWaitingHolds(ctx context.Context, holds []types.RecheckHoldState, conclusion types.AuditConclusionV1) error {
+func (k Keeper) countWaitingHolds(ctx context.Context, holds []types.RecheckHoldState, conclusion types.AuditConclusionV1, height uint64) error {
 	for _, hold := range holds {
 		triggerKey := types.NewTaskKey(hold.TriggerTaskId)
 		trigger, err := k.V1RC.Trigger.Get(ctx, triggerKey)
 		if err != nil {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "a hold names no recheck")
 		}
-		countEndedOrder(&trigger, conclusion)
+		if err := k.countEndedOrder(ctx, &trigger, conclusion, height); err != nil {
+			return err
+		}
 		if err := k.v1RecheckSaveTrigger(ctx, triggerKey, trigger, true); err != nil {
 			return err
 		}
