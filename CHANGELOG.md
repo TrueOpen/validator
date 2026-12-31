@@ -5,10 +5,14 @@
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:
-  - A hard reject, two signed outputs, a ticket both accepted and refused, missing audit
-    material and a pending penalty each freeze the pay of the Worker, in every batch and
+  - A hard reject, two signed outputs, a ticket both accepted and refused, audit
+    material that is not registered in time and a pending penalty each freeze the pay of the Worker, in every batch and
     also for orders settled later. It is paid on when every cause is closed, after
     `freeze_min_seconds` if one was looked into, and at once if all were withdrawn.
+  - Material that was registered in time and that Verifiers report they cannot have freezes
+    nothing by itself: the recheck holds the orders it picks, the others are paid. The first
+    of the picked orders that also ends without its material freezes the Worker. While a
+    recheck is open the Worker can neither stop its orders nor take out bond.
   - Orders have a pay status of their own. A Worker with something ready waits in one
     payment queue and is paid at the end of the block. A refund that cannot be paid out
     is owed to the user and tried again.
