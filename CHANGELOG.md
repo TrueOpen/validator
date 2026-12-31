@@ -198,6 +198,9 @@
   wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
   must set them. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
+- **The queries of `x/issuance` answer over REST.** The service was missing from the list
+  of public REST services, so every successful request under `/TrueOpen/issuance/v1/`
+  ended in an internal error. gRPC was not affected. No change of state.
 - **A mint can fund the treasury.** The recipient of a mint may be the account of the
   treasury, and the books of the treasury then get the amount too. A mainnet starts
   without coins and had no way to fill it. The limits, the approvals and the pause of a
