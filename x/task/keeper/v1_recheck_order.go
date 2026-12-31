@@ -354,7 +354,7 @@ func (k Keeper) v1ApplyRecheckConclusion(ctx context.Context, taskKey types.Task
 		(outcome.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE &&
 			(outcome.UnavailableReason == types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED ||
 				reports.seats >= rcMinSeatReports))
-	if err := k.countWaitingHolds(ctx, waiting, meta.Conclusion, height); err != nil {
+	if err := k.countWaitingHolds(ctx, waiting, meta.Conclusion, failed, height); err != nil {
 		return err
 	}
 	return k.v1RecheckOrderDone(ctx, types.NewTaskKey(order.TriggerTaskId), meta, failed, params, height)
@@ -400,7 +400,7 @@ func (k Keeper) v1RecheckOrderDone(ctx context.Context, triggerKey types.TaskKey
 	}
 	freezes := params.Verification.FreezeOn()
 	if freezes {
-		if err := k.countEndedOrder(ctx, &trigger, meta.Conclusion, height); err != nil {
+		if err := k.countEndedOrder(ctx, &trigger, meta.Conclusion, failed, height); err != nil {
 			return err
 		}
 	}

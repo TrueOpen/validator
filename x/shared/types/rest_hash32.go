@@ -141,6 +141,8 @@ var publicRESTServices = map[protoreflect.FullName]struct{}{
 	"timelock.v1.Query":            {},
 	"custody.v1.Msg":               {},
 	"custody.v1.Query":             {},
+	"issuance.v1.Msg":              {},
+	"issuance.v1.Query":            {},
 }
 
 // IsPublicRESTService reports whether every RPC of this service must satisfy the
@@ -249,7 +251,7 @@ func ValidateRESTBytesMessage(root protoreflect.MessageDescriptor, resolvers ...
 // google, cosmos and gogoproto packages the contract imports, and those are not
 // bound by the REST bytes rules: a bytes field there legitimately has no
 // rest_bytes_encoding option and must keep the protobuf-JSON default.
-var contractProtoPackages = []string{"custody.", "emission.", "hub.", "shared.", "shield.", "stakebook.", "task.", "timelock."}
+var contractProtoPackages = []string{"custody.", "emission.", "hub.", "issuance.", "shared.", "shield.", "stakebook.", "task.", "timelock."}
 
 // IsContractProtoName reports whether a fully-qualified protobuf name belongs to
 // a package this repository generates.
