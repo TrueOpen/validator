@@ -162,16 +162,22 @@
   after 100 failing blocks. The values of a mainnet that a genesis seed fills in have it.
 
 - **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
-  any address against a deposit reference, which counts once. A mint above `mint_limit`,
+  any address against a deposit reference, which counts once whatever its separators. A mint above `mint_limit`,
   or above what is left of `daily_mint_limit` on the UTC day, is refused: when it is
   proposed, at its last approval and when it runs. Any member stops the mints alone, and
-  the threshold of members resumes them. Any holder burns with a withdrawal reference, a
+  the threshold of members resumes them, with a proposal written after that stop. Any holder burns with a withdrawal reference, a
   UUID in lower case, also while mints are stopped, and the members can mint the amount
-  of a burn again once when its payment failed. Such a remint waits for the delay of the
-  account, 48 hours or more, when it goes above `daily_mint_limit`. New limits always
-  wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
-  must set them. A chain with a bridge route neither mints nor burns here. The supply is
+  of a burn again once when its payment failed. Every such remint waits for the delay of
+  the account, 48 hours or more, in which any member can cancel it. New limits wait too,
+  unless they only lower the two mint limits. Then they hold at once, and to cancel them
+  takes the threshold. Both limits are 0 by default, which allows no mint, and the
+  genesis of a mainnet must set them. A chain that already has mint records needs a new
+  genesis for the index of the references. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
+- **The signature of a custody member can end.** The chain refuses a transaction with a
+  message of `x/custody` from the block time in its memo on, when the memo is
+  `valid until 2027-01-08T08:30:00Z`: UTC, whole seconds. The wallet signs the memo, so
+  nobody can take the time out. Any other memo has no effect.
 - **The queries of `x/issuance` answer over REST.** The service was missing from the list
   of public REST services, so every successful request under `/TrueOpen/issuance/v1/`
   ended in an internal error. gRPC was not affected. No change of state.

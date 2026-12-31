@@ -145,7 +145,18 @@ func (m *msgServer) CustodyPauseIssuance(ctx context.Context, msg *types.MsgCust
 	}
 	status := shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED
 	if !changed {
+		// A stop that changes nothing keeps the proposals to end it. Otherwise one member
+		// could hold off the resume for ever.
 		status = shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP
+		return &types.MsgCustodyPauseIssuanceResponse{Status: status}, nil
+	}
+	// A proposal written for an earlier stop must not end this one.
+	floor, err := m.k.NextProposalID.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.k.ResumeFloor.Set(ctx, custody.Id, floor); err != nil {
+		return nil, err
 	}
 	return &types.MsgCustodyPauseIssuanceResponse{Status: status}, nil
 }

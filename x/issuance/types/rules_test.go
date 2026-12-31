@@ -12,7 +12,7 @@ func TestDepositReferences(t *testing.T) {
 		require.NoError(t, ValidateDepositReference(valid))
 	}
 	for _, invalid := range []string{
-		"", strings.Repeat("A", 37), "A B", "A\n", "A/B", "\u00c9", "A\x00",
+		"", strings.Repeat("A", 37), "A B", "A\n", "A/B", "\u00c9", "A\x00", "-", "._-",
 		"6f9619ff-8b86-4d01-b42d-00cf4fc964ff", // One deposit has one spelling.
 	} {
 		require.Error(t, ValidateDepositReference(invalid), "%q", invalid)
