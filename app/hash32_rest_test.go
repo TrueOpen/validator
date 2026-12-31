@@ -259,6 +259,37 @@ func TestRESTDescriptorAnnotationsCoverEveryTrueOpenHTTPBinding(t *testing.T) {
 	require.NotEmpty(t, routes)
 }
 
+// The REST handler answers a successful request on a path it has no route for with
+// an internal error, so a service of this binary that has a /TrueOpen/ path and is
+// missing from the public list cannot be read at all.
+func TestEveryServiceWithARESTPathIsPublic(t *testing.T) {
+	checked := 0
+	gogoproto.HybridResolver.RangeFiles(func(file protoreflect.FileDescriptor) bool {
+		for i := range file.Services().Len() {
+			service := file.Services().Get(i)
+			for j := range service.Methods().Len() {
+				options, ok := service.Methods().Get(j).Options().(*descriptorpb.MethodOptions)
+				if !ok || options == nil || !protov2.HasExtension(options, annotations.E_Http) {
+					continue
+				}
+				rule := protov2.GetExtension(options, annotations.E_Http).(*annotations.HttpRule)
+				for _, binding := range flattenHTTPRules(rule) {
+					_, path, err := httpRuleBinding(binding)
+					require.NoError(t, err)
+					if !strings.HasPrefix(path, "/TrueOpen/") {
+						continue
+					}
+					checked++
+					require.True(t, shared.IsPublicRESTService(service), "%s serves %s and is not public", service.FullName(), path)
+					require.True(t, shared.IsContractProtoName(string(service.FullName())), "%s is not a contract package", service.FullName())
+				}
+			}
+		}
+		return true
+	})
+	require.NotZero(t, checked)
+}
+
 // The bytes metadata closure is scoped by service, not by google.api.http. This
 // pins the difference: most registered RPCs on the six public services have no
 // HTTP binding, so a binding-scoped check would inspect only a minority of them
