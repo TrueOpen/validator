@@ -50,9 +50,8 @@ type IssuanceKeeper interface {
 	CheckRemint(ctx context.Context, burnSequence uint64) (amount uint64, err error)
 	CheckResume(ctx context.Context) error
 	CheckParams(ctx context.Context, expectedVersion uint64, params issuancetypes.IssuanceParamsV1) error
-	// RemintWaits reports whether a remint of amount now would go above the limit of the
-	// day. CheckMint refuses a mint that would.
-	RemintWaits(ctx context.Context, amount uint64) (bool, error)
+	// TightensParams reports whether params lower what can be minted now and raise nothing.
+	TightensParams(ctx context.Context, params issuancetypes.IssuanceParamsV1) (bool, error)
 
 	MintFor(ctx context.Context, proposalID uint64, recipient string, amount uint64, depositReference string) error
 	RemintFor(ctx context.Context, proposalID, burnSequence uint64) (recipient string, amount uint64, err error)
