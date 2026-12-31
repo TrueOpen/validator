@@ -20,7 +20,7 @@ func dispatchBatchDependency(rejected map[string]uint64, order types.TaskOrderV3
 
 // refusalBehindRejected says why the Worker of an order could not have taken it, if that
 // excludes its ticket from compensation without a fault: the order itself is refused for
-// the one before it. The caller drops what this wrote. It takes one of the rules that
+// the one before it, in the same transaction or out of turn. The caller drops what this wrote. It takes one of the rules that
 // know such refusals; without them nothing is read.
 func (k Keeper) refusalBehindRejected(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte) (refusal, err error) {
 	if !params.Dispatch.UnbondingClaimExclusionOn(height) && !params.Verification.TimeoutFaultsRecordedOnly() {
@@ -46,6 +46,13 @@ func excludedWithoutFault(err error) bool {
 func stickyMismatch(err error) bool {
 	code, _ := dispatchRejectionCode(err)
 	return code == types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_STICKY_MISMATCH
+}
+
+// outOfTurn reports a refusal that says nothing about the Worker: the order does not go
+// on from the last one of its Session, as when that one was refused.
+func outOfTurn(err error) bool {
+	code, _ := dispatchRejectionCode(err)
+	return stickyMismatch(err) || code == types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_SEQUENCE_NOT_NEXT
 }
 
 // dispatchRejection is a business failure isolated to one batch item. Store and

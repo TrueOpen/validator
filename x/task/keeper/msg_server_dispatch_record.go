@@ -75,7 +75,7 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 		var identity [32]byte
 		var mutation shared.MutationStatusV1
 		var order *types.TaskOrderV3
-		var behind error // why the Worker of an order behind a refused one could not take it
+		var behind error // why the Worker of an order that counts on another one could not take it
 		switch branch := entry.Entry.(type) {
 		case *types.DispatchRecordEntryV1_Dispatch:
 			identity, err = dispatchEntryIdentity(batchCtx.ChainID(), branch.Dispatch)
@@ -90,6 +90,14 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 				err = dependency
 			} else {
 				mutation, err = m.k.admitDispatchItem(sdk.WrapSDKContext(itemCtx), branch.Dispatch, authority, params, height, identity, uint32(i), req.InputTokensAttestations, bases)
+				if outOfTurn(err) {
+					// The one before it can have been refused in an earlier transaction.
+					lookCtx, _ := batchCtx.CacheContext()
+					var failed error
+					if behind, failed = m.k.refusalBehindRejected(sdk.WrapSDKContext(lookCtx), branch.Dispatch, authority, params, height, identity); failed != nil {
+						return nil, failed
+					}
+				}
 			}
 		case *types.DispatchRecordEntryV1_Takeover:
 			if branch.Takeover == nil || branch.Takeover.SignedOrder == nil {

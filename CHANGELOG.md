@@ -22,7 +22,9 @@
     compensation. A record past its deadline is refused as `RECORD_LATE` and leaves none.
   - An order behind a refused one of its Session in the same batch is still refused as
     `CONFLICT`, and leaves the same receipt if its Worker is stopped for being late or, from
-    `unbonding_claim_exclusion_height` on, unbonding. Without both rules nothing changes.
+    `unbonding_claim_exclusion_height` on, unbonding. So does one that comes in a later
+    transaction and is refused as `STICKY_MISMATCH` or `SEQUENCE_NOT_NEXT`, which stays the
+    answer. Without both rules nothing changes.
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
     A mainnet genesis has to start with it; the stop for late material is optional.
