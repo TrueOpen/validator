@@ -154,6 +154,9 @@
 - **`noded validator-change`.** Prepares the proposal that adds or removes one validator:
   `candidate` prints the public data of a new one, `add` and `remove` write the file for
   `tx gov submit-proposal`. The steps are in `docs/runbooks/validator_change.md`.
+- Upgrade plan `v0.7.1-version-only` for a chain that started with v0.7: it changes the
+  program at one height and migrates nothing. All validators change at that height.
+
 - **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
   `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
   what a node earns and stays a parameter of the genesis and of governance.

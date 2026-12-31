@@ -295,6 +295,45 @@ func TestUpgrade_ServiceVerdictShieldGuardPlanIsANoOp(t *testing.T) {
 	advanceBlock(t, app, valHash)
 }
 
+// The v0.7.1 plan moves the program and nothing else.
+func TestUpgrade_VersionOnlyPlanIsANoOp(t *testing.T) {
+	app, valHash := bootUpgradeApp(t)
+	registered := false
+	for _, planned := range app.plannedUpgrades() {
+		if planned.name == VersionOnlyUpgradeName {
+			registered = planned.storeUpgrades == nil && planned.afterMigrations == nil && planned.afterMigrationsWithPlan == nil
+		}
+	}
+	require.True(t, registered, "the plan must be registered without store upgrades or a post-migration step")
+
+	ctx := upgradeCtx(app)
+	versions, err := app.UpgradeKeeper.GetModuleVersions(ctx)
+	require.NoError(t, err)
+	hubParams, err := app.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	taskParams, err := app.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+
+	height := app.LastBlockHeight() + 1
+	scheduleUpgrade(t, app, VersionOnlyUpgradeName, height)
+	require.Equal(t, height, advanceBlock(t, app, valHash))
+
+	ctx = upgradeCtx(app)
+	done, err := app.UpgradeKeeper.GetDoneHeight(ctx, VersionOnlyUpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, height, done)
+	versionsAfter, err := app.UpgradeKeeper.GetModuleVersions(ctx)
+	require.NoError(t, err)
+	require.Equal(t, versions, versionsAfter)
+	hubAfter, err := app.HubKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, hubParams, hubAfter)
+	taskAfter, err := app.TaskKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, taskParams, taskAfter)
+	advanceBlock(t, app, valHash)
+}
+
 // The v0.6.20 plan only fills previous_key_revoked: the parameters it makes
 // possible stay unset until governance sets them.
 func TestUpgrade_TaskLifecyclePlan(t *testing.T) {
