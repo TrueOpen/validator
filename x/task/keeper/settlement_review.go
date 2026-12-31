@@ -179,7 +179,13 @@ func (q *queryServer) SettlementReview(ctx context.Context, req *types.QuerySett
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	end := review.ReviewSeconds * freezeMillisecondsPerSecond
-	return &types.QuerySettlementReviewResponse{Review: review, RemainingMs: end - min(end, reviewLasted(review, clock))}, nil
+	out := &types.QuerySettlementReviewResponse{Review: review, RemainingMs: end - min(end, reviewLasted(review, clock))}
+	if review.Kind == convictionReview {
+		if out.Hits, err = q.k.hitsOf(ctx, review.Worker, review.IncidentIds); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+	return out, nil
 }
 
 // SettlementReviews lists review cases by case_id. A page can be short, or empty, and have

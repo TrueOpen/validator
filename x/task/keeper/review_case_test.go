@@ -392,6 +392,7 @@ func TestReviewQueries(t *testing.T) {
 	one, err := q.SettlementReview(f.ctx, &types.QuerySettlementReviewRequest{CaseId: 1})
 	require.NoError(t, err)
 	require.Positive(t, one.RemainingMs)
+	require.Empty(t, one.Hits, "a settlement case is about orders")
 	require.LessOrEqual(t, one.RemainingMs, uint64(types.RecommendedSettlementReviewSeconds)*freezeMillisecondsPerSecond)
 	_, err = q.SettlementReview(f.ctx, &types.QuerySettlementReviewRequest{CaseId: 2})
 	require.Equal(t, codes.NotFound, status.Code(err))

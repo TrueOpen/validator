@@ -72,6 +72,22 @@ func useUpHits(state *types.MinerSporadicHitState, caseID uint64) []uint64 {
 	return ids
 }
 
+// hitsOf returns the hits of a Worker with these incidents. Those of a case or a penalty
+// stay while it is open; later they can be gone.
+func (k Keeper) hitsOf(ctx context.Context, address string, incidents []uint64) ([]types.SporadicHitEntryV1, error) {
+	worker, err := k.v1WorkerKey(address)
+	if err != nil {
+		return nil, err
+	}
+	state, err := k.V1C2.SporadicHits.Get(ctx, worker)
+	if err != nil && !errIsNotFound(err) {
+		return nil, err
+	}
+	return slices.DeleteFunc(state.Hits, func(hit types.SporadicHitEntryV1) bool {
+		return !slices.Contains(incidents, hit.IncidentId)
+	}), nil
+}
+
 // closeConviction decides an open case. The caller has set who does it on the event.
 func (k Keeper) closeConviction(ctx context.Context, review types.SettlementReviewCaseState, decided types.EventConvictionReviewDecided, height uint64) (uint64, error) {
 	worker, err := k.v1WorkerKey(review.Worker)

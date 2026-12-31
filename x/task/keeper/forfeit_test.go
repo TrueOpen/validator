@@ -699,6 +699,22 @@ func TestGrayHitsOpenAConvictionCase(t *testing.T) {
 		require.Equal(t, dismiss, review.Conviction)
 		require.Empty(t, f.pendingEffects(t))
 	})
+	t.Run("shown with its orders", func(t *testing.T) {
+		f := open(t)
+		f.hit(t, 3, nil, [][]byte{f.orders[0]}, false)
+		require.Len(t, f.hits(t), 3)
+		shown := func() []types.SporadicHitEntryV1 {
+			out, err := NewQueryServerImpl(f.keeper).SettlementReview(f.ctx, &types.QuerySettlementReviewRequest{CaseId: 1})
+			require.NoError(t, err)
+			return out.Hits
+		}
+		require.Equal(t, f.hits(t)[:2], shown(), "not the hit that came later")
+		require.Equal(t, [][]byte{f.orders[1]}, shown()[0].ProbeTaskIds)
+		require.Equal(t, [][]byte{f.orders[2]}, shown()[1].ProbeTaskIds)
+		_, err := f.convict(dismiss)
+		require.NoError(t, err)
+		require.Len(t, shown(), 2, "also after the decision")
+	})
 	t.Run("the Worker is out", func(t *testing.T) {
 		f := open(t)
 		f.passes(t, f.origin, c3Pass())
