@@ -124,6 +124,11 @@ func TestFreezeMaterialBecomesAHardReject(t *testing.T) {
 // orders, and ends its audit without the material.
 func (f *rcFixture) secondRecheck(t *testing.T) types.TaskKey {
 	t.Helper()
+	return f.secondRecheckFor(t, rcReasonNotRegistered)
+}
+
+func (f *rcFixture) secondRecheckFor(t *testing.T, reason types.RecheckReasonV1) types.TaskKey {
+	t.Helper()
 	id := rcOrderID(90)
 	key := types.NewTaskKey(id)
 	f.cloneOrder(t, id)
@@ -132,7 +137,7 @@ func (f *rcFixture) secondRecheck(t *testing.T) types.TaskKey {
 	require.NoError(t, err)
 	meta.Sampled, meta.ReceiptHeight, meta.AnchorHeight, meta.DrawHeight, meta.DrawSeed = true, 10, 10, 13, bytes32(0x78)
 	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, key, meta))
-	require.NoError(t, f.keeper.v1RecheckTrigger(f.at(int64(f.last)), key, rcReasonNotRegistered, f.last))
+	require.NoError(t, f.keeper.v1RecheckTrigger(f.at(int64(f.last)), key, reason, f.last))
 	f.until(t, "the second recheck picked nothing", func() bool {
 		row, err := f.keeper.V1RC.Trigger.Get(f.ctx, key)
 		return err == nil && row.Status == rcHeld
@@ -142,10 +147,15 @@ func (f *rcFixture) secondRecheck(t *testing.T) types.TaskKey {
 
 func (f *rcFixture) endSecondOrigin(t *testing.T, key types.TaskKey) {
 	t.Helper()
+	f.endSecondOriginFor(t, key, types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED)
+}
+
+func (f *rcFixture) endSecondOriginFor(t *testing.T, key types.TaskKey, reason types.V1MaterialUnavailableReasonV1) {
+	t.Helper()
 	meta, err := f.keeper.V1.AuditMeta.Get(f.ctx, key)
 	require.NoError(t, err)
 	meta.Conclusion, meta.ConclusionHeight = unavailable, f.last
-	meta.UnavailableReason = types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED
+	meta.UnavailableReason = reason
 	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, key, meta))
 	require.NoError(t, f.keeper.v1RecheckOriginConcluded(f.at(int64(f.last)), meta, f.v1Params, f.last))
 	f.run(t, f.last+1)
@@ -504,18 +514,22 @@ func newWatchedDispatchFixture(t *testing.T) (*dispatchFixture, types.AddrKey, t
 // So is every order behind it in its Session, whatever code it is refused with. Without a
 // full count they are only refused.
 func TestFreezeInflightCapExcludesTheOrdersBehind(t *testing.T) {
-	for _, full := range []bool{true, false} {
+	for _, tc := range []struct{ full, apart bool }{{full: true}, {full: true, apart: true}, {}, {apart: true}} {
+		full, code := tc.full, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT
+		if tc.apart {
+			code = types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_STICKY_MISMATCH
+		}
 		f, worker, open := newWatchedDispatchFixture(t)
 		if !full {
 			open.OpenOrders--
 			require.NoError(t, f.keeper.Freeze.Watched.Set(f.ctx, worker, open))
 		}
-		entries, results := f.recordRun(t, 3, !full)
+		entries, results := f.recordRun(t, 3, !full, tc.apart)
 		if full {
 			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_FREEZE_LIMIT, results[0].RejectCode)
 		}
 		for i := 1; i < len(entries); i++ {
-			require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT, results[i].RejectCode)
+			require.Equal(t, code, results[i].RejectCode)
 			row, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entries[i].Accept.DispatchTicketHash)
 			if !full {
 				require.ErrorIs(t, err, collections.ErrNotFound)
@@ -530,6 +544,16 @@ func TestFreezeInflightCapExcludesTheOrdersBehind(t *testing.T) {
 		require.Equal(t, open, watched)
 		require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
 	}
+}
+
+// The same for one that starts a run of its own and comes too early in its Session.
+func TestFreezeInflightCapExcludesAnOrderOutOfTurn(t *testing.T) {
+	f, _, _ := newWatchedDispatchFixture(t)
+	entry := f.entry(t, f.signedOrder(t, 1, f.delegateKey), f.hub.builders[0])
+	require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_SEQUENCE_NOT_NEXT, f.recordOne(t, entry).RejectCode)
+	row, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entry.Accept.DispatchTicketHash)
+	require.NoError(t, err)
+	require.EqualValues(t, types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_FREEZE_LIMIT, row.Reason)
 }
 
 // A record above the cap is refused. Nobody is at fault and nobody is owed anything.

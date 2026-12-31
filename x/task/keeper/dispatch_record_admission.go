@@ -15,8 +15,8 @@ import (
 )
 
 // planDispatchRecord checks an entry against the state it would be recorded in. With
-// afterRejected, for an order behind a refused one of its Session, it leaves out what
-// counts on that one, and the plan is not to be applied.
+// afterRejected, for an order that counts on a refused one of its Session, it leaves out
+// what counts on that one, and the plan is not to be applied.
 func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte, afterRejected bool) (dispatchOrderAdmission, types.DispatchRecordState, hubtypes.FrozenFactLiabilityRequest, error) {
 	var state types.DispatchRecordState
 	var liability hubtypes.FrozenFactLiabilityRequest
