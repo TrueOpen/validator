@@ -177,3 +177,55 @@ func TestWorkerLeavesWhenItsOrdersArePaid(t *testing.T) {
 	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
 	require.Empty(t, blocked(true), "only the withdrawal is checked without the rule")
 }
+
+// A Worker with a gray review and an additional audit that it gets too few orders for is
+// not kept for good: the audit ends with the freeze, and the review keeps the bond for
+// withdraw_hold_max_blocks. As before, its row can outlive that.
+func TestWorkerLeavesAfterTheTimeOfItsReviews(t *testing.T) {
+	const hold = 2_000
+	f := newFreezeFixture(t, 1, func(v *types.VerificationParamsV1) { v.WithdrawHoldMaxBlocks, v.PenaltyLockMaxBlocks = hold, 2*hold })
+	hub := f.serve(t)
+	f.passes(t, f.origin, c3Pass())
+	faults["gray review"].begin(t, f)
+	opened := f.last
+	f.openEscalation(t, 1, uint64(f.last))
+	blocked := func(leaves bool) string {
+		reason, err := f.keeper.WorkerExitBlocked(f.at(int64(f.last)), f.worker, leaves)
+		require.NoError(t, err)
+		return reason
+	}
+	require.Equal(t, "its pay is frozen", blocked(false))
+	f.expire(t)
+	f.decide(t, reviewPay)
+	f.until(t, "a case is open, or something is not paid", func() bool {
+		unpaid, err := v1AnyRow(f.ctx, f.keeper.Freeze.FundsBatch, nil)
+		require.NoError(t, err)
+		return !unpaid && f.review(t, 1).Status == reviewClosed
+	})
+	_, active, err := f.keeper.v1Escalation(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	require.False(t, active)
+	require.Less(t, f.last, opened+hold)
+	require.Equal(t, "a gray review of it is open", blocked(false))
+	_, _, err = f.setPause(hub, f.worker, true)
+	require.ErrorContains(t, err, "a gray review of it is open")
+
+	// It takes orders until then: its gate moves on with them.
+	f.last = opened + hold - 1
+	require.NoError(t, f.keeper.v1NoteV1Dispatch(f.at(int64(f.last)), f.workerKey(t), f.last, f.v1Params))
+	require.Equal(t, "a gray review of it is open", blocked(false))
+	f.last++
+	require.NotEmpty(t, allValues(t, f, f.keeper.V1C2.GrayReview))
+	require.Empty(t, blocked(false), "a part of the bond")
+	require.Empty(t, blocked(true), "all of it")
+	_, withheld, err := f.keeper.WorkerWithdrawalLock(f.at(int64(f.last)), f.worker)
+	require.NoError(t, err)
+	require.False(t, withheld)
+	_, due, err := f.setPause(hub, f.worker, true)
+	require.NoError(t, err)
+	require.True(t, due)
+
+	f.v1Params.Verification.WithdrawHoldMaxBlocks = 0
+	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+	require.Equal(t, "a gray review of it is open", blocked(false), "0 sets no limit")
+}
