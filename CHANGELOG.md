@@ -20,9 +20,12 @@
     late, or waits for a late submission, leaves a winner-ineligible receipt with reason
     `PAUSED`. It is no fault and no performance count, and the ticket carries no dispatch
     compensation. A record past its deadline is refused as `RECORD_LATE` and leaves none.
+  - An order behind a refused one of its Session in the same batch is still refused as
+    `CONFLICT`, and leaves the same receipt if its Worker is stopped for being late or, from
+    `unbonding_claim_exclusion_height` on, unbonding. Without both rules nothing changes.
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
-    A mainnet genesis has to start with it.
+    A mainnet genesis has to start with it; the stop for late material is optional.
 - **Consensus-breaking: two equal votes of a panel conclude an audit, and a substitute
   decides when there are none.** Pinned wire 28d7c713. No new parameter and no state
   field. All validators change versions at the same height.
