@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"cosmossdk.io/collections"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -136,4 +137,109 @@ func TestEarlyRecordOfAStoppedWorkerExcludesNothing(t *testing.T) {
 	dispatchFixtureHeight(f, start+1)
 	f.hub.pauseReasons = 0
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, record().Status)
+}
+
+// recordRun records orders of one Session in one batch as a Task Builder sends them: each
+// ticket counts on the order before it. The first one is refused for its own signature if
+// spoiled.
+func (f *dispatchFixture) recordRun(t *testing.T, count int, spoiled bool) ([]*types.DispatchEntryV1, []*types.BatchItemResultV1) {
+	t.Helper()
+	entries := make([]*types.DispatchEntryV1, count)
+	items := make([]*types.DispatchRecordEntryV1, count)
+	for i := range entries {
+		entries[i] = f.entry(t, f.signedOrder(t, uint64(i), f.delegateKey), f.hub.builders[0])
+		for _, sticky := range []struct {
+			anchor *uint64
+			run    *uint32
+		}{
+			{&entries[i].WinnerTicket.StickyAnchorSequence, &entries[i].WinnerTicket.StickyRunCount},
+			{&entries[i].Record.StickyAnchorSequence, &entries[i].Record.StickyRunCount},
+		} {
+			*sticky.anchor, *sticky.run = 0, uint32(i+1)
+		}
+		f.resignEntry(t, entries[i])
+		items[i] = dispatchEntryItem(entries[i])
+	}
+	if spoiled {
+		entries[0].SignedOrder.UserSignature[3] ^= 1
+	}
+	response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0], Entries: items})
+	require.NoError(t, err)
+	return entries, response.Results
+}
+
+// An order after a refused one of its Session is refused as such, and its Worker is looked
+// at all the same: one that is stopped, or unbonding, is owed nothing for that ticket either.
+func TestOrdersAfterARefusedOneExcludeCompensationToo(t *testing.T) {
+	const (
+		paused    = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED
+		unbonding = types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_UNBONDING
+	)
+	none := uint64(0)
+	for _, tc := range []struct {
+		name    string
+		rule    bool
+		height  uint64
+		spoiled bool // the first order is refused for another reason
+		change  func(*dispatchFixture)
+		want    types.DispatchWinnerIneligibleReasonV1
+	}{
+		{name: "stopped", rule: true, change: func(f *dispatchFixture) { f.hub.pauseReasons = hubtypes.WorkerPauseReasonTimeout }, want: paused},
+		{name: "stopped, the first refused for its signature", rule: true, spoiled: true, change: func(f *dispatchFixture) { f.hub.pauseReasons = hubtypes.WorkerPauseReasonLateSubmission }, want: paused},
+		{name: "unbonding", height: 1, change: func(f *dispatchFixture) {
+			f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
+		}, want: unbonding},
+		{name: "stopped without the rule", change: func(f *dispatchFixture) { f.hub.pauseReasons = hubtypes.WorkerPauseReasonTimeout }},
+		{name: "unbonding without the rule", change: func(f *dispatchFixture) {
+			f.hub.pauseReasons, f.hub.pendingUnbonding = hubtypes.WorkerPauseReasonUnbonding, 1
+		}},
+		{name: "a Worker that could take it", rule: true, height: 1, spoiled: true, change: func(*dispatchFixture) {}},
+		{name: "a jail alone", rule: true, height: 1, change: func(f *dispatchFixture) { f.hub.pauseReasons = 4 }},
+		{name: "a bond too small, which is a fault", rule: true, height: 1, spoiled: true, change: func(f *dispatchFixture) { f.hub.availableBond = &none }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDispatchFixtureAtHeight(t, claimLimitsFixtureHeight, func(p *types.TaskParamsV1) {
+				if tc.rule {
+					*p = p.WithTimeoutFaultsRecorded()
+				}
+				p.Dispatch.UnbondingClaimExclusionHeight = tc.height
+			})
+			tc.change(f)
+			entries, results := f.recordRun(t, 3, tc.spoiled)
+			require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, results[0].Status)
+			for i := 1; i < len(entries); i++ {
+				require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_REJECTED, results[i].Status)
+				require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT, results[i].RejectCode)
+				receipt, err := f.keeper.DispatchWinnerIneligible.Get(f.ctx, entries[i].Accept.DispatchTicketHash)
+				if tc.want == 0 {
+					require.ErrorIs(t, err, collections.ErrNotFound)
+					continue
+				}
+				require.NoError(t, err)
+				require.EqualValues(t, tc.want, receipt.Reason)
+			}
+			require.Empty(t, f.hub.roleFaults)
+			require.NoError(t, f.keeper.EnsureDispatchInvariant(f.ctx))
+			if err := f.claimAfterDeadline(t, entries[1]); tc.want != 0 {
+				requireNotClaimable(t, f, entries[1], err)
+			} else {
+				requireClaimed(t, f, entries[1], err)
+			}
+		})
+	}
+}
+
+// As with a single order, what stopped the Worker after the deadline excludes nothing.
+func TestLateOrdersAfterARefusedOneKeepTheCompensation(t *testing.T) {
+	f := newDispatchFixtureAtHeight(t, claimLimitsFixtureHeight, func(p *types.TaskParamsV1) { *p = p.WithTimeoutFaultsRecorded() })
+	first := f.entry(t, f.signedOrder(t, 0, f.delegateKey), f.hub.builders[0])
+	second := f.entry(t, f.signedOrder(t, 1, f.delegateKey), f.hub.builders[0])
+	_, deadline := f.i4RecordWindow(t, second)
+	dispatchFixtureHeight(f, deadline+1)
+	f.hub.pauseReasons = hubtypes.WorkerPauseReasonTimeout
+	response, err := NewMsgServerImpl(f.keeper).RecordDispatch(f.ctx, &types.MsgRecordDispatch{SubmitterAddress: f.hub.builders[0],
+		Entries: []*types.DispatchRecordEntryV1{dispatchEntryItem(first), dispatchEntryItem(second)}})
+	require.NoError(t, err)
+	require.Equal(t, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT, response.Results[1].RejectCode)
+	requireClaimed(t, f, second, f.claimAfterDeadline(t, second))
 }

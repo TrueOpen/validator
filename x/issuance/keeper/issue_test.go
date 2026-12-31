@@ -62,6 +62,24 @@ func TestAMintThatIsRefused(t *testing.T) {
 	require.NoError(t, f.mint(f.alice, mintLimit, "IN-1"), "the limit itself")
 }
 
+// TestAMintToTheTreasuryIsEnteredInItsBooks mints to the one module account that has
+// books. The rules of every other mint hold.
+func TestAMintToTheTreasuryIsEnteredInItsBooks(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, f.mint(treasury.String(), mintLimit, "IN-1"))
+	require.Equal(t, mintLimit, f.balance(treasury.String()))
+	require.Equal(t, mintLimit, f.host.credited)
+	require.Equal(t, shared.NewAmount(mintLimit), f.totals().Minted)
+	require.ErrorIs(t, f.mint(treasury.String(), 1, "IN-1"), types.ErrDepositMinted)
+	require.ErrorIs(t, f.mint(treasury.String(), mintLimit+1, "IN-2"), types.ErrMintLimit)
+	f.mustMint(f.alice, mintLimit, "IN-2")
+	require.ErrorIs(t, f.mint(treasury.String(), dailyLimit-2*mintLimit+1, "IN-3"), types.ErrDailyLimit)
+	require.Equal(t, mintLimit, f.host.credited, "only what went to the treasury")
+	_, err := f.k.PauseFor(f.ctx, f.bob, "a payment is in doubt")
+	require.NoError(t, err)
+	require.ErrorIs(t, f.mint(treasury.String(), 1, "IN-3"), types.ErrPaused)
+}
+
 func TestWithoutLimitsNothingIsMinted(t *testing.T) {
 	f := emptyFixture(t)
 	require.NoError(t, f.k.InitGenesis(f.ctx, *types.DefaultGenesis()))

@@ -75,6 +75,7 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 		var identity [32]byte
 		var mutation shared.MutationStatusV1
 		var order *types.TaskOrderV3
+		var behind error // why the Worker of an order behind a refused one could not take it
 		switch branch := entry.Entry.(type) {
 		case *types.DispatchRecordEntryV1_Dispatch:
 			identity, err = dispatchEntryIdentity(batchCtx.ChainID(), branch.Dispatch)
@@ -83,6 +84,9 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 			}
 			order = &branch.Dispatch.SignedOrder.Order
 			if dependency := dispatchBatchDependency(rejectedSequences, *order); dependency != nil {
+				if behind, err = m.k.refusalBehindRejected(sdk.WrapSDKContext(itemCtx), branch.Dispatch, authority, params, height, identity); err != nil {
+					return nil, err
+				}
 				err = dependency
 			} else {
 				mutation, err = m.k.admitDispatchItem(sdk.WrapSDKContext(itemCtx), branch.Dispatch, authority, params, height, identity, uint32(i), req.InputTokensAttestations, bases)
@@ -105,8 +109,12 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 		}
 		result := types.BatchItemResultV1{ItemIndex: uint32(i), ObjectId: bytes.Clone(identity[:]), Status: mutation}
 		if err != nil {
+			refusal := err
+			if behind != nil {
+				refusal = behind
+			}
 			var ineligible *dispatchWinnerIneligibleError
-			if errors.As(err, &ineligible) {
+			if errors.As(refusal, &ineligible) {
 				branch, ok := entry.Entry.(*types.DispatchRecordEntryV1_Dispatch)
 				if !ok {
 					return nil, fmt.Errorf("winner ineligibility outside a dispatch entry")
@@ -193,7 +201,7 @@ func (k Keeper) admitDispatchItem(ctx context.Context, entry *types.DispatchEntr
 	} else if exists {
 		return 0, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_CONFLICT, fmt.Errorf("task is already terminal"))
 	}
-	admission, state, liability, err := k.planDispatchRecord(ctx, entry, authority, params, height, identity)
+	admission, state, liability, err := k.planDispatchRecord(ctx, entry, authority, params, height, identity, false)
 	if err != nil {
 		return 0, err
 	}

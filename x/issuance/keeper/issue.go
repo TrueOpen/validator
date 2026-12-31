@@ -4,7 +4,11 @@ import (
 	"context"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -100,12 +104,20 @@ func (k Keeper) checkNoBridge(ctx context.Context) error {
 	return nil
 }
 
+// treasury is the one module account that a mint may name. x/hub keeps books of it, so
+// create enters the amount there too.
+var treasury = authtypes.NewModuleAddress(hubtypes.TreasuryModuleName)
+
+// The bank does not block these two accounts of modules. Coins minted to them are lost.
+var govAccount, mintAccount = authtypes.NewModuleAddress(govtypes.ModuleName), authtypes.NewModuleAddress(minttypes.ModuleName)
+
 func (k Keeper) recipient(value string) (sdk.AccAddress, error) {
 	address, err := types.ParseAddress("recipient_address", value)
 	if err != nil {
 		return nil, types.ErrInvalidMint.Wrap(err.Error())
 	}
-	if k.deps.Bank.BlockedAddr(address) {
+	blocked := k.deps.Bank.BlockedAddr(address) || address.Equals(govAccount) || address.Equals(mintAccount)
+	if blocked && !address.Equals(treasury) {
 		return nil, types.ErrRecipient.Wrap(value)
 	}
 	return address, nil
@@ -221,10 +233,20 @@ func (k Keeper) create(ctx context.Context, recipient string, amount uint64, tot
 	if err := k.deps.Bank.MintCoins(ctx, types.ModuleName, coins); err != nil {
 		return 0, err
 	}
-	if err := k.deps.Bank.SendCoinsFromModuleToAccount(ctx, types.ModuleName, to, coins); err != nil {
+	if err := k.payOut(ctx, to, amount, coins); err != nil {
 		return 0, err
 	}
 	return seconds, k.CheckSupply(ctx)
+}
+
+func (k Keeper) payOut(ctx context.Context, to sdk.AccAddress, amount uint64, coins sdk.Coins) error {
+	if !to.Equals(treasury) {
+		return k.deps.Bank.SendCoinsFromModuleToAccount(ctx, types.ModuleName, to, coins)
+	}
+	if err := k.deps.Bank.SendCoinsFromModuleToModule(ctx, types.ModuleName, hubtypes.TreasuryModuleName, coins); err != nil {
+		return err
+	}
+	return k.deps.Hub.CreditTreasuryMint(ctx, amount)
 }
 
 // PauseFor stops every mint and remint. Doing it twice keeps the first member and reason.
