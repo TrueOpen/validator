@@ -178,6 +178,9 @@
 - **A mainnet has one fee.** The check of a mainnet genesis refuses a `routing_fee_bps` or
   `model_revenue_bps` other than 0. The network fee, `maintenance_rate_bps`, comes out of
   what a node earns and stays a parameter of the genesis and of governance.
+- **A mainnet genesis gives five days to fix a failing end-block step.** The check refuses a
+  `max_end_block_step_failure_seconds` below 432000. At zero, the default, the chain stops
+  after 100 failing blocks. The values of a mainnet that a genesis seed fills in have it.
 
 - **Mint and burn of `uusdc` (`x/issuance`).** The members of custody account 1 mint to
   any address against a deposit reference, which counts once. A mint above `mint_limit`,
@@ -190,6 +193,10 @@
   wait. Both limits are 0 by default, which allows no mint, and the genesis of a mainnet
   must set them. A chain with a bridge route neither mints nor burns here. The supply is
   checked against the records in every block.
+- **A mint can fund the treasury.** The recipient of a mint may be the account of the
+  treasury, and the books of the treasury then get the amount too. A mainnet starts
+  without coins and had no way to fill it. The limits, the approvals and the pause of a
+  mint hold. Every other module account is refused, now also those of `gov` and `mint`.
 
 - **A Worker's compensation claim carries no fee.** `MsgClaimDispatchCompensation` joins
   the V1 protocol messages exempt from the fee, as the Builder's rebuttal already is: it
