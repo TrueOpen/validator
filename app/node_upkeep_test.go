@@ -248,6 +248,21 @@ func TestARenewalSizedBeforeAPoolOpens(t *testing.T) {
 	require.Zero(t, c.quotaUsed(c.worker))
 }
 
+// failingUpkeep fails with something else than too little gas.
+type failingUpkeep struct{ txPolicyHub }
+
+func (failingUpkeep) ModelSupportRenewalDue(context.Context, *hubtypes.MsgBatchConfirmModelSupport) bool {
+	panic("not for want of gas")
+}
+
+// Only running out of gas is a no. Any other panic is passed on.
+func TestTryingAnUpkeepMessageHidesNoOtherPanic(t *testing.T) {
+	c := newV1RenewalChain(t, 1)
+	require.PanicsWithValue(t, "not for want of gas", func() {
+		upkeepDue(c.ctx, c.app.TaskKeeper, failingUpkeep{c.app.txPolicy.hub}, c.message(c.worker, c.worker))
+	})
+}
+
 // Nodes that keep up their support at the same time do not keep challenges out of the mempool.
 func TestPoolCountsUpkeepApart(t *testing.T) {
 	pool, _, at := poolFixture(t)

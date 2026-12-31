@@ -18,6 +18,7 @@ import (
 func TestPanicsAreCaughtInOnePlace(t *testing.T) {
 	allowed := map[string]bool{
 		"app/governance_failure_text.go":              true, // raises every one again
+		"app/node_upkeep.go":                          true, // only out of gas
 		"internal/blockstep/blockstep.go":             true,
 		"x/timelock/keeper/execute.go":                true, // only out of gas
 		"x/task/keeper/dispatch_challenge_runtime.go": true, // only out of gas

@@ -369,13 +369,6 @@ type dispatchClaimState interface {
 	WorkerServicePauseDue(ctx context.Context, msg *tasktypes.MsgSetWorkerServicePause) bool
 }
 
-// nodeUpkeepState is what x/hub knows of the messages a node keeps its own standing with.
-type nodeUpkeepState interface {
-	ModelSupportRenewalDue(ctx context.Context, msg *hubtypes.MsgBatchConfirmModelSupport) bool
-	ModelSupportWithdrawalDue(ctx context.Context, windows hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgWithdrawModelSupport) bool
-	VerifierReactivationDue(ctx context.Context, windows hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgReactivateVerifier) bool
-}
-
 // freeOnlyWhenDue checks a compensation claim, and a request to stop or resume the orders of a
 // Worker, before it goes without a fee: it is alone in its transaction, and the chain would
 // carry it out at the height of ctx. One that is refused or changes nothing needs a fee. Any
@@ -397,41 +390,6 @@ func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
 		return ok && len(msgs) == 1 && feeTx.GetGas() >= minFreeClaimGas && feeTx.GetGas() <= maxGas && due()
 	}
 	return true
-}
-
-// isUpkeepMsg names the messages a node keeps its own standing with: the renewal and the
-// withdrawal of its model support, and a Checker's return after a suspension.
-func isUpkeepMsg(msg sdk.Msg) bool {
-	switch msg.(type) {
-	case *hubtypes.MsgBatchConfirmModelSupport, *hubtypes.MsgWithdrawModelSupport, *hubtypes.MsgReactivateVerifier:
-		return true
-	}
-	return false
-}
-
-// upkeepDue reports whether the chain would carry out an upkeep message now and it would change
-// something. Only then does it go without a fee. It runs the message in a cache with the gas the
-// transaction has left, so it costs a node no more than the message itself.
-func upkeepDue(ctx sdk.Context, windows hubtypes.TaskSafetyWindowProvider, node nodeUpkeepState, msg sdk.Msg) (due bool) {
-	defer func() {
-		switch failure := recover().(type) {
-		case nil:
-		case storetypes.ErrorOutOfGas, storetypes.ErrorGasOverflow:
-			due = false
-		default:
-			panic(failure)
-		}
-	}()
-	at := policyContext(ctx).WithGasMeter(storetypes.NewGasMeter(ctx.GasMeter().GasRemaining()))
-	switch msg := msg.(type) {
-	case *hubtypes.MsgBatchConfirmModelSupport:
-		return node.ModelSupportRenewalDue(at, msg)
-	case *hubtypes.MsgWithdrawModelSupport:
-		return node.ModelSupportWithdrawalDue(at, windows, msg)
-	case *hubtypes.MsgReactivateVerifier:
-		return node.VerifierReactivationDue(at, windows, msg)
-	}
-	return false
 }
 
 // upkeepHolder names the allowance of the upkeep messages of the node behind signer. It has the
