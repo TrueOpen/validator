@@ -52,6 +52,15 @@ func (k Keeper) CreditGovernanceDepositResidual(ctx context.Context, amount uint
 	return k.addTreasuryInflow(ctx, 0, amount, height)
 }
 
+// CreditTreasuryMint enters in TreasuryState the coins that x/issuance minted to the
+// treasury account. It is not a public Msg entry.
+func (k Keeper) CreditTreasuryMint(ctx context.Context, amount uint64) error {
+	if amount == 0 {
+		return fmt.Errorf("a mint to the treasury must be positive")
+	}
+	return k.addTreasuryInflow(ctx, 0, amount, 0)
+}
+
 func (k Keeper) getOrInitTreasuryState(ctx context.Context) (types.TreasuryState, error) {
 	state, err := k.Treasury.Get(ctx)
 	if err == nil {

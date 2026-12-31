@@ -14,7 +14,10 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte) (dispatchOrderAdmission, types.DispatchRecordState, hubtypes.FrozenFactLiabilityRequest, error) {
+// planDispatchRecord checks an entry against the state it would be recorded in. With
+// afterRejected, for an order behind a refused one of its Session, it leaves out what
+// counts on that one, and the plan is not to be applied.
+func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte, afterRejected bool) (dispatchOrderAdmission, types.DispatchRecordState, hubtypes.FrozenFactLiabilityRequest, error) {
 	var state types.DispatchRecordState
 	var liability hubtypes.FrozenFactLiabilityRequest
 	builder := authority.Binding.OperatorAddress
@@ -40,7 +43,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err := validateDispatchRecordStructure(record, ticket, ticketHash, params.Dispatch.MaxSkips, dispatchWalkRule(params.Dispatch.FullWalkHeight, order.EarliestSubmitHeight)); err != nil {
 		return admission, state, liability, err
 	}
-	if err := validateDispatchSticky(admission.stream, order, ticket, params.Dispatch); err != nil {
+	if err := validateDispatchSticky(admission.stream, order, ticket, params.Dispatch); err != nil && !(afterRejected && stickyMismatch(err)) {
 		return admission, state, liability, err
 	}
 	pool, err := k.validateDispatchVrf(ctx, admission, ticket)
@@ -91,8 +94,10 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if height > sessionParams.Dispatch.AcceptExpiryHeight(accept.AcceptHeight, deadline) {
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, fmt.Errorf("the accept has expired"))
 	}
-	if err := k.requireUnusedDispatchSequence(ctx, admission); err != nil {
-		return admission, state, liability, err
+	if !afterRejected {
+		if err := k.requireUnusedDispatchSequence(ctx, admission); err != nil {
+			return admission, state, liability, err
+		}
 	}
 	fee, err := shared.ParseAmount(order.MaxFee)
 	if err != nil {
