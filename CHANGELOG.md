@@ -11,7 +11,8 @@
     `freeze_min_seconds` if one was looked into, and at once if all were withdrawn.
   - Material that was registered in time and that Verifiers report they cannot have freezes
     nothing by itself: the recheck holds the orders it picks, the others are paid. The first
-    of the picked orders that also ends without its material freezes the Worker. While a
+    of the picked orders that also ends without its material freezes the Worker, if nothing
+    was registered or two seats reported it outside an outage. While a
     recheck is open the Worker can neither stop its orders nor take out bond.
   - Orders have a pay status of their own. A Worker with something ready waits in one
     payment queue and is paid at the end of the block. A refund that cannot be paid out
@@ -105,7 +106,9 @@
   - An order behind a refused one of its Session in the same batch is still refused as
     `CONFLICT`, and leaves the same receipt if its Worker is stopped for being late or, from
     `unbonding_claim_exclusion_height` on, unbonding, or if its Worker is at
-    `freeze_inflight_cap`. Without these rules nothing changes.
+    `freeze_inflight_cap`. So does one that comes in a later transaction and is refused as
+    `STICKY_MISMATCH` or `SEQUENCE_NOT_NEXT`, which stays the answer. Without these rules
+    nothing changes.
   - The rule needs `late_unsubmitted_rule` 1 with every consequence at zero, the
     stop also `material_lock_rule` 1. The rule cannot be set back.
     A mainnet genesis has to start with it; the stop for late material is optional.
@@ -283,6 +286,9 @@
   `CONVICTION` case is about, with their orders, as its contract says. They were left
   out. Query only.
 
+- **The queries of `x/issuance` answer over REST.** The service was missing from the list
+  of public REST services, so every successful request under `/TrueOpen/issuance/v1/`
+  ended in an internal error. gRPC was not affected. No change of state.
 - **A mint can fund the treasury.** The recipient of a mint may be the account of the
   treasury, and the books of the treasury then get the amount too. A mainnet starts
   without coins and had no way to fill it. The limits, the approvals and the pause of a
