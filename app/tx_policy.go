@@ -191,10 +191,11 @@ func (d *txPolicyDecorator) enforce(ctx sdk.Context, tx sdk.Tx, simulate bool, p
 			return ctx, err
 		}
 		if free {
-			if !standing.upkeep { // withoutFee booked it
-				if err := d.bookFree(ctx, standing, charge, gas); err != nil {
-					return ctx, err
-				}
+			if err := d.bookFree(ctx, standing, charge, gas); err != nil {
+				return ctx, err
+			}
+			if standing.upkeep {
+				ctx = withUpkeepCheck(ctx, upkeepCheck{node: d.hub, windows: d.task, holder: standing.holder, refusal: d.requireFee(ctx, gas, fee, params)})
 			}
 			if charge != nil {
 				ctx = shared.WithTxOutcome(ctx.WithValue(quotaChargeKey{}, charge), &charge.outcome)
@@ -460,28 +461,10 @@ func (d *txPolicyDecorator) withoutFee(ctx sdk.Context, tx sdk.Tx, gas uint64, s
 	if standing.duty != "" {
 		return nil, true, nil
 	}
-	if standing.quota == 0 || standing.disabled {
+	if standing.quota == 0 || standing.disabled || (standing.upkeep && gas < minFreeClaimGas) {
 		return nil, false, nil
 	}
 	at := policyContext(ctx)
-	if standing.upkeep {
-		// The message is tried last: not without allowance, nor while the mempool has no place.
-		if gas < minFreeClaimGas {
-			return nil, false, nil
-		}
-		cacheCtx, write := at.CacheContext()
-		if charged, err := d.hub.ChargeProtocolQuota(cacheCtx, params, standing.quota, standing.holder, gas); err != nil || !charged {
-			return nil, false, err
-		}
-		if err := d.bookFree(ctx, standing, nil, gas); err != nil {
-			return nil, false, err
-		}
-		if !upkeepDue(ctx, d.task, d.hub, tx.GetMsgs()[0]) {
-			return nil, false, nil
-		}
-		write()
-		return &quotaCharge{params: params, kind: standing.quota, holder: standing.holder, gas: gas}, true, nil
-	}
 	charged, err := d.hub.ChargeProtocolQuota(at, params, standing.quota, standing.holder, gas)
 	if err != nil {
 		return nil, false, err

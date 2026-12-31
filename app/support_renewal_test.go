@@ -94,10 +94,17 @@ func (c *renewalChain) message(sender feeExemptKey, nodes ...feeExemptKey) *hubt
 	return msg
 }
 
-// admit runs the ante handler and keeps nothing.
+// admit runs the ante handler and keeps nothing, not even the counts of the mempool.
 func (c *renewalChain) admit(ctx sdk.Context, sender feeExemptKey, fee sdk.Coins, gas uint64, msgs ...sdk.Msg) error {
+	c.app.txPolicy.pool.reset(0)
 	cacheCtx, _ := ctx.CacheContext()
-	_, err := c.app.AnteHandler()(cacheCtx, signFeeExemptTx(c.t, c.app, cacheCtx, sender, fee, gas, msgs...), false)
+	return c.send(cacheCtx, signFeeExemptTx(c.t, c.app, cacheCtx, sender, fee, gas, msgs...))
+}
+
+// send runs the ante handler on what is in the mempool.
+func (c *renewalChain) send(ctx sdk.Context, tx sdk.Tx) error {
+	cacheCtx, _ := ctx.CacheContext()
+	_, err := c.app.AnteHandler()(cacheCtx, tx, false)
 	return err
 }
 

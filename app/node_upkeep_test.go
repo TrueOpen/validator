@@ -4,9 +4,12 @@ import (
 	"context"
 	"testing"
 
+	sdkmath "cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+	"github.com/cosmos/cosmos-sdk/types/tx/signing"
+	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -171,8 +174,97 @@ func TestTryingAnUpkeepMessageIsBounded(t *testing.T) {
 		_, err := c.app.txPolicy.pool.admitUpkeep(mempool, c.upkeepOf(c.worker), 1)
 		require.NoError(t, err)
 	}
-	require.ErrorIs(t, c.admit(mempool, c.worker, nil, 450_000, c.message(c.worker, c.worker)), sdkerrors.ErrMempoolIsFull)
+	require.ErrorIs(t, c.send(mempool, signFeeExemptTx(t, c.app, mempool, c.worker, nil, 450_000, c.message(c.worker, c.worker))), sdkerrors.ErrMempoolIsFull)
 	require.Zero(t, hub.tries, "without a place in the mempool")
+}
+
+// triedWhileOff is triedUpkeep for the older path.
+type triedWhileOff struct {
+	v1FeeExemptionState
+	tries int
+}
+
+func (h *triedWhileOff) ModelSupportRenewalDue(ctx context.Context, msg *hubtypes.MsgBatchConfirmModelSupport) bool {
+	h.tries++
+	return h.v1FeeExemptionState.ModelSupportRenewalDue(ctx, msg)
+}
+
+// upkeepPaths runs a test with the transaction policy on and off. tries is how often a renewal
+// was tried.
+func upkeepPaths(t *testing.T, test func(t *testing.T, c *renewalChain, mempool func() sdk.Context, tries func() int)) {
+	t.Run("policy on", func(t *testing.T) {
+		c := newV1RenewalChain(t, 2)
+		hub := &triedUpkeep{txPolicyHub: c.app.txPolicy.hub}
+		c.app.txPolicy.hub = hub
+		test(t, c, c.mempool, func() int { return hub.tries })
+	})
+	t.Run("policy off", func(t *testing.T) {
+		c := newV1RenewalChain(t, 2)
+		require.NoError(t, c.app.HubKeeper.TxPolicyRecord.Set(c.ctx, hubtypes.TxPolicyState{Version: 2}))
+		hub := &triedWhileOff{v1FeeExemptionState: c.app.v1FeeExemption.hub}
+		c.app.v1FeeExemption.hub = hub
+		price := sdk.NewDecCoins(sdk.NewDecCoinFromDec(c.app.HubKeeper.GetHubParams(c.ctx).BusinessDenom, sdkmath.LegacyMustNewDecFromStr("0.005")))
+		test(t, c, func() sdk.Context { return c.mempool().WithMinGasPrices(price) }, func() int { return hub.tries })
+	})
+}
+
+// A message is tried only once its signature is verified, and a wrong one changes nothing for
+// the node it names.
+func TestAnUpkeepMessageWithAWrongSignatureIsNotTried(t *testing.T) {
+	const gas = uint64(600_000)
+	upkeepPaths(t, func(t *testing.T, c *renewalChain, mempool func() sdk.Context, tries func() int) {
+		tx := signFeeExemptTx(t, c.app, c.ctx, c.worker, nil, gas, c.message(c.worker, c.worker))
+		signatures, err := tx.(authsigning.SigVerifiableTx).GetSignaturesV2()
+		require.NoError(t, err)
+		signature := *signatures[0].Data.(*signing.SingleSignatureData)
+		signature.Signature = append([]byte(nil), signature.Signature...)
+		signature.Signature[10] ^= 1
+		signatures[0].Data = &signature
+		builder, err := c.app.TxConfig().WrapTxBuilder(tx)
+		require.NoError(t, err)
+		require.NoError(t, builder.SetSignatures(signatures...))
+		for range 20 {
+			require.ErrorIs(t, c.send(mempool(), builder.GetTx()), sdkerrors.ErrUnauthorized)
+		}
+		require.ErrorIs(t, c.send(c.ctx, builder.GetTx()), sdkerrors.ErrUnauthorized)
+		require.Zero(t, tries())
+		require.Zero(t, c.quotaUsed(c.worker))
+
+		require.NoError(t, c.send(mempool(), signFeeExemptTx(t, c.app, c.ctx, c.worker, nil, gas, c.message(c.worker, c.worker))))
+		require.Equal(t, 1, tries())
+	})
+}
+
+// A node may send two messages without effect in a block. Then it waits for the next one. Other
+// nodes, blocks and what is checked again are not concerned.
+func TestUpkeepWithoutEffectIsLimitedInABlock(t *testing.T) {
+	const gas = uint64(600_000)
+	upkeepPaths(t, func(t *testing.T, c *renewalChain, mempool func() sdk.Context, tries func() int) {
+		foreign := func() sdk.Tx {
+			return signFeeExemptTx(t, c.app, c.ctx, c.worker, nil, gas, c.message(c.worker, c.checker))
+		}
+		own := func(node feeExemptKey) sdk.Tx {
+			return signFeeExemptTx(t, c.app, c.ctx, node, nil, gas, c.message(node, node))
+		}
+		for range 5 {
+			require.ErrorIs(t, c.send(mempool().WithIsReCheckTx(true), foreign()), sdkerrors.ErrInsufficientFee)
+		}
+		before := tries()
+		for i := range 20 {
+			want := sdkerrors.ErrInsufficientFee
+			if i >= poolRefusedUpkeep {
+				want = sdkerrors.ErrMempoolIsFull
+			}
+			require.ErrorIs(t, c.send(mempool(), foreign()), want)
+		}
+		require.Equal(t, poolRefusedUpkeep, tries()-before)
+		require.ErrorIs(t, c.send(mempool(), own(c.worker)), sdkerrors.ErrMempoolIsFull, "try again later")
+		require.NoError(t, c.send(mempool(), own(c.checker)), "another node")
+		require.Zero(t, c.quotaUsed(c.worker))
+
+		c.skip(1)
+		require.NoError(t, c.send(mempool(), own(c.worker)), "in the next block")
+	})
 }
 
 // Failed renewals can use up the allowance of the other two messages. A node without money then

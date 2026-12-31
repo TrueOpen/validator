@@ -201,7 +201,13 @@ func sdkFeeCheck(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error)
 }
 
 func (f *feeExemptFixture) run(ctx sdk.Context, tx sdk.Tx, simulate bool) error {
-	_, err := f.dec.AnteHandle(ctx, tx, simulate, sdkFeeCheck)
+	_, err := f.dec.AnteHandle(ctx, tx, simulate, func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
+		if ctx, err := sdkFeeCheck(ctx, tx, simulate); err != nil {
+			return ctx, err
+		}
+		pool := newTxPolicyPool(nil, nil, nil) // no limit here
+		return upkeepDecorator{pool: pool}.AnteHandle(ctx, tx, simulate, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil })
+	})
 	return err
 }
 
