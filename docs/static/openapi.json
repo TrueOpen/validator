@@ -9509,6 +9509,229 @@
       },
       "type": "object"
     },
+    "task.v1.PendingCheatEffectKindV1": {
+      "default": "PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED",
+      "description": "PendingCheatEffectKindV1 is what a pending effect was created for.\n\n - PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED: Never written.\n - PENDING_CHEAT_EFFECT_KIND_V1_CHEAT: A confirmed cheat: the transition ladder (or the ZK first-offence rule).\n - PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED: Audit material never delivered (WORKER_MATERIAL_EXPIRED): 50%, then 100%\nand a tombstone within the rolling window.\n - PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION: Two signed outputs of one task.\n - PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION: One ticket both accepted and rejected.\n - PENDING_CHEAT_EFFECT_KIND_V1_INFER_TIMEOUT: An accepted order without a result.",
+      "enum": [
+        "PENDING_CHEAT_EFFECT_KIND_V1_UNSPECIFIED",
+        "PENDING_CHEAT_EFFECT_KIND_V1_CHEAT",
+        "PENDING_CHEAT_EFFECT_KIND_V1_MATERIAL_EXPIRED",
+        "PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION",
+        "PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION",
+        "PENDING_CHEAT_EFFECT_KIND_V1_INFER_TIMEOUT"
+      ],
+      "type": "string"
+    },
+    "task.v1.PendingCheatEffectState": {
+      "description": "PendingCheatEffectState is a confirmed cheat or an undelivered material\nwhose bond slash, batch forfeiture and tombstone wait for the end of the\n24-hour publication window (key effect_id). The dispatch pause is in force\nfrom confirmed_height.",
+      "properties": {
+        "act_height": {
+          "description": "A height the act is not older than, zero when it is not known. Two effects of one\nstep belong to the same offence when the act of the later one is not later than\nthe confirmation of the earlier one. The bond pays for an offence once.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "batch_hold_applied": {
+          "description": "The effect holds the trigger batch (pending_cheat_hold_count was raised).",
+          "type": "boolean"
+        },
+        "brake_period": {
+          "description": "Brake period of the model the effect counts in (CHEAT only).",
+          "format": "uint64",
+          "type": "string"
+        },
+        "brake_released": {
+          "description": "The brake of brake_period was released with the apply decision for this\neffect: the brake no longer freezes it.",
+          "type": "boolean"
+        },
+        "brake_withheld": {
+          "type": "boolean"
+        },
+        "confirmed_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "conviction_evidence_sha256": {
+          "description": "SHA-256 of the public conviction evidence package; empty when none.",
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "effect_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "effect_kind": {
+          "$ref": "#/definitions/task.v1.PendingCheatEffectKindV1"
+        },
+        "execute_at_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "executing": {
+          "description": "Fields 35-38 are written only under freeze_rule 1 (v1_freeze.proto). Under it\nnothing that was paid is taken back, and fixed_amount, lock_reduced and\nlock_released stay unset: the bond is slashed by slash_bps when it is executed, and\nthe penalty holds the whole bond until then. A failed execution is tried again\nwithout governance, until params 237 is over.\nWorkerForfeitState carries it out. It cannot be cancelled, held, applied or\nextended any more.",
+          "type": "boolean"
+        },
+        "execution_failed": {
+          "description": "Executing the effect failed; it is frozen until governance applies or\ncancels it. Unset under freeze_rule 1, see execution_failures.",
+          "type": "boolean"
+        },
+        "execution_failures": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "extended": {
+          "type": "boolean"
+        },
+        "fixed_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Fields 26-32 are written only while withdraw_hold_max_blocks is positive.\nSlash fixed at confirmation. Taking back a paid trigger batch comes on top."
+        },
+        "held_by_address": {
+          "type": "string"
+        },
+        "hold_used": {
+          "description": "A hold can be set once, and extended once.",
+          "type": "boolean"
+        },
+        "incident_ids": {
+          "description": "The sporadic hits that confirmed the cheat, ascending.",
+          "items": {
+            "format": "uint64",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "is_zk_deterministic": {
+          "type": "boolean"
+        },
+        "jail_blocks": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "keep_batch": {
+          "description": "Executing the effect leaves the trigger batch alone: it is neither held nor\nforfeited (MATERIAL_EXPIRED under late_unsubmitted_rule 1 only).",
+          "type": "boolean"
+        },
+        "lock_reduced": {
+          "description": "The effect no longer holds more of the bond than fixed_amount.",
+          "type": "boolean"
+        },
+        "lock_released": {
+          "description": "The effect holds nothing any more and waits for governance.",
+          "type": "boolean"
+        },
+        "manual_hold": {
+          "type": "boolean"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "next_attempt_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "reward_day": {
+          "description": "UTC day whose reward the fault costs; zero when it is not known, and then no\nreward is taken. Only for the kinds 3-5.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "routing_fee_payee": {
+          "type": "string"
+        },
+        "slash_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "tier": {
+          "description": "Ladder step (CHEAT) or undelivered-material count (MATERIAL_EXPIRED).",
+          "format": "int64",
+          "type": "integer"
+        },
+        "tombstone": {
+          "type": "boolean"
+        },
+        "trigger_period": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "trigger_task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "unpaid_gas_reimbursements": {
+          "$ref": "#/definitions/shared.v1.Amount"
+        },
+        "unpaid_routing_fee": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Routing fee the refund of the trigger task left unpaid, and its payee."
+        },
+        "waiting_since_height": {
+          "description": "Height the hold, freeze or failed execution began, and who set a hold.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.PendingPenaltyKindV1": {
+      "default": "PENDING_PENALTY_KIND_V1_UNSPECIFIED",
+      "description": "PendingPenaltyKindV1 says whose penalty it is. The numbers are those of\ncustody.v1.CustodyPenaltyKind.\n\n - PENDING_PENALTY_KIND_V1_UNSPECIFIED: In a list: both kinds.\n - PENDING_PENALTY_KIND_V1_WORKER: A GPU node: MsgResolvePendingCheatEffect.\n - PENDING_PENALTY_KIND_V1_VERIFIER: A Verifier: MsgResolveVerifierPenalty.",
+      "enum": [
+        "PENDING_PENALTY_KIND_V1_UNSPECIFIED",
+        "PENDING_PENALTY_KIND_V1_WORKER",
+        "PENDING_PENALTY_KIND_V1_VERIFIER"
+      ],
+      "type": "string"
+    },
+    "task.v1.PendingPenaltyV1": {
+      "description": "PendingPenaltyV1 is a penalty that is not carried out yet, also one that is held.",
+      "properties": {
+        "hits": {
+          "description": "WORKER: the sporadic hits of worker.incident_ids, with the orders they come from.\nOnly PendingPenalty fills it in.",
+          "items": {
+            "$ref": "#/definitions/task.v1.SporadicHitEntryV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/definitions/task.v1.PendingPenaltyKindV1"
+        },
+        "operator_address": {
+          "type": "string"
+        },
+        "penalty_id": {
+          "description": "Unique within the kind only: effect_id or penalty_id.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "verifier": {
+          "$ref": "#/definitions/task.v1.V1VerifierPendingPenaltyState"
+        },
+        "wait_end_height": {
+          "description": "Height a hold, or the time to carry the penalty out, ends at. Zero while neither\nruns, or without a limit. It has passed while the chain still tries. With\nworker.executing nobody can decide on it any more.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker": {
+          "$ref": "#/definitions/task.v1.PendingCheatEffectState",
+          "description": "The one of the kind is set."
+        }
+      },
+      "type": "object"
+    },
     "task.v1.PendingSessionKeyChangeV1": {
       "description": "PendingSessionKeyChangeV1 defines the canonical PendingSessionKeyChangeV1 fields.",
       "properties": {
@@ -9971,6 +10194,37 @@
       "properties": {
         "count": {
           "$ref": "#/definitions/task.v1.PenaltyHoldCountState"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryPendingPenaltiesResponse": {
+      "description": "QueryPendingPenaltiesResponse returns the penalties, ascending by kind and\npenalty_id.",
+      "properties": {
+        "next_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "next_kind": {
+          "description": "Pass as start_after_kind and start_after_id for the next page; unset on the last one.\nThe kind is the number of a PendingPenaltyKindV1, which every encoding takes back.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "penalties": {
+          "items": {
+            "$ref": "#/definitions/task.v1.PendingPenaltyV1",
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryPendingPenaltyResponse": {
+      "description": "QueryPendingPenaltyResponse returns the penalty.",
+      "properties": {
+        "penalty": {
+          "$ref": "#/definitions/task.v1.PendingPenaltyV1"
         }
       },
       "type": "object"
@@ -14389,6 +14643,88 @@
         "V1_SAMPLE_VERDICT_V1_HARD_REJECT"
       ],
       "type": "string"
+    },
+    "task.v1.V1VerifierFaultKindV1": {
+      "default": "V1_VERIFIER_FAULT_KIND_V1_UNSPECIFIED",
+      "description": "V1VerifierFaultKindV1 names a Verifier fault.\n\n - V1_VERIFIER_FAULT_KIND_V1_UNSPECIFIED: Never written.\n - V1_VERIFIER_FAULT_KIND_V1_MISS: A seat not committed by its commit deadline, or a false material report.\n - V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS: A commit not revealed, counted as a miss (R3-01 (c), R4-1).\n - V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG: A commit not revealed on a task whose other reveals deviated or\ndisagreed (R3-01 (b)): 20% and seven days, never more.\n - V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE: A revealed wrong vote, found against the reference group or the two\nreference members of a reference-majority panel.",
+      "enum": [
+        "V1_VERIFIER_FAULT_KIND_V1_UNSPECIFIED",
+        "V1_VERIFIER_FAULT_KIND_V1_MISS",
+        "V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS",
+        "V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG",
+        "V1_VERIFIER_FAULT_KIND_V1_WRONG_VOTE"
+      ],
+      "type": "string"
+    },
+    "task.v1.V1VerifierPendingPenaltyState": {
+      "description": "V1VerifierPendingPenaltyState is a Verifier slash waiting out the\npublication window (key penalty_id). The suspension it comes with is\nalready in force.",
+      "properties": {
+        "created_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "execute_at_height": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "extended": {
+          "type": "boolean"
+        },
+        "failed_attempts": {
+          "description": "Executions that failed; past V1VerifierPenaltyMaxAttempts the penalty is\nheld for governance.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "fixed_amount": {
+          "$ref": "#/definitions/shared.v1.Amount",
+          "description": "Fields 11-17 are written only while VerificationParamsV1.withdraw_hold_max_blocks\nis positive. They mean what fields 26-32 of PendingCheatEffectState do."
+        },
+        "held_by_address": {
+          "type": "string"
+        },
+        "hold_used": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/task.v1.V1VerifierFaultKindV1"
+        },
+        "lock_reduced": {
+          "type": "boolean"
+        },
+        "lock_released": {
+          "type": "boolean"
+        },
+        "manual_hold": {
+          "description": "Frozen by the review authority or x/gov: it waits for a governance\ndecision and does not execute at execute_at_height.",
+          "type": "boolean"
+        },
+        "penalty_id": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "slash_bps": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "tombstone": {
+          "type": "boolean"
+        },
+        "verifier": {
+          "type": "string"
+        },
+        "waiting_since_height": {
+          "format": "uint64",
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "task.v1.V1VerifierTaskEntryV1": {
       "description": "V1VerifierTaskEntryV1 is one V1 task not concluded that the Verifier is\nbound to.",
@@ -19989,6 +20325,117 @@
           }
         },
         "summary": "PenaltyHoldCount returns how many holds of an account ran out undecided.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/pending_penalties": {
+      "get": {
+        "operationId": "Query_PendingPenalties",
+        "parameters": [
+          {
+            "default": "PENDING_PENALTY_KIND_V1_UNSPECIFIED",
+            "description": "A REST query string takes it by its number.\n\n - PENDING_PENALTY_KIND_V1_UNSPECIFIED: In a list: both kinds.\n - PENDING_PENALTY_KIND_V1_WORKER: A GPU node: MsgResolvePendingCheatEffect.\n - PENDING_PENALTY_KIND_V1_VERIFIER: A Verifier: MsgResolveVerifierPenalty.",
+            "enum": [
+              "PENDING_PENALTY_KIND_V1_UNSPECIFIED",
+              "PENDING_PENALTY_KIND_V1_WORKER",
+              "PENDING_PENALTY_KIND_V1_VERIFIER"
+            ],
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Empty: every operator.",
+            "in": "query",
+            "name": "operator_address",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "Last penalty of the previous page; both unset for the first page.",
+            "format": "int64",
+            "in": "query",
+            "name": "start_after_kind",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "format": "uint64",
+            "in": "query",
+            "name": "start_after_id",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "format": "int64",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryPendingPenaltiesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PendingPenalties returns the penalties that are not carried out yet, of a kind or an\noperator.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/pending_penalty/{kind}/{penalty_id}": {
+      "get": {
+        "operationId": "Query_PendingPenalty",
+        "parameters": [
+          {
+            "description": "Not UNSPECIFIED.",
+            "enum": [
+              "PENDING_PENALTY_KIND_V1_UNSPECIFIED",
+              "PENDING_PENALTY_KIND_V1_WORKER",
+              "PENDING_PENALTY_KIND_V1_VERIFIER"
+            ],
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "format": "uint64",
+            "in": "path",
+            "name": "penalty_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryPendingPenaltyResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "PendingPenalty returns one penalty that is not carried out yet. NotFound after it was\ncarried out or withdrawn; the events say which.",
         "tags": [
           "Query"
         ]

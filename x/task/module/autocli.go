@@ -128,6 +128,17 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Short:          "Lists the orders of a review case (--undecided-only, --start-after, --limit)",
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "case_id"}},
 				},
+				{
+					RpcMethod:      "PendingPenalty",
+					Use:            "pending-penalty [kind] [penalty-id]",
+					Short:          "Shows one penalty, of a worker or a verifier, that is not carried out yet",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "kind"}, {ProtoField: "penalty_id"}},
+				},
+				{
+					RpcMethod: "PendingPenalties",
+					Use:       "pending-penalties",
+					Short:     "Lists the penalties that are not carried out yet (--kind, --operator-address, --start-after-kind, --start-after-id, --limit)",
+				},
 				// Rules that this version does not have.
 				{RpcMethod: "QuotaOvercharge", Skip: true},
 				{RpcMethod: "WorkerRefusedReceipts", Skip: true},

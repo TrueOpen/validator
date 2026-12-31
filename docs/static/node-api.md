@@ -2,7 +2,7 @@
 
 > Generated from the current branch protobuf FileDescriptorSet by `scripts/generate_node_api_doc.go`. The descriptor is the authority for registered Msg and Query methods; blocked or internal-only methods are intentionally absent.
 
-> Scope: 233 registered `hub.v1` and `task.v1` Msg/Query RPCs.
+> Scope: 235 registered `hub.v1` and `task.v1` Msg/Query RPCs.
 
 ## 1. Client contract
 
@@ -213,6 +213,8 @@ The table below lists every custom module RPC in this version. Msg methods are b
 | `task` | `Query` | [`OrderSequence`](#rpc-task-ordersequence) | `/TrueOpen/task/v1/session/{session_id}/order/{order_sequence}` |
 | `task` | `Query` | [`Params`](#rpc-task-params) | `/TrueOpen/task/v1/params` |
 | `task` | `Query` | [`PenaltyHoldCount`](#rpc-task-penaltyholdcount) | `/TrueOpen/task/v1/penalty_hold_count/{authority_address}` |
+| `task` | `Query` | [`PendingPenalties`](#rpc-task-pendingpenalties) | `/TrueOpen/task/v1/pending_penalties` |
+| `task` | `Query` | [`PendingPenalty`](#rpc-task-pendingpenalty) | `/TrueOpen/task/v1/pending_penalty/{kind}/{penalty_id}` |
 | `task` | `Query` | [`QuotaOvercharge`](#rpc-task-quotaovercharge) | `/TrueOpen/task/v1/quota_overcharge/{task_id}` |
 | `task` | `Query` | [`RecheckOrder`](#rpc-task-recheckorder) | `/TrueOpen/task/v1/task/{task_id}/recheck` |
 | `task` | `Query` | [`ResultReceipt`](#rpc-task-resultreceipt) | `/TrueOpen/task/v1/task/{task_id}/result_receipt/{verify_round}/{verifier_operator_address}` |
@@ -6203,6 +6205,62 @@ Response fields:
 | `count` | `task.v1.PenaltyHoldCountState` object | count; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
 | `count.authority_address` | `string` | authority address; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
 | `count.expired_total` | `uint64` / JSON decimal string | expired total; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-pendingpenalties"></a> `task.PendingPenalties`
+
+- gRPC: `/task.v1.Query/PendingPenalties`
+- REST: `GET /TrueOpen/task/v1/pending_penalties`
+- Request/response: `task.v1.QueryPendingPenaltiesRequest` -> `task.v1.QueryPendingPenaltiesResponse`
+- Purpose: Reads the authoritative on-chain state behind `PendingPenalties`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `kind` | `task.v1.PendingPenaltyKindV1` enum | A REST query string takes it by its number. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+| `operator_address` | `string` | Empty: every operator. | Taken from the Cortex Node identity or from the on-chain ModelCapability/ModelSupport state. | Must be a canonical Bech32 address whose node has a valid model and profile capability/support status. |
+| `start_after_kind` | `uint32` | Last penalty of the previous page; both unset for the first page. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+| `start_after_id` | `uint64` / JSON decimal string | start after id; this field is part of the protocol state or of the request. | Obtained from the successful response, the event or the corresponding Query that created the object, then persisted. | Must be non-empty, length-bounded and reference an existing object; the creation path also checks uniqueness. |
+| `limit` | `uint32` | The ceiling on a single query/processing pass, which prevents unbounded gas and responses. | Taken from the Query Params / operational batch configuration; choose a positive integer no larger than the on-chain hard ceiling. | Must be within the permitted range; Node additionally takes the smaller of the parameter ceiling and the requested value, and neither zero nor an oversized value may be used to trigger a full scan. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `penalties` | array<`task.v1.PendingPenaltyV1` object> | penalties list; the semantics of an element are given by its message/enum definition. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
+| `next_kind` | `uint32` | Pass as start_after_kind and start_after_id for the next page; unset on the last one. The kind is the number of a PendingPenaltyKindV1, which every encoding takes back. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `next_id` | `uint64` / JSON decimal string | next id; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+
+### <a id="rpc-task-pendingpenalty"></a> `task.PendingPenalty`
+
+- gRPC: `/task.v1.Query/PendingPenalty`
+- REST: `GET /TrueOpen/task/v1/pending_penalty/{kind}/{penalty_id}`
+- Request/response: `task.v1.QueryPendingPenaltyRequest` -> `task.v1.QueryPendingPenaltyResponse`
+- Purpose: Reads the authoritative on-chain state behind `PendingPenalty`, for building the next stage's request, for auditing, or for recovery.
+- Stage: The governance, registry or protocol operations stage.
+- Keeper behaviour: Reads KV state by primary key/index; absence is expressed through `found` or a gRPC error, paginated queries must be bounded by limit, and no state change is triggered.
+
+Request parameters:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `kind` | `task.v1.PendingPenaltyKindV1` enum | Not UNSPECIFIED. | Use the numeric value / name defined by the proto enum; pick it from the preceding state machine stage and never use an unrecognized custom value. | Must be a known enum value permitted by this RPC and must satisfy the current state transition; UNSPECIFIED is normally rejected. |
+| `penalty_id` | `uint64` / JSON decimal string | penalty id; this field is part of the protocol state or of the request. | Obtained from the successful response, the event or the corresponding Query that created the object, then persisted. | Must be non-empty, length-bounded and reference an existing object; the creation path also checks uniqueness. |
+
+Response fields:
+
+| Parameter | protobuf / JSON type | Meaning | How to obtain or build it | Node validation/return constraints |
+|---|---|---|---|---|
+| `penalty` | `task.v1.PendingPenaltyV1` object | penalty; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `penalty.kind` | `task.v1.PendingPenaltyKindV1` enum | kind; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `penalty.penalty_id` | `uint64` / JSON decimal string | Unique within the kind only: effect_id or penalty_id. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `penalty.operator_address` | `string` | operator address; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `penalty.worker` | `task.v1.PendingCheatEffectState` object | The one of the kind is set. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `penalty.verifier` | `task.v1.V1VerifierPendingPenaltyState` object | verifier; this field is part of the protocol state or of the request. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Object existence is decided by found or by gRPC NotFound semantics; the inner version/height is the authoritative snapshot of the commit it came from. |
+| `penalty.wait_end_height` | `uint64` / JSON decimal string | Height a hold, or the time to carry the penalty out, ends at. Zero while neither runs, or without a limit. It has passed while the chain still tries. With worker.executing nobody can decide on it any more. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | Returns the authoritative value at the committed height; uint64/int64 are still decimal strings in JSON. |
+| `penalty.hits` | array<`task.v1.SporadicHitEntryV1` object> | WORKER: the sporadic hits of worker.incident_ids, with the orders they come from. Only PendingPenalty fills it in. | Read by the Node Query Keeper from the currently committed state; a Msg response is produced by this successful transaction. | The list order is decided by the Keeper index; clients need pagination / stable-key deduplication and must not assume the whole set comes back at once. |
 
 ### <a id="rpc-task-quotaovercharge"></a> `task.QuotaOvercharge`
 

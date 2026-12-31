@@ -283,6 +283,12 @@
   `CONVICTION` case is about, with their orders, as its contract says. They were left
   out. Query only.
 
+- **Pending penalties can be queried.** `PendingPenalty` returns one penalty of a GPU
+  node or a Verifier by its id: what it does, when, whether it is held and until when, and
+  for a conviction the orders it is about. `PendingPenalties` lists those that are not
+  carried out yet, all or by kind and operator. Both are on gRPC, REST and the command
+  line. Query only.
+
 - **A mint can fund the treasury.** The recipient of a mint may be the account of the
   treasury, and the books of the treasury then get the amount too. A mainnet starts
   without coins and had no way to fill it. The limits, the approvals and the pause of a
