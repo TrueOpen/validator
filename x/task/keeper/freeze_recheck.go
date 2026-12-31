@@ -22,16 +22,19 @@ func waitingHoldKey(hold types.RecheckHoldState) collections.Triple[types.Hash32
 }
 
 // countEndedOrder counts an order of a recheck that ended with conclusion. Every end
-// without the material counts against the Worker here, whoever is to blame for it. A hard
-// reject freezes the Worker for itself.
-func (k Keeper) countEndedOrder(ctx context.Context, trigger *types.RecheckTriggerState, conclusion types.AuditConclusionV1, height uint64) error {
+// without the material counts against the Worker here, whoever is to blame for it. It
+// freezes the Worker only if failed, as for the forced audits: nothing was registered, or
+// two seats reported it outside an outage. A hard reject freezes for itself.
+func (k Keeper) countEndedOrder(ctx context.Context, trigger *types.RecheckTriggerState, conclusion types.AuditConclusionV1, failed bool, height uint64) error {
 	trigger.EndedOrders++
 	switch conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT:
 		trigger.FailedOrders++
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE:
 		trigger.FailedOrders++
-		return k.freezeForRecheck(ctx, *trigger, height)
+		if failed {
+			return k.freezeForRecheck(ctx, *trigger, height)
+		}
 	}
 	return nil
 }
@@ -134,7 +137,9 @@ func (k Keeper) closeSharedHold(ctx context.Context, taskKey types.TaskKey, trig
 			if err != nil {
 				return err
 			}
-			if err := k.countEndedOrder(ctx, trigger, meta.Conclusion, height); err != nil {
+			// Its reports are gone. If two seats made them, the recheck that audited it froze.
+			failed := meta.UnavailableReason == types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED
+			if err := k.countEndedOrder(ctx, trigger, meta.Conclusion, failed, height); err != nil {
 				return err
 			}
 		}
@@ -172,14 +177,14 @@ func (k Keeper) takeWaitingHolds(ctx context.Context, orderKey types.TaskKey, or
 	return holds, nil
 }
 
-func (k Keeper) countWaitingHolds(ctx context.Context, holds []types.RecheckHoldState, conclusion types.AuditConclusionV1, height uint64) error {
+func (k Keeper) countWaitingHolds(ctx context.Context, holds []types.RecheckHoldState, conclusion types.AuditConclusionV1, failed bool, height uint64) error {
 	for _, hold := range holds {
 		triggerKey := types.NewTaskKey(hold.TriggerTaskId)
 		trigger, err := k.V1RC.Trigger.Get(ctx, triggerKey)
 		if err != nil {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "a hold names no recheck")
 		}
-		if err := k.countEndedOrder(ctx, &trigger, conclusion, height); err != nil {
+		if err := k.countEndedOrder(ctx, &trigger, conclusion, failed, height); err != nil {
 			return err
 		}
 		if err := k.v1RecheckSaveTrigger(ctx, triggerKey, trigger, true); err != nil {

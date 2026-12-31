@@ -160,3 +160,108 @@ func TestUnreachableMaterialAtTheUpgrade(t *testing.T) {
 	f.recheckGone(t)
 	require.Equal(t, causeCount{freezeMaterial: 1}, f.causes(t))
 }
+
+// endsReported registers the material of a picked order and has some of its seats report
+// it, during an outage if so. No verdict is reached.
+func (f *rcFixture) endsReported(t *testing.T, id []byte, reports int, outage bool) {
+	t.Helper()
+	f.on(id, func() {
+		require.Equal(t, applied, f.attest(t, f.last, 0xa1, false))
+		f.until(t, "no panel", func() bool { return f.hasPanel(t) && len(f.panel(t).PrimaryVerifiers) != 0 })
+		seats := f.panel(t).PrimaryVerifiers
+		f.run(t, f.last+1)
+		require.NoError(t, f.commit(t, seats[2], c3Pass(), f.last))
+		if outage {
+			_, err := f.setOutage(f.last, types.MsgSetInfraOutage{Active: true, MaxDurationBlocks: 100, SubmitterAddress: f.builders[0]})
+			require.NoError(t, err)
+		}
+		f.mustReport(t, f.last, pbUnavailable, seats[:reports]...)
+		if outage {
+			f.run(t, f.last+3)
+			_, err := f.setOutage(f.last, types.MsgSetInfraOutage{SubmitterAddress: f.builders[0]})
+			require.NoError(t, err)
+		}
+		f.until(t, "the audit did not end", func() bool {
+			return f.meta(t).Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED
+		})
+		require.Equal(t, matUnavailable, f.meta(t).Conclusion)
+		require.Equal(t, whyUnreachable, f.meta(t).UnavailableReason)
+	})
+}
+
+// A single seat cannot have a Worker frozen, nor can reports made during an outage,
+// whichever way the result of the picked order reaches the recheck. It takes what counts
+// for the forced audits.
+func TestUnreachableMaterialTakesTwoSeats(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reports int
+		outage  bool
+		freezes bool
+	}{
+		"one seat":               {reports: 1},
+		"two seats in an outage": {reports: 2, outage: true},
+		"two seats":              {reports: 2, freezes: true},
+	} {
+		check := func(t *testing.T, f *rcFixture, rechecks int) {
+			t.Helper()
+			want := causeCount{}
+			if tc.freezes {
+				want[freezeMaterial] = rechecks
+			}
+			require.Equal(t, want, f.causes(t))
+			require.Empty(t, allValues(t, f, f.keeper.V1RC.Trigger))
+		}
+		origin := func(t *testing.T, f *rcFixture) types.TaskKey {
+			key := f.secondRecheckFor(t, rcReasonUnreachable)
+			for _, tag := range []byte{0xb1, 0xb2} {
+				require.NoError(t, f.keeper.v1SetDataUnavailableReport(f.ctx, types.V1DataUnavailableReportState{
+					TaskId: key[:], Reporter: c3Addr(tag), Reason: pbUnavailable, ReportHeight: f.last,
+					Stage: types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL,
+				}))
+			}
+			return key
+		}
+		end := func(t *testing.T, f *rcFixture, key types.TaskKey) {
+			f.endSecondOriginFor(t, key, whyUnreachable)
+			for _, tag := range []byte{0xb1, 0xb2} {
+				raw, err := f.keeper.v1C3AddrKey("reporter", c3Addr(tag))
+				require.NoError(t, err)
+				require.NoError(t, f.keeper.V1PB.DataUnavailable.Remove(f.ctx, v1DataUnavailableKey(key, raw, types.V1DataUnavailableStageV1_V1_DATA_UNAVAILABLE_STAGE_V1_PANEL)))
+			}
+		}
+		t.Run(name+", the recheck audits it", func(t *testing.T) {
+			f := newFreezeFixture(t, 1, nil)
+			f.unreachable(t)
+			f.auditing(t, 1)
+			f.endsReported(t, f.orders[0], tc.reports, tc.outage)
+			f.run(t, f.last+1)
+			check(t, f, 1)
+		})
+		t.Run(name+", another recheck waits for it", func(t *testing.T) {
+			f := newFreezeFixture(t, 1, nil)
+			f.unreachable(t)
+			f.held(t)
+			second := origin(t, f)
+			f.auditing(t, 1)
+			end(t, f, second)
+			require.Equal(t, 1, f.waiting(t))
+			f.endsReported(t, f.orders[0], tc.reports, tc.outage)
+			f.run(t, f.last+1)
+			check(t, f, 2)
+		})
+		// The recheck that audited it has frozen the Worker by then, and is not cleared.
+		t.Run(name+", another recheck comes to it later", func(t *testing.T) {
+			f := newFreezeFixture(t, 1, nil)
+			f.unreachable(t)
+			f.held(t)
+			second := origin(t, f)
+			f.auditing(t, 1)
+			f.endsReported(t, f.orders[0], tc.reports, tc.outage)
+			f.run(t, f.last+1)
+			f.requireFreezeRoundTrip(t, "one recheck left")
+			end(t, f, second)
+			f.run(t, f.last+1)
+			check(t, f, 1)
+		})
+	}
+}

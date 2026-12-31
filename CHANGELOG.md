@@ -11,7 +11,8 @@
     `freeze_min_seconds` if one was looked into, and at once if all were withdrawn.
   - Material that was registered in time and that Verifiers report they cannot have freezes
     nothing by itself: the recheck holds the orders it picks, the others are paid. The first
-    of the picked orders that also ends without its material freezes the Worker. While a
+    of the picked orders that also ends without its material freezes the Worker, if nothing
+    was registered or two seats reported it outside an outage. While a
     recheck is open the Worker can neither stop its orders nor take out bond.
   - Orders have a pay status of their own. A Worker with something ready waits in one
     payment queue and is paid at the end of the block. A refund that cannot be paid out

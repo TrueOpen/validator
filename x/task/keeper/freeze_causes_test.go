@@ -124,6 +124,11 @@ func TestFreezeMaterialBecomesAHardReject(t *testing.T) {
 // orders, and ends its audit without the material.
 func (f *rcFixture) secondRecheck(t *testing.T) types.TaskKey {
 	t.Helper()
+	return f.secondRecheckFor(t, rcReasonNotRegistered)
+}
+
+func (f *rcFixture) secondRecheckFor(t *testing.T, reason types.RecheckReasonV1) types.TaskKey {
+	t.Helper()
 	id := rcOrderID(90)
 	key := types.NewTaskKey(id)
 	f.cloneOrder(t, id)
@@ -132,7 +137,7 @@ func (f *rcFixture) secondRecheck(t *testing.T) types.TaskKey {
 	require.NoError(t, err)
 	meta.Sampled, meta.ReceiptHeight, meta.AnchorHeight, meta.DrawHeight, meta.DrawSeed = true, 10, 10, 13, bytes32(0x78)
 	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, key, meta))
-	require.NoError(t, f.keeper.v1RecheckTrigger(f.at(int64(f.last)), key, rcReasonNotRegistered, f.last))
+	require.NoError(t, f.keeper.v1RecheckTrigger(f.at(int64(f.last)), key, reason, f.last))
 	f.until(t, "the second recheck picked nothing", func() bool {
 		row, err := f.keeper.V1RC.Trigger.Get(f.ctx, key)
 		return err == nil && row.Status == rcHeld
@@ -142,10 +147,15 @@ func (f *rcFixture) secondRecheck(t *testing.T) types.TaskKey {
 
 func (f *rcFixture) endSecondOrigin(t *testing.T, key types.TaskKey) {
 	t.Helper()
+	f.endSecondOriginFor(t, key, types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED)
+}
+
+func (f *rcFixture) endSecondOriginFor(t *testing.T, key types.TaskKey, reason types.V1MaterialUnavailableReasonV1) {
+	t.Helper()
 	meta, err := f.keeper.V1.AuditMeta.Get(f.ctx, key)
 	require.NoError(t, err)
 	meta.Conclusion, meta.ConclusionHeight = unavailable, f.last
-	meta.UnavailableReason = types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED
+	meta.UnavailableReason = reason
 	require.NoError(t, f.keeper.V1.AuditMeta.Set(f.ctx, key, meta))
 	require.NoError(t, f.keeper.v1RecheckOriginConcluded(f.at(int64(f.last)), meta, f.v1Params, f.last))
 	f.run(t, f.last+1)
