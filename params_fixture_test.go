@@ -666,6 +666,7 @@ var paramsOptionalGroups = map[protoreflect.FullName][][]protoreflect.Name{
 		{"must_audit_orders", "must_audit_orders_max", "recheck_unpaid_orders", "must_audit_network_max_open", "recheck_max_order_age_blocks", "recheck_hold_max_blocks", "recheck_count_reference_reports", "must_audit_decay_blocks", "recheck_unseated_reference_reports"},
 		{"timeout_fault_rule", "material_pause_blocks", "material_pause_window_blocks", "material_pause_max_blocks"},
 		{"max_refused_receipt_records_per_period"},
+		{"pause_after_seat_wait_blocks"},
 	},
 	"task.v1.TaskFeeParamsV1":  {{"quota_retry_interval_blocks"}},
 	"hub.v1.EconomicsParamsV1": {{"overcharge_refund_daily_cap"}},

@@ -73,16 +73,71 @@ func (k Keeper) v1BacklogReferenceEnter(ctx context.Context, modelID []byte, env
 		return err
 	}
 	if !backlog.PausedNewDispatch && backlog.RefArbInflight >= line {
-		backlog.PausedNewDispatch, backlog.PausedAtHeight = true, height
-		backlog.PauseReason = types.V1BacklogPauseReasonReference
-		backlog.PauseSeq++
-		if err := emitTypedEvent(ctx, &types.EventModelEnvDispatchPaused{
-			ModelId: v1CloneBytes(modelID), EnvClassId: env, Reason: types.V1BacklogPauseReasonReference, Height: height,
-		}); err != nil {
+		if err := k.v1PauseBacklog(ctx, &backlog, height); err != nil {
 			return err
 		}
 	}
 	return k.v1SetBacklog(ctx, backlog)
+}
+
+// v1PauseBacklog pauses new dispatch of a pair for its backlog.
+func (k Keeper) v1PauseBacklog(ctx context.Context, backlog *types.ModelEnvVerifyBacklogState, height uint64) error {
+	backlog.PausedNewDispatch, backlog.PausedAtHeight = true, height
+	backlog.PauseReason = types.V1BacklogPauseReasonReference
+	backlog.PauseSeq++
+	return emitTypedEvent(ctx, &types.EventModelEnvDispatchPaused{
+		ModelId: v1CloneBytes(backlog.ModelId), EnvClassId: backlog.EnvClassId, Reason: types.V1BacklogPauseReasonReference, Height: height,
+	})
+}
+
+// v1PauseForSeatWait pauses new dispatch of a pair once a task of it has waited
+// pause_after_seat_wait_blocks for free seats. The first task of the pair's queue is
+// tried in every block, so its wait is seen in the block it reaches the line.
+func (k Keeper) v1PauseForSeatWait(ctx context.Context, panel types.V1PanelAssignmentState, params types.TaskParamsV1, height uint64) error {
+	limit := params.Verification.PauseAfterSeatWaitBlocks
+	if limit == 0 || v1SeatWait(panel, height) < limit {
+		return nil
+	}
+	backlog, err := k.v1Backlog(ctx, panel.ModelId, panel.RequiredEnvClassId)
+	if err != nil || backlog.PausedNewDispatch {
+		return err
+	}
+	if err := k.v1PauseBacklog(ctx, &backlog, height); err != nil {
+		return err
+	}
+	return k.v1SetBacklog(ctx, backlog)
+}
+
+// v1SeatWait is how long a queued task has waited for free seats, 0 if it does not.
+func v1SeatWait(panel types.V1PanelAssignmentState, height uint64) uint64 {
+	if panel.ReferenceRequestedHeight == 0 || height < panel.ReferenceRequestedHeight {
+		return 0
+	}
+	return height - panel.ReferenceRequestedHeight
+}
+
+// v1MayResume reports whether the backlog pause of a pair ends: C_ref > 0,
+// ref_arb_inflight <= T_pause / 2 and, with pause_after_seat_wait_blocks, the first task
+// of its queue has waited at most half of that.
+func (k Keeper) v1MayResume(ctx context.Context, backlog types.ModelEnvVerifyBacklogState, params types.TaskParamsV1, height uint64) (bool, error) {
+	line, capacity, err := k.v1PauseLine(ctx, backlog.ModelId, backlog.EnvClassId, params)
+	if err != nil || capacity == 0 || backlog.RefArbInflight > line/2 {
+		return false, err
+	}
+	limit := params.Verification.PauseAfterSeatWaitBlocks
+	if limit == 0 {
+		return true, nil
+	}
+	pair := types.NewV1PanelQueueKey(types.V1PanelAssignmentState{ModelId: backlog.ModelId, RequiredEnvClassId: backlog.EnvClassId}).K1()
+	first, found, err := k.v1QueueNext(ctx, pair, nil, height)
+	if err != nil || !found {
+		return err == nil, err
+	}
+	panel, err := k.V1C3.Panel.Get(ctx, types.TaskKey(first.K3()))
+	if err != nil {
+		return false, err
+	}
+	return v1SeatWait(panel, height) <= limit/2, nil
 }
 
 // v1BacklogReferenceTimeout counts a task that ended without seats or without a
@@ -97,7 +152,7 @@ func (k Keeper) v1BacklogReferenceTimeout(ctx context.Context, modelID []byte, e
 }
 
 // v1BacklogPanelClosed releases a concluded panel's counts and lifts the
-// backlog pause once C_ref > 0 and ref_arb_inflight <= T_pause / 2.
+// backlog pause once v1MayResume allows it.
 func (k Keeper) v1BacklogPanelClosed(ctx context.Context, panel types.V1PanelAssignmentState, params types.TaskParamsV1, height uint64) error {
 	backlog, err := k.v1Backlog(ctx, panel.ModelId, panel.RequiredEnvClassId)
 	if err != nil {
@@ -114,8 +169,8 @@ func (k Keeper) v1BacklogPanelClosed(ctx context.Context, panel types.V1PanelAss
 }
 
 // v1BacklogReferenceLeave takes a task that is no longer held up out of the
-// backlog (left), and lifts the pause once ref_arb_inflight <= T_pause / 2. The
-// caller stores the row.
+// backlog (left), and lifts the pause once v1MayResume allows it. The caller has taken
+// the task out of the queue and stores the row.
 func (k Keeper) v1BacklogReferenceLeave(ctx context.Context, backlog *types.ModelEnvVerifyBacklogState, left bool, params types.TaskParamsV1, height uint64) error {
 	if left && backlog.RefArbInflight > 0 {
 		backlog.RefArbInflight--
@@ -123,8 +178,8 @@ func (k Keeper) v1BacklogReferenceLeave(ctx context.Context, backlog *types.Mode
 	if !backlog.PausedNewDispatch {
 		return nil
 	}
-	line, capacity, err := k.v1PauseLine(ctx, backlog.ModelId, backlog.EnvClassId, params)
-	if err != nil || capacity == 0 || backlog.RefArbInflight > line/2 {
+	resume, err := k.v1MayResume(ctx, *backlog, params, height)
+	if err != nil || !resume {
 		return err
 	}
 	return k.v1ResumeBacklog(ctx, backlog, height)
@@ -134,8 +189,8 @@ func (k Keeper) v1BacklogReferenceLeave(ctx context.Context, backlog *types.Mode
 // registry changed: covered sets ever_covered and clears the lost-coverage
 // height; a pair that was covered and lost its last active reference records
 // the height (R3-08) and counts a pause. A covered pair whose backlog pause
-// now meets the resume rule (C_ref > 0 and ref_arb_inflight <= T_pause / 2)
-// resumes at once (M2), not only when one of its panels closes.
+// now meets the resume rule (v1MayResume) resumes at once (M2), not only when one
+// of its panels closes.
 func (k Keeper) v1RefreshCoverage(ctx context.Context, modelID []byte, env string, height uint64) error {
 	refs, err := k.v1CoveringReferences(ctx, modelID, env)
 	if err != nil {
@@ -150,11 +205,11 @@ func (k Keeper) v1RefreshCoverage(ctx context.Context, modelID []byte, env strin
 		if err != nil {
 			return err
 		}
-		line, capacity, err := k.v1PauseLine(ctx, modelID, env, params)
+		resume, err := k.v1MayResume(ctx, backlog, params, height)
 		if err != nil {
 			return err
 		}
-		if capacity > 0 && backlog.RefArbInflight <= line/2 {
+		if resume {
 			if err := k.v1ResumeBacklog(ctx, &backlog, height); err != nil {
 				return err
 			}
