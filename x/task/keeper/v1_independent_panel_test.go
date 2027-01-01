@@ -61,13 +61,6 @@ func (f *v1C3Fixture) coverageTurn(from uint64) uint64 {
 	return height
 }
 
-func (f *v1C3Fixture) backlog(t *testing.T) types.ModelEnvVerifyBacklogState {
-	t.Helper()
-	backlog, err := f.keeper.v1Backlog(f.ctx, f.modelID, c3Env)
-	require.NoError(t, err)
-	return backlog
-}
-
 // Four eligible entities of which three are free make a panel: the free ones
 // take the seats and the full one stands by as the substitute.
 func TestFourVerifiersOfWhichThreeAreFreeMakeAPanel(t *testing.T) {
