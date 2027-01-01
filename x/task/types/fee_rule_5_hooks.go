@@ -95,9 +95,11 @@ type OrderEmissionLimiter interface {
 }
 
 // ReviewAuthorityKeeper refuses an address that must not hold the power to cancel or
-// hold penalties. The chain decides which addresses those are.
+// hold penalties, or to decide about frozen orders. The chain decides which addresses
+// those are.
 type ReviewAuthorityKeeper interface {
 	CheckReviewAuthority(ctx context.Context, address string) error
+	CheckSettlementReviewAuthority(ctx context.Context, address string) error
 }
 
 // GatewayStakeKeeper tells whether a gateway may record orders.

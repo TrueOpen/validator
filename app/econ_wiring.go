@@ -39,8 +39,10 @@ func (app *App) wireEconModules() error {
 		return err
 	}
 	app.installMajorityTally()
-	app.CustodyKeeper.SetPenaltyReviewer(penaltyReviewer{taskkeeper.NewMsgServerImpl(app.TaskKeeper)})
-	if err := app.CustodyKeeper.CheckPenaltyWiring(); err != nil {
+	taskMsgs := taskkeeper.NewMsgServerImpl(app.TaskKeeper)
+	app.CustodyKeeper.SetPenaltyReviewer(penaltyReviewer{taskMsgs})
+	app.CustodyKeeper.SetWorkerReviewer(workerReviewer{msgs: taskMsgs, task: app.TaskKeeper, hub: app.HubKeeper})
+	if err := app.CustodyKeeper.CheckReviewWiring(); err != nil {
 		return err
 	}
 	app.TimelockKeeper.SetCancellerCheck(app.checkSeat(

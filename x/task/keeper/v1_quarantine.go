@@ -442,6 +442,17 @@ func (k Keeper) v1PostponeQuarantinedArrears(ctx context.Context, key collection
 // stands and the failure is logged, since the hook may be what kept the hold
 // from expiring in the first place.
 func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKey, meta types.TaskAuditMetaState, height uint64) error {
+	held := meta.SettlementHeldForBilling
+	if sorted, err := k.sortIfDueNow(ctx, taskKey); err != nil {
+		return err
+	} else if sorted {
+		if meta, err = k.V1.AuditMeta.Get(ctx, taskKey); err != nil {
+			return err
+		}
+		if held && !meta.SettlementHeldForBilling {
+			return nil // out of the quarantine: its review case decides
+		}
+	}
 	if meta.RecheckOpen {
 		// The order was settled before its recheck; nothing is refunded here.
 		return k.v1RecheckForceClose(ctx, taskKey)
@@ -481,15 +492,29 @@ func (k Keeper) v1CloseQuarantinedTask(ctx context.Context, taskKey types.TaskKe
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	settled := meta
 	settleErr := blockstep.Run(ctx, func(ctx context.Context) error {
-		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, nil, height)
+		if settled.ReviewCaseId != 0 {
+			return k.closeReviewed(ctx, taskKey, &settled, height)
+		}
+		return k.v1SettleTask(ctx, taskKey, &settled, false, 0, nil, height, nil)
 	})
-	refunded := settleErr == nil
-	if refunded {
-		meta = settled
+	refunded := false
+	if settleErr == nil {
+		meta, refunded = settled, settled.SettledUnits == 0
+		if refunded && settled.ReviewCaseId != 0 {
+			// The decision of a review case can still have to be carried out.
+			open, err := k.v1RefundIsOpen(ctx, taskKey)
+			if err != nil {
+				return err
+			}
+			refunded = !open
+		}
 	} else {
 		sdkCtx.Logger().Error("V1 quarantined task could not be refunded; it is only taken out of its batch",
 			"task_id", hex.EncodeToString(taskKey), "error", settleErr.Error())
 		meta.SettlementHeldForBilling = false
+		if err := k.unwatchOrder(ctx, &meta); err != nil {
+			return err
+		}
 		if err := blockstep.Run(ctx, func(ctx context.Context) error {
 			return k.closeWorkerBatchTask(ctx, taskKey, 0, false,
 				types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED, false, height)

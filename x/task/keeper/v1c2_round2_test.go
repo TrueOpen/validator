@@ -96,7 +96,7 @@ func TestV1C2LateRevealIsConvictedBeforeWithdrawal(t *testing.T) {
 	review.BadProbes, review.UnbondGateReleased = rates.ProbeTriggerCount, true
 	require.NoError(t, f.keeper.V1C2.GrayReview.Set(f.ctx, v1ModelPair(f.workerKey(t), f.modelID), review))
 	// A hit already in the window: the next one confirms a cheat.
-	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(30), f.v1Params, f.worker, review.IncidentId+100, bytes32(0x77), 1, f.modelID, 30))
+	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(30), f.v1Params, f.worker, types.SporadicHitEntryV1{IncidentId: review.IncidentId+100, OriginTaskId: bytes32(0x77), TriggerPeriod: 1, ModelId: f.modelID}, 30))
 	require.Len(t, f.hits(t), 1)
 
 	until, _ := f.gateUntil(t)

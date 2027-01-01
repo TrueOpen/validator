@@ -314,6 +314,9 @@ func (k Keeper) v1OnReceiptAccepted(ctx context.Context, taskKey types.TaskKey, 
 // draw (inside the check window), releases a held settlement, or only records
 // the figure for a later settlement.
 func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, attest v1ReceiptAttestation, height uint64) (shared.MutationStatusV1, error) {
+	if err := k.sortIfDue(ctx, taskKey); err != nil {
+		return 0, err
+	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil || meta.ReceiptHeight == 0 {
 		return 0, errorsmod.Wrap(types.ErrInvalidBillingCheck, "task has no V1 receipt")
@@ -394,6 +397,11 @@ func (k Keeper) v1ApplyAttestation(ctx context.Context, taskKey types.TaskKey, a
 	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, meta); err != nil {
 		return 0, err
+	}
+	if meta.ReviewCaseId != 0 {
+		if err := k.attestReviewed(ctx, taskKey, meta, height); err != nil {
+			return 0, err
+		}
 	}
 	return shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, nil
 }
@@ -592,6 +600,9 @@ func (k Keeper) v1ExpireSlowReceipt(ctx context.Context, key types.DeadlineIndex
 	if err := k.V1.SlowReceiptDue.Remove(ctx, key); err != nil {
 		return err
 	}
+	if err := k.sortIfDue(ctx, taskKey); err != nil {
+		return err
+	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil && !errIsNotFound(err) {
 		return err
@@ -641,6 +652,9 @@ func (k Keeper) v1ExpireBillingHolds(ctx context.Context, height uint64, limit u
 	return sweepDueRows(ctx, k, k.V1.BillingHoldDue, dueBy(pairHeight[[]byte], height), height, int(limit),
 		func(ctx context.Context, key types.DeadlineIndexKey) error {
 			taskKey := key.K2()
+			if err := k.sortIfDue(ctx, taskKey); err != nil {
+				return err
+			}
 			meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 			if err != nil && !errIsNotFound(err) {
 				return err

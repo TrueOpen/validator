@@ -107,11 +107,17 @@ func (k Keeper) WorkerQuotaPeriodBlocks(ctx context.Context) (uint64, error) {
 // WorkerHasOpenObligations reports whether the operator has an active task,
 // late audit or unsettled batch.
 func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress string) (bool, error) {
+	return k.workerOpenObligations(ctx, operatorAddress, withdrawalLimit{})
+}
+
+// workerOpenObligations is WorkerHasOpenObligations without the audits and reviews that
+// have had their time to keep the bond.
+func (k Keeper) workerOpenObligations(ctx context.Context, operatorAddress string, limit withdrawalLimit) (bool, error) {
 	worker, err := k.sessionAddressToStore("worker obligations", operatorAddress)
 	if err != nil {
 		return false, err
 	}
-	open, err := k.workerHasOpenTaskObligations(ctx, worker)
+	open, err := k.workerHasOpenTaskObligations(ctx, worker, limit)
 	if err != nil || open {
 		return open, err
 	}
@@ -120,8 +126,8 @@ func (k Keeper) WorkerHasOpenObligations(ctx context.Context, operatorAddress st
 }
 
 // workerHasOpenTaskObligations is the Worker part of
-// WorkerHasOpenObligations.
-func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
+// workerOpenObligations.
+func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.AddrKey, limit withdrawalLimit) (bool, error) {
 	open, err := k.workerHasOpenBaseObligations(ctx, worker, nil)
 	if err != nil || open {
 		return open, err
@@ -129,7 +135,7 @@ func (k Keeper) workerHasOpenTaskObligations(ctx context.Context, worker types.A
 	// V1 protocol (C2): a pending cheat effect, an active escalation, a gray
 	// review whose gate is not released, or a V1 late submission keeps the bond
 	// in. All of these stores are empty without the V1 protocol.
-	return k.v1WorkerHasOpenObligations(ctx, worker)
+	return k.v1WorkerHasOpenObligations(ctx, worker, limit)
 }
 
 // workerHasOpenBaseObligations is the part of it that does not depend on the V1

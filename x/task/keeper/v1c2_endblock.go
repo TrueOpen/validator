@@ -71,11 +71,19 @@ func (k Keeper) v1C2EndBlock(ctx context.Context, height uint64, params types.Ta
 	k.v1Step(ctx, "c2_gates", func(c context.Context) error { return k.v1ProcessGates(c, height, limit) })
 	k.v1Step(ctx, "penalty_days", func(c context.Context) error { return k.notePenaltyDay(c, params, height) })
 	k.v1Step(ctx, "infer_timeout_pauses", func(c context.Context) error { return k.endInferTimeoutPauses(c, height, limit) })
-	k.v1Step(ctx, "penalty_waits", func(c context.Context) error { return k.endPenaltyWaits(c, params, height, limit) })
+	k.v1Step(ctx, "material_pauses", func(c context.Context) error { return k.endMaterialPauses(c, height, limit) })
+	k.v1Step(ctx, "fault_pauses", func(c context.Context) error { return k.endFaultPauses(c, height, limit) })
+	// Under freeze_rule 1 freezeEndBlock does it.
+	executes := !params.Verification.FreezeOn()
+	if executes {
+		k.v1Step(ctx, "penalty_waits", func(c context.Context) error { return k.endPenaltyWaits(c, params, height, limit) })
+	}
 	k.v1Step(ctx, "verifier_penalty_waits", func(c context.Context) error { return k.endVerifierWaits(c, params, height, limit) })
-	k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {
-		return k.v1ProcessPendingEffects(c, height, types.V1MaxPendingEffectsPerBlock)
-	})
+	if executes {
+		k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {
+			return k.v1ProcessPendingEffects(c, height, types.V1MaxPendingEffectsPerBlock)
+		})
+	}
 	k.v1Step(ctx, "c2_jail_ends", func(c context.Context) error { return k.v1ProcessJailEnds(c, height, limit) })
 	probePrune := int(params.Cleanup.MaxProbeRootPrunePerBlock)
 	if probePrune == 0 {
@@ -254,8 +262,8 @@ func (k Keeper) v1RescheduleGrayDeadline(ctx context.Context, kind uint32, worke
 	return k.V1C2.GrayWatchDue.Set(ctx, collections.Join3(at, worker, types.Hash32Key(model)))
 }
 
-// v1WorkerHasOpenObligations is the C2 part of WorkerHasOpenObligations.
-func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.AddrKey) (bool, error) {
+// v1WorkerHasOpenObligations is the C2 part of workerOpenObligations.
+func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.AddrKey, limit withdrawalLimit) (bool, error) {
 	iter, err := k.V1C2.WorkerPendingIdx.Iterate(ctx, collections.NewPrefixedPairRange[types.AddrKey, uint64](worker))
 	if err != nil {
 		return false, err
@@ -264,7 +272,7 @@ func (k Keeper) v1WorkerHasOpenObligations(ctx context.Context, worker types.Add
 	if err := iter.Close(); err != nil || pending {
 		return pending, err
 	}
-	return k.v1WorkerOpenObligations(ctx, worker, withdrawalLimit{})
+	return k.v1WorkerOpenObligations(ctx, worker, limit)
 }
 
 // v1WorkerOpenObligations is v1WorkerHasOpenObligations without the pending effects.
@@ -301,14 +309,7 @@ func (k Keeper) v1WorkerOpenObligations(ctx context.Context, worker types.AddrKe
 				return false, err
 			}
 			for _, rows := range []func() (bool, error){
-				func() (bool, error) {
-					open := false
-					err := k.V1C2.GrayReview.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker), func(_ collections.Pair[types.AddrKey, types.Hash32Key], review types.MinerGrayReviewState) (bool, error) {
-						open = !limit.over(review.OpenedHeight)
-						return open, nil
-					})
-					return open, err
-				},
+				func() (bool, error) { return k.v1GrayReviewHolds(ctx, worker, limit) },
 				func() (bool, error) {
 					open := false
 					err := k.V1C2.GrayWatch.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker), func(_ collections.Pair[types.AddrKey, types.Hash32Key], watch types.MinerGrayWatchState) (bool, error) {
@@ -331,6 +332,16 @@ func (k Keeper) v1WorkerOpenObligations(ctx context.Context, worker types.AddrKe
 		}
 	}
 	return false, nil
+}
+
+// v1GrayReviewHolds reports a gray review of the Worker that is not over limit.
+func (k Keeper) v1GrayReviewHolds(ctx context.Context, worker types.AddrKey, limit withdrawalLimit) (bool, error) {
+	open := false
+	err := k.V1C2.GrayReview.Walk(ctx, collections.NewPrefixedPairRange[types.AddrKey, types.Hash32Key](worker), func(_ collections.Pair[types.AddrKey, types.Hash32Key], review types.MinerGrayReviewState) (bool, error) {
+		open = !limit.over(review.OpenedHeight)
+		return open, nil
+	})
+	return open, err
 }
 
 // v1ScheduleFaultLedgerPrune schedules a look at the Worker's fault ledgers
@@ -358,9 +369,15 @@ func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit in
 		}
 		worker := key.K2()
 		if hits, err := k.V1C2.SporadicHits.Get(ctx, worker); err == nil {
+			var used map[uint64]bool
+			if v.FreezeOn() {
+				if used, err = k.incidentsInUse(ctx, worker); err != nil {
+					return err
+				}
+			}
 			kept := hits.Hits[:0:0]
 			for _, hit := range hits.Hits {
-				if inWindow(hit.Height, v.CheatRollingWindowBlocks) {
+				if inWindow(hit.Height, v.CheatRollingWindowBlocks) || used[hit.IncidentId] {
 					kept = append(kept, hit)
 				}
 			}
@@ -369,6 +386,9 @@ func (k Keeper) v1PruneFaultLedgers(ctx context.Context, height uint64, limit in
 			} else {
 				hits.Hits = kept
 				err = k.V1C2.SporadicHits.Set(ctx, worker, hits)
+			}
+			if err == nil && v.FreezeOn() {
+				err = k.forgetConvictions(ctx, worker)
 			}
 			if err != nil {
 				return err

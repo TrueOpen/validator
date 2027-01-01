@@ -136,6 +136,10 @@ func (s *econStub) CheckReviewAuthority(_ context.Context, address string) error
 	return s.call("CheckReviewAuthority " + address)
 }
 
+func (s *econStub) CheckSettlementReviewAuthority(_ context.Context, address string) error {
+	return s.call("CheckSettlementReviewAuthority " + address)
+}
+
 const (
 	econDaySeconds = int64(86_400)
 	econTestDay    = uint64(20_000)

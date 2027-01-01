@@ -105,6 +105,12 @@ func (k Keeper) InitGenesis(ctx context.Context, genesis types.GenesisState) err
 	if err := k.initPenaltyGenesis(cache, genesis.PenaltyRules); err != nil {
 		return err
 	}
+	if err := k.initFaultPauses(cache, genesis.FaultPauses); err != nil {
+		return err
+	}
+	if err := k.initFreezeGenesis(cache, genesis); err != nil {
+		return err
+	}
 	if err := k.initFeeRule5Genesis(cache, genesis); err != nil {
 		return err
 	}
@@ -1289,6 +1295,9 @@ func (k Keeper) ExportGenesis(ctx context.Context) (*types.GenesisState, error) 
 		return nil, err
 	}
 	if err := k.exportPenaltyGenesis(ctx, genesis); err != nil {
+		return nil, err
+	}
+	if err := k.exportFreezeGenesis(ctx, genesis); err != nil {
 		return nil, err
 	}
 	if err := k.exportFeeRule5Genesis(ctx, genesis); err != nil {

@@ -10,21 +10,6 @@ import (
 // hash frames them as wire's vectors do, and a body that sets one is refused. The
 // version that adds a rule takes its fields out of the refusal.
 
-// timeoutFaultCanonicalFields frames fields 246-249 when one of them is set, led by
-// 246.
-func timeoutFaultCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
-	if v.TimeoutFaultRule == 0 && v.MaterialPauseBlocks == 0 && v.MaterialPauseWindowBlocks == 0 && v.MaterialPauseMaxBlocks == 0 {
-		return nil
-	}
-	return shared.RawCanonicalFieldsV1(
-		shared.Uint32BE(246),
-		shared.Uint32BE(v.TimeoutFaultRule),
-		shared.Uint64BE(v.MaterialPauseBlocks),
-		shared.Uint64BE(v.MaterialPauseWindowBlocks),
-		shared.Uint64BE(v.MaterialPauseMaxBlocks),
-	)
-}
-
 // refusedReceiptCanonicalFields frames field 251 when it is set, led by its number and
 // last.
 func refusedReceiptCanonicalFields(v VerificationParamsV1) []shared.CanonicalFieldV1 {
@@ -41,7 +26,6 @@ func (v VerificationParamsV1) refuseReservedFields() error {
 		name string
 		set  bool
 	}{
-		{"246-249", len(timeoutFaultCanonicalFields(v)) != 0},
 		{"251", len(refusedReceiptCanonicalFields(v)) != 0},
 	} {
 		if group.set {

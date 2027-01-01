@@ -323,6 +323,9 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	if frozen, err := k.ParamsForTask(ctx, taskKey); err != nil || !v1TaskEnabled(frozen) {
 		return rejected, errorsmod.Wrap(types.ErrV1ProtocolDisabled, "the task's frozen parameters do not enable the V1 protocol")
 	}
+	if err := k.sortIfDue(ctx, taskKey); err != nil {
+		return rejected, err
+	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil || !meta.Sampled || meta.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSPECIFIED {
 		return rejected, errorsmod.Wrap(types.ErrInvalidMaterialReceipt, "task is not a sampled V1 audit without a conclusion")
@@ -423,6 +426,11 @@ func (k Keeper) v1LockMaterial(ctx context.Context, in v1MaterialLockInput, heig
 	}
 	if err := k.V1StartOutageWindow(ctx, taskKey); err != nil {
 		return rejected, err
+	}
+	if awaitingLate && !onTime {
+		if err := k.noteLateMaterial(withoutGas(ctx), params, meta, false, height); err != nil {
+			return rejected, err
+		}
 	}
 	verifyDeadline, overflow := checkedHeightAdd(height, windows.Verify)
 	if overflow {
@@ -853,6 +861,9 @@ func (k Keeper) v1OnRetroactiveOutage(ctx context.Context, fromHeight, height, a
 	if added == 0 {
 		return nil
 	}
+	if err := k.excuseFaults(ctx, fromHeight, height); err != nil {
+		return err
+	}
 	// Range iteration over the back-dated heights only (code audit round 1,
 	// 问题 3): at most V1OutageRetroactiveMaxBlocks heights.
 	var keys []types.DeadlineIndexKey
@@ -878,7 +889,16 @@ func (k Keeper) v1OnRetroactiveOutage(ctx context.Context, fromHeight, height, a
 			return err
 		}
 		taskKey := types.NewTaskKey(key.K2())
+		// Whatever became of the order, its material was not late.
+		if err := k.excuseLateMaterial(withoutGas(ctx), taskKey, height); err != nil {
+			return err
+		}
 		lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
+		if err == nil && lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
+			if err := k.excuseFreezeOfLateMaterial(ctx, taskKey, height); err != nil {
+				return err
+			}
+		}
 		if err != nil || lock.Phase != types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_AWAITING_LATE || lock.LateOpenedHeight != key.K1() {
 			continue
 		}

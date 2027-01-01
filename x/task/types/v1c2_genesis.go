@@ -112,7 +112,8 @@ func ValidateV1C2Genesis(gs V1ConsequenceGenesisState) error {
 		}
 	}
 	for _, retry := range gs.DeadlineRetries {
-		if retry.Kind == 0 || retry.Kind > 6 || len(retry.ItemKey) == 0 || retry.Failures == 0 {
+		payment := retry.Kind == V1DeadlineWorkerPay
+		if retry.Kind == 0 || (retry.Kind > 6 && !payment) || (retry.RetryHeight != 0 && !payment) || len(retry.ItemKey) == 0 || retry.Failures == 0 {
 			return fmt.Errorf("deadline retry row is malformed")
 		}
 	}

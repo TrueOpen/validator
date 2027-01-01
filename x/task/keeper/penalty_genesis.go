@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 
 	"cosmossdk.io/collections"
 
@@ -38,6 +39,31 @@ func (k Keeper) initPenaltyGenesis(ctx context.Context, rows *types.PenaltyRules
 			return err
 		}
 	}
+	for _, row := range rows.MaterialPauses {
+		worker, err := k.sessionAddressToStore("material pause worker_address", row.WorkerAddress)
+		if err != nil {
+			return err
+		}
+		if has, err := k.Penalty.MaterialPauses.Has(ctx, types.AddrKey(worker)); err != nil || has {
+			return fmt.Errorf("duplicate material pause of %s: %w", row.WorkerAddress, err)
+		}
+		if err := k.setMaterialPause(ctx, types.AddrKey(worker), row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (k Keeper) initFaultPauses(ctx context.Context, rows *types.FaultPauseGenesisState) error {
+	for _, row := range rows.GetPauses() {
+		operator, err := k.sessionAddressToStore("fault pause operator_address", row.OperatorAddress)
+		if err != nil {
+			return err
+		}
+		if err := k.setFaultPause(ctx, collections.Join(types.AddrKey(operator), uint32(row.Kind)), types.FaultPauseState{}, row); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -52,6 +78,16 @@ func (k Keeper) exportPenaltyGenesis(ctx context.Context, genesis *types.Genesis
 	var err error
 	if rows.InferTimeoutPauses, err = collectMapValues(ctx, k.Penalty.InferTimeouts); err != nil {
 		return err
+	}
+	if rows.MaterialPauses, err = collectMapValues(ctx, k.Penalty.MaterialPauses); err != nil {
+		return err
+	}
+	pauses, err := collectMapValues(ctx, k.Penalty.FaultPauses)
+	if err != nil {
+		return err
+	}
+	if len(pauses) != 0 {
+		genesis.FaultPauses = &types.FaultPauseGenesisState{Pauses: pauses}
 	}
 	if err := k.Penalty.ExpiredHolds.Walk(ctx, nil, func(authority string, total uint64) (bool, error) {
 		rows.PenaltyHoldCounts = append(rows.PenaltyHoldCounts, types.PenaltyHoldCountState{AuthorityAddress: authority, ExpiredTotal: total})

@@ -204,8 +204,9 @@ func TestGenesisSeedModelsHaveTheirAuditConfiguration(t *testing.T) {
 	require.True(t, shield.ShieldPaused)
 }
 
-// The same seed under a mainnet name is checked as that of a mainnet: it needs the rule
-// for locked material and the limits of the mints, and passes with them.
+// The same seed under a mainnet name is checked as that of a mainnet: it needs the rules
+// for locked material and for faults of being late and the limits of the mints, and
+// passes with them.
 func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 	const chainID = "trueopen-1"
 	application := newSeedApp(t, chainID)
@@ -215,8 +216,8 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 		ParticipantType: "PARTICIPANT_TYPE_VALIDATOR", OperatorAddress: validator, VrfPubkey: strings.Repeat("22", 32),
 	}}
 	_, err := applyGenesisSeed(application.AppCodec(), document, seed)
-	require.ErrorContains(t, err, "verification.material_lock_rule must be 1")
-	lock := nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams()).WithRecommendedMaterialLock().Verification
+	require.ErrorContains(t, err, "verification.timeout_fault_rule must be 1")
+	lock := nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams()).WithTimeoutFaultsRecorded().Verification
 	seed.TaskParams, err = json.Marshal(map[string]any{"verification": map[string]any{
 		"late_unsubmitted_rule": lock.LateUnsubmittedRule, "late_unsubmitted_slash_tier1_bps": lock.LateUnsubmittedSlashTier1Bps,
 		"material_lock_rule": lock.MaterialLockRule, "material_no_progress_blocks": fmt.Sprint(lock.MaterialNoProgressBlocks),
@@ -225,11 +226,36 @@ func TestGenesisSeedEconomicsAreThoseOfAMainnet(t *testing.T) {
 		"must_audit_decay_blocks": fmt.Sprint(lock.MustAuditDecayBlocks), "recheck_unpaid_orders": lock.RecheckUnpaidOrders,
 		"recheck_max_order_age_blocks": fmt.Sprint(lock.RecheckMaxOrderAgeBlocks), "recheck_hold_max_blocks": fmt.Sprint(lock.RecheckHoldMaxBlocks),
 		"recheck_unseated_reference_reports": lock.RecheckUnseatedReferenceReports,
+		"timeout_fault_rule":                 lock.TimeoutFaultRule, "material_pause_blocks": fmt.Sprint(lock.MaterialPauseBlocks),
+		"material_pause_window_blocks": fmt.Sprint(lock.MaterialPauseWindowBlocks), "material_pause_max_blocks": fmt.Sprint(lock.MaterialPauseMaxBlocks),
 	}})
 	require.NoError(t, err)
 	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
 	require.ErrorContains(t, err, "mint_limit must be set")
 	seed.Economics.IssuanceParams = json.RawMessage(`{"mint_limit":{"atomic_units":"1"},"daily_mint_limit":{"atomic_units":"2"}}`)
+	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
+	require.NoError(t, err)
+
+	// The rule on frozen pay comes from the seed as well.
+	seed.HubParams = json.RawMessage(`{"no_bond":{"waived_bond":{"atomic_units":"1000000000"}}}`)
+	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
+	require.ErrorContains(t, err, "no_bond must be left out")
+	var group struct {
+		Verification map[string]any `json:"verification"`
+	}
+	require.NoError(t, json.Unmarshal(seed.TaskParams, &group))
+	freeze := nodeapp.MainnetFreezeParams(nodeapp.MainnetTaskParams(tasktypes.DefaultTaskParams())).Verification
+	for name, value := range map[string]any{
+		"withdraw_hold_max_blocks": fmt.Sprint(freeze.WithdrawHoldMaxBlocks), "penalty_lock_max_blocks": fmt.Sprint(freeze.PenaltyLockMaxBlocks),
+		"freeze_rule": 1, "freeze_min_seconds": "216000", "freeze_max_seconds": "604800", "freeze_stop_dispatch_lead_seconds": "216000",
+		"freeze_inflight_cap": 20, "freeze_block_gap_max_seconds": "60", "freeze_outage_credit_max_seconds": "172800",
+		"freeze_sweep_orders_per_block": 256, "cheat_tombstone_at": 1, "settlement_review_seconds": "2592000",
+		"settlement_review_warning_seconds": []string{"604800", "1814400"}, "settlement_review_authority": freeze.SettlementReviewAuthority,
+	} {
+		group.Verification[name] = value
+	}
+	seed.TaskParams, err = json.Marshal(group)
+	require.NoError(t, err)
 	_, err = applyGenesisSeed(application.AppCodec(), document, seed)
 	require.NoError(t, err)
 }

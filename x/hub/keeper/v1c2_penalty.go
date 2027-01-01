@@ -48,7 +48,7 @@ func (k Keeper) ApplyV1WorkerPenalty(ctx context.Context, req types.V1WorkerPena
 		OperatorAddress: req.OperatorAddress, Duty: shared.DutyWorker, TaskID: req.TaskID,
 		Requested: req.Requested, Height: req.Height,
 		SummaryID: req.SourceID, SourceKind: types.SlashSourceKind_SLASH_SOURCE_KIND_V1_PENALTY, SourceID: req.SourceID,
-		Destination: req.Destination,
+		Destination: req.Destination, KeepEarnings: req.KeepEarnings,
 	})
 	if err != nil {
 		return types.V1WorkerPenaltyResult{}, err

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 
 	"cosmossdk.io/core/address"
@@ -310,7 +311,7 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 		holder, ok = d.task.GatewayOf(at, signer)
 	case challengeQuota:
 		holder, ok = d.hub.ChallengeQuotaHolder(at, signer)
-		ok = ok && freeClaimsDue(at, d.task, tx)
+		ok = ok && freeOnlyWhenDue(at, d.task, tx)
 	case custodyQuota:
 		holder, ok = signer, true
 		for _, msg := range msgs {
@@ -334,27 +335,38 @@ func (d *txPolicyDecorator) standing(ctx sdk.Context, tx sdk.Tx, params hubtypes
 	return txStanding{quota: quota, holder: holder, urgent: urgent, maxGas: maxGas, disabled: disabled}
 }
 
-// minFreeClaimGas is the least gas of a compensation claim without a fee, which bounds
-// how many of them an allowance covers. A claim uses more.
+// minFreeClaimGas is the least gas of a compensation claim without a fee, and of a request to
+// stop or resume orders, which bounds how many of them an allowance covers. A claim uses more.
 const minFreeClaimGas = 100_000
+
+// maxFreePauseGas is the most gas of a request to stop or resume orders without a fee. Those
+// after the first in a block are refused there and pay nothing, but take room from others.
+const maxFreePauseGas = 500_000
 
 type dispatchClaimState interface {
 	DispatchClaimDue(ctx context.Context, msg *tasktypes.MsgClaimDispatchCompensation) bool
+	WorkerServicePauseDue(ctx context.Context, msg *tasktypes.MsgSetWorkerServicePause) bool
 }
 
-// freeClaimsDue checks a compensation claim before it goes without a fee: it is alone in
-// its transaction, and the chain would register it at the height of ctx. A claim without
-// its signed acceptance, a repeated one and one outside its window need a fee. Any other
-// transaction passes. It reads without gas.
-func freeClaimsDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
+// freeOnlyWhenDue checks a compensation claim, and a request to stop or resume the orders of
+// a Worker, before it goes without a fee: it is alone in its transaction, and the chain would
+// carry it out at the height of ctx. One that is refused or changes nothing needs a fee. Any
+// other transaction passes. It reads without gas.
+func freeOnlyWhenDue(at sdk.Context, state dispatchClaimState, tx sdk.Tx) bool {
 	msgs := tx.GetMsgs()
 	for _, msg := range msgs {
-		claim, ok := msg.(*tasktypes.MsgClaimDispatchCompensation)
-		if !ok {
+		var due func() bool
+		maxGas := uint64(math.MaxUint64)
+		switch msg := msg.(type) {
+		case *tasktypes.MsgClaimDispatchCompensation:
+			due = func() bool { return state.DispatchClaimDue(at, msg) }
+		case *tasktypes.MsgSetWorkerServicePause:
+			due, maxGas = func() bool { return state.WorkerServicePauseDue(at, msg) }, maxFreePauseGas
+		default:
 			continue
 		}
 		feeTx, ok := tx.(sdk.FeeTx)
-		return ok && len(msgs) == 1 && feeTx.GetGas() >= minFreeClaimGas && state.DispatchClaimDue(at, claim)
+		return ok && len(msgs) == 1 && feeTx.GetGas() >= minFreeClaimGas && feeTx.GetGas() <= maxGas && due()
 	}
 	return true
 }

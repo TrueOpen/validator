@@ -13,10 +13,6 @@ import (
 func TestReservedParametersAreRefused(t *testing.T) {
 	require.NoError(t, DefaultTaskParamsV2().Validate())
 	for name, set := range map[string]func(*TaskParamsV1){
-		"246":    func(p *TaskParamsV1) { p.Verification.TimeoutFaultRule = 1 },
-		"247":    func(p *TaskParamsV1) { p.Verification.MaterialPauseBlocks = 1 },
-		"248":    func(p *TaskParamsV1) { p.Verification.MaterialPauseWindowBlocks = 1 },
-		"249":    func(p *TaskParamsV1) { p.Verification.MaterialPauseMaxBlocks = 1 },
 		"251":    func(p *TaskParamsV1) { p.Verification.MaxRefusedReceiptRecordsPerPeriod = 1 },
 		"fee 16": func(p *TaskParamsV1) { p.Fee.QuotaRetryIntervalBlocks = 1 },
 	} {

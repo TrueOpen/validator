@@ -713,3 +713,32 @@ func TestV1C5RefusalSlashesAreCappedPerWindowThenDispatchPauses(t *testing.T) {
 	require.NoError(t, f.keeper.v1ProcessJailEnds(f.at(int64(until)), until, 16))
 	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
 }
+
+// Under timeout_fault_rule 1 a refusal is recorded and extends the reviews; it takes no
+// money, counts towards nothing and does not lock the Worker up.
+func TestV1C5RefusalsAreOnlyRecordedUnderTheRecordRule(t *testing.T) {
+	r := newC5Refusal(t)
+	f := r.f
+	f.v1Params = f.v1Params.WithTimeoutFaultsRecorded()
+	require.NoError(t, f.keeper.Params.Set(f.ctx, f.v1Params))
+	require.NoError(t, f.keeper.v1OpenGrayReview(f.at(100), f.v1Params, f.workerKey(t), f.worker, f.modelID, 100))
+	opened, _ := f.grayReview(t)
+	bond := f.st.c2.bonds[f.worker]
+	for i := 0; i < 9; i++ {
+		issued := 10_000 + uint64(i)*100
+		response, err := r.report(issued+1, r.refusal(t, uint64(100+i), issued, c5Options{}))
+		require.NoError(t, err, "refusal %d", i)
+		require.Equal(t, uint32(i+1), response.RefusalsInWindow)
+		require.False(t, response.LateBooked)
+	}
+	require.Equal(t, bond, f.st.c2.bonds[f.worker])
+	has, err := f.keeper.V1C2.LateLedger.Has(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	require.False(t, has)
+	has, err = f.keeper.V1C2.Jail.Has(f.ctx, f.workerKey(t))
+	require.NoError(t, err)
+	require.False(t, has)
+	require.False(t, f.pausedFor(hubtypes.WorkerPauseReasonPendingCheat))
+	review, _ := f.grayReview(t)
+	require.Equal(t, opened.DeadlineHeight+7*f.v1Params.Verification.ProbeRefusalWindowBlocks, review.DeadlineHeight, "every refusal from the third on extends the review")
+}

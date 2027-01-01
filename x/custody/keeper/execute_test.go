@@ -27,7 +27,15 @@ var emergencyContent = types.CustodyProposeEmergency{
 }
 
 func actionCases(f *fixture) map[string]actionCase {
+	settle := types.CustodyResolveSettlementReview{CaseId: 3, Decision: types.CustodySettlementDecision_CUSTODY_SETTLEMENT_DECISION_FORFEIT,
+		TaskIds: []string{strings.Repeat("1", 64), strings.Repeat("2", 64)}, Reason: "no output"}
+	convict := types.CustodyResolveConvictionReview{CaseId: 4, Decision: types.CustodyConvictionDecision_CUSTODY_CONVICTION_DECISION_CONVICT, Reason: "six probes"}
+	dismiss := types.CustodyDismissFreezeCause{WorkerAddress: f.host.reviewed, FreezeId: 6, Cause: types.CustodyFreezeCause_CUSTODY_FREEZE_CAUSE_MATERIAL,
+		TaskId: strings.Repeat("1", 64), Reason: "outage"}
 	return map[string]actionCase{
+		"settlement review": {types.CustodyAction{Content: &types.CustodyAction_ResolveSettlementReview{ResolveSettlementReview: &settle}}, fmt.Sprintf("settle %s %v", f.self, settle)},
+		"conviction review": {types.CustodyAction{Content: &types.CustodyAction_ResolveConvictionReview{ResolveConvictionReview: &convict}}, fmt.Sprintf("convict %s %v", f.self, convict)},
+		"dismiss cause":     {types.CustodyAction{Content: &types.CustodyAction_DismissFreezeCause{DismissFreezeCause: &dismiss}}, fmt.Sprintf("dismiss %s %v", f.self, dismiss)},
 		"cancel timelocked": {types.CustodyAction{Content: &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{
 			OperationId: 7, Reason: "wrong"}}}, fmt.Sprintf("cancel %s 7 wrong", f.self)},
 		"propose emergency": {types.CustodyAction{Content: &types.CustodyAction_ProposeEmergency{ProposeEmergency: &emergencyContent}},
@@ -46,7 +54,11 @@ func actionCases(f *fixture) map[string]actionCase {
 
 // send submits the message of the action, not the action itself.
 func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error) {
-	member, before := f.members[0], uint64(0)
+	return f.sendAs(f.members[0], action)
+}
+
+func (f *fixture) sendAs(member string, action types.CustodyAction) (types.CustodyProposal, error) {
+	before := uint64(0)
 	if next, err := f.k.NextProposalID.Get(f.ctx); err == nil {
 		before = next
 	}
@@ -72,6 +84,17 @@ func (f *fixture) send(action types.CustodyAction) (types.CustodyProposal, error
 	case *types.CustodyAction_ReviewPenalties:
 		c := content.ReviewPenalties
 		_, err = f.msg.CustodyReviewPenalties(f.ctx, &types.MsgCustodyReviewPenalties{MemberAddress: member, CustodyId: 1, PenaltyKind: c.PenaltyKind, Decision: c.Decision, PenaltyIds: c.PenaltyIds, Reason: c.Reason})
+	case *types.CustodyAction_ResolveSettlementReview:
+		c := content.ResolveSettlementReview
+		_, err = f.msg.CustodyResolveSettlementReview(f.ctx, &types.MsgCustodyResolveSettlementReview{MemberAddress: member, CustodyId: 1, CaseId: c.CaseId, Decision: c.Decision, TaskIds: c.TaskIds, Reason: c.Reason})
+	case *types.CustodyAction_ResolveConvictionReview:
+		c := content.ResolveConvictionReview
+		_, err = f.msg.CustodyResolveConvictionReview(f.ctx, &types.MsgCustodyResolveConvictionReview{MemberAddress: member, CustodyId: 1, CaseId: c.CaseId, Decision: c.Decision, Reason: c.Reason})
+	case *types.CustodyAction_DismissFreezeCause:
+		c := content.DismissFreezeCause
+		_, err = f.msg.CustodyDismissFreezeCause(f.ctx, &types.MsgCustodyDismissFreezeCause{
+			MemberAddress: member, CustodyId: 1, WorkerAddress: c.WorkerAddress, FreezeId: c.FreezeId, Cause: c.Cause, TaskId: c.TaskId, Reason: c.Reason,
+		})
 	default:
 		f.t.Fatalf("no message for %T", content)
 	}
@@ -126,12 +149,16 @@ func TestActionsNeedToBeAllowedAndWired(t *testing.T) {
 
 	f := newFixture(t)
 	f.k.deps.Timelock = nil
-	require.NoError(t, f.k.CheckPenaltyWiring())
+	require.NoError(t, f.k.CheckReviewWiring())
 	f.k.SetPenaltyReviewer(nil)
-	require.Error(t, f.k.CheckPenaltyWiring())
+	require.ErrorContains(t, f.k.CheckReviewWiring(), "SetPenaltyReviewer")
+	f.k.SetPenaltyReviewer(f.host)
+	f.k.SetWorkerReviewer(nil)
+	require.ErrorContains(t, f.k.CheckReviewWiring(), "SetWorkerReviewer")
+	f.k.SetPenaltyReviewer(nil)
 	f.msg = NewMsgServerImpl(f.k)
 	before := dump(f.ctx, f.key)
-	for _, name := range []string{"cancel timelocked", "accept canceller", "propose emergency", "withdraw emergency", "veto emergency", "review penalties"} {
+	for _, name := range []string{"cancel timelocked", "accept canceller", "propose emergency", "withdraw emergency", "veto emergency", "review penalties", "settlement review", "conviction review", "dismiss cause"} {
 		_, err := f.send(actionCases(f)[name].content)
 		require.ErrorIs(t, err, types.ErrNotImplemented, name)
 	}
@@ -166,6 +193,10 @@ func TestARefusedActionFailsAlone(t *testing.T) {
 	p = f.pass(p)
 	require.Equal(t, failed, p.Status)
 	require.Equal(t, "internal error", p.FailureReason, "an unregistered text does not reach the state")
+	f.host.refuse = status.Error(codes.PermissionDenied, "not the authority")
+	p, err = f.send(actionCases(f)["settlement review"].content)
+	require.NoError(t, err)
+	require.Equal(t, "refused: PermissionDenied", f.pass(p).FailureReason)
 }
 
 func TestAPanicInABlockFailsOnlyItsProposal(t *testing.T) {
@@ -330,4 +361,87 @@ func TestOtherActionsAreRefused(t *testing.T) {
 	}
 	require.NotEqual(t, executed, f.get(p.Id).Status)
 	require.Empty(t, f.host.calls)
+}
+
+// x/task sees only the account, so x/custody keeps a member out of the decisions about
+// the Worker it runs, under its operator or its service address.
+func TestAMemberTakesNoPartInADecisionAboutItsOwnWorker(t *testing.T) {
+	reviews := []string{"settlement review", "conviction review", "dismiss cause"}
+	for name, own := range map[string]func(*fixture, string){
+		"operator":        func(f *fixture, member string) { f.host.reviewed = member },
+		"service address": func(f *fixture, member string) { f.host.service = member },
+	} {
+		for _, review := range reviews {
+			t.Run(name+" "+review, func(t *testing.T) {
+				f := newFixture(t)
+				own(f, f.members[1])
+				before := dump(f.ctx, f.key)
+				_, err := f.sendAs(f.members[1], actionCases(f)[review].content)
+				require.ErrorIs(t, err, types.ErrOwnWorker)
+				require.Equal(t, before, dump(f.ctx, f.key))
+
+				p, err := f.send(actionCases(f)[review].content)
+				require.NoError(t, err)
+				_, err = f.approve(f.members[1], p)
+				require.ErrorIs(t, err, types.ErrOwnWorker)
+				_, err = f.cancel(f.members[1], p.Id)
+				require.ErrorIs(t, err, types.ErrOwnWorker)
+				require.Equal(t, p, f.get(p.Id))
+				for _, member := range f.members[2:4] {
+					_, err = f.approve(member, p)
+					require.NoError(t, err)
+				}
+				require.Equal(t, executed, f.get(p.Id).Status, "the others are enough")
+			})
+		}
+	}
+	f := newFixture(t)
+	f.host.reviewed = f.members[1]
+	require.Equal(t, executed, f.pass(f.transfer(1, 1)).Status, "other actions of the member")
+}
+
+func TestReviewsNeedACase(t *testing.T) {
+	f := newFixture(t)
+	settle, convict := actionCases(f)["settlement review"].content, actionCases(f)["conviction review"].content
+	settle.GetResolveSettlementReview().CaseId = 4
+	convict.GetResolveConvictionReview().CaseId = 3
+	for _, action := range []types.CustodyAction{settle, convict} {
+		_, err := f.send(action)
+		require.ErrorIs(t, err, types.ErrNotFound)
+	}
+}
+
+// One member never stops a decision about a Worker.
+func TestADecisionAboutAWorkerIsCancelledByTheThreshold(t *testing.T) {
+	f := newFixture(t)
+	for _, name := range []string{"settlement review", "conviction review", "dismiss cause"} {
+		p, err := f.send(actionCases(f)[name].content)
+		require.NoError(t, err)
+		for i, member := range f.members[:3] {
+			got, err := f.cancel(member, p.Id)
+			require.NoError(t, err)
+			require.Equal(t, i == 2, got == cancelled, name)
+		}
+	}
+	require.Empty(t, f.host.calls)
+}
+
+// A case can be closed and pruned while a proposal about it is open. The members can
+// still cancel the proposal, and nobody can make a new one.
+func TestAProposalAboutAPrunedCaseCanBeCancelled(t *testing.T) {
+	for _, review := range []string{"settlement review", "conviction review"} {
+		t.Run(review, func(t *testing.T) {
+			f := newFixture(t)
+			p, err := f.send(actionCases(f)[review].content)
+			require.NoError(t, err)
+			f.host.pruned = true
+			for _, member := range f.members[1:4] {
+				_, err = f.cancel(member, p.Id)
+				require.NoError(t, err)
+			}
+			require.Equal(t, types.CustodyProposalStatus_CUSTODY_PROPOSAL_STATUS_CANCELLED, f.get(p.Id).Status)
+			_, err = f.send(actionCases(f)[review].content)
+			require.ErrorIs(t, err, types.ErrNotFound)
+		})
+	}
 }

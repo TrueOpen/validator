@@ -121,7 +121,7 @@ func (f *dispatchFixture) planOne(t *testing.T, entry *types.DispatchEntryV1) (t
 	require.NoError(t, err)
 	authority, err := f.hub.GetBuilderDispatchAuthority(f.ctx, f.hub.builders[0])
 	require.NoError(t, err)
-	_, state, _, err := f.keeper.planDispatchRecord(f.ctx, entry, authority, params, uint64(sdk.UnwrapSDKContext(f.ctx).BlockHeight()), [32]byte{1})
+	_, state, _, err := f.keeper.planDispatchRecord(f.ctx, entry, authority, params, uint64(sdk.UnwrapSDKContext(f.ctx).BlockHeight()), [32]byte{1}, false)
 	return state, err
 }
 

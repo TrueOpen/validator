@@ -8,6 +8,7 @@ import (
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"google.golang.org/grpc/status"
 
 	"github.com/TrueOpen/node/x/custody/types"
 	"github.com/TrueOpen/node/x/shared/modulekit"
@@ -83,6 +84,15 @@ func (k Keeper) apply(ctx context.Context, custody types.Custody, p types.Custod
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES:
 		return still, k.late.penalties.ReviewPenaltiesFor(ctx, custody.Address, *p.Action.GetReviewPenalties())
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW:
+		return still, k.late.workers.ResolveSettlementReviewFor(ctx, custody.Address, *p.Action.GetResolveSettlementReview())
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW:
+		return still, k.late.workers.ResolveConvictionReviewFor(ctx, custody.Address, *p.Action.GetResolveConvictionReview())
+
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE:
+		return still, k.late.workers.DismissFreezeCauseFor(ctx, custody.Address, *p.Action.GetDismissFreezeCause())
 
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT:
 		content := p.Action.GetMint()
@@ -266,11 +276,15 @@ func (k Keeper) settle(ctx context.Context, id, now uint64) error {
 	return err
 }
 
-// failureReason goes into the state, so it holds the registered error and not
-// the wrapped text, which no module promises to keep identical between nodes.
+// failureReason goes into the state, so it holds the registered error, or the status code
+// of a module that answers with one, and not the wrapped text, which no module promises
+// to keep identical between nodes.
 func failureReason(err error) string {
 	var registered *errorsmod.Error
 	if !errors.As(err, &registered) {
+		if refusal, ok := status.FromError(err); ok {
+			return "refused: " + refusal.Code().String()
+		}
 		return "internal error"
 	}
 	return fmt.Sprintf("%s/%d: %s", registered.Codespace(), registered.ABCICode(), registered.Error())

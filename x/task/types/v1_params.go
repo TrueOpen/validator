@@ -398,14 +398,16 @@ func v1VerificationCanonicalFields(v VerificationParamsV1) []shared.CanonicalFie
 	fields = append(fields, lateUnsubmittedCanonicalFields(v)...)
 	// Fields 199, 200, 214 and 215, only when one of them is set.
 	fields = append(fields, materialLockCanonicalFields(v)...)
-	// Fields 230 and 231, 232-237, 238, 209-244, 246-249 and 251, each group only when
-	// it is set.
+	// Fields 230 and 231, 232-237, 238, 209-244, 246-249, 251, 252 and 253-264,
+	// each group only when it is set.
 	fields = append(fields, receiptWindowCanonicalFields(v)...)
 	fields = append(fields, penaltyCanonicalFields(v)...)
 	fields = append(fields, receiptPendingCanonicalFields(v)...)
 	fields = append(fields, recheckCanonicalFields(v)...)
 	fields = append(fields, timeoutFaultCanonicalFields(v)...)
-	return append(fields, refusedReceiptCanonicalFields(v)...)
+	fields = append(fields, refusedReceiptCanonicalFields(v)...)
+	fields = append(fields, faultPauseCanonicalFields(v)...)
+	return append(fields, freezeCanonicalFields(v)...)
 }
 
 func v1CleanupCanonicalFields(p TaskCleanupParamsV1) []shared.CanonicalFieldV1 {

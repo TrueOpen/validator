@@ -12,9 +12,10 @@ import (
 // UrgentFor tells whether msg cannot wait behind the other messages of custody
 // accounts, and for which account, whose threshold it returns. Urgent are a
 // tightening of the limits, which is how members stop a stolen hot key, a review of
-// penalties, the cancellation of a timelocked operation, what the lane for emergency
-// upgrades needs, the stop of all mints and its end, and the approvals of these. Only a member can send them, and an
-// approval only while the proposal is open. It reads at most the account, the
+// penalties, a decision about a Worker and its unpaid orders, which has a time limit, the
+// cancellation of a timelocked operation, what the lane for emergency upgrades needs, the
+// stop of all mints and its end, and the approvals of these. Only a member can send them,
+// and an approval only while the proposal is open. It reads at most the account, the
 // proposal and one id.
 func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, threshold uint32, urgent bool) {
 	var member string
@@ -26,6 +27,15 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 	case *types.MsgCustodyReviewPenalties:
 		member, custodyID = m.MemberAddress, m.CustodyId
 		action.Content = &types.CustodyAction_ReviewPenalties{ReviewPenalties: &types.CustodyReviewPenalties{}}
+	case *types.MsgCustodyResolveSettlementReview:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_ResolveSettlementReview{ResolveSettlementReview: &types.CustodyResolveSettlementReview{}}
+	case *types.MsgCustodyResolveConvictionReview:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_ResolveConvictionReview{ResolveConvictionReview: &types.CustodyResolveConvictionReview{}}
+	case *types.MsgCustodyDismissFreezeCause:
+		member, custodyID = m.MemberAddress, m.CustodyId
+		action.Content = &types.CustodyAction_DismissFreezeCause{DismissFreezeCause: &types.CustodyDismissFreezeCause{}}
 	case *types.MsgCustodyCancelTimelocked:
 		member, custodyID = m.MemberAddress, m.CustodyId
 		action.Content = &types.CustodyAction_CancelTimelocked{CancelTimelocked: &types.CustodyCancelTimelocked{}}
@@ -70,6 +80,9 @@ func (k Keeper) UrgentFor(ctx context.Context, msg sdk.Msg) (custodyID uint64, t
 		same, err := next.Tightens(custody.Limits)
 		urgent = err == nil && !same
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		types.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
 		types.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,

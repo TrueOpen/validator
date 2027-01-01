@@ -564,14 +564,14 @@ func (k Keeper) v1EscalationReturnSlot(ctx context.Context, worker types.AddrKey
 		escalation.DrawnOrders--
 	}
 	if draining {
-		return k.v1ExtendEscalation(ctx, worker, escalation, params, height)
+		return k.v1ExtendEscalation(ctx, worker, escalation, params.Verification.EscalationSupplementBlocks, height)
 	}
 	return k.V1C2.Escalation.Set(ctx, worker, escalation)
 }
 
 // v1ExtendEscalation opens one more supplement phase.
-func (k Keeper) v1ExtendEscalation(ctx context.Context, worker types.AddrKey, escalation types.MinerEscalationState, params types.TaskParamsV1, height uint64) error {
-	deadline, overflow := checkedHeightAdd(height, params.Verification.EscalationSupplementBlocks)
+func (k Keeper) v1ExtendEscalation(ctx context.Context, worker types.AddrKey, escalation types.MinerEscalationState, supplement, height uint64) error {
+	deadline, overflow := checkedHeightAdd(height, supplement)
 	if overflow {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "escalation deadline overflows")
 	}

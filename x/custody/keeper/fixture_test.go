@@ -76,6 +76,9 @@ type host struct {
 	waits     bool   // a mint is above the limit of the day
 	version   uint64 // of the issuance limits, 1 when not set
 	paused    bool
+	reviewed  string // the Worker of settlement case 3 and conviction case 4
+	pruned    bool   // both cases are gone
+	service   string // its service address
 }
 
 func (h *host) GetHubParams(sdk.Context) hubtypes.HubParamsSnapshot {
@@ -148,6 +151,37 @@ func (h *host) AcceptCancellerFor(_ context.Context, address string) error {
 
 func (h *host) ReviewPenaltiesFor(_ context.Context, authority string, review types.CustodyReviewPenalties) error {
 	return h.call("review %s %d %d %v %s", authority, review.PenaltyKind, review.Decision, review.PenaltyIds, review.Reason)
+}
+
+func (h *host) ResolveSettlementReviewFor(_ context.Context, authority string, review types.CustodyResolveSettlementReview) error {
+	return h.call("settle %s %v", authority, review)
+}
+
+func (h *host) ResolveConvictionReviewFor(_ context.Context, authority string, review types.CustodyResolveConvictionReview) error {
+	return h.call("convict %s %v", authority, review)
+}
+
+func (h *host) DismissFreezeCauseFor(_ context.Context, authority string, cause types.CustodyDismissFreezeCause) error {
+	return h.call("dismiss %s %v", authority, cause)
+}
+
+func (h *host) SettlementCaseWorker(_ context.Context, id uint64) (string, error) {
+	return h.caseWorker(id, 3)
+}
+
+func (h *host) ConvictionCaseWorker(_ context.Context, id uint64) (string, error) {
+	return h.caseWorker(id, 4)
+}
+
+func (h *host) caseWorker(id, known uint64) (string, error) {
+	if h.pruned || id != known {
+		return "", types.ErrNotFound
+	}
+	return h.reviewed, nil
+}
+
+func (h *host) IsWorkerSigner(_ context.Context, worker, address string) (bool, error) {
+	return address == worker || worker == h.reviewed && address == h.service, nil
 }
 
 // issuanceLimits are the limits in force, of version 1.
@@ -241,7 +275,7 @@ type fixture struct {
 	hot     string
 }
 
-var allActions = []types.CustodyActionKind{1, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19}
+var allActions = []types.CustodyActionKind{1, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22}
 
 // newFixture has account 1, controlled by 3 of 5, holding startBalance.
 func newFixture(t *testing.T, mutate ...func(*types.Custody)) *fixture {
@@ -272,11 +306,12 @@ func emptyFixture(t *testing.T) *fixture {
 	ctx := testutil.DefaultContextWithKeys(
 		map[string]*storetypes.KVStoreKey{types.StoreKey: key, "fakebank": bankKey}, nil, nil,
 	).WithBlockTime(startTime).WithBlockHeight(10).WithChainID("trueopen-test-1").WithEventManager(sdk.NewEventManager())
-	h := &host{key: bankKey, accounts: map[string]bool{}, emergency: 7}
+	h := &host{key: bankKey, accounts: map[string]bool{}, emergency: 7, reviewed: addressOf(0x80), service: addressOf(0x81)}
 	k := NewKeeper(runtime.NewKVStoreService(key), codec.NewProtoCodec(codectypes.NewInterfaceRegistry()), addresscodec.NewBech32Codec("trueopen"),
 		Dependencies{Account: h, Bank: h, Hub: h, Timelock: h, Issuance: h})
 	h.restrict = k.BookTransfer
 	k.SetPenaltyReviewer(h)
+	k.SetWorkerReviewer(h)
 	return &fixture{
 		t: t, ctx: ctx, k: k, msg: NewMsgServerImpl(k), query: NewQueryServerImpl(k), host: h, key: key,
 		members: sorted(addressOf(1), addressOf(2), addressOf(3), addressOf(4), addressOf(5)),
