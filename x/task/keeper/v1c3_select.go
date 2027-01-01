@@ -315,24 +315,66 @@ func v1PoolSnapshotKey(modelID []byte, env string, height uint64) collections.Tr
 	return collections.Join3(types.Hash32Key(modelID), types.Hash32Key(types.V1EnvClassHash(env)), height)
 }
 
-// v1PoolSnapshotHeights lists the heights of a pair's pool snapshots in
-// ascending order (keys only; a pair holds a handful).
-func (k Keeper) v1PoolSnapshotHeights(ctx context.Context, modelID []byte, env string) ([]uint64, error) {
-	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, collections.NewSuperPrefixedTripleRange[types.Hash32Key, types.Hash32Key, uint64](
-		types.Hash32Key(modelID), types.Hash32Key(types.V1EnvClassHash(env))))
+// v1PoolSnapshotRange covers a pair's pool snapshots up to a height.
+func v1PoolSnapshotRange(modelID []byte, env string, to uint64) *collections.Range[collections.Triple[types.Hash32Key, types.Hash32Key, uint64]] {
+	return new(collections.Range[collections.Triple[types.Hash32Key, types.Hash32Key, uint64]]).
+		StartInclusive(v1PoolSnapshotKey(modelID, env, 0)).EndInclusive(v1PoolSnapshotKey(modelID, env, to))
+}
+
+// v1PoolSnapshotLatest is the height of the pair's latest pool snapshot at or below a
+// height. It reads one row, however many the pair holds.
+func (k Keeper) v1PoolSnapshotLatest(ctx context.Context, modelID []byte, env string, at uint64) (uint64, bool, error) {
+	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, v1PoolSnapshotRange(modelID, env, at).Descending())
 	if err != nil {
-		return nil, err
+		return 0, false, err
 	}
 	defer iter.Close()
+	if !iter.Valid() {
+		return 0, false, nil
+	}
+	key, err := iter.Key()
+	return key.K3(), err == nil, err
+}
+
+// v1PrunePoolSnapshots removes the pair's superseded pool snapshots that no task can
+// need any more, oldest first, at most V1PoolSnapshotPrunePerRefresh of them. A task is
+// sampled within V1PoolSnapshotRetainBlocks of its anchor. The panel queue holds the
+// tasks without seats in the order they were sampled, so the first of them, or height if
+// there is none, bounds the anchors that are still to be drawn. This holds for however
+// long a task waits: for its material, for free seats or through an outage.
+func (k Keeper) v1PrunePoolSnapshots(ctx context.Context, modelID []byte, env string, retain, height uint64) error {
+	sampled := height
+	pair := types.NewV1PanelQueueKey(types.V1PanelAssignmentState{ModelId: modelID, RequiredEnvClassId: env}).K1()
+	if first, found, err := k.v1QueueNext(ctx, pair, nil, height); err != nil {
+		return err
+	} else if found {
+		sampled = first.K2()
+	}
+	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, v1PoolSnapshotRange(modelID, env, height))
+	if err != nil {
+		return err
+	}
 	var heights []uint64
-	for ; iter.Valid(); iter.Next() {
+	for ; iter.Valid() && len(heights) <= types.V1PoolSnapshotPrunePerRefresh; iter.Next() {
 		key, err := iter.Key()
 		if err != nil {
-			return nil, err
+			_ = iter.Close()
+			return err
 		}
 		heights = append(heights, key.K3())
+		if key.K3()+retain > sampled {
+			break
+		}
 	}
-	return heights, nil
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	for i := 1; i < len(heights) && heights[i]+retain <= sampled; i++ {
+		if err := k.V1C3.PoolSnapshot.Remove(ctx, v1PoolSnapshotKey(modelID, env, heights[i-1])); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // v1LatestPoolSnapshot is the newest pool snapshot of a pair, found by one seek
@@ -357,14 +399,14 @@ func (k Keeper) v1LatestPoolSnapshot(ctx context.Context, modelID []byte, env st
 // the tasks dispatched after it. A snapshot lists every operator of the
 // class pool (at most V1MaxVerifiersPerEnvClass) that is an eligible
 // independent Verifier of the model now, with its address set, cap and idle
-// state. Superseded snapshots older than V1PoolSnapshotRetainBlocks are
-// pruned.
+// state. Superseded snapshots that no task can need any more are pruned
+// (v1PrunePoolSnapshots).
 func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) error {
-	heights, err := k.v1PoolSnapshotHeights(ctx, modelID, env)
+	latest, found, err := k.v1PoolSnapshotLatest(ctx, modelID, env, height)
 	if err != nil {
 		return err
 	}
-	if n := len(heights); n > 0 && height < heights[n-1]+types.V1PoolSnapshotIntervalBlocks {
+	if found && height < latest+types.V1PoolSnapshotIntervalBlocks {
 		return nil
 	}
 	check, err := k.v1PoolEligibilityAt(ctx, height)
@@ -393,20 +435,7 @@ func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env s
 	if err := k.V1C3.PoolSnapshot.Set(ctx, v1PoolSnapshotKey(modelID, env, height), snapshot); err != nil {
 		return err
 	}
-	retain := params.Verification.V1PoolSnapshotRetainBlocks()
-	for i, at := range heights {
-		successor := height
-		if i+1 < len(heights) {
-			successor = heights[i+1]
-		}
-		if successor+retain > height {
-			break
-		}
-		if err := k.V1C3.PoolSnapshot.Remove(ctx, v1PoolSnapshotKey(modelID, env, at)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return k.v1PrunePoolSnapshots(ctx, modelID, env, params.Verification.V1PoolSnapshotRetainBlocks(), height)
 }
 
 // v1ClassPool lists the operators of an environment class, at most
@@ -435,17 +464,12 @@ func (k Keeper) v1ClassPool(ctx context.Context, env string) ([]string, error) {
 // v1PoolSnapshotFor returns the latest pool snapshot of the pair at or below
 // anchor, if one is kept.
 func (k Keeper) v1PoolSnapshotFor(ctx context.Context, modelID []byte, env string, anchor uint64) (types.V1PoolSnapshotState, bool, error) {
-	heights, err := k.v1PoolSnapshotHeights(ctx, modelID, env)
-	if err != nil {
+	at, found, err := k.v1PoolSnapshotLatest(ctx, modelID, env, anchor)
+	if err != nil || !found {
 		return types.V1PoolSnapshotState{}, false, err
 	}
-	for i := len(heights) - 1; i >= 0; i-- {
-		if heights[i] <= anchor {
-			snapshot, err := k.V1C3.PoolSnapshot.Get(ctx, v1PoolSnapshotKey(modelID, env, heights[i]))
-			return snapshot, err == nil, err
-		}
-	}
-	return types.V1PoolSnapshotState{}, false, nil
+	snapshot, err := k.V1C3.PoolSnapshot.Get(ctx, v1PoolSnapshotKey(modelID, env, at))
+	return snapshot, err == nil, err
 }
 
 // v1BuildPool is the panel pool of a task (H2): the entities of the latest

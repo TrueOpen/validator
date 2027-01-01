@@ -225,9 +225,7 @@ func TestV1C3FixPoolSnapshotsRefreshAndPrune(t *testing.T) {
 	f.addVerifier(t, c3Addr(0xb1))
 	params := f.v1Params
 	heights := func() []uint64 {
-		out, err := f.keeper.v1PoolSnapshotHeights(f.ctx, f.modelID, c3Env)
-		require.NoError(t, err)
-		return out
+		return f.poolSnapshots(t)
 	}
 	require.NoError(t, f.keeper.v1RefreshPoolSnapshot(f.ctx, f.modelID, c3Env, params, 100))
 	require.NoError(t, f.keeper.v1RefreshPoolSnapshot(f.ctx, f.modelID, c3Env, params, 100+types.V1PoolSnapshotIntervalBlocks-1))
