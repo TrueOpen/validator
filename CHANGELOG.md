@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The values of a mainnet genesis stop new orders for a backlog at 500 waiting tasks, not
+  8, and let a task wait 76,000 blocks for its seats.** `MainnetTaskParams` writes
+  `verification.min_ref_backlog_pause_floor` 500 with `reference_window_blocks` 76,000 and
+  the bounds that follow it. The two go together: the last task of a queue of 500 is still
+  checked within the window at the estimated 77 blocks an order of the slowest model takes.
+  No default and no recommended value changes, and a running chain keeps the values it has.
 - **Consensus-breaking: draw Verifier panels in rounds once audit material is locked.**
   With `verification.force_reference_majority` off, a sampled task enters the draw queue of
   its (model, environment class) only once its audit material is locked; until then it

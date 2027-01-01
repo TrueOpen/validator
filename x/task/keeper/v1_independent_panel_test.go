@@ -349,3 +349,35 @@ func TestAPairShortForEveryWorkerIsNotRefusedForALinkedWorker(t *testing.T) {
 	require.False(t, answer.WorkerRefused)
 	require.Equal(t, height, answer.SnapshotHeight)
 }
+
+// With the floor above the slots of the Verifiers, more tasks than there are slots wait
+// for free seats and the pair goes on taking orders; it pauses at the floor.
+func TestMoreTasksThanSlotsWaitBelowTheFloorWithoutAPause(t *testing.T) {
+	f := newV1C3Fixture(t)
+	f.independentOnly(t)
+	for tag := byte(0xb1); tag <= 0xb4; tag++ {
+		f.addVerifier(t, c3Addr(tag))
+	}
+	params := f.v1Params
+	params.Verification.MinRefBacklogPauseFloor = 100
+	require.NoError(t, params.Validate())
+	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 5, 5, params))
+	line, capacity, err := f.keeper.v1PauseLine(f.ctx, f.modelID, c3Env, params)
+	require.NoError(t, err)
+	require.Equal(t, uint64(32), capacity, "four Verifiers of eight slots each")
+	require.Equal(t, uint64(100), line)
+	for i := uint64(1); i < line; i++ {
+		require.NoError(t, f.keeper.v1BacklogReferenceEnter(f.ctx, f.modelID, c3Env, params, 100))
+	}
+	backlog := f.backlog(t)
+	require.Equal(t, line-1, backlog.RefArbInflight)
+	require.Greater(t, backlog.RefArbInflight, capacity)
+	require.False(t, backlog.PausedNewDispatch)
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.at(101), f.taskKey, f.worker, f.modelID, 101, 101, params),
+		"an order is taken while tasks wait in a number beyond the slots")
+	require.NoError(t, f.keeper.v1BacklogReferenceEnter(f.ctx, f.modelID, c3Env, params, 102))
+	backlog = f.backlog(t)
+	require.True(t, backlog.PausedNewDispatch)
+	require.Equal(t, uint64(102), backlog.PausedAtHeight)
+}
