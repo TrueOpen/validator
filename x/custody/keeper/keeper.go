@@ -85,6 +85,9 @@ type Keeper struct {
 	// LimitsFloor is, per account, the first proposal id after its limits were last
 	// tightened. An older open proposal to set the limits is cancelled, see proposal.
 	LimitsFloor collections.Map[uint64, uint64]
+	// ResumeFloor is, per account, the first proposal id after it last stopped the
+	// mints. An older open proposal to resume them is cancelled, see proposal.
+	ResumeFloor collections.Map[uint64, uint64]
 }
 
 func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec address.Codec, deps Dependencies) Keeper {
@@ -108,6 +111,7 @@ func NewKeeper(storeService store.KVStoreService, cdc codec.Codec, addressCodec 
 		ActiveProposals: collections.NewKeySet(sb, types.ActiveProposalsPrefix, "active_proposals",
 			collections.TripleKeyCodec(collections.Uint64Key, shared.AddressStringKeyCodec{AddressCodec: addressCodec}, collections.Uint64Key)),
 		LimitsFloor: collections.NewMap(sb, types.LimitsFloorPrefix, "limits_floor", collections.Uint64Key, collections.Uint64Value),
+		ResumeFloor: collections.NewMap(sb, types.ResumeFloorPrefix, "resume_floor", collections.Uint64Key, collections.Uint64Value),
 	}
 	schema, err := sb.Build()
 	if err != nil {
@@ -276,8 +280,8 @@ func (k Keeper) custody(ctx context.Context, id uint64) (types.Custody, error) {
 }
 
 // proposal returns a proposal with the status it has now. That is CANCELLED, with a
-// finished_height of zero, for one that a tightening of the limits closed and whose
-// row was not rewritten yet.
+// finished_height of zero, for one that a tightening of the limits or a new stop of the
+// mints closed and whose row was not rewritten yet.
 func (k Keeper) proposal(ctx context.Context, id uint64) (types.CustodyProposal, error) {
 	proposal, err := k.Proposals.Get(ctx, id)
 	if errors.Is(err, collections.ErrNotFound) {
@@ -290,13 +294,23 @@ func (k Keeper) proposal(ctx context.Context, id uint64) (types.CustodyProposal,
 }
 
 // superseded cancels p if it would set the limits and the account tightened them
-// after it was written. A tightening is urgent and has to fit into the gas of one
-// transaction whatever else is open, so it writes only LimitsFloor.
+// after it was written, or if it would resume the mints and they were stopped again
+// since. Both are urgent and have to fit into the gas of one transaction whatever
+// else is open, so they write only LimitsFloor or ResumeFloor.
 func (k Keeper) superseded(ctx context.Context, p types.CustodyProposal) (types.CustodyProposal, error) {
-	if p.Kind != types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS || !p.Active() {
+	if !p.Active() {
 		return p, nil
 	}
-	floor, err := k.LimitsFloor.Get(ctx, p.CustodyId)
+	var floors collections.Map[uint64, uint64]
+	switch p.Kind {
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
+		floors = k.LimitsFloor
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
+		floors = k.ResumeFloor
+	default:
+		return p, nil
+	}
+	floor, err := floors.Get(ctx, p.CustodyId)
 	if errors.Is(err, collections.ErrNotFound) {
 		return p, nil
 	}
@@ -308,7 +322,11 @@ func (k Keeper) superseded(ctx context.Context, p types.CustodyProposal) (types.
 
 // closeSuperseded writes what superseded found into the state.
 func (k Keeper) closeSuperseded(ctx context.Context, p types.CustodyProposal) error {
-	return k.closeProposal(ctx, p, p.Status, "the limits were tightened")
+	reason := "the limits were tightened"
+	if p.Kind == types.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE {
+		reason = "the mints were stopped again"
+	}
+	return k.closeProposal(ctx, p, p.Status, reason)
 }
 
 // indexProposal writes every index row of a stored proposal.

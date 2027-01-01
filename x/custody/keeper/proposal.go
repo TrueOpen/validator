@@ -332,19 +332,24 @@ func (k Keeper) delay(ctx context.Context, custody types.Custody, action types.C
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_MINT, types.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT:
 		// The last approval is refused, and the proposal stays open, when the mint could
 		// not run now, for example while mints are stopped or above the limit of the day.
-		amount, err := k.createdAmount(ctx, action)
-		if err != nil {
+		if _, err := k.createdAmount(ctx, action); err != nil || action.GetMint() != nil {
 			return 0, err
 		}
-		if action.GetMint() != nil {
-			return 0, nil
-		}
-		if waits, err := k.deps.Issuance.RemintWaits(ctx, amount); err != nil || !waits {
-			return 0, err
-		}
+		// A remint waits whatever its amount. The chain cannot see whether the bank paid the
+		// burn after all, so every member gets the time to find out and cancel it.
 	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_LIMITS:
 		if k.rules.TighteningIsImmediate {
 			if tightens, err := custody.Limits.Tightens(*action.GetSetLimits()); err != nil || tightens {
+				return 0, err
+			}
+		}
+	case types.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS:
+		if k.rules.TighteningIsImmediate {
+			// One written for other limits than those in force must not get this far.
+			if err := k.checkIssuance(ctx, custody, action); err != nil {
+				return 0, err
+			}
+			if tightens, err := k.deps.Issuance.TightensParams(ctx, action.GetSetIssuanceParams().Params()); err != nil || tightens {
 				return 0, err
 			}
 		}
@@ -404,6 +409,14 @@ func (k Keeper) cancel(ctx context.Context, msg *types.MsgCustodyCancel) (types.
 	if limits := p.Action.GetSetLimits(); limits != nil && k.rules.TighteningCancelNeedsThreshold {
 		if needsThreshold, err = custody.Limits.Tightens(*limits); err != nil {
 			return p.Status, err
+		}
+	}
+	if params := p.Action.GetSetIssuanceParams(); params != nil && k.deps.Issuance != nil && k.rules.TighteningCancelNeedsThreshold {
+		// One written for other limits can never run, so any member may clear it away.
+		if k.deps.Issuance.CheckParams(ctx, params.ExpectedVersion, params.Params()) == nil {
+			if needsThreshold, err = k.deps.Issuance.TightensParams(ctx, params.Params()); err != nil {
+				return p.Status, err
+			}
 		}
 	}
 	p.CancelAddresses = append(p.CancelAddresses, msg.MemberAddress)
