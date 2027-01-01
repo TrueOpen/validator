@@ -65,6 +65,52 @@ func (q *queryServer) OperatorEnvClass(ctx context.Context, req *types.QueryOper
 	return response, nil
 }
 
+// V1VerifierCover answers what the admission of a dispatch record to the Worker
+// would find of the Verifiers of its (model, environment class), by the same rule
+// (v1WorkerCover). It reads the Worker's rows and one pool snapshot.
+func (q *queryServer) V1VerifierCover(ctx context.Context, req *types.QueryV1VerifierCoverRequest) (*types.QueryV1VerifierCoverResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	if len(req.ModelId) != types.Hash32Len {
+		return nil, status.Error(codes.InvalidArgument, "model_id must be Hash32")
+	}
+	_, worker, err := q.k.canonicalAddress("worker_address", req.WorkerAddress)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	params, err := q.k.v1C2Params(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	env, err := q.k.v1OperatorEnvClass(ctx, worker)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	response := &types.QueryV1VerifierCoverResponse{
+		EnvClassId: env, ForceReferenceMajority: params.Verification.ForceReferenceMajority,
+		RequiredEntities: params.Verification.MinIndependentVerifiersPure, Height: height,
+	}
+	if env == "" {
+		return response, nil
+	}
+	hub, err := q.k.v1C3Hub()
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	cover, err := q.k.v1WorkerCover(ctx, req.ModelId, env, worker, q.k.v1WorkerAddresses(ctx, hub, worker), params)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	response.Entities, response.EntitiesApartFromWorker = cover.entities, cover.apart
+	response.WorkerRefused, response.SnapshotHeight = cover.refused, cover.snapshotHeight
+	return response, nil
+}
+
 // V1DispatchPauses lists the V1 dispatch pauses in force (CHAINFIX1): a
 // (model, environment class) paused for its reference backlog (reason 1)
 // and one that lost its reference coverage (reason 2), each with the height

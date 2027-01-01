@@ -391,6 +391,10 @@ func (k Keeper) v1OperatorEnvClass(ctx context.Context, operator string) (string
 //     (ENV_CLASS_NOT_ALLOWED), which a reference Verifier has covered, or with
 //     force_reference_majority off min_independent_verifiers_pure entities of
 //     independent Verifiers (MODEL_ENV_UNCOVERED);
+//   - with force_reference_majority off, min_independent_verifiers_pure
+//     entities of the pair's pool snapshot are apart from the Worker, unless
+//     the pair has too few for every Worker (WORKER_VERIFIERS_LINKED;
+//     v1WorkerCover);
 //   - while the pair is paused (backlog) or lost its coverage, only an order
 //     issued by the cut-off height H_cut (the smaller non-zero of the two)
 //     plus pause_propagation_grace_blocks is admitted, and only until
@@ -482,7 +486,60 @@ func (k Keeper) v1AdmitDispatch(ctx context.Context, taskKey types.TaskKey, work
 			return rejectDispatch(code, fmt.Errorf("new dispatch of the model and environment class is paused"))
 		}
 	}
+	if !params.Verification.ForceReferenceMajority {
+		// The snapshot the Worker is judged by is the one its task is drawn from.
+		if err := k.v1RefreshPoolSnapshot(ctx, modelID, env, params, height); err != nil {
+			return err
+		}
+		cover, err := k.v1WorkerCover(ctx, modelID, env, worker, k.v1WorkerAddresses(ctx, hub, worker), params)
+		if err != nil {
+			return err
+		}
+		if cover.refused {
+			return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED,
+				fmt.Errorf("%d of the %d Verifier entities of the model and environment class are apart from the Worker, %d are needed",
+					cover.apart, cover.entities, params.Verification.MinIndependentVerifiersPure))
+		}
+	}
 	return k.v1FreezeDispatch(ctx, hub, taskKey, worker, modelID, env, params, height)
+}
+
+// v1WorkerCoverState is what the latest pool snapshot of a pair holds for the
+// orders of one Worker.
+type v1WorkerCoverState struct {
+	// entities are the independent Verifier entities of the snapshot, apart
+	// those of them that share no address with the Worker.
+	entities, apart uint32
+	// snapshotHeight is 0 when the pair has no snapshot.
+	snapshotHeight uint64
+	// refused: with force_reference_majority off, the pair has enough entities
+	// and the Worker's orders do not. A pair that has too few for every Worker
+	// is not refused here: it is paused, with its grace (v1NoteCoverage).
+	refused bool
+}
+
+// v1WorkerCover is the one rule by which the admission of a dispatch record and
+// Query/V1VerifierCover judge a Worker. It reads one snapshot and groups its
+// entries twice.
+func (k Keeper) v1WorkerCover(ctx context.Context, modelID []byte, env, worker string, workerAddresses []string, params types.TaskParamsV1) (v1WorkerCoverState, error) {
+	var cover v1WorkerCoverState
+	snapshot, found, err := k.v1LatestPoolSnapshot(ctx, modelID, env)
+	if err != nil || !found {
+		return cover, err
+	}
+	candidates := make([]v1Candidate, 0, len(snapshot.Entries))
+	for _, entry := range snapshot.Entries {
+		if entry.OperatorAddress == worker {
+			continue
+		}
+		candidates = append(candidates, v1Candidate{operator: entry.OperatorAddress, addresses: entry.Addresses, capacity: entry.Capacity, idle: entry.Idle})
+	}
+	cover.snapshotHeight = snapshot.Height
+	cover.entities = uint32(len(v1GroupEntities(candidates, nil)))
+	cover.apart = uint32(len(v1GroupEntities(candidates, workerAddresses)))
+	required := params.Verification.MinIndependentVerifiersPure
+	cover.refused = !params.Verification.ForceReferenceMajority && cover.entities >= required && cover.apart < required
+	return cover, nil
 }
 
 // v1FreezeDispatch freezes the Worker's environment class and address set

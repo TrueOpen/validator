@@ -22,6 +22,10 @@
     independent Verifiers of the pair's latest pool snapshot. The pause is also lifted
     when the chain counts the pair, so it ends when the tasks that were held up ended
     at their deadlines and no panel closed.
+  - A dispatch record to a Worker is refused with `WORKER_VERIFIERS_LINKED` if the
+    pair has enough entities and fewer than the threshold are apart from the Worker,
+    with which the others share an address. The pair is not paused.
+    `Query/V1VerifierCover` answers by the same rule.
   No new parameter and no state field. All validators change versions at the same
   height.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
