@@ -412,22 +412,44 @@ func (k Keeper) v1LatestPoolSnapshot(ctx context.Context, modelID []byte, env st
 // state. Superseded snapshots that no task can need any more are pruned
 // (v1PrunePoolSnapshots).
 func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) error {
+	due, err := k.v1PoolSnapshotDue(ctx, modelID, env, height)
+	if err != nil || !due {
+		return err
+	}
+	snapshot, err := k.v1PoolSnapshotAt(ctx, modelID, env, params, height)
+	if err != nil {
+		return err
+	}
+	if err := k.V1C3.PoolSnapshot.Set(ctx, v1PoolSnapshotKey(modelID, env, height), snapshot); err != nil {
+		return err
+	}
+	return k.v1PrunePoolSnapshots(ctx, modelID, env, params.Verification.V1PoolSnapshotRetainBlocks(), height)
+}
+
+// v1PoolSnapshotDue reports whether the admission of a dispatch record at height
+// takes a new pool snapshot of the pair: it has none, or its latest one is
+// V1PoolSnapshotIntervalBlocks old or older.
+func (k Keeper) v1PoolSnapshotDue(ctx context.Context, modelID []byte, env string, height uint64) (bool, error) {
 	latest, found, err := k.v1PoolSnapshotLatest(ctx, modelID, env, height)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if found && height < latest+types.V1PoolSnapshotIntervalBlocks {
-		return nil
-	}
+	return !found || height >= latest+types.V1PoolSnapshotIntervalBlocks, nil
+}
+
+// v1PoolSnapshotAt is the pool snapshot of the pair as of height. It only reads:
+// v1RefreshPoolSnapshot stores it, and Query/V1VerifierCover judges a Worker by it
+// when the stored one is due.
+func (k Keeper) v1PoolSnapshotAt(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) (types.V1PoolSnapshotState, error) {
+	snapshot := types.V1PoolSnapshotState{ModelId: v1CloneBytes(modelID), EnvClassId: env, Height: height}
 	check, err := k.v1PoolEligibilityAt(ctx, height)
 	if err != nil {
-		return err
+		return snapshot, err
 	}
 	operators, err := k.v1ClassPool(ctx, env)
 	if err != nil {
-		return err
+		return snapshot, err
 	}
-	snapshot := types.V1PoolSnapshotState{ModelId: v1CloneBytes(modelID), EnvClassId: env, Height: height}
 	for _, operator := range operators {
 		if raw, err := k.addressCodec.StringToBytes(operator); err == nil {
 			if isRef, _ := k.V1C3.Reference.Has(ctx, raw); isRef {
@@ -442,10 +464,7 @@ func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env s
 			OperatorAddress: operator, Addresses: candidate.addresses, Capacity: candidate.capacity, Idle: candidate.idle,
 		})
 	}
-	if err := k.V1C3.PoolSnapshot.Set(ctx, v1PoolSnapshotKey(modelID, env, height), snapshot); err != nil {
-		return err
-	}
-	return k.v1PrunePoolSnapshots(ctx, modelID, env, params.Verification.V1PoolSnapshotRetainBlocks(), height)
+	return snapshot, nil
 }
 
 // v1ClassPool lists the operators of an environment class, at most

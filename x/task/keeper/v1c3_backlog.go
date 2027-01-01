@@ -519,14 +519,39 @@ type v1WorkerCoverState struct {
 }
 
 // v1WorkerCover is the one rule by which the admission of a dispatch record and
-// Query/V1VerifierCover judge a Worker. It reads one snapshot and groups its
-// entries twice.
+// Query/V1VerifierCover judge a Worker. It reads the latest snapshot of the pair,
+// which the admission has just refreshed.
 func (k Keeper) v1WorkerCover(ctx context.Context, modelID []byte, env, worker string, workerAddresses []string, params types.TaskParamsV1) (v1WorkerCoverState, error) {
-	var cover v1WorkerCoverState
 	snapshot, found, err := k.v1LatestPoolSnapshot(ctx, modelID, env)
 	if err != nil || !found {
-		return cover, err
+		return v1WorkerCoverState{}, err
 	}
+	return v1WorkerCoverOf(snapshot, worker, workerAddresses, params), nil
+}
+
+// v1WorkerCoverAt is what the admission of a dispatch record at height finds for
+// the Worker, without storing anything. The admission takes a new snapshot when the
+// latest one is due (v1RefreshPoolSnapshot) and judges by it, but a refused record
+// leaves no snapshot behind: the stored one then says nothing of the refusal. So a
+// snapshot that is due is taken here as the admission takes it, and dropped.
+func (k Keeper) v1WorkerCoverAt(ctx context.Context, modelID []byte, env, worker string, workerAddresses []string, params types.TaskParamsV1, height uint64) (v1WorkerCoverState, error) {
+	due, err := k.v1PoolSnapshotDue(ctx, modelID, env, height)
+	if err != nil {
+		return v1WorkerCoverState{}, err
+	}
+	if !due {
+		return k.v1WorkerCover(ctx, modelID, env, worker, workerAddresses, params)
+	}
+	snapshot, err := k.v1PoolSnapshotAt(ctx, modelID, env, params, height)
+	if err != nil {
+		return v1WorkerCoverState{}, err
+	}
+	return v1WorkerCoverOf(snapshot, worker, workerAddresses, params), nil
+}
+
+// v1WorkerCoverOf judges a Worker by one snapshot. It groups the entries twice.
+func v1WorkerCoverOf(snapshot types.V1PoolSnapshotState, worker string, workerAddresses []string, params types.TaskParamsV1) v1WorkerCoverState {
+	var cover v1WorkerCoverState
 	candidates := make([]v1Candidate, 0, len(snapshot.Entries))
 	for _, entry := range snapshot.Entries {
 		if entry.OperatorAddress == worker {
@@ -539,7 +564,7 @@ func (k Keeper) v1WorkerCover(ctx context.Context, modelID []byte, env, worker s
 	cover.apart = uint32(len(v1GroupEntities(candidates, workerAddresses)))
 	required := params.Verification.MinIndependentVerifiersPure
 	cover.refused = !params.Verification.ForceReferenceMajority && cover.entities >= required && cover.apart < required
-	return cover, nil
+	return cover
 }
 
 // v1FreezeDispatch freezes the Worker's environment class and address set

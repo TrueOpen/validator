@@ -67,7 +67,9 @@ func (q *queryServer) OperatorEnvClass(ctx context.Context, req *types.QueryOper
 
 // V1VerifierCover answers what the admission of a dispatch record to the Worker
 // would find of the Verifiers of its (model, environment class), by the same rule
-// (v1WorkerCover). It reads the Worker's rows and one pool snapshot.
+// (v1WorkerCover). It reads the Worker's rows and one pool snapshot: the stored one,
+// or, when the admission would take a new one, that one, which is not stored
+// (v1WorkerCoverAt). snapshot_height is then the height of the answer.
 func (q *queryServer) V1VerifierCover(ctx context.Context, req *types.QueryV1VerifierCoverRequest) (*types.QueryV1VerifierCoverResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")
@@ -102,7 +104,7 @@ func (q *queryServer) V1VerifierCover(ctx context.Context, req *types.QueryV1Ver
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	cover, err := q.k.v1WorkerCover(ctx, req.ModelId, env, worker, q.k.v1WorkerAddresses(ctx, hub, worker), params)
+	cover, err := q.k.v1WorkerCoverAt(ctx, req.ModelId, env, worker, q.k.v1WorkerAddresses(ctx, hub, worker), params, height)
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}

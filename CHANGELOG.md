@@ -39,7 +39,11 @@
   - A dispatch record to a Worker is refused with `WORKER_VERIFIERS_LINKED` if the
     pair has enough entities and fewer than the threshold are apart from the Worker,
     with which the others share an address. The pair is not paused.
-    `Query/V1VerifierCover` answers by the same rule.
+    `Query/V1VerifierCover` answers by the same rule: when the pool snapshot of the
+    pair is 64 blocks old, or there is none, it judges the Worker by the snapshot the
+    admission would take at the height of the answer, stores nothing, and gives that
+    height as `snapshot_height`. A refused record leaves no snapshot behind, so the
+    stored one says nothing of the refusal.
   No new parameter and no state field. All validators change versions at the same
   height.
 - **Consensus-breaking: a task that waits for free seats keeps its pool snapshot.** The

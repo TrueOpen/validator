@@ -295,59 +295,57 @@ func TestTheCoverageTurnsCoverEveryModel(t *testing.T) {
 	}
 }
 
-// A Worker that shares an address with a Verifier of a pair at the threshold
-// takes no order of it, while the pair goes on for the other Workers; the query
-// answers as the admission does. A pair that is short for every Worker is not
-// refused for the Worker: it keeps its grace.
-func TestAWorkerLinkedToAVerifierIsRefusedAndThePairIsNot(t *testing.T) {
+// A pair that is short for every Worker is not refused for a Worker that is linked to
+// one of its Verifiers: that is the pair's pause, with its grace, and the query says
+// the same as the admission. The refusal of a linked Worker while the pair has enough
+// Verifiers is tested through MsgRecordDispatch (v1_linked_worker_dispatch_test.go):
+// the handler drops what a refused entry wrote, which a call of the admission does not.
+func TestAPairShortForEveryWorkerIsNotRefusedForALinkedWorker(t *testing.T) {
 	f := newV1C3Fixture(t)
 	f.independentOnly(t)
-	for tag := byte(0xb1); tag <= 0xb4; tag++ {
+	for tag := byte(0xb1); tag <= 0xb5; tag++ {
 		f.addVerifier(t, c3Addr(tag))
 	}
 	params := f.v1Params
 	query := &queryServer{k: f.keeper}
-	ask := func() *types.QueryV1VerifierCoverResponse {
-		response, err := query.V1VerifierCover(f.ctx, &types.QueryV1VerifierCoverRequest{ModelId: f.modelID, WorkerAddress: f.worker})
+	ask := func(height uint64) *types.QueryV1VerifierCoverResponse {
+		response, err := query.V1VerifierCover(f.at(int64(height)), &types.QueryV1VerifierCoverRequest{ModelId: f.modelID, WorkerAddress: f.worker})
 		require.NoError(t, err)
 		return response
 	}
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.ctx, f.taskKey, f.worker, f.modelID, 10, 10, params))
-	answer := ask()
-	require.Equal(t, uint32(4), answer.Entities)
-	require.Equal(t, uint32(4), answer.EntitiesApartFromWorker)
-	require.Equal(t, uint32(4), answer.RequiredEntities)
-	require.False(t, answer.WorkerRefused)
-	require.NotZero(t, answer.SnapshotHeight)
-	// The Worker and one Verifier get a common funder.
+	// The Worker and one Verifier have a common funder: four of the five entities are
+	// apart from the Worker, which is enough.
 	for _, operator := range []string{f.worker, c3Addr(0xb4)} {
 		row := f.c3.rows[operator]
 		row.BondFunderAddresses = []string{c3Addr(0xf1)}
 		f.c3.rows[operator] = row
 	}
-	next := 10 + types.V1PoolSnapshotIntervalBlocks
-	err := f.keeper.v1AdmitDispatch(f.at(int64(next)), f.taskKey, f.worker, f.modelID, next, next, params)
-	requireRejectCode(t, err, types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED)
-	backlog := f.backlog(t)
-	require.False(t, backlog.PausedNewDispatch)
-	require.Zero(t, backlog.UncoveredSinceHeight, "the pair is not paused")
-	answer = ask()
-	require.Equal(t, uint32(4), answer.Entities)
-	require.Equal(t, uint32(3), answer.EntitiesApartFromWorker)
-	require.True(t, answer.WorkerRefused, "the query answers as the admission does")
-	// A fifth Verifier: four are apart from the Worker again.
-	f.addVerifier(t, c3Addr(0xb5))
-	next += types.V1PoolSnapshotIntervalBlocks
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.at(int64(next)), f.taskKey, f.worker, f.modelID, next, next, params))
-	require.False(t, ask().WorkerRefused)
-	// Two Verifiers leave: three entities are left for every Worker. That is the
-	// pair's pause, with its grace, and not a refusal of this Worker.
+	height := uint64(10)
+	answer := ask(height)
+	require.Equal(t, uint32(5), answer.Entities)
+	require.Equal(t, uint32(4), answer.EntitiesApartFromWorker)
+	require.Equal(t, uint32(4), answer.RequiredEntities)
+	require.False(t, answer.WorkerRefused)
+	require.Equal(t, height, answer.SnapshotHeight, "no snapshot is stored yet: the one the admission would take")
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.at(int64(height)), f.taskKey, f.worker, f.modelID, height, height, params))
+	answer = ask(height + 1)
+	require.False(t, answer.WorkerRefused)
+	require.Equal(t, height, answer.SnapshotHeight, "the stored snapshot, while it is fresh")
+	// Two Verifiers leave: three entities are left for every Worker, two of them apart
+	// from this one. The Worker is not refused for its link.
 	f.pause(c3Addr(0xb1), true)
 	f.pause(c3Addr(0xb2), true)
-	next += types.V1PoolSnapshotIntervalBlocks
-	require.NoError(t, f.keeper.v1AdmitDispatch(f.at(int64(next)), f.taskKey, f.worker, f.modelID, next, next, params),
+	height += types.V1PoolSnapshotIntervalBlocks
+	answer = ask(height)
+	require.Equal(t, uint32(3), answer.Entities)
+	require.Equal(t, uint32(2), answer.EntitiesApartFromWorker)
+	require.False(t, answer.WorkerRefused)
+	require.NoError(t, f.keeper.v1AdmitDispatch(f.at(int64(height)), f.taskKey, f.worker, f.modelID, height, height, params),
 		"an order on its way is taken until the pair is counted")
-	answer = ask()
+	backlog := f.backlog(t)
+	require.False(t, backlog.PausedNewDispatch)
+	answer = ask(height)
 	require.Equal(t, uint32(3), answer.Entities)
 	require.False(t, answer.WorkerRefused)
+	require.Equal(t, height, answer.SnapshotHeight)
 }
