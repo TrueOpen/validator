@@ -73,6 +73,7 @@ func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 	verification.VerifierWrongVoteWindowBlocks = mainnetWrongVoteWindowBlocks
 	verification.ReferenceWindowBlocks, verification.MinRefBacklogPauseFloor = mainnetReferenceWindowBlocks, 8
 	verification.MaxAuditLifecycleBlocks = mainnetAuditLifecycleBlocks
+	params.Cleanup.TaskTerminalSummaryRetentionBlocks = max(params.Cleanup.TaskTerminalSummaryRetentionBlocks, mainnetSummaryRetentionBlocks)
 	if verification.RecheckOn() {
 		// An order can be rechecked as long as its batch may be unpaid.
 		verification.RecheckMaxOrderAgeBlocks = mainnetMinSettlementBlocks + mainnetDayBlocks + mainnetAuditLifecycleBlocks
