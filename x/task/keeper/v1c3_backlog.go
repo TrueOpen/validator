@@ -31,9 +31,24 @@ func (k Keeper) v1SetBacklog(ctx context.Context, backlog types.ModelEnvVerifyBa
 	return k.V1C3.Backlog.Set(ctx, v1BacklogKey(backlog.ModelId, backlog.EnvClassId), backlog)
 }
 
-// v1PauseLine is T_pause = max(min_ref_backlog_pause_floor, C_ref). It counts the
-// reference Verifiers that may check the latest profile of the model.
+// v1PauseLine is T_pause = max(min_ref_backlog_pause_floor, C). With
+// force_reference_majority on C counts the reference Verifiers that may check the
+// latest profile of the model; with it off, the independent Verifiers of the
+// latest pool snapshot of the pair, which is one read for every task that is held
+// up. The snapshot may be old while no order is admitted: the line then stays
+// where it was, and v1RefreshIndependentCoverage, which counts the Verifiers that
+// are eligible now, lifts the pause or records the lost coverage.
 func (k Keeper) v1PauseLine(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1) (line, capacity uint64, err error) {
+	if !params.Verification.ForceReferenceMajority {
+		snapshot, _, err := k.v1LatestPoolSnapshot(ctx, modelID, env)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, entry := range snapshot.Entries {
+			capacity += entry.Capacity
+		}
+		return max(uint64(params.Verification.MinRefBacklogPauseFloor), capacity), capacity, nil
+	}
 	refs, err := k.v1CoveringReferences(ctx, modelID, env)
 	if err != nil {
 		return 0, 0, err
@@ -136,7 +151,18 @@ func (k Keeper) v1BacklogReferenceLeave(ctx context.Context, backlog *types.Mode
 // the height (R3-08) and counts a pause. A covered pair whose backlog pause
 // now meets the resume rule (C_ref > 0 and ref_arb_inflight <= T_pause / 2)
 // resumes at once (M2), not only when one of its panels closes.
+//
+// With force_reference_majority off the pair is covered by its independent
+// Verifiers instead (v1RefreshIndependentCoverage), and a change of the reference
+// registry changes nothing.
 func (k Keeper) v1RefreshCoverage(ctx context.Context, modelID []byte, env string, height uint64) error {
+	params, err := k.v1C2Params(ctx)
+	if err != nil {
+		return err
+	}
+	if params.Verification.V1ProtocolEnabled && !params.Verification.ForceReferenceMajority {
+		return nil
+	}
 	refs, err := k.v1CoveringReferences(ctx, modelID, env)
 	if err != nil {
 		return err
@@ -146,10 +172,6 @@ func (k Keeper) v1RefreshCoverage(ctx context.Context, modelID []byte, env strin
 		return err
 	}
 	if len(refs) > 0 && backlog.PausedNewDispatch {
-		params, err := k.v1C2Params(ctx)
-		if err != nil {
-			return err
-		}
 		line, capacity, err := k.v1PauseLine(ctx, modelID, env, params)
 		if err != nil {
 			return err
@@ -163,32 +185,184 @@ func (k Keeper) v1RefreshCoverage(ctx context.Context, modelID []byte, env strin
 			}
 		}
 	}
+	changed, err := v1NoteCoverage(ctx, &backlog, len(refs) > 0, height)
+	if err != nil || !changed {
+		return err
+	}
+	return k.v1SetBacklog(ctx, backlog)
+}
+
+// v1NoteCoverage records in the row whether the pair is covered now: covered sets
+// ever_covered and clears the lost-coverage height; a pair that was covered and is
+// not any more records the height and counts a pause. changed reports a row to
+// store.
+func v1NoteCoverage(ctx context.Context, backlog *types.ModelEnvVerifyBacklogState, covered bool, height uint64) (changed bool, err error) {
 	switch {
-	case len(refs) > 0:
+	case covered:
 		if backlog.EverCovered && backlog.UncoveredSinceHeight == 0 {
-			return nil
+			return false, nil
 		}
 		wasUncovered := backlog.UncoveredSinceHeight != 0
 		backlog.EverCovered, backlog.UncoveredSinceHeight = true, 0
 		if wasUncovered {
 			if err := emitTypedEvent(ctx, &types.EventModelEnvDispatchResumed{
-				ModelId: v1CloneBytes(modelID), EnvClassId: env, Reason: types.V1BacklogPauseReasonUncovered, Height: height,
+				ModelId: v1CloneBytes(backlog.ModelId), EnvClassId: backlog.EnvClassId, Reason: types.V1BacklogPauseReasonUncovered, Height: height,
 			}); err != nil {
-				return err
+				return false, err
 			}
 		}
 	case backlog.EverCovered && backlog.UncoveredSinceHeight == 0:
 		backlog.UncoveredSinceHeight = height
 		backlog.PauseSeq++
 		if err := emitTypedEvent(ctx, &types.EventModelEnvDispatchPaused{
-			ModelId: v1CloneBytes(modelID), EnvClassId: env, Reason: types.V1BacklogPauseReasonUncovered, Height: height,
+			ModelId: v1CloneBytes(backlog.ModelId), EnvClassId: backlog.EnvClassId, Reason: types.V1BacklogPauseReasonUncovered, Height: height,
 		}); err != nil {
-			return err
+			return false, err
 		}
 	default:
-		return nil
+		return false, nil
+	}
+	return true, nil
+}
+
+// v1IndependentCoverState is what the independent Verifiers of a (model,
+// environment class) amount to at one height.
+type v1IndependentCoverState struct {
+	// entities are the eligible Verifiers grouped by shared addresses.
+	entities uint64
+	// capacity is the sum of their in-flight caps.
+	capacity uint64
+}
+
+// v1IndependentCover counts the independent Verifiers of the pair that are
+// eligible now: the operators of the class pool (at most V1MaxVerifiersPerEnvClass)
+// that pass v1VerifierEligible for the model, free or not, less the reference
+// Verifiers.
+func (k Keeper) v1IndependentCover(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) (v1IndependentCoverState, error) {
+	var cover v1IndependentCoverState
+	if env == "" {
+		return cover, nil
+	}
+	check, err := k.v1PoolEligibilityAt(ctx, height)
+	if err != nil {
+		return cover, err
+	}
+	operators, err := k.v1ClassPool(ctx, env)
+	if err != nil {
+		return cover, err
+	}
+	var candidates []v1Candidate
+	for _, operator := range operators {
+		if raw, err := k.addressCodec.StringToBytes(operator); err == nil {
+			if isRef, _ := k.V1C3.Reference.Has(ctx, raw); isRef {
+				continue
+			}
+		}
+		candidate, ok := k.v1VerifierEligible(ctx, check.hub, operator, modelID, check.minBond, check.epoch, params)
+		if !ok {
+			continue
+		}
+		candidates = append(candidates, candidate)
+		cover.capacity += candidate.capacity
+	}
+	cover.entities = uint64(len(v1GroupEntities(candidates, nil)))
+	return cover, nil
+}
+
+// v1RefreshIndependentCoverage is v1RefreshCoverage of a chain with
+// force_reference_majority off: the pair is covered while at least
+// min_independent_verifiers_pure entities are eligible Verifiers of it. It also
+// lifts a backlog pause that meets the resume rule (C > 0 and ref_arb_inflight <=
+// T_pause / 2), so that a pair whose held-up tasks all ended at their deadlines
+// takes orders again without waiting for a panel to close.
+//
+// It runs for every pair that has a row once in V1CoverageIntervalBlocks
+// (v1RunCoverage), and at the admission of the first order of a pair.
+func (k Keeper) v1RefreshIndependentCoverage(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) error {
+	cover, err := k.v1IndependentCover(ctx, modelID, env, params, height)
+	if err != nil {
+		return err
+	}
+	backlog, err := k.v1Backlog(ctx, modelID, env)
+	if err != nil {
+		return err
+	}
+	covered := cover.entities >= uint64(params.Verification.MinIndependentVerifiersPure)
+	resumed := false
+	if covered && backlog.PausedNewDispatch {
+		line := max(uint64(params.Verification.MinRefBacklogPauseFloor), cover.capacity)
+		if cover.capacity > 0 && backlog.RefArbInflight <= line/2 {
+			if err := k.v1ResumeBacklog(ctx, &backlog, height); err != nil {
+				return err
+			}
+			resumed = true
+		}
+	}
+	changed, err := v1NoteCoverage(ctx, &backlog, covered, height)
+	if err != nil || (!changed && !resumed) {
+		return err
 	}
 	return k.v1SetBacklog(ctx, backlog)
+}
+
+// v1RunCoverage is the EndBlock step of a chain with force_reference_majority
+// off: it looks at the coverage of the pairs whose turn it is. The rows of the
+// backlog are split by the first byte of the model id into
+// V1CoverageIntervalBlocks parts, and only the rows of one part are read in a
+// block, so every pair is looked at once in that many blocks whatever their
+// number. A pair costs one eligibility check of each operator of its class pool.
+func (k Keeper) v1RunCoverage(ctx context.Context, height uint64) error {
+	params, err := k.v1C2Params(ctx)
+	if err != nil {
+		return err
+	}
+	if !params.Verification.V1ProtocolEnabled || params.Verification.ForceReferenceMajority {
+		return nil
+	}
+	first, last := v1CoverageTurn(height)
+	from, zero := make([]byte, types.Hash32Len), make([]byte, types.Hash32Len)
+	from[0] = first
+	rows := new(collections.Range[collections.Pair[types.Hash32Key, types.Hash32Key]]).
+		StartInclusive(collections.Join(types.Hash32Key(from), types.Hash32Key(zero)))
+	if last != 0xff {
+		to := make([]byte, types.Hash32Len)
+		to[0] = last + 1
+		rows = rows.EndExclusive(collections.Join(types.Hash32Key(to), types.Hash32Key(zero)))
+	}
+	iter, err := k.V1C3.Backlog.Iterate(ctx, rows)
+	if err != nil {
+		return err
+	}
+	type pair struct {
+		model []byte
+		env   string
+	}
+	var due []pair
+	for ; iter.Valid(); iter.Next() {
+		row, err := iter.Value()
+		if err != nil {
+			_ = iter.Close()
+			return err
+		}
+		due = append(due, pair{model: row.ModelId, env: row.EnvClassId})
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	for _, p := range due {
+		if err := k.v1RefreshIndependentCoverage(ctx, p.model, p.env, params, height); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// v1CoverageTurn is the range of first bytes of the model ids whose pairs are
+// looked at in the block of height.
+func v1CoverageTurn(height uint64) (first, last byte) {
+	width := uint64(256) / types.V1CoverageIntervalBlocks
+	turn := height % types.V1CoverageIntervalBlocks
+	return byte(turn * width), byte(turn*width + width - 1)
 }
 
 // v1OperatorEnvClass is the environment class an operator declared, or "".
@@ -214,8 +388,9 @@ func (k Keeper) v1OperatorEnvClass(ctx context.Context, operator string) (string
 //     address set touches no bonded validator outside the operator's exempt
 //     list (THIRD_PARTY_VALIDATOR);
 //   - the Worker declared an environment class the model allows
-//     (ENV_CLASS_NOT_ALLOWED), which a reference Verifier has covered
-//     (MODEL_ENV_UNCOVERED);
+//     (ENV_CLASS_NOT_ALLOWED), which a reference Verifier has covered, or with
+//     force_reference_majority off min_independent_verifiers_pure entities of
+//     independent Verifiers (MODEL_ENV_UNCOVERED);
 //   - while the pair is paused (backlog) or lost its coverage, only an order
 //     issued by the cut-off height H_cut (the smaller non-zero of the two)
 //     plus pause_propagation_grace_blocks is admitted, and only until
@@ -277,9 +452,18 @@ func (k Keeper) v1AdmitDispatch(ctx context.Context, taskKey types.TaskKey, work
 	if err != nil {
 		return err
 	}
+	if !backlog.EverCovered && !params.Verification.ForceReferenceMajority {
+		// The first order of a pair: nothing has looked at its Verifiers yet.
+		if err := k.v1RefreshIndependentCoverage(ctx, modelID, env, params, height); err != nil {
+			return err
+		}
+		if backlog, err = k.v1Backlog(ctx, modelID, env); err != nil {
+			return err
+		}
+	}
 	if !backlog.EverCovered {
 		return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_UNCOVERED,
-			fmt.Errorf("no reference Verifier ever covered the model and environment class"))
+			fmt.Errorf("the Verifiers of the model and environment class never covered it"))
 	}
 	cut, code := uint64(0), types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_MODEL_ENV_BACKLOG_PAUSED
 	if backlog.PausedNewDispatch {

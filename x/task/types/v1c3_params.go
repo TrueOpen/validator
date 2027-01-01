@@ -34,7 +34,7 @@ const (
 	RecommendedMinAvailEntityShareBpsPure     = uint32(5_000)
 	RecommendedDefaultVerifierMaxConcurrent   = uint32(8)
 	RecommendedForceReferenceMajority         = true
-	v1C3MinIndependentVerifiersPureMinimum    = uint32(7)
+	v1C3MinIndependentVerifiersPureMinimum    = uint32(4)
 	v1C3MinIndependentVerifiersPureMaximum    = uint32(64)
 	v1C3BackupVerifierCountMaximum            = uint32(2)
 	v1C3UploadWindowMinimum                   = uint64(10)
@@ -71,6 +71,10 @@ const (
 	// environment class) whose latest pool snapshot is at least this old
 	// takes a new one (H2).
 	V1PoolSnapshotIntervalBlocks = uint64(64)
+	// V1CoverageIntervalBlocks is how often the independent Verifiers of a
+	// (model, environment class) are counted on a chain with
+	// force_reference_majority off. It divides 256.
+	V1CoverageIntervalBlocks = uint64(64)
 	// V1PoolSnapshotLagBlocks bounds, beyond max_vrf_wait_blocks + 2, how long
 	// after its anchor a task's panel may still be drawn from a superseded
 	// snapshot; older superseded snapshots are pruned (the task then goes to
@@ -295,11 +299,10 @@ func (p TaskParamsV1) validateV1C3Params() error {
 			return check
 		}
 	}
-	// LEAD_DECISIONS 3 / M4: every panel is reference-majority until the
-	// persistent entity graph is in place.
-	if !v.ForceReferenceMajority {
-		return fmt.Errorf("verification.force_reference_majority must stay true until the persistent entity graph is in place")
-	}
+	// force_reference_majority may be off: a panel is then three independent
+	// Verifiers of different entities, and min_independent_verifiers_pure is
+	// the least number of entities a (model, environment class) needs to take
+	// orders (three seats and one substitute at the lowest value).
 	// R3-01: an escalated unrevealed commit costs exactly the first
 	// wrong-vote tier, through the existing parameter.
 	if v.ResultRevealMissingSlashBps != v.VerifierWrongVoteSlashTier1Bps {

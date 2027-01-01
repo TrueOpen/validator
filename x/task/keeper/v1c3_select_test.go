@@ -44,8 +44,12 @@ func c3Params() types.TaskParamsV1 {
 // c3Idle is the liveness of the draw tests: the snapshot idle state.
 func c3Idle(candidate v1Candidate) bool { return candidate.idle }
 
+// c3Eligible is the eligibility of the draw tests: every candidate of the
+// snapshot is still an eligible Verifier.
+func c3Eligible(v1Candidate) bool { return true }
+
 func c3Plan(pool v1Pool, params types.TaskParamsV1, seed []byte) v1PanelPlan {
-	return v1PlanPanel(pool, params, seed, c3Idle)
+	return v1PlanPanel(pool, params, seed, c3Idle, c3Eligible)
 }
 
 // The same pool and seed give the same panel; the three primaries and the
@@ -141,7 +145,7 @@ func TestV1C3ScoreDrawIsMonotone(t *testing.T) {
 	pool := c3Pool(12, 0, 3)
 	for i := 0; i < 50; i++ {
 		seed := c3Seed(i)
-		plan := v1PlanPanel(pool, params, seed, c3Idle)
+		plan := v1PlanPanel(pool, params, seed, c3Idle, c3Eligible)
 		require.True(t, plan.refMajority)
 		require.Equal(t, []bool{true, true, false}, plan.primaryRef)
 		chosen := plan.primaries[2]
@@ -151,7 +155,7 @@ func TestV1C3ScoreDrawIsMonotone(t *testing.T) {
 				continue
 			}
 			without := func(c v1Candidate) bool { return c.idle && c.operator != gone }
-			again := v1PlanPanel(pool, params, seed, without)
+			again := v1PlanPanel(pool, params, seed, without, c3Eligible)
 			require.Equal(t, chosen, again.primaries[2], "removing %s moved the independent seat", gone)
 			require.Equal(t, plan.backups, again.backups)
 		}
@@ -162,9 +166,9 @@ func TestV1C3ScoreDrawIsMonotone(t *testing.T) {
 func TestV1C3ForcedReferenceMajorityNeverDrawsAPurePanel(t *testing.T) {
 	params := types.DefaultTaskParams().WithV1Recommended(2)
 	require.True(t, params.Verification.ForceReferenceMajority)
-	require.True(t, v1PlanPanel(c3Pool(30, 0, 3), params, c3Seed(1), c3Idle).refMajority)
+	require.True(t, v1PlanPanel(c3Pool(30, 0, 3), params, c3Seed(1), c3Idle, c3Eligible).refMajority)
 	require.False(t, c3Plan(c3Pool(30, 0, 3), c3Params(), c3Seed(1)).refMajority)
 	off := params
 	off.Verification.ForceReferenceMajority = false
-	require.ErrorContains(t, off.Validate(), "force_reference_majority")
+	require.NoError(t, off.Validate(), "a chain may switch the reference majority off")
 }

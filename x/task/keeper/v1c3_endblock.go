@@ -28,6 +28,10 @@ const v1C3RetryBlocks = uint64(16)
 //	                     rows of the queue are read, one of each (model,
 //	                     environment class) in turn; a task that waits
 //	                     behind another one of its pair costs no draw
+//	coverage             with force_reference_majority off, the pairs of one
+//	                     part in V1CoverageIntervalBlocks of the backlog rows
+//	                     (each checks the live eligibility of the operators
+//	                     of its class pool, at most V1MaxVerifiersPerEnvClass)
 //	panel deadlines      V1PanelDueItemsPerBlock (each touches at most six
 //	                     seats and concludes at most one task)
 //	Verifier penalties   V1VerifierPenaltiesPerBlock (one Hub slash each)
@@ -35,6 +39,7 @@ const v1C3RetryBlocks = uint64(16)
 // Every item runs in a cache of its own: a failing item is pushed back by
 // v1C3RetryBlocks and never blocks the items behind it or the block.
 func (k Keeper) v1C3EndBlock(ctx context.Context, height uint64) {
+	k.v1Step(ctx, "c3_coverage", func(c context.Context) error { return k.v1RunCoverage(c, height) })
 	k.v1Step(ctx, "c3_panel_assign", func(c context.Context) error { return k.v1RunAssignQueue(c, height) })
 	k.v1Step(ctx, "c3_panel_due", func(c context.Context) error { return k.v1RunPanelDue(c, height) })
 	k.v1Step(ctx, "c3_verifier_penalties", func(c context.Context) error { return k.v1RunPenalties(c, height) })

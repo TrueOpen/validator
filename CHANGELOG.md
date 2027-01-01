@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **Consensus-breaking: a panel of independent Verifiers.**
+  `verification.force_reference_majority` may be false, and
+  `verification.min_independent_verifiers_pure` may be as low as 4 (it was 7). Both keep
+  their recommended values, true and 7, and a chain that keeps the reference majority
+  keeps its rules, states and parameter hashes. With the reference majority off:
+  - A (model, environment class) takes orders while at least
+    `min_independent_verifiers_pure` entities are eligible Verifiers of it, whether
+    they have a free slot or not. Identities that share an address are one entity.
+    The chain counts them for every pair once in 64 blocks, and at the first order of
+    a pair. A pair that falls below stops with `MODEL_ENV_UNCOVERED` and the events and
+    the grace of a pair that lost its reference Verifiers, and resumes when it is back.
+  - A panel is three Verifiers of different entities with a free slot, if at least
+    three entities have one and they are no less than
+    `min_avail_entity_share_bps_pure` of the eligible ones. The substitutes are the
+    next eligible entities of the ranking; one that is full when it is woken is passed
+    over, as before. Otherwise the task waits for free seats.
+  - The line at which a backlog pauses new dispatch counts the slots of the
+    independent Verifiers of the pair's latest pool snapshot. The pause is also lifted
+    when the chain counts the pair, so it ends when the tasks that were held up ended
+    at their deadlines and no panel closed.
+  No new parameter and no state field. All validators change versions at the same
+  height.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:

@@ -335,6 +335,22 @@ func (k Keeper) v1PoolSnapshotHeights(ctx context.Context, modelID []byte, env s
 	return heights, nil
 }
 
+// v1LatestPoolSnapshot is the newest pool snapshot of a pair, found by one seek
+// from the end.
+func (k Keeper) v1LatestPoolSnapshot(ctx context.Context, modelID []byte, env string) (types.V1PoolSnapshotState, bool, error) {
+	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, collections.NewSuperPrefixedTripleRangeReversed[types.Hash32Key, types.Hash32Key, uint64](
+		types.Hash32Key(modelID), types.Hash32Key(types.V1EnvClassHash(env))))
+	if err != nil {
+		return types.V1PoolSnapshotState{}, false, err
+	}
+	defer iter.Close()
+	if !iter.Valid() {
+		return types.V1PoolSnapshotState{}, false, nil
+	}
+	snapshot, err := iter.Value()
+	return snapshot, err == nil, err
+}
+
 // v1RefreshPoolSnapshot takes a pool snapshot of (model, environment class)
 // when the latest one is V1PoolSnapshotIntervalBlocks old or older (H2). It
 // runs at dispatch admission, so every snapshot predates the draw seed of
@@ -792,13 +808,19 @@ type v1PanelPlan struct {
 	noPanel bool
 }
 
-// v1PlanPanel applies §3.1 第 3 条 to the live entities (alive reports a
-// snapshot candidate live at the draw):
+// v1PlanPanel applies §3.1 第 3 条 to the entities of the pool. alive reports
+// a snapshot candidate that is an eligible Verifier with a free slot at the
+// draw, eligible one that is an eligible Verifier, free or not. An entity is
+// eligible (M_eligible) if one of its nodes is, and free (M_avail) if one of
+// them is alive.
 //
-//	A: only with force_reference_majority off (M4): M_avail >=
-//	   min_independent_verifiers_pure and M_avail * 10000 >= M_total *
-//	   min_avail_entity_share_bps_pure -> 3 primaries and
-//	   backup_verifier_count substitutes, one node per entity;
+//	A: only with force_reference_majority off: M_eligible >=
+//	   min_independent_verifiers_pure, M_avail >= 3 and M_avail * 10000 >=
+//	   M_eligible * min_avail_entity_share_bps_pure -> 3 primaries, the first
+//	   free entities of the ranking, and backup_verifier_count substitutes,
+//	   the next eligible ones, one node per entity. A substitute need not be
+//	   free: it is woken only if a seat falls empty, and is passed over if it
+//	   is full then;
 //	B: otherwise, with M_avail >= 1 and two idle references -> 2 references
 //	   and 1 independent, a reference and an independent substitute; with
 //	   M_avail == 0 and three idle references -> 3 references. References make
@@ -808,20 +830,13 @@ type v1PanelPlan struct {
 // A reference substitute need not be idle: it is woken only if a seat falls
 // empty, and a full reference group must not cost the panel its substitutes.
 //
-// With force_reference_majority on (the default; it stays on until the
-// persistent entity graph is in place) only the first two live entities of
-// the ranking are checked.
-func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive func(v1Candidate) bool) v1PanelPlan {
+// With force_reference_majority on (the recommended value) only the first two
+// live entities of the ranking are checked.
+func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive, eligible func(v1Candidate) bool) v1PanelPlan {
 	v := params.Verification
 	ranked := v1RankEntities(pool.entities, seed)
 	if !v.ForceReferenceMajority {
-		want := types.V1PanelPrimarySeats + int(v.BackupVerifierCount)
-		picked, idle := v1PickEntities(ranked, seed, want, true, alive)
-		total := uint64(len(pool.entities))
-		if uint64(idle) >= uint64(v.MinIndependentVerifiersPure) && idle >= types.V1PanelPrimarySeats &&
-			uint64(idle)*uint64(types.BasisPointsMaximum) >= total*uint64(v.MinAvailEntityShareBpsPure) {
-			plan := v1PanelPlan{primaries: picked[:types.V1PanelPrimarySeats], primaryRef: []bool{false, false, false}}
-			plan.backups = append([]string(nil), picked[types.V1PanelPrimarySeats:]...)
+		if plan, ok := v1PlanPurePanel(ranked, params, seed, alive, eligible); ok {
 			return plan
 		}
 	}
@@ -851,6 +866,42 @@ func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive func
 		}
 	}
 	return plan
+}
+
+// v1PlanPurePanel is case A of v1PlanPanel over the ranked entities.
+func v1PlanPurePanel(ranked []v1Entity, params types.TaskParamsV1, seed []byte, alive, eligible func(v1Candidate) bool) (v1PanelPlan, bool) {
+	v := params.Verification
+	plan := v1PanelPlan{primaryRef: []bool{false, false, false}}
+	// The entities that hold no seat, in the order of the ranking, each with
+	// the node that would stand in for it.
+	var standing []string
+	qualified, free := 0, 0
+	for _, entity := range ranked {
+		seat := v1PickNode(entity, seed, alive)
+		if seat != "" {
+			free++
+			qualified++
+			if len(plan.primaries) < types.V1PanelPrimarySeats {
+				plan.primaries = append(plan.primaries, seat)
+				continue
+			}
+			standing = append(standing, seat)
+			continue
+		}
+		if substitute := v1PickNode(entity, seed, eligible); substitute != "" {
+			qualified++
+			standing = append(standing, substitute)
+		}
+	}
+	if uint64(qualified) < uint64(v.MinIndependentVerifiersPure) || free < types.V1PanelPrimarySeats ||
+		uint64(free)*uint64(types.BasisPointsMaximum) < uint64(qualified)*uint64(v.MinAvailEntityShareBpsPure) {
+		return v1PanelPlan{}, false
+	}
+	if len(standing) > int(v.BackupVerifierCount) {
+		standing = standing[:v.BackupVerifierCount]
+	}
+	plan.backups = standing
+	return plan, true
 }
 
 // v1Without returns the operators that are not among drawn, in order.
@@ -901,7 +952,11 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 		return err
 	}
 	alive := func(candidate v1Candidate) bool { return k.v1NodeAlive(ctx, check, candidate, panel.ModelId, params) }
-	plan := v1PlanPanel(pool, params, meta.DrawSeed, alive)
+	eligible := func(candidate v1Candidate) bool {
+		_, ok := k.v1VerifierEligible(ctx, check.hub, candidate.operator, panel.ModelId, check.minBond, check.epoch, params)
+		return ok
+	}
+	plan := v1PlanPanel(pool, params, meta.DrawSeed, alive, eligible)
 	if plan.noPanel {
 		return k.v1PanelWait(ctx, taskKey, panel, params, height)
 	}
