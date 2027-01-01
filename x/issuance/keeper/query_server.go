@@ -60,11 +60,13 @@ func (q *queryServer) Status(ctx context.Context, _ *types.QueryStatusRequest) (
 	return response, nil
 }
 
+// Mint also finds a mint whose reference has other separators: it is the one for which
+// the chain would refuse this reference.
 func (q *queryServer) Mint(ctx context.Context, req *types.QueryMintRequest) (*types.QueryMintResponse, error) {
 	if req == nil {
 		return nil, errEmptyRequest
 	}
-	sequence, err := q.k.MintByDeposit.Get(ctx, req.DepositReference)
+	sequence, err := q.k.MintByDeposit.Get(ctx, types.DepositKey(req.DepositReference))
 	if errors.Is(err, collections.ErrNotFound) {
 		return nil, status.Errorf(codes.NotFound, "deposit %q was not minted", req.DepositReference)
 	}

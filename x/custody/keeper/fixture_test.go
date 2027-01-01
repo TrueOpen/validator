@@ -74,6 +74,7 @@ type host struct {
 	panicsFor string // the recipient a transfer to whom panics
 	emergency uint64 // the emergency upgrade that is open
 	waits     bool   // a mint is above the limit of the day
+	version   uint64 // of the issuance limits, 1 when not set
 	paused    bool
 	reviewed  string // the Worker of settlement case 3 and conviction case 4
 	pruned    bool   // both cases are gone
@@ -183,6 +184,12 @@ func (h *host) IsWorkerSigner(_ context.Context, worker, address string) (bool, 
 	return address == worker || worker == h.reviewed && address == h.service, nil
 }
 
+// issuanceLimits are the limits in force, of version 1.
+var issuanceLimits = issuancetypes.IssuanceParamsV1{
+	SchemaVersion: issuancetypes.ParamsSchemaVersionV1,
+	MintLimit:     shared.NewAmount(10), DailyMintLimit: shared.NewAmount(20), MinBurnAmount: shared.NewAmount(3),
+}
+
 func (h *host) checkOpen() error {
 	if h.paused {
 		return issuancetypes.ErrPaused
@@ -209,13 +216,15 @@ func (h *host) CheckResume(context.Context) error {
 }
 
 func (h *host) CheckParams(_ context.Context, version uint64, _ issuancetypes.IssuanceParamsV1) error {
-	if version != 1 {
+	if version != max(h.version, 1) {
 		return issuancetypes.ErrParamsVersion
 	}
 	return nil
 }
 
-func (h *host) RemintWaits(context.Context, uint64) (bool, error) { return h.waits, nil }
+func (h *host) TightensParams(_ context.Context, params issuancetypes.IssuanceParamsV1) (bool, error) {
+	return issuanceLimits.Tightens(params)
+}
 
 func (h *host) MintFor(_ context.Context, proposal uint64, recipient string, amount uint64, deposit string) error {
 	return h.call("mint %d %s %d %s", proposal, recipient, amount, deposit)

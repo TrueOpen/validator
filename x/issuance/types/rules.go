@@ -3,6 +3,7 @@ package types
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -44,7 +45,36 @@ func (p IssuanceParamsV1) Validate() error {
 	return nil
 }
 
-// ValidateDepositReference takes upper case only, so that one deposit has one spelling.
+// Tightens reports whether next lowers a limit of the mints and raises none. The least
+// amount of a burn must stay, because a higher one holds back what people take out.
+func (p IssuanceParamsV1) Tightens(next IssuanceParamsV1) (bool, error) {
+	if next.SchemaVersion != p.SchemaVersion || next.MinBurnAmount != p.MinBurnAmount {
+		return false, nil
+	}
+	lower := false
+	for _, pair := range [][2]shared.Amount{{next.MintLimit, p.MintLimit}, {next.DailyMintLimit, p.DailyMintLimit}} {
+		value, err := shared.ParseAmount(pair[0])
+		if err != nil {
+			return false, err
+		}
+		limit, err := shared.ParseAmount(pair[1])
+		if err != nil || value > limit {
+			return false, err
+		}
+		lower = lower || value < limit
+	}
+	return lower, nil
+}
+
+// DepositKey is what a deposit counts once by: the letters and digits of its reference.
+// Members type references by hand, and INV-1001 and INV.1001 are one deposit. A-12-3 and
+// A-1-23 count as one too: a mint refused by mistake takes another reference, but one
+// made twice cannot be taken back.
+func DepositKey(reference string) string {
+	return strings.NewReplacer("-", "", ".", "", "_", "").Replace(reference)
+}
+
+// ValidateDepositReference takes upper case only, so that case makes no second spelling.
 func ValidateDepositReference(reference string) error {
 	if len(reference) == 0 || len(reference) > maxDepositReferenceBytes {
 		return fmt.Errorf("deposit_reference must have 1-%d characters", maxDepositReferenceBytes)
@@ -55,6 +85,9 @@ func ValidateDepositReference(reference string) error {
 		default:
 			return errors.New("deposit_reference has a character that is not allowed")
 		}
+	}
+	if DepositKey(reference) == "" {
+		return errors.New("deposit_reference must have a letter or a digit")
 	}
 	return nil
 }

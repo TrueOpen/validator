@@ -49,7 +49,7 @@ func (k Keeper) CheckMint(ctx context.Context, recipient string, amount uint64, 
 	if amount > left {
 		return types.ErrDailyLimit.Wrapf("%d is above %d, what is left of today", amount, left)
 	}
-	minted, err := k.MintByDeposit.Has(ctx, depositReference)
+	minted, err := k.MintByDeposit.Has(ctx, types.DepositKey(depositReference))
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,8 @@ func (k Keeper) CheckMint(ctx context.Context, recipient string, amount uint64, 
 }
 
 // CheckRemint does the same for a burn whose payment failed, and returns its amount.
-// Neither limit refuses it, or a larger burn could never be put right: see RemintWaits.
+// Neither limit refuses it, or a larger burn could never be put right. Instead x/custody
+// lets every remint wait.
 func (k Keeper) CheckRemint(ctx context.Context, burnSequence uint64) (amount uint64, err error) {
 	if err := k.checkOpen(ctx); err != nil {
 		return 0, err
@@ -121,12 +122,6 @@ func (k Keeper) recipient(value string) (sdk.AccAddress, error) {
 		return nil, types.ErrRecipient.Wrap(value)
 	}
 	return address, nil
-}
-
-// RemintWaits reports whether a remint of amount now would go above the limit of the day.
-func (k Keeper) RemintWaits(ctx context.Context, amount uint64) (bool, error) {
-	left, err := k.leftToday(ctx)
-	return amount > left, err
 }
 
 // leftToday is what mints and remints may still create on this UTC day. A remint that
@@ -300,6 +295,15 @@ func (k Keeper) CheckParams(ctx context.Context, expectedVersion uint64, params 
 		return types.ErrParamsVersion.Wrapf("the version is %d, not %d", meta.ParamsVersion, expectedVersion)
 	}
 	return nil
+}
+
+// TightensParams reports whether params lower what can be minted now and raise nothing.
+func (k Keeper) TightensParams(ctx context.Context, params types.IssuanceParamsV1) (bool, error) {
+	current, err := k.Params.Get(ctx)
+	if err != nil {
+		return false, err
+	}
+	return current.Tightens(params)
 }
 
 // SetParamsFor replaces the limits.
