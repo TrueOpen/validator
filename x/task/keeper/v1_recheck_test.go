@@ -239,6 +239,9 @@ func (f *rcFixture) requireSound(t *testing.T) {
 	if batch.PaidAmount != nil {
 		owed = rcAmount(t, batch.PaidAmount)
 	}
+	if freezeRuleBatch(batch) {
+		owed += rcAmount(t, batch.LateDueAmount) + rcAmount(t, batch.DirectPaidAmount) + rcAmount(t, batch.OtherRefundedAmount) + rcAmount(t, batch.ReviewHeldAmount)
+	}
 	forfeited, err := shared.ParseAmount(batch.ForfeitedAmount)
 	require.NoError(t, err)
 	require.Equal(t, earned, owed+rcAmount(t, batch.RecheckHeldAmount)+rcAmount(t, batch.RecheckRefundedAmount)+forfeited, "at height %d", f.last)

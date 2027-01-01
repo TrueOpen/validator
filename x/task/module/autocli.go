@@ -99,9 +99,56 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					Short:          "Shows how the receipts of a gateway's orders reached the chain, per settlement period",
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "builder_address"}},
 				},
+				{
+					RpcMethod:      "WorkerFreeze",
+					Use:            "worker-freeze [worker]",
+					Short:          "Shows whether and why the pay of a Worker is held",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "worker"}},
+				},
+				{
+					RpcMethod:      "OrderPay",
+					Use:            "order-pay [task-id]",
+					Short:          "Shows where the money of one order is",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "task_id"}},
+				},
+				{
+					RpcMethod:      "SettlementReview",
+					Use:            "settlement-review [case-id]",
+					Short:          "Shows one review case of the orders a freeze left undecided",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "case_id"}},
+				},
+				{
+					RpcMethod: "SettlementReviews",
+					Use:       "settlement-reviews",
+					Short:     "Lists the review cases (--worker, --status, --start-after, --limit)",
+				},
+				{
+					RpcMethod:      "SettlementReviewOrders",
+					Use:            "settlement-review-orders [case-id]",
+					Short:          "Lists the orders of a review case (--undecided-only, --start-after, --limit)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "case_id"}},
+				},
+				{
+					RpcMethod:      "PendingPenalty",
+					Use:            "pending-penalty [kind] [penalty-id]",
+					Short:          "Shows one penalty, of a worker or a verifier, that is not carried out yet",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "kind"}, {ProtoField: "penalty_id"}},
+				},
+				{
+					RpcMethod: "PendingPenalties",
+					Use:       "pending-penalties",
+					Short:     "Lists the penalties that are not carried out yet (--kind, --operator-address, --start-after-kind, --start-after-id, --limit)",
+				},
 				// Rules that this version does not have.
 				{RpcMethod: "QuotaOvercharge", Skip: true},
 				{RpcMethod: "WorkerRefusedReceipts", Skip: true},
+				{
+					RpcMethod:      "OperatorPauses",
+					Use:            "operator-pauses [operator-address]",
+					Short:          "Shows why a GPU Worker gets no new orders or a Verifier no new audits",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}},
+				},
+				{RpcMethod: "EvidenceUse", Skip: true},
 				{
 					RpcMethod:      "AnchorAudit",
 					Use:            "anchor-audit [task-id]",

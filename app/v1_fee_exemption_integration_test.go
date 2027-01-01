@@ -11,6 +11,7 @@ import (
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/cosmos/cosmos-sdk/baseapp"
+	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -22,8 +23,8 @@ import (
 	"github.com/cosmos/evm/crypto/ethsecp256k1"
 	"github.com/stretchr/testify/require"
 
-	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	custodytypes "github.com/TrueOpen/node/x/custody/types"
+	hubkeeper "github.com/TrueOpen/node/x/hub/keeper"
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 	tasktypes "github.com/TrueOpen/node/x/task/types"
@@ -117,10 +118,15 @@ func seedFeeExemptBuilder(t *testing.T, application *App, ctx sdk.Context, key f
 // keccak256 over the DIRECT SignDoc), with fee (nil for none) and gas.
 func signFeeExemptTx(t *testing.T, application *App, ctx sdk.Context, key feeExemptKey, fee sdk.Coins, gas uint64, msgs ...sdk.Msg) sdk.Tx {
 	t.Helper()
-	account := application.AuthKeeper.GetAccount(ctx, key.addr)
-	require.NotNil(t, account)
 	builder := application.TxConfig().NewTxBuilder()
 	require.NoError(t, builder.SetMsgs(msgs...))
+	return signFeeExemptBuilder(t, application, ctx, key, fee, gas, builder)
+}
+
+func signFeeExemptBuilder(t *testing.T, application *App, ctx sdk.Context, key feeExemptKey, fee sdk.Coins, gas uint64, builder client.TxBuilder) sdk.Tx {
+	t.Helper()
+	account := application.AuthKeeper.GetAccount(ctx, key.addr)
+	require.NotNil(t, account)
 	builder.SetFeeAmount(fee)
 	builder.SetGasLimit(gas)
 	pub := key.priv.PubKey()
@@ -196,7 +202,9 @@ func TestV1FeeExemptionThroughTheAppAnteHandler(t *testing.T) {
 	require.ErrorIs(t, err, sdkerrors.ErrInsufficientFee)
 
 	// So is what a member of a custody account sends for it, and nobody else.
-	cancel := func(key feeExemptKey) sdk.Msg { return &custodytypes.MsgCustodyCancel{MemberAddress: key.addr.String(), ProposalId: 1} }
+	cancel := func(key feeExemptKey) sdk.Msg {
+		return &custodytypes.MsgCustodyCancel{MemberAddress: key.addr.String(), ProposalId: 1}
+	}
 	require.NoError(t, application.CustodyKeeper.Custodies.Set(checkCtx, 1, custodytypes.Custody{
 		Id: 1, MemberAddresses: []string{stranger.addr.String()},
 		Limits: custodytypes.CustodyLimits{DailyLimit: shared.NewAmount(0), HotDailyLimit: shared.NewAmount(0), HotOperatorAddress: worker.addr.String()},

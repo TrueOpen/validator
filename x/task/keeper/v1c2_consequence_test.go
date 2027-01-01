@@ -68,7 +68,7 @@ func (f *v1Fixture) closeFixtureAudit(t *testing.T) {
 // task itself is still an open member of its batch).
 func (f *v1Fixture) c2Obligations(t *testing.T) bool {
 	t.Helper()
-	open, err := f.keeper.v1WorkerHasOpenObligations(f.ctx, f.workerKey(t))
+	open, err := f.keeper.v1WorkerHasOpenObligations(f.ctx, f.workerKey(t), withdrawalLimit{})
 	require.NoError(t, err)
 	return open
 }
@@ -168,13 +168,13 @@ func TestV1C2SecondSporadicHitInThirtyDaysConfirmsACheat(t *testing.T) {
 
 func TestV1C2SecondHitOutsideTheWindowIsNoCheat(t *testing.T) {
 	f, _ := newV1C2Fixture(t)
-	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(100), f.v1Params, f.worker, 1, bytes32(1), 1, f.modelID, 100))
+	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(100), f.v1Params, f.worker, types.SporadicHitEntryV1{IncidentId: 1, OriginTaskId: bytes32(1), TriggerPeriod: 1, ModelId: f.modelID}, 100))
 	later := 100 + types.RecommendedCheatRollingWindowBlocks
-	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(later)), f.v1Params, f.worker, 2, bytes32(2), 1, f.modelID, later))
+	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(later)), f.v1Params, f.worker, types.SporadicHitEntryV1{IncidentId: 2, OriginTaskId: bytes32(2), TriggerPeriod: 1, ModelId: f.modelID}, later))
 	require.Empty(t, f.pendingEffects(t))
 	require.Len(t, f.hits(t), 1)
 	// The same incident is never counted twice.
-	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(later+1)), f.v1Params, f.worker, 2, bytes32(2), 1, f.modelID, later+1))
+	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(later+1)), f.v1Params, f.worker, types.SporadicHitEntryV1{IncidentId: 2, OriginTaskId: bytes32(2), TriggerPeriod: 1, ModelId: f.modelID}, later+1))
 	require.Len(t, f.hits(t), 1)
 }
 

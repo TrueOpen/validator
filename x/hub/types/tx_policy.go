@@ -80,7 +80,8 @@ var GatewayQuotaMsgTypeURLs = []string{
 }
 
 // ChallengeQuotaMsgTypeURLs are what a GPU node sends from its allowance: the
-// dispatch challenges, its compensation claims and its request for an admission check.
+// dispatch challenges, its compensation claims, its request for an admission check and that to
+// stop or resume its orders.
 var ChallengeQuotaMsgTypeURLs = []string{
 	"/hub.v1.MsgRequestAdmissionCheck",
 	"/task.v1.MsgChallengeDispatchDoubleDispatch",
@@ -89,6 +90,7 @@ var ChallengeQuotaMsgTypeURLs = []string{
 	"/task.v1.MsgChallengeDispatchSkip",
 	"/task.v1.MsgClaimDispatchCompensation",
 	"/task.v1.MsgReportDispatchRosterUnavailable",
+	"/task.v1.MsgSetWorkerServicePause",
 }
 
 // RecommendedTxPolicyParams is the policy a mainnet starts with, at 0.005 uusdc per gas.

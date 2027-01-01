@@ -14,7 +14,10 @@ import (
 	"github.com/TrueOpen/node/x/task/types"
 )
 
-func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte) (dispatchOrderAdmission, types.DispatchRecordState, hubtypes.FrozenFactLiabilityRequest, error) {
+// planDispatchRecord checks an entry against the state it would be recorded in. With
+// afterRejected, for an order that counts on a refused one of its Session, it leaves out
+// what counts on that one, and the plan is not to be applied.
+func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte, afterRejected bool) (dispatchOrderAdmission, types.DispatchRecordState, hubtypes.FrozenFactLiabilityRequest, error) {
 	var state types.DispatchRecordState
 	var liability hubtypes.FrozenFactLiabilityRequest
 	builder := authority.Binding.OperatorAddress
@@ -40,7 +43,7 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	if err := validateDispatchRecordStructure(record, ticket, ticketHash, params.Dispatch.MaxSkips, dispatchWalkRule(params.Dispatch.FullWalkHeight, order.EarliestSubmitHeight)); err != nil {
 		return admission, state, liability, err
 	}
-	if err := validateDispatchSticky(admission.stream, order, ticket, params.Dispatch); err != nil {
+	if err := validateDispatchSticky(admission.stream, order, ticket, params.Dispatch); err != nil && !(afterRejected && stickyMismatch(err)) {
 		return admission, state, liability, err
 	}
 	pool, err := k.validateDispatchVrf(ctx, admission, ticket)
@@ -60,10 +63,14 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 		return admission, state, liability, err
 	}
 	excludeUnbonding := params.Dispatch.UnbondingClaimExclusionOn(height)
-	liability, err = k.dispatchWinnerLiability(ctx, &admission, ticket, pool, excludeUnbonding, height)
+	liability, err = k.dispatchWinnerLiability(ctx, &admission, ticket, pool, excludeUnbonding, params.Verification.TimeoutFaultsRecordedOnly(), height)
 	if err != nil {
-		if excludeUnbonding {
+		if excludeUnbonding || refusedForPause(err) {
 			err = k.onTimeWinnerRefusal(ctx, err, order, ticket, accept, height)
+		}
+		if refusedForPause(err) && accept.AcceptHeight > height {
+			// Too early to say so: the stop can be over by then.
+			err = acceptAheadOfTime()
 		}
 		return admission, state, liability, err
 	}
@@ -82,13 +89,15 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height needs a session frozen with an accept expiry"))
 	}
 	if accept.AcceptHeight > height {
-		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height is above the current height"))
+		return admission, state, liability, acceptAheadOfTime()
 	}
 	if height > sessionParams.Dispatch.AcceptExpiryHeight(accept.AcceptHeight, deadline) {
 		return admission, state, liability, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_RECORD_LATE, fmt.Errorf("the accept has expired"))
 	}
-	if err := k.requireUnusedDispatchSequence(ctx, admission); err != nil {
-		return admission, state, liability, err
+	if !afterRejected {
+		if err := k.requireUnusedDispatchSequence(ctx, admission); err != nil {
+			return admission, state, liability, err
+		}
 	}
 	fee, err := shared.ParseAmount(order.MaxFee)
 	if err != nil {
@@ -130,7 +139,11 @@ func (k Keeper) planDispatchRecord(ctx context.Context, entry *types.DispatchEnt
 	return admission, state, liability, nil
 }
 
-func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, excludeUnbonding bool, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
+func acceptAheadOfTime() error {
+	return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_ACCEPT_SIGNATURE_INVALID, fmt.Errorf("accept_height is above the current height"))
+}
+
+func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatchOrderAdmission, ticket *types.DispatchTicketV1, pool hubtypes.CandidatePoolSnapshotState, excludeUnbonding, excludePaused bool, height uint64) (hubtypes.FrozenFactLiabilityRequest, error) {
 	var empty hubtypes.FrozenFactLiabilityRequest
 	target := ticket.Target
 	if target == nil {
@@ -187,9 +200,13 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 	belowMultiple := func(bond hubtypes.ServiceBondSnapshot) error {
 		return dispatchWinnerOrderMultipleRefusal(bond, orderValue, hubParams.WorkerQuota.BondOrderValueMultiple)
 	}
+	paused := !stakeless && (excludePaused && pausedWithoutFault(bond) || pausedByItself(bond))
 	if err := belowMultiple(bond); err != nil {
 		if excludeUnbonding && refusedForOwnUnbonding(bond, belowMultiple) {
 			return empty, unbondingWinnerRefusal()
+		}
+		if paused {
+			return empty, pausedWinnerRefusal()
 		}
 		return empty, rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WINNER_NOT_ELIGIBLE, err)
 	}
@@ -215,6 +232,9 @@ func (k Keeper) dispatchWinnerLiability(ctx context.Context, admission *dispatch
 	// read before the support row, which the same unbonding may have suspended.
 	if excludeUnbonding && !stakeless && bond.PauseReasons&hubtypes.WorkerPauseReasonUnbonding != 0 {
 		return empty, unbondingWinnerRefusal()
+	}
+	if paused {
+		return empty, pausedWinnerRefusal()
 	}
 	epochLength := hubParams.EpochLengthBlocks
 	if epochLength == 0 {

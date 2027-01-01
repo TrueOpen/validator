@@ -68,6 +68,10 @@ func (m msgServer) RebutDispatchCompensation(ctx context.Context, req *types.Msg
 			return nil, err
 		}
 		onLadder, slashBps := current.Verification.FaultOnLadder(types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_DISPATCH_CONTRADICTION), params.Dispatch.WorkerDispatchContradictionSlashBps
+		recordOnly := current.Verification.TimeoutFaultsRecordedOnly()
+		if recordOnly {
+			slashBps = 0
+		}
 		if onLadder {
 			slashBps = 0
 			// The gateway is cleared either way.
@@ -75,8 +79,13 @@ func (m msgServer) RebutDispatchCompensation(ctx context.Context, req *types.Msg
 				return m.k.recordDispatchContradiction(ctx, current, row, height)
 			})
 		}
-		if _, err := m.k.hubKeeper.ApplyTaskRoleFault(cache, hubtypes.TaskRoleFaultFact{SessionID: row.SessionId, TaskID: row.TaskId, OperatorAddress: row.WorkerOperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchContradiction, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: rejectDigest[:], SlashBps: slashBps, CountOnly: onLadder, Height: height}); err != nil {
+		if _, err := m.k.hubKeeper.ApplyTaskRoleFault(cache, hubtypes.TaskRoleFaultFact{SessionID: row.SessionId, TaskID: row.TaskId, OperatorAddress: row.WorkerOperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchContradiction, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: rejectDigest[:], SlashBps: slashBps, CountOnly: onLadder || recordOnly, Height: height}); err != nil {
 			return nil, err
+		}
+		if current.Verification.FreezeOn() {
+			if err := m.k.addFreezeCause(cache, row.WorkerOperatorAddress, types.FreezeCauseV1{Kind: freezeDispatch, TaskId: bytes.Clone(row.TaskId)}, height); err != nil {
+				return nil, err
+			}
 		}
 	}
 	row.Status = types.DispatchCompensationClaimStatusV1_DISPATCH_COMPENSATION_CLAIM_STATUS_V1_DISMISSED

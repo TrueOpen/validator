@@ -55,8 +55,14 @@ func v1AmountPointer(amount uint64) *shared.Amount {
 // It reports false for an order that earned nothing or whose batch is over.
 func (k Keeper) v1RecheckHoldEarnings(ctx context.Context, taskKey types.TaskKey) (bool, uint64, error) {
 	member, batch, key, found, err := k.workerBatchOfTask(ctx, taskKey)
-	if err != nil || !found || !member.Final || workerBatchEnded(batch.Status) {
+	if err != nil || !found {
 		return false, 0, err
+	}
+	if freezeRuleBatch(batch) {
+		return k.holdOrderForRecheck(ctx, key, member, batch)
+	}
+	if !member.Final || workerBatchEnded(batch.Status) {
+		return false, 0, nil
 	}
 	net, err := shared.ParseAmount(member.WorkerNet)
 	if err != nil || net == 0 {
@@ -95,7 +101,14 @@ func (k Keeper) v1RecheckBatch(ctx context.Context, order types.RecheckOrderStat
 	if errIsNotFound(err) {
 		return batch, key, false, nil
 	}
-	return batch, key, err == nil && batch.RecheckHeldCount != 0, err
+	if err != nil || !freezeRuleBatch(batch) {
+		return batch, key, err == nil && batch.RecheckHeldCount != 0, err
+	}
+	member, err := k.WorkerBatchTask.Get(ctx, types.NewTaskKey(order.TaskId))
+	if errIsNotFound(err) {
+		return batch, key, false, nil
+	}
+	return batch, key, err == nil && (member.PayStatus == payRecheckHeld || member.PayStatus == payReviewHeld), err
 }
 
 func (k Keeper) v1RecheckHoldingLive(ctx context.Context, order types.RecheckOrderState) (bool, error) {
@@ -130,6 +143,9 @@ func (k Keeper) v1RecheckRelease(ctx context.Context, taskKey types.TaskKey, ord
 	}
 	if !live {
 		return k.v1RecheckEndOrder(ctx, taskKey, order, rcOrderForfeited)
+	}
+	if freezeRuleBatch(batch) {
+		return k.letGoOfRecheckedOrder(ctx, taskKey, order, false)
 	}
 	// A batch that is not paid yet waits for its pending effects itself.
 	if batch.Status == batchSettled {
@@ -189,6 +205,9 @@ func (k Keeper) v1RecheckRefund(ctx context.Context, taskKey types.TaskKey, orde
 	}
 	if !live {
 		return k.v1RecheckEndOrder(ctx, taskKey, order, rcOrderForfeited)
+	}
+	if freezeRuleBatch(batch) {
+		return k.letGoOfRecheckedOrder(ctx, taskKey, order, true)
 	}
 	if err := v1TakeHeldEarnings(&batch, amount); err != nil {
 		return err

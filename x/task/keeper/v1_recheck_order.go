@@ -321,6 +321,16 @@ func (k Keeper) v1ApplyRecheckConclusion(ctx context.Context, taskKey types.Task
 	if err := k.v1RecheckLeaveAudit(ctx, taskKey, &order); err != nil {
 		return err
 	}
+	var waiting []types.RecheckHoldState
+	if params.Verification.FreezeOn() {
+		if waiting, err = k.takeWaitingHolds(ctx, taskKey, &order); err != nil {
+			return err
+		}
+	}
+	// Before the pay moves: an order that a review forfeits pays the audit pool back.
+	if err := k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0); err != nil {
+		return err
+	}
 	if refund {
 		err = k.v1RecheckRefund(ctx, taskKey, order)
 	} else {
@@ -330,9 +340,6 @@ func (k Keeper) v1ApplyRecheckConclusion(ctx context.Context, taskKey types.Task
 		return err
 	}
 	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, budget.MaintenanceRateBpsSnapshot, height); err != nil {
-		return err
-	}
-	if err := k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0); err != nil {
 		return err
 	}
 	if err := emitTypedEvent(ctx, &types.EventTaskAuditConcluded{
@@ -347,7 +354,10 @@ func (k Keeper) v1ApplyRecheckConclusion(ctx context.Context, taskKey types.Task
 		(outcome.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_MATERIAL_UNAVAILABLE &&
 			(outcome.UnavailableReason == types.V1MaterialUnavailableReasonV1_V1_MATERIAL_UNAVAILABLE_REASON_V1_NOT_REGISTERED ||
 				reports.seats >= rcMinSeatReports))
-	return k.v1RecheckOrderDone(ctx, types.NewTaskKey(order.TriggerTaskId), meta.Worker, failed, params, height)
+	if err := k.countWaitingHolds(ctx, waiting, meta.Conclusion, failed, height); err != nil {
+		return err
+	}
+	return k.v1RecheckOrderDone(ctx, types.NewTaskKey(order.TriggerTaskId), meta, failed, params, height)
 }
 
 // v1RecheckLeaveAudit takes the order out of the queues of its audit.
@@ -374,7 +384,7 @@ func (k Keeper) v1RecheckLeaveAudit(ctx context.Context, taskKey types.TaskKey, 
 
 // v1RecheckOrderDone counts an ended order with the recheck that audited it. A
 // recheck counts once, whatever number of its orders fail.
-func (k Keeper) v1RecheckOrderDone(ctx context.Context, triggerKey types.TaskKey, worker string, failed bool, params types.TaskParamsV1, height uint64) error {
+func (k Keeper) v1RecheckOrderDone(ctx context.Context, triggerKey types.TaskKey, meta types.TaskAuditMetaState, failed bool, params types.TaskParamsV1, height uint64) error {
 	trigger, err := k.V1RC.Trigger.Get(ctx, triggerKey)
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvariantBroken, "rechecked order names no recheck")
@@ -384,11 +394,17 @@ func (k Keeper) v1RecheckOrderDone(ctx context.Context, triggerKey types.TaskKey
 	}
 	if failed && trigger.CountReason == rcCountNone {
 		trigger.CountReason = rcCountFailed
-		if err := k.v1CountMustAudit(ctx, worker, triggerKey, rcCountFailed, params, height); err != nil {
+		if err := k.v1CountMustAudit(ctx, meta.Worker, triggerKey, rcCountFailed, params, height); err != nil {
 			return err
 		}
 	}
-	return k.v1RecheckSaveTrigger(ctx, triggerKey, trigger)
+	freezes := params.Verification.FreezeOn()
+	if freezes {
+		if err := k.countEndedOrder(ctx, &trigger, meta.Conclusion, failed, height); err != nil {
+			return err
+		}
+	}
+	return k.v1RecheckSaveTrigger(ctx, triggerKey, trigger, freezes)
 }
 
 // v1RecheckForceClose is the last resort of a rechecked order whose audit cannot be
@@ -419,7 +435,15 @@ func (k Keeper) v1RecheckKeepsTask(ctx context.Context, taskKey types.TaskKey) (
 		return false, nil
 	}
 	// Another recheck may still have to take its hold back.
-	return err == nil && (v1RecheckOrderOpen(order.Status) || order.Holds != 0), err
+	if err != nil || v1RecheckOrderOpen(order.Status) || order.Holds != 0 {
+		return err == nil, err
+	}
+	if order.Status != rcOrderRefunded && order.Status != rcOrderForfeited {
+		return false, nil
+	}
+	// Nothing else tells that its batch does not owe it any more (convertedPayStatus).
+	_, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey)
+	return err == nil && found && !workerBatchEnded(batch.Status), err
 }
 
 // v1RecheckOrderOpen reports an order whose earnings are still held.

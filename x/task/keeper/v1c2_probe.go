@@ -271,6 +271,9 @@ func (k Keeper) v1ApplyProbeReveal(ctx context.Context, params types.TaskParamsV
 			if review.BadProbes < ^uint32(0) {
 				review.BadProbes++
 			}
+			if params.Verification.FreezeOn() {
+				review.BadProbeTaskIds = withTaskID(review.BadProbeTaskIds, meta.TaskId)
+			}
 			if err := k.V1C2.GrayReview.Set(ctx, key, review); err != nil {
 				return err
 			}
@@ -282,6 +285,9 @@ func (k Keeper) v1ApplyProbeReveal(ctx context.Context, params types.TaskParamsV
 			parent = watch.BatchIncidentId
 			if watch.WatchBadCount < ^uint32(0) {
 				watch.WatchBadCount++
+			}
+			if params.Verification.FreezeOn() {
+				watch.BadProbeTaskIds = withTaskID(watch.BadProbeTaskIds, meta.TaskId)
 			}
 			if err := k.V1C2.GrayWatch.Set(ctx, key, watch); err != nil {
 				return err
@@ -299,7 +305,7 @@ func (k Keeper) v1ApplyProbeReveal(ctx context.Context, params types.TaskParamsV
 				return err
 			}
 		}
-		return k.v1RehomeSporadicHit(ctx, worker, meta.TaskId, parent)
+		return k.v1RehomeSporadicHit(ctx, worker, meta.TaskId, parent, params.Verification.FreezeOn())
 	}
 	return nil
 }
@@ -416,7 +422,7 @@ func (k Keeper) v1CompleteWatchBatch(ctx context.Context, params types.TaskParam
 	watch.ForcedPassUnclaimed -= passes
 	watch.WatchSampleCount += declared
 	exceeded := watch.WatchBadCount > rates.WatchTriggerCount
-	parent := watch.BatchIncidentId
+	parent, probes := watch.BatchIncidentId, watch.BadProbeTaskIds
 	if exceeded {
 		until, overflow := checkedHeightAdd(height, params.Verification.GrayWatchBlocks)
 		if overflow {
@@ -439,7 +445,7 @@ func (k Keeper) v1CompleteWatchBatch(ctx context.Context, params types.TaskParam
 	if err != nil {
 		return err
 	}
-	watch.BatchIncidentId, watch.WatchBadCount, watch.BatchStartHeight = incident, 0, height
+	watch.BatchIncidentId, watch.WatchBadCount, watch.BatchStartHeight, watch.BadProbeTaskIds = incident, 0, height, nil
 	if err := k.V1C2.GrayWatch.Set(ctx, key, watch); err != nil {
 		return err
 	}
@@ -449,7 +455,11 @@ func (k Keeper) v1CompleteWatchBatch(ctx context.Context, params types.TaskParam
 		}); err != nil {
 			return err
 		}
-		return k.v1RecordSporadicHit(ctx, params, watch.Worker, parent, nil, 0, watch.ModelId, height)
+		hit, err := k.probeHit(ctx, parent, watch.ModelId, probes)
+		if err != nil {
+			return err
+		}
+		return k.v1RecordSporadicHit(ctx, params, watch.Worker, hit, height)
 	}
 	return nil
 }

@@ -51,6 +51,12 @@ func (a CustodyAction) Kind() CustodyActionKind {
 		return CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE
 	case *CustodyAction_SetIssuanceParams:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS
+	case *CustodyAction_ResolveSettlementReview:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW
+	case *CustodyAction_ResolveConvictionReview:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW
+	case *CustodyAction_DismissFreezeCause:
+		return CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE
 	default:
 		return CustodyActionKind_CUSTODY_ACTION_KIND_UNSPECIFIED
 	}
@@ -75,7 +81,19 @@ func ListableActionKind(kind CustodyActionKind) bool {
 		CustodyActionKind_CUSTODY_ACTION_KIND_VETO_EMERGENCY:
 		return true
 	}
-	return IssuanceActionKind(kind)
+	return WorkerReviewActionKind(kind) || IssuanceActionKind(kind)
+}
+
+// WorkerReviewActionKind reports whether kind decides what becomes of a Worker or of its
+// unpaid orders.
+func WorkerReviewActionKind(kind CustodyActionKind) bool {
+	switch kind {
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE:
+		return true
+	}
+	return false
 }
 
 // IssuanceActionKind reports whether kind creates coins or says how many may be
@@ -94,8 +112,8 @@ func IssuanceActionKind(kind CustodyActionKind) bool {
 // CancelNeedsThreshold reports whether one member is never enough to cancel
 // this kind. One member must neither protect its seat nor disable the timelock's
 // brake, an emergency upgrade or its refusal, the change of who holds the canceller's
-// seat, or the review of a penalty, nor keep the mints stopped. The keeper adds the
-// changes that tighten the limits.
+// seat, the review of a penalty or a decision about a Worker, nor keep the mints stopped.
+// The keeper adds the changes that tighten the limits.
 func CancelNeedsThreshold(kind CustodyActionKind) bool {
 	switch kind {
 	case CustodyActionKind_CUSTODY_ACTION_KIND_SET_MEMBERS,
@@ -108,7 +126,7 @@ func CancelNeedsThreshold(kind CustodyActionKind) bool {
 		CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE:
 		return true
 	}
-	return false
+	return WorkerReviewActionKind(kind)
 }
 
 // Validate checks the action against the account that would take it.
@@ -194,6 +212,52 @@ func (a CustodyAction) Validate(custody Custody) error {
 			return err
 		}
 		return content.Params().Validate()
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW:
+		content := a.GetResolveSettlementReview()
+		if err := requireID("case_id", content.CaseId); err != nil {
+			return err
+		}
+		if err := validateEnum("decision", int32(content.Decision), CustodySettlementDecision_name); err != nil {
+			return err
+		}
+		if len(content.TaskIds) > maxReviewedOrders {
+			return fmt.Errorf("task_ids must hold at most %d ids", maxReviewedOrders)
+		}
+		previous := ""
+		for _, id := range content.TaskIds {
+			if _, err := ParseTaskID(id); err != nil {
+				return err
+			}
+			if id <= previous {
+				return fmt.Errorf("task_ids must be ascending without duplicates")
+			}
+			previous = id
+		}
+		return ValidateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW:
+		content := a.GetResolveConvictionReview()
+		if err := requireID("case_id", content.CaseId); err != nil {
+			return err
+		}
+		if err := validateEnum("decision", int32(content.Decision), CustodyConvictionDecision_name); err != nil {
+			return err
+		}
+		return ValidateReason(content.Reason)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE:
+		content := a.GetDismissFreezeCause()
+		if _, err := ParseAddress("worker_address", content.WorkerAddress); err != nil {
+			return err
+		}
+		if err := requireID("freeze_id", content.FreezeId); err != nil {
+			return err
+		}
+		if err := validateEnum("cause", int32(content.Cause), CustodyFreezeCause_name); err != nil {
+			return err
+		}
+		if _, err := ParseTaskID(content.TaskId); err != nil {
+			return err
+		}
+		return ValidateReason(content.Reason)
 	default:
 		return fmt.Errorf("no account of this chain may take an action of kind %s", a.Kind())
 	}
@@ -229,6 +293,16 @@ func ValidateReason(reason string) error {
 		return fmt.Errorf("reason must be 1-%d bytes of UTF-8", maxReasonBytes)
 	}
 	return nil
+}
+
+// ParseTaskID reads the id of an order in the form of a wallet message, 64 lowercase hex
+// digits.
+func ParseTaskID(value string) ([]byte, error) {
+	raw, err := hex.DecodeString(value)
+	if err != nil || len(raw) != shared.Hash32KeySize || hex.EncodeToString(raw) != value {
+		return nil, fmt.Errorf("a task_id must be %d lowercase hex digits", 2*shared.Hash32KeySize)
+	}
+	return raw, nil
 }
 
 func requireID(field string, id uint64) error {
@@ -329,11 +403,7 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 	case CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY:
 		content := action.GetProposeEmergency()
 		h.builder.Raw([]byte(content.Name))
-		binaries := make([][]byte, len(content.Binaries))
-		for i, binary := range content.Binaries {
-			binaries[i] = []byte(binary)
-		}
-		h.builder.Nested(shared.CanonicalRepeatedFieldsV1(shared.RawCanonicalFieldsV1(binaries...)))
+		h.texts(content.Binaries)
 		h.builder.Raw([]byte(content.Reference), []byte(content.ReplacesName))
 		h.uint64(content.ReplacesHeight)
 		h.builder.Raw([]byte(content.ReplacesInfo))
@@ -362,6 +432,23 @@ func ActionHash(chainID string, custodyID, proposalID, memberVersion uint64, act
 		h.amount(content.MintLimit)
 		h.amount(content.DailyMintLimit)
 		h.amount(content.MinBurnAmount)
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW:
+		content := action.GetResolveSettlementReview()
+		h.uint64(content.CaseId)
+		h.enum(int32(content.Decision))
+		h.texts(content.TaskIds)
+		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW:
+		content := action.GetResolveConvictionReview()
+		h.uint64(content.CaseId)
+		h.enum(int32(content.Decision))
+		h.builder.Raw([]byte(content.Reason))
+	case CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE:
+		content := action.GetDismissFreezeCause()
+		h.address(content.WorkerAddress)
+		h.uint64(content.FreezeId)
+		h.enum(int32(content.Cause))
+		h.builder.Raw([]byte(content.TaskId), []byte(content.Reason))
 	default:
 		return "", fmt.Errorf("the action has no content")
 	}
@@ -405,6 +492,14 @@ func (h *actionHasher) addresses(values []string) {
 	fields := make([][]byte, len(values))
 	for i, value := range values {
 		fields[i] = h.raw(value)
+	}
+	h.builder.Nested(shared.CanonicalRepeatedFieldsV1(shared.RawCanonicalFieldsV1(fields...)))
+}
+
+func (h *actionHasher) texts(values []string) {
+	fields := make([][]byte, len(values))
+	for i, value := range values {
+		fields[i] = []byte(value)
 	}
 	h.builder.Nested(shared.CanonicalRepeatedFieldsV1(shared.RawCanonicalFieldsV1(fields...)))
 }

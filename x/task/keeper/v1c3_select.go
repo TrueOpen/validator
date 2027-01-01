@@ -184,7 +184,7 @@ func v1VerifierCapacity(bond hubtypes.ServiceBondState, exists bool, params type
 
 // v1VerifierEligible checks one independent Verifier of the pool against the
 // task's model: an active bond of at least the Hub's minimum, the VERIFIER
-// role, neither paused nor suspended, neither jailed nor tombstoned, an
+// role, neither paused (by itself or after faults) nor suspended, neither jailed nor tombstoned, an
 // active service key, the model's verification (or effective audit)
 // capability with fresh support, and separation from block production
 // (IsConsensusIdentity, always enforced for Verifiers). It returns the
@@ -205,6 +205,9 @@ func (k Keeper) v1VerifierEligible(ctx context.Context, hub V1PanelHubKeeper, op
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	raw, err := k.addressCodec.StringToBytes(operator)
 	if err != nil {
+		return v1Candidate{}, false
+	}
+	if paused, err := k.faultPaused(ctx, raw, true, uint64(sdkCtx.BlockHeight())); err != nil || paused {
 		return v1Candidate{}, false
 	}
 	address := sdk.AccAddress(raw)
@@ -394,24 +397,8 @@ func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env s
 	if err != nil {
 		return err
 	}
-	iter, err := k.V1C3.EnvPool.Iterate(ctx, collections.NewPrefixedPairRange[types.Hash32Key, types.AddrKey](types.V1EnvClassHash(env)))
+	operators, err := k.v1ClassPool(ctx, env)
 	if err != nil {
-		return err
-	}
-	var operators []string
-	for ; iter.Valid() && len(operators) < types.V1MaxVerifiersPerEnvClass; iter.Next() {
-		key, err := iter.Key()
-		if err != nil {
-			_ = iter.Close()
-			return err
-		}
-		operator, err := k.v1C3AddrString(key.K2())
-		if err != nil {
-			continue
-		}
-		operators = append(operators, operator)
-	}
-	if err := iter.Close(); err != nil {
 		return err
 	}
 	snapshot := types.V1PoolSnapshotState{ModelId: v1CloneBytes(modelID), EnvClassId: env, Height: height}
@@ -433,6 +420,29 @@ func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env s
 		return err
 	}
 	return k.v1PrunePoolSnapshots(ctx, modelID, env, params.Verification.V1PoolSnapshotRetainBlocks(), height)
+}
+
+// v1ClassPool lists the operators of an environment class, at most
+// V1MaxVerifiersPerEnvClass.
+func (k Keeper) v1ClassPool(ctx context.Context, env string) ([]string, error) {
+	iter, err := k.V1C3.EnvPool.Iterate(ctx, collections.NewPrefixedPairRange[types.Hash32Key, types.AddrKey](types.V1EnvClassHash(env)))
+	if err != nil {
+		return nil, err
+	}
+	var operators []string
+	for ; iter.Valid() && len(operators) < types.V1MaxVerifiersPerEnvClass; iter.Next() {
+		key, err := iter.Key()
+		if err != nil {
+			_ = iter.Close()
+			return nil, err
+		}
+		operator, err := k.v1C3AddrString(key.K2())
+		if err != nil {
+			continue
+		}
+		operators = append(operators, operator)
+	}
+	return operators, iter.Close()
 }
 
 // v1PoolSnapshotFor returns the latest pool snapshot of the pair at or below

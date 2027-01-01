@@ -82,6 +82,11 @@ func (b feeExemptTestBuilders) DispatchClaimDue(_ context.Context, msg *tasktype
 	return msg.Ticket != nil
 }
 
+// WorkerServicePauseDue: every Worker of the test is in service.
+func (b feeExemptTestBuilders) WorkerServicePauseDue(_ context.Context, msg *tasktypes.MsgSetWorkerServicePause) bool {
+	return msg.Paused
+}
+
 // feeExemptTestCustody are the signers of custody accounts. A review is urgent for
 // the account it names, whose threshold is 3.
 type feeExemptTestCustody map[string]bool
@@ -266,6 +271,17 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 		"two claims":   zeroFeeTx(f.worker, 300_000, due, due),
 		"too few gas":  zeroFeeTx(f.worker, minFreeClaimGas-1, due),
 		"another role": zeroFeeTx(f.verifier, 300_000, due),
+	} {
+		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+	}
+	// So is its request to stop or resume its orders.
+	stop := &tasktypes.MsgSetWorkerServicePause{SenderAddress: worker, OperatorAddress: worker, Paused: true}
+	require.NoError(t, f.run(ctx, zeroFeeTx(f.worker, 300_000, stop), false))
+	for name, tx := range map[string]feeExemptTestTx{
+		"changes nothing": zeroFeeTx(f.worker, 300_000, &tasktypes.MsgSetWorkerServicePause{SenderAddress: worker, OperatorAddress: worker}),
+		"with a claim":    zeroFeeTx(f.worker, 300_000, stop, due),
+		"too much gas":    zeroFeeTx(f.worker, maxFreePauseGas+1, stop),
+		"another role":    zeroFeeTx(f.verifier, 300_000, stop),
 	} {
 		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
 	}

@@ -145,7 +145,18 @@ func (m *msgServer) CustodyPauseIssuance(ctx context.Context, msg *types.MsgCust
 	}
 	status := shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED
 	if !changed {
+		// A stop that changes nothing keeps the proposals to end it. Otherwise one member
+		// could hold off the resume for ever.
 		status = shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP
+		return &types.MsgCustodyPauseIssuanceResponse{Status: status}, nil
+	}
+	// A proposal written for an earlier stop must not end this one.
+	floor, err := m.k.NextProposalID.Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.k.ResumeFloor.Set(ctx, custody.Id, floor); err != nil {
+		return nil, err
 	}
 	return &types.MsgCustodyPauseIssuanceResponse{Status: status}, nil
 }
@@ -163,6 +174,38 @@ func (m *msgServer) CustodyReviewPenalties(ctx context.Context, msg *types.MsgCu
 		return nil, err
 	}
 	return &types.MsgCustodyReviewPenaltiesResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyResolveSettlementReview(ctx context.Context, msg *types.MsgCustodyResolveSettlementReview) (*types.MsgCustodyResolveSettlementReviewResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ResolveSettlementReview{
+		ResolveSettlementReview: &types.CustodyResolveSettlementReview{CaseId: msg.CaseId, Decision: msg.Decision, TaskIds: msg.TaskIds, Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyResolveSettlementReviewResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyResolveConvictionReview(ctx context.Context, msg *types.MsgCustodyResolveConvictionReview) (*types.MsgCustodyResolveConvictionReviewResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_ResolveConvictionReview{
+		ResolveConvictionReview: &types.CustodyResolveConvictionReview{CaseId: msg.CaseId, Decision: msg.Decision, Reason: msg.Reason},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyResolveConvictionReviewResponse{ProposalId: p.Id, Status: p.Status}, nil
+}
+
+func (m *msgServer) CustodyDismissFreezeCause(ctx context.Context, msg *types.MsgCustodyDismissFreezeCause) (*types.MsgCustodyDismissFreezeCauseResponse, error) {
+	p, err := m.k.propose(ctx, msg.MemberAddress, msg.CustodyId, types.CustodyAction{Content: &types.CustodyAction_DismissFreezeCause{
+		DismissFreezeCause: &types.CustodyDismissFreezeCause{
+			WorkerAddress: msg.WorkerAddress, FreezeId: msg.FreezeId, Cause: msg.Cause, TaskId: msg.TaskId, Reason: msg.Reason,
+		},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCustodyDismissFreezeCauseResponse{ProposalId: p.Id, Status: p.Status}, nil
 }
 
 func (m *msgServer) CustodySetMembers(ctx context.Context, msg *types.MsgCustodySetMembers) (*types.MsgCustodySetMembersResponse, error) {

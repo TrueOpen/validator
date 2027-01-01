@@ -64,6 +64,10 @@ func v1WindowStart(height, window uint64) uint64 {
 // v1FaultMiss records a miss and returns the basis points it charged.
 func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte, params types.TaskParamsV1, height uint64, trueMiss bool) (uint32, error) {
 	v := params.Verification
+	kind := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS
+	if !trueMiss {
+		kind = types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS
+	}
 	raw, err := k.v1C3AddrKey("verifier", verifier)
 	if err != nil {
 		return 0, err
@@ -71,6 +75,14 @@ func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte,
 	period, err := k.v1FaultPeriod(ctx, height, params)
 	if err != nil {
 		return 0, err
+	}
+	if v.TimeoutFaultsRecordedOnly() {
+		// The event is the record: a row in the ledger could count later. What follows is a
+		// pause at most.
+		if err := emitTypedEvent(ctx, &types.EventV1VerifierFault{Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, Period: period}); err != nil {
+			return 0, err
+		}
+		return 0, k.noteVerifierFault(ctx, types.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_MISSED_VERIFICATION, verifier, taskID, height)
 	}
 	standing, err := k.v1Standing(ctx, raw, verifier)
 	if err != nil {
@@ -113,10 +125,6 @@ func (k Keeper) v1FaultMiss(ctx context.Context, verifier string, taskID []byte,
 	if err := k.V1C3.Standing.Set(ctx, raw, standing); err != nil {
 		return 0, err
 	}
-	kind := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_MISS
-	if !trueMiss {
-		kind = types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS
-	}
 	return charged, emitTypedEvent(ctx, &types.EventV1VerifierFault{
 		Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, SlashBps: charged, SuspendedUntilHeight: suspendUntil, Period: period,
 	})
@@ -140,6 +148,17 @@ func (k Keeper) v1FaultUnrevealed(ctx context.Context, verifier string, taskID [
 	period, err := k.v1FaultPeriod(ctx, height, params)
 	if err != nil {
 		return err
+	}
+	if v.TimeoutFaultsRecordedOnly() {
+		// The event is the record, as in v1FaultMiss.
+		kind, pause := types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_MISS, types.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_UNREVEALED
+		if escalate {
+			kind, pause = types.V1VerifierFaultKindV1_V1_VERIFIER_FAULT_KIND_V1_UNREVEALED_AS_WRONG, types.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_UNREVEALED_DISPUTED
+		}
+		if err := emitTypedEvent(ctx, &types.EventV1VerifierFault{Verifier: verifier, TaskId: v1CloneBytes(taskID), Kind: kind, Period: period}); err != nil {
+			return err
+		}
+		return k.noteVerifierFault(ctx, pause, verifier, taskID, height)
 	}
 	standing, err := k.v1Standing(ctx, raw, verifier)
 	if err != nil {

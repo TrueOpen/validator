@@ -43,6 +43,7 @@ func MainnetHubParams(params hubtypes.HubParamsV2) hubtypes.HubParamsV2 {
 	params.Beacon.VrfRequiredFromHeight = 1 // the V1 protocol draws from it
 	economics := proposedEconomics()
 	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
+	params.MaxEndBlockStepFailureSeconds = hubtypes.RecommendedMaxEndBlockStepFailureSeconds
 	service := &params.Service
 	service.WorkerQuotaPeriodValueBpsOfBond = 0
 	service.ServiceUnbondingPeriodBlocks = mainnetServiceUnbondingBlocks
@@ -65,18 +66,41 @@ func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 	verification.AnchorPanelSize, verification.AnchorPanelThreshold = 3, 2
 	verification.AnchorPanelVoteWindowBlocks, verification.AnchorPublicationWindowBlocks = 1_200, 1_200
 	verification.AnchorListWindowBlocks, verification.AnchorPositionBeaconBlocks = 1_800, 8
-	params.Evidence.MaxEvidenceRetentionBlocks = mainnetEvidenceRetentionBlocks
-	params.Verification.BatchSettlementPeriodBlocks = mainnetMinSettlementBlocks
+	verification.BatchSettlementPeriodBlocks = mainnetMinSettlementBlocks
+	params.Evidence.MaxEvidenceRetentionBlocks = mainnetDayBlocks
+	verification.BatchPublicationWindowBlocks, verification.ProbeRefusalWindowBlocks = mainnetDayBlocks, mainnetDayBlocks
+	verification.CheatRollingWindowBlocks, verification.GrayWatchBlocks, verification.VerifierMissWindowBlocks = mainnetMonthBlocks, mainnetMonthBlocks, mainnetMonthBlocks
+	verification.VerifierWrongVoteWindowBlocks = mainnetWrongVoteWindowBlocks
+	verification.ReferenceWindowBlocks, verification.MinRefBacklogPauseFloor = mainnetReferenceWindowBlocks, 8
+	verification.MaxAuditLifecycleBlocks = mainnetAuditLifecycleBlocks
+	if verification.RecheckOn() {
+		// An order can be rechecked as long as its batch may be unpaid.
+		verification.RecheckMaxOrderAgeBlocks = mainnetMinSettlementBlocks + mainnetDayBlocks + mainnetAuditLifecycleBlocks
+		verification.RecheckHoldMaxBlocks = mainnetAuditLifecycleBlocks
+	}
 	dispatch := &params.Dispatch
 	dispatch.DispatchChallengeWindowBlocks = tasktypes.RecommendedDispatchChallengeWindowBlocks
 	dispatch.DispatchChallengeResponseBlocks = tasktypes.RecommendedDispatchChallengeResponseBlocks
 	dispatch.DispatchCompensationClaimWindowBlocks = mainnetCompensationClaimBlocks
 	dispatch.DispatchCompensationRebuttalBlocks = mainnetCompensationRebuttalBlocks
-	params.Verification.CheatRollingWindowBlocks = mainnetCheatWindowBlocks
 	params.Verification.TransitionCheatSlashTier1Bps = mainnetCheatSlashBps[0]
 	params.Verification.TransitionCheatSlashTier2Bps = mainnetCheatSlashBps[1]
 	params.Verification.TransitionCheatSlashTier3Bps = mainnetCheatSlashBps[2]
+	verification.TransitionCheatJailTier1Blocks, verification.TransitionCheatJailTier2Blocks = 216_000, 1_512_000
 	params.Verification.CheatReviewAuthority = custodytypes.CustodyAddress(custodytypes.FoundationCustodyID).String()
+	return params
+}
+
+// MainnetFreezeParams turns on the rule that freezes, reviews and forfeits the unpaid orders
+// of a Worker, and changes nothing else. params need the rules that it requires, which
+// WithTimeoutFaultsRecorded sets. Those who review the penalties of a Worker decide its
+// orders as well. MainnetTaskParams leaves the rule off.
+func MainnetFreezeParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
+	v := &params.Verification
+	*v = v.WithFreezeOf(params.WithRecommendedFreeze(v.CheatReviewAuthority).Verification)
+	v.WithdrawHoldMaxBlocks = max(v.WithdrawHoldMaxBlocks, mainnetWithdrawHoldBlocks)
+	// The rule needs twice the hold.
+	v.PenaltyLockMaxBlocks = max(v.PenaltyLockMaxBlocks, mainnetPenaltyLockBlocks, 2*v.WithdrawHoldMaxBlocks)
 	return params
 }
 
@@ -96,7 +120,7 @@ type CustodyMembers struct {
 }
 
 // mainnetCustodyActions is what each custody account may do. It is fixed at genesis. A
-// second account can take over the seat of the canceller and that of the review.
+// second account can take over the seat of the canceller and those of the reviews.
 var mainnetCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 	custodytypes.IssuerCustodyID: {
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
@@ -108,6 +132,9 @@ var mainnetCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REMINT,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESUME_ISSUANCE,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_SET_ISSUANCE_PARAMS,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE,
 	},
 	custodytypes.OperationsCustodyID: {
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_TRANSFER,
@@ -120,6 +147,9 @@ var mainnetCustodyActions = map[uint64][]custodytypes.CustodyActionKind{
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_PROPOSE_EMERGENCY,
 		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_WITHDRAW_EMERGENCY,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW,
+		custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE,
 	},
 }
 

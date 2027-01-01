@@ -142,9 +142,14 @@ func (k Keeper) v1OnDispatchRecorded(ctx context.Context, taskKey types.TaskKey,
 	if err := k.v1EnsureClock(ctx, height); err != nil {
 		return err
 	}
+	watched, err := k.watchDispatch(ctx, workerKey, worker, params)
+	if err != nil {
+		return err
+	}
 	if err := k.V1.AuditMeta.Set(ctx, taskKey, types.TaskAuditMetaState{
 		TaskId: append([]byte(nil), taskKey...), DispatchPeriod: period, DispatchSeq: seq, RecordHeight: height,
 		ReceiptGrossAmount: shared.NewAmount(0), FenwickRevenue: shared.NewAmount(0), Worker: worker,
+		FreezeAuditRequired: watched, Watched: watched,
 	}); err != nil {
 		return err
 	}
@@ -349,7 +354,14 @@ func (k Keeper) v1PruneWorkerPeriods(ctx context.Context, height uint64, limit u
 		if err != nil && !errIsNotFound(err) {
 			return err
 		}
-		if err == nil && !workerBatchEnded(batch.Status) {
+		keep := err == nil && !workerBatchEnded(batch.Status)
+		if err == nil && !keep && freezeRuleBatch(batch) {
+			// A recheck can still pick the orders that are not paid.
+			if keep, err = batchHoldsFunds(batch); err != nil {
+				return err
+			}
+		}
+		if keep {
 			next, overflow := checkedHeightAdd(height, periodBlocks/8+1)
 			if overflow {
 				return nil

@@ -253,7 +253,7 @@ func TestV1C2GenesisRoundTrip(t *testing.T) {
 	require.True(t, active)
 	incident, err := f.keeper.v1NextSeq(f.ctx, func(s *types.V1ConsequenceSeqState) *uint64 { return &s.NextIncidentSeq })
 	require.NoError(t, err)
-	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(due+3)), f.v1Params, f.worker, incident, bytes32(9), 1, f.modelID, due+3))
+	require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(due+3)), f.v1Params, f.worker, types.SporadicHitEntryV1{IncidentId: incident, OriginTaskId: bytes32(9), TriggerPeriod: 1, ModelId: f.modelID}, due+3))
 	f.probeTree(t, due+3, types.ProbeKindV1_PROBE_KIND_V1_ROUTINE, bytes32(1))
 
 	var exported types.GenesisState
@@ -283,7 +283,7 @@ func TestV1C2GenesisRoundTrip(t *testing.T) {
 	require.NoError(t, g.keeper.exportV1C5Genesis(g.ctx, &again))
 	require.True(t, proto.Equal(exported.V1Consequences, again.V1Consequences), "export, import, export is a fixed point")
 	// The rebuilt indexes serve the running rules.
-	open, err := g.keeper.v1WorkerHasOpenObligations(g.ctx, g.workerKey(t))
+	open, err := g.keeper.v1WorkerHasOpenObligations(g.ctx, g.workerKey(t), withdrawalLimit{})
 	require.NoError(t, err)
 	require.True(t, open)
 	has, err := g.keeper.V1C2.PendingByTrigger.Has(g.ctx, types.NewTaskKey(bytes32(0x61)))

@@ -46,8 +46,8 @@ import (
 //     for this block stays within Phase0ParamsV1.max_bypass_gas_per_block. The
 //     signers of custody accounts are counted apart, against a total of their own,
 //     and what is urgent for one of these accounts against a total of that account;
-//   - a compensation claim is alone in the transaction and would be registered in the
-//     next block (freeClaimsDue).
+//   - a compensation claim, or a request to stop or resume the orders of a Worker, is alone
+//     in the transaction and would change something in the next block (freeOnlyWhenDue).
 //
 // A near miss is never an error: the transaction is simply not exempt and the
 // ordinary fee rule applies (a zero-fee transaction is then refused in CheckTx
@@ -72,10 +72,11 @@ const (
 // never exempt through this path.
 var v1FeeExemptRoles = map[string]v1FeeRole{
 	// Worker
-	"/hub.v1.MsgRequestAdmissionCheck":       v1FeeRoleWorker,
+	"/hub.v1.MsgRequestAdmissionCheck":        v1FeeRoleWorker,
 	"/task.v1.MsgClaimDispatchCompensation":   v1FeeRoleWorker,
 	"/task.v1.MsgSubmitSignedMaterialReceipt": v1FeeRoleWorker,
 	"/task.v1.MsgRegisterAuditMaterial":       v1FeeRoleWorker,
+	"/task.v1.MsgSetWorkerServicePause":       v1FeeRoleWorker,
 	"/task.v1.MsgSubmitInferReceipt":          v1FeeRoleWorker | v1FeeRoleBuilder,
 	// Verifier
 	"/task.v1.MsgSubmitVerifyCommit":     v1FeeRoleVerifier,
@@ -99,23 +100,26 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 	"/task.v1.MsgRespondDispatchChallenge":    v1FeeRoleBuilder,
 	"/task.v1.MsgRebutDispatchCompensation":   v1FeeRoleBuilder,
 	// Members and hot operators of custody accounts
-	"/custody.v1.MsgCustodyAcceptCanceller":   v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyApprove":           v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyCancel":            v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyCancelTimelocked":  v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyHotWithdraw":       v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyMint":              v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyPauseIssuance":     v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyProposeEmergency":  v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyRemint":            v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyResumeIssuance":    v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyReviewPenalties":   v1FeeRoleCustody,
-	"/custody.v1.MsgCustodySetIssuanceParams": v1FeeRoleCustody,
-	"/custody.v1.MsgCustodySetLimits":         v1FeeRoleCustody,
-	"/custody.v1.MsgCustodySetMembers":        v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyTransfer":          v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyVetoEmergency":     v1FeeRoleCustody,
-	"/custody.v1.MsgCustodyWithdrawEmergency": v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyAcceptCanceller":         v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyApprove":                 v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyCancel":                  v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyCancelTimelocked":        v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyDismissFreezeCause":      v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyHotWithdraw":             v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyMint":                    v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyPauseIssuance":           v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyProposeEmergency":        v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyRemint":                  v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyResolveConvictionReview": v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyResolveSettlementReview": v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyResumeIssuance":          v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyReviewPenalties":         v1FeeRoleCustody,
+	"/custody.v1.MsgCustodySetIssuanceParams":       v1FeeRoleCustody,
+	"/custody.v1.MsgCustodySetLimits":               v1FeeRoleCustody,
+	"/custody.v1.MsgCustodySetMembers":              v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyTransfer":                v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyVetoEmergency":           v1FeeRoleCustody,
+	"/custody.v1.MsgCustodyWithdrawEmergency":       v1FeeRoleCustody,
 }
 
 // v1FeeExemptionState is what the decorator reads from the chain.
@@ -310,7 +314,7 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 	if candidate.gasWanted == 0 || candidate.gasWanted > maxGas {
 		return none, false
 	}
-	if !freeClaimsDue(policyContext(ctx), d.builder, tx) {
+	if !freeOnlyWhenDue(policyContext(ctx), d.builder, tx) {
 		return none, false
 	}
 	return candidate, true

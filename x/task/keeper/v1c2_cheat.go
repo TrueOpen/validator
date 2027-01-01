@@ -57,37 +57,45 @@ func v1ProfileIsZKDeterministic() bool { return false }
 // publication window. triggerTask may be nil (a probe batch); a trigger task
 // confirmed twice confirms once.
 func (k Keeper) v1ConfirmCheat(ctx context.Context, params types.TaskParamsV1, worker string, modelID []byte, period uint64, triggerTask types.TaskKey, height uint64) error {
+	_, err := k.confirmCheat(ctx, params, worker, modelID, period, triggerTask, nil, height)
+	return err
+}
+
+// confirmCheat is v1ConfirmCheat for the hits of the given incidents. It returns the id of
+// the pending penalty, or zero when the trigger task has one.
+func (k Keeper) confirmCheat(ctx context.Context, params types.TaskParamsV1, worker string, modelID []byte, period uint64, triggerTask types.TaskKey, incidents []uint64, height uint64) (uint64, error) {
 	workerKey, err := k.v1WorkerKey(worker)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(triggerTask) == types.Hash32Len {
 		if has, err := k.V1C2.PendingByTrigger.Has(ctx, triggerTask); err != nil || has {
-			return err
+			return 0, err
 		}
 	}
 	v := params.Verification
 	history, kept, err := k.v1CheatHistoryInWindow(ctx, workerKey, params, height)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	history.Worker = worker
 	behaviour, err := k.v1RecordHeight(withoutGas(ctx), triggerTask)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	tier := v1LadderSteps(v1CountedBefore(kept, behaviour)) + 1
 	zk := v1ProfileIsZKDeterministic()
 	effect := types.PendingCheatEffectState{
 		Worker: worker, ModelId: append([]byte(nil), modelID...), TriggerPeriod: period, ConfirmedHeight: height,
 		IsZkDeterministic: zk, EffectKind: types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT,
+		IncidentIds: incidents,
 	}
 	v1SetLadderStep(&effect, v, tier, zk)
 	if v.ObjectiveFaultLadderKinds != 0 {
 		effect.ActHeight = behaviour
 	}
 	if err := k.v1TakeStepOnce(ctx, v, &effect, kept); err != nil {
-		return err
+		return 0, err
 	}
 	if len(triggerTask) == types.Hash32Len {
 		effect.TriggerTaskId = append([]byte(nil), triggerTask...)
@@ -97,33 +105,34 @@ func (k Keeper) v1ConfirmCheat(ctx context.Context, params types.TaskParamsV1, w
 	}
 	id, err := k.v1CreatePendingEffect(ctx, params, workerKey, &effect, height)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(kept) >= types.V1HitEntriesMax {
 		kept = kept[1:]
 	}
 	history.Entries = append(kept, types.CheatHistoryEntryV1{EffectId: id, Height: height, Tier: effect.Tier})
 	if err := k.V1C2.CheatHistory.Set(ctx, workerKey, history); err != nil {
-		return err
+		return 0, err
 	}
 	if err := k.v1ScheduleFaultLedgerPrune(ctx, workerKey, height, v.CheatRollingWindowBlocks); err != nil {
-		return err
+		return 0, err
 	}
-	// The escalation ends with the confirmation.
+	// The escalation ends with the confirmation. Under freeze_rule 1 it stands still until
+	// the penalty is executed or withdrawn (v1CreatePendingEffect).
 	if escalation, active, err := k.v1Escalation(ctx, workerKey); err != nil {
-		return err
-	} else if active {
+		return 0, err
+	} else if active && !v.FreezeOn() {
 		if err := k.v1ClearEscalation(ctx, workerKey); err != nil {
-			return err
+			return 0, err
 		}
 		if err := emitTypedEvent(ctx, &types.EventMinerEscalationClosed{
 			Worker: worker, EscalationId: escalation.EscalationId, CheatConfirmed: true, ResolvedOrders: escalation.ResolvedOrders,
 		}); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	// The model's brake counts the confirmed cheats.
-	return k.v1BrakeNote(ctx, params, modelID, height, false, true)
+	return id, k.v1BrakeNote(ctx, params, modelID, height, false, true)
 }
 
 // v1RecordMaterialExpired books an undelivered audit material (§3.4 情形
@@ -213,6 +222,7 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 	if overflow {
 		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "pending effect height overflows")
 	}
+	freezes := params.Verification.FreezeOn()
 	batchKey := collections.Join(workerKey, effect.TriggerPeriod)
 	batch, err := k.WorkerBatch.Get(ctx, batchKey)
 	if err != nil && !errIsNotFound(err) {
@@ -221,12 +231,17 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 	if err == nil {
 		publicationEnd := batch.PublicationEndHeight
 		if publicationEnd == 0 && batch.CloseHeight != 0 && !workerBatchEnded(batch.Status) {
-			if publicationEnd, overflow = checkedHeightAdd(batch.CloseHeight, params.Verification.BatchPublicationWindowBlocks); overflow {
+			window := params.Verification.BatchPublicationWindowBlocks
+			if freezes {
+				window = batch.PublicationWindowBlocks
+			}
+			if publicationEnd, overflow = checkedHeightAdd(batch.CloseHeight, window); overflow {
 				return 0, errorsmod.Wrap(types.ErrInvariantBroken, "publication end overflows")
 			}
 		}
 		execute = max(execute, publicationEnd)
-		if !effect.KeepBatch && !workerBatchEnded(batch.Status) {
+		// Under freeze_rule 1 the penalty holds every batch of the Worker, not this one.
+		if !freezes && !effect.KeepBatch && !workerBatchEnded(batch.Status) {
 			if batch.PendingCheatHoldCount < ^uint32(0) {
 				batch.PendingCheatHoldCount++
 			}
@@ -244,7 +259,7 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 		}
 	}
 	effect.ExecuteAtHeight = execute
-	if penaltyWaitLimited(params.Verification) {
+	if penaltyWaitLimited(params.Verification) && !freezes {
 		if err := k.v1FixPenalty(ctx, effect); err != nil {
 			return 0, err
 		}
@@ -273,6 +288,14 @@ func (k Keeper) v1CreatePendingEffect(ctx context.Context, params types.TaskPara
 	}
 	if err := k.v1RefreshPendingCheatPause(ctx, effect.Worker, workerKey, height); err != nil {
 		return 0, err
+	}
+	if freezes {
+		if err := k.addFreezeCause(ctx, effect.Worker, types.FreezeCauseV1{Kind: freezePenalty, EffectId: id}, height); err != nil {
+			return 0, err
+		}
+		if err := k.suspendEscalation(ctx, workerKey, height); err != nil {
+			return 0, err
+		}
 	}
 	return id, emitTypedEvent(ctx, &types.EventPendingCheatConfirmed{
 		EffectId: id, Worker: effect.Worker, EffectKind: effect.EffectKind, TriggerPeriod: effect.TriggerPeriod,
@@ -317,7 +340,11 @@ func (k Keeper) v1UnpaidRoutingFee(ctx context.Context, taskKey types.TaskKey) (
 		// Its settlement paid the fee; only the Worker's earnings were refunded.
 		return 0, "", nil
 	}
-	// Only a refunded task leaves its routing fee unpaid.
+	// Only a refunded task leaves its routing fee unpaid. A review case can have settled
+	// an order as paid, or taken its pay, before the audit failed it.
+	if meta.ReviewCaseId != 0 && meta.SettledUnits != 0 {
+		return 0, "", nil
+	}
 	switch meta.Conclusion {
 	case types.AuditConclusionV1_AUDIT_CONCLUSION_V1_GRAY, types.AuditConclusionV1_AUDIT_CONCLUSION_V1_HARD_REJECT,
 		types.AuditConclusionV1_AUDIT_CONCLUSION_V1_WORKER_MATERIAL_EXPIRED:
@@ -384,7 +411,7 @@ func (k Keeper) v1RemovePendingEffect(ctx context.Context, effect types.PendingC
 	if err := k.V1C2.PendingEffect.Remove(ctx, effect.EffectId); err != nil {
 		return err
 	}
-	if err := k.V1C2.PendingEffectDue.Remove(ctx, collections.Join(effect.ExecuteAtHeight, effect.EffectId)); err != nil {
+	if err := k.V1C2.PendingEffectDue.Remove(ctx, collections.Join(penaltyDueAt(effect), effect.EffectId)); err != nil {
 		return err
 	}
 	if err := k.V1C2.WorkerPendingIdx.Remove(ctx, collections.Join(workerKey, effect.EffectId)); err != nil {
@@ -400,6 +427,12 @@ func (k Keeper) v1RemovePendingEffect(ctx context.Context, effect types.PendingC
 			if err := k.V1C2.PendingByTrigger.Remove(ctx, types.NewTaskKey(effect.TriggerTaskId)); err != nil {
 				return err
 			}
+		}
+	}
+	if len(effect.IncidentIds) != 0 {
+		// Their hits can be past their window.
+		if err := k.v1ScheduleFaultLedgerPrune(ctx, workerKey, height, 1); err != nil {
+			return err
 		}
 	}
 	if !effect.KeepBatch {
@@ -426,18 +459,10 @@ func (k Keeper) v1ReleaseBatchHold(ctx context.Context, key collections.Pair[typ
 	if batch.PendingCheatHoldCount > 0 {
 		batch.PendingCheatHoldCount--
 	}
-	if batch.Status == batchClosing && workerBatchPayable(batch) {
-		batch.Status, batch.QueuedHeight = batchQueued, height
-		if err := k.WorkerBatchQueue.Set(ctx, collections.Join3(height, key.K1(), batch.Period)); err != nil {
-			return err
-		}
-		if err := emitTypedEvent(ctx, &types.EventWorkerBatchQueued{
-			OperatorAddress: batch.OperatorAddress, Period: batch.Period, WorkerDue: batch.WorkerDue,
-		}); err != nil {
-			return err
-		}
+	if err := k.v1QueueBatchIfPayable(ctx, key, &batch, height); err != nil {
+		return err
 	}
-	return k.WriteWorkerBatch(ctx, key, batch)
+	return k.writePayableBatch(ctx, key, batch)
 }
 
 // v1EffectFrozen reports an effect whose automatic execution is withheld:
@@ -496,6 +521,9 @@ func (k Keeper) v1MarkEffectFailed(ctx context.Context, key collections.Pair[uin
 	if err != nil {
 		return err
 	}
+	if params.Verification.FreezeOn() {
+		return k.penaltyFailed(ctx, params.Verification, effect, height)
+	}
 	effect.ExecutionFailed = true
 	if penaltyWaitLimited(params.Verification) {
 		// Each try is a step of its own that leaves nothing behind when it fails.
@@ -522,8 +550,13 @@ func (k Keeper) v1DueEffect(ctx context.Context, key collections.Pair[uint64, ui
 	if errIsNotFound(err) {
 		return nil
 	}
-	if err != nil || effect.ExecuteAtHeight != key.K1() || effect.LockReleased {
+	if err != nil || penaltyDueAt(effect) != key.K1() || effect.LockReleased {
 		return err
+	}
+	if params, err := k.Params.Get(withoutGas(ctx)); err != nil {
+		return err
+	} else if params.Verification.FreezeOn() {
+		return k.duePenalty(ctx, effect, params, height)
 	}
 	frozen, err := k.v1EffectFrozen(ctx, effect)
 	if err != nil {
@@ -628,13 +661,7 @@ func (k Keeper) v1ExecuteEffect(ctx context.Context, effect types.PendingCheatEf
 	if err := k.v1OffencePaid(withoutGas(ctx), workerKey, effect, target); err != nil {
 		return err
 	}
-	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
-		k.forfeitDayReward(ctx, effect.TriggerTaskId, effect.Worker, false)
-	} else if effect.EffectKind.OwnLadderFault() && effect.RewardDay != 0 {
-		_ = k.runEconHook(ctx, "forfeit_day_reward", effect.TriggerTaskId, func(ctx context.Context) error {
-			return k.forfeitReward(ctx, effect.RewardDay, effect.Worker, false)
-		})
-	}
+	k.forfeitPenaltyDay(ctx, effect)
 	// Step 3: tombstone or the remaining stop.
 	jailUntil := uint64(0)
 	if effect.Tombstone {
@@ -672,6 +699,17 @@ func (k Keeper) v1ExecuteEffect(ctx context.Context, effect types.PendingCheatEf
 		PaidToRoutingAndGas: shared.NewAmount(routingPaid), PaidToAuditPool: shared.NewAmount(result.ToAuditPool),
 		PaidToSecurityFund: shared.NewAmount(result.ToSecurityFund), Tombstoned: effect.Tombstone, JailUntilHeight: jailUntil,
 	})
+}
+
+// forfeitPenaltyDay takes the reward of the day the penalty is for.
+func (k Keeper) forfeitPenaltyDay(ctx context.Context, effect types.PendingCheatEffectState) {
+	if effect.EffectKind == types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_CHEAT {
+		k.forfeitDayReward(ctx, effect.TriggerTaskId, effect.Worker, false)
+	} else if effect.EffectKind.OwnLadderFault() && effect.RewardDay != 0 {
+		_ = k.runEconHook(ctx, "forfeit_day_reward", effect.TriggerTaskId, func(ctx context.Context) error {
+			return k.forfeitReward(ctx, effect.RewardDay, effect.Worker, false)
+		})
+	}
 }
 
 // v1ForfeitTriggerBatch is step 1 of the waterfall.
@@ -873,7 +911,14 @@ func (k Keeper) v1CancelEffect(ctx context.Context, effect types.PendingCheatEff
 	if err := k.v1RemovePendingEffect(ctx, effect, height); err != nil {
 		return err
 	}
-	return k.v1RefreshPendingCheatPause(ctx, effect.Worker, workerKey, height)
+	if err := k.v1RefreshPendingCheatPause(ctx, effect.Worker, workerKey, height); err != nil {
+		return err
+	}
+	params, err := k.Params.Get(withoutGas(ctx))
+	if err != nil || !params.Verification.FreezeOn() {
+		return err
+	}
+	return k.penaltyGone(ctx, workerKey, effect.EffectId, height)
 }
 
 // ResolvePendingCheatEffect acts on pending effects (§2.1 第 4 条): x/gov may
@@ -939,6 +984,9 @@ func (m msgServer) ResolvePendingCheatEffect(ctx context.Context, req *types.Msg
 		if err := m.k.v1OwnPenalty(params.Verification, authority, effect.Worker); err != nil {
 			return nil, err
 		}
+		if effect.Executing {
+			return nil, errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d is being executed", id)
+		}
 		switch req.Action {
 		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_CANCEL:
 			err = m.k.v1CancelEffect(ctx, effect, height)
@@ -950,6 +998,14 @@ func (m msgServer) ResolvePendingCheatEffect(ctx context.Context, req *types.Msg
 		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_EXTEND:
 			err = m.k.v1ExtendWait(ctx, params.Verification, effect)
 		case types.PendingCheatResolutionActionV1_PENDING_CHEAT_RESOLUTION_ACTION_V1_APPLY:
+			if params.Verification.FreezeOn() {
+				// The publication window is for objections; nobody cuts it short.
+				if height < effect.ExecuteAtHeight {
+					return nil, errorsmod.Wrapf(types.ErrInvalidPendingCheatAct, "effect %d is not due before height %d", id, effect.ExecuteAtHeight)
+				}
+				err = m.k.applyPenalty(ctx, effect, height)
+				break
+			}
 			effect.ManualHold, effect.BrakeWithheld = false, false
 			err = m.k.v1ExecuteEffect(ctx, effect, height)
 		}
@@ -987,6 +1043,11 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 	if err := iter.Close(); err != nil {
 		return 0, err
 	}
+	params, err := k.Params.Get(withoutGas(ctx))
+	if err != nil {
+		return 0, err
+	}
+	freezes := params.Verification.FreezeOn()
 	for _, key := range keys {
 		effect, err := k.V1C2.PendingEffect.Get(ctx, key.K3())
 		if errIsNotFound(err) {
@@ -998,6 +1059,13 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 		if err != nil {
 			return 0, err
 		}
+		if effect.Executing {
+			// Started before the brake was looked into: nothing changes it any more.
+			if err := k.V1C2.PendingByBrake.Remove(ctx, key); err != nil {
+				return 0, err
+			}
+			continue
+		}
 		if !apply {
 			if err := k.v1CancelEffect(ctx, effect, height); err != nil {
 				return 0, err
@@ -1008,6 +1076,12 @@ func (k Keeper) v1ResolveBrakeEffects(ctx context.Context, modelID []byte, perio
 			return 0, err
 		}
 		effect.BrakeWithheld, effect.BrakeReleased = false, true
+		if freezes && !effect.ManualHold {
+			if err := k.requeuePenalty(ctx, effect, true, height); err != nil {
+				return 0, err
+			}
+			continue
+		}
 		if effect.ManualHold || effect.ExecuteAtHeight > height {
 			if err := k.V1C2.PendingEffect.Set(ctx, effect.EffectId, effect); err != nil {
 				return 0, err

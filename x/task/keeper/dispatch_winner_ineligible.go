@@ -31,32 +31,9 @@ func (e *dispatchWinnerIneligibleError) Unwrap() error {
 // receipt and the count-only fault, so a later fatal error still rolls them back.
 func (k Keeper) recordDispatchWinnerIneligible(ctx context.Context, entry *types.DispatchEntryV1, ineligible *dispatchWinnerIneligibleError, height uint64) error {
 	ticket, order := entry.WinnerTicket, entry.SignedOrder.Order
-	hash, err := dispatchMaterialDigest(dispatchTicketMessageName, ticket)
-	if err != nil {
+	hash, added, err := k.excludeDispatchTicket(ctx, entry, ineligible.reason, height)
+	if err != nil || !added || ineligible.receiptOnly {
 		return err
-	}
-	if old, err := k.DispatchWinnerIneligible.Get(ctx, hash[:]); err == nil {
-		if !bytes.Equal(old.TaskId, ticket.TaskId) {
-			return fmt.Errorf("ineligible winner receipt scope conflict")
-		}
-		return nil
-	} else if !errIsNotFound(err) {
-		return err
-	}
-	params, err := k.ParamsForSession(ctx, order.SessionId)
-	if err != nil {
-		return err
-	}
-	_, closeHeight, err := dispatchWindowBounds(order.EarliestSubmitHeight, ticket.BoundChangeHeight, params.Dispatch.RecordDeadlineBlocks, params.Dispatch.DispatchCompensationClaimWindowBlocks)
-	if err != nil {
-		return err
-	}
-	row := types.DispatchWinnerIneligibleState{DispatchTicketHash: hash[:], TaskId: bytes.Clone(ticket.TaskId), WorkerOperatorAddress: ticket.Target.OperatorAddress, Reason: ineligible.reason, RejectedHeight: height, ClaimWindowCloseHeight: closeHeight}
-	if err := k.writeDispatchWinnerIneligible(ctx, row); err != nil {
-		return err
-	}
-	if ineligible.receiptOnly {
-		return nil
 	}
 	if _, err = k.hubKeeper.ApplyTaskRoleFault(ctx, hubtypes.TaskRoleFaultFact{SessionID: order.SessionId, TaskID: ticket.TaskId, OperatorAddress: ticket.Target.OperatorAddress, Duty: shared.DutyWorker, FaultType: hubtypes.FaultTypeWorkerDispatchIneligible, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE, EvidenceDigest: hash[:], SlashBps: 0, Height: height}); err != nil {
 		return err
@@ -70,6 +47,37 @@ func (k Keeper) recordDispatchWinnerIneligible(ctx context.Context, entry *types
 		return k.hubKeeper.RecordDispatchIneligible(ctx, ticket.Target.OperatorAddress, bucket, height)
 	})
 	return nil
+}
+
+// excludeDispatchTicket marks a ticket that no compensation is owed for. It reports
+// false for one that is marked already.
+func (k Keeper) excludeDispatchTicket(ctx context.Context, entry *types.DispatchEntryV1, reason types.DispatchWinnerIneligibleReasonV1, height uint64) ([32]byte, bool, error) {
+	ticket, order := entry.WinnerTicket, entry.SignedOrder.Order
+	hash, err := dispatchMaterialDigest(dispatchTicketMessageName, ticket)
+	if err != nil {
+		return hash, false, err
+	}
+	if old, err := k.DispatchWinnerIneligible.Get(ctx, hash[:]); err == nil {
+		if !bytes.Equal(old.TaskId, ticket.TaskId) {
+			return hash, false, fmt.Errorf("ineligible winner receipt scope conflict")
+		}
+		return hash, false, nil
+	} else if !errIsNotFound(err) {
+		return hash, false, err
+	}
+	params, err := k.ParamsForSession(ctx, order.SessionId)
+	if err != nil {
+		return hash, false, err
+	}
+	_, closeHeight, err := dispatchWindowBounds(order.EarliestSubmitHeight, ticket.BoundChangeHeight, params.Dispatch.RecordDeadlineBlocks, params.Dispatch.DispatchCompensationClaimWindowBlocks)
+	if err != nil {
+		return hash, false, err
+	}
+	row := types.DispatchWinnerIneligibleState{DispatchTicketHash: hash[:], TaskId: bytes.Clone(ticket.TaskId), WorkerOperatorAddress: ticket.Target.OperatorAddress, Reason: reason, RejectedHeight: height, ClaimWindowCloseHeight: closeHeight}
+	if err := k.writeDispatchWinnerIneligible(ctx, row); err != nil {
+		return hash, false, err
+	}
+	return hash, true, nil
 }
 
 func (k Keeper) writeDispatchWinnerIneligible(ctx context.Context, row types.DispatchWinnerIneligibleState) error {

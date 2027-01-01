@@ -69,18 +69,28 @@ func (k Keeper) CheckGovernanceHooks() error {
 	return nil
 }
 
-// checkReviewAuthority refuses a new holder of the review power that the chain does
-// not allow. An update that leaves the holder alone is not held up by it.
+// checkReviewAuthority refuses a new holder of a review power that the chain does not
+// allow. An update that leaves the holders alone is not held up by it. Nobody holds the
+// settlement reviews under freeze_rule 0.
 func (k Keeper) checkReviewAuthority(ctx context.Context, current, next types.TaskParamsV1) error {
-	if next.Verification.CheatReviewAuthority == current.Verification.CheatReviewAuthority {
+	penalties := next.Verification.CheatReviewAuthority != current.Verification.CheatReviewAuthority
+	settlements := next.Verification.SettlementReviewAuthority != current.Verification.SettlementReviewAuthority
+	if !penalties && !settlements {
 		return nil
 	}
 	review := k.econHooks().Review
 	if review == nil {
 		return k.CheckGovernanceHooks()
 	}
-	if err := review.CheckReviewAuthority(ctx, next.Verification.CheatReviewAuthority); err != nil {
-		return errorsmod.Wrapf(types.ErrInvariantBroken, "verification.cheat_review_authority: %s", err)
+	if penalties {
+		if err := review.CheckReviewAuthority(ctx, next.Verification.CheatReviewAuthority); err != nil {
+			return errorsmod.Wrapf(types.ErrInvariantBroken, "verification.cheat_review_authority: %s", err)
+		}
+	}
+	if settlements {
+		if err := review.CheckSettlementReviewAuthority(ctx, next.Verification.SettlementReviewAuthority); err != nil {
+			return errorsmod.Wrapf(types.ErrInvariantBroken, "verification.settlement_review_authority: %s", err)
+		}
 	}
 	return nil
 }

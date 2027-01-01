@@ -71,6 +71,8 @@ type ApplyServiceSlashRequest struct {
 	SourceID    []byte
 	EffectIndex uint32
 	Destination types.SlashDestination
+	// KeepEarnings skips layer 3, claimable earnings.
+	KeepEarnings bool
 }
 
 // applyServiceSlashMetadata is passed through liability closure so the only
@@ -217,7 +219,7 @@ func (k Keeper) applyServiceSlashInCache(ctx context.Context, req ApplyServiceSl
 	}
 
 	// Layer 3: claimable earnings.
-	if remaining > 0 {
+	if remaining > 0 && !req.KeepEarnings {
 		applied, err := k.slashClaimableEarnings(ctx, operatorAddress, remaining, req.Height)
 		if err != nil {
 			return ApplyServiceSlashResult{}, err

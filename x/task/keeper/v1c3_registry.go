@@ -266,7 +266,7 @@ func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDe
 		return nil, err
 	}
 	if err == nil && old.EnvClassId != req.EnvClassId {
-		open, err := m.k.workerHasOpenTaskObligations(ctx, raw)
+		open, err := m.k.workerHasOpenTaskObligations(ctx, raw, withdrawalLimit{})
 		if err != nil {
 			return nil, err
 		}

@@ -48,7 +48,13 @@ func (k Keeper) v1RetryRefund(ctx context.Context, row types.DeadlineIndexKey, h
 		if err != nil {
 			return err
 		}
-		if err := k.v1SettleTask(ctx, taskKey, &meta, false, 0, nil, height); err != nil {
+		if meta.ReviewCaseId != 0 {
+			// Undone with the refund that failed (settleReviewed).
+			if err := k.v1ReverseSelfRescueGas(ctx, taskKey); err != nil {
+				return err
+			}
+		}
+		if err := k.v1SettleTask(ctx, taskKey, &meta, false, 0, nil, height, nil); err != nil {
 			return err
 		}
 		sdk.UnwrapSDKContext(ctx).EventManager().EmitEvent(sdk.NewEvent(EventTypeQuarantineRefundSettled,
@@ -67,18 +73,28 @@ func (k Keeper) v1RefundIsOpen(ctx context.Context, taskKey types.TaskKey) (bool
 	return err == nil && core.FinalityStatus != shared.TaskFinalityStatusV1_TASK_FINALITY_STATUS_V1_FINAL, err
 }
 
-// QueueUnrefundedTasks lists every task that was closed in quarantine and is not
-// settled. A genesis import calls it, and so must the upgrade that brings the
+// QueueUnrefundedTasks lists every task that was closed in quarantine, or refunded by a
+// review case, and is not settled. A genesis import calls it, and so must the upgrade that brings the
 // list to a running chain.
 func (k Keeper) QueueUnrefundedTasks(ctx context.Context) error {
 	var rows []types.DeadlineIndexKey
 	if err := k.V1.AuditMeta.Walk(ctx, nil, func(taskKey types.TaskKey, meta types.TaskAuditMetaState) (bool, error) {
-		if meta.ForceClosedHeight == 0 {
+		closed := meta.ForceClosedHeight
+		if meta.ReviewCaseId != 0 {
+			order, err := k.Freeze.ReviewOrder.Get(ctx, collections.Join(meta.ReviewCaseId, types.Hash32Key(taskKey)))
+			if err != nil && !errIsNotFound(err) {
+				return false, err
+			}
+			if closed = order.DecidedHeight; !order.Executed || order.Decision != reviewRefund {
+				return false, nil
+			}
+		}
+		if closed == 0 {
 			return false, nil
 		}
 		open, err := k.v1RefundIsOpen(ctx, taskKey)
 		if open {
-			rows = append(rows, types.NewDeadlineIndexKey(meta.ForceClosedHeight, taskKey))
+			rows = append(rows, types.NewDeadlineIndexKey(closed, taskKey))
 		}
 		return false, err
 	}); err != nil {

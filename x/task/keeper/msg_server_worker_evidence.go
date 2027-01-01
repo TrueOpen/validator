@@ -131,12 +131,15 @@ func (m msgServer) SubmitWorkerEvidence(ctx context.Context, req *types.MsgSubmi
 		faultID = append([]byte(nil), first.FaultId...)
 	} else {
 		var fault hubtypes.RoleFaultState
-		if params.Verification.FaultOnLadder(types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION) {
+		freezes := params.Verification.FreezeOn()
+		if freezes || params.Verification.FaultOnLadder(types.PendingCheatEffectKindV1_PENDING_CHEAT_EFFECT_KIND_V1_OUTPUT_EQUIVOCATION) {
 			if fault, err = m.k.hubKeeper.ApplyTaskRoleFault(cache, hubtypes.TaskRoleFaultFact{
 				SessionID: core.SessionId, TaskID: core.TaskId, OperatorAddress: worker, Duty: shared.Duty_DUTY_WORKER,
 				FaultType: hubtypes.FaultTypeObjectiveForgery, ClassificationSource: shared.FailureClassificationSource_FAILURE_CLASSIFICATION_SOURCE_OBJECTIVE_EVIDENCE,
 				EvidenceDigest: evidenceDigest[:], CountOnly: true, Height: currentHeight,
-			}); err == nil {
+			}); err == nil && freezes {
+				err = m.k.recordEquivocation(cache, params, taskKey, currentHeight)
+			} else if err == nil {
 				err = m.k.recordOutputEquivocation(cache, params, core, worker, currentHeight)
 			}
 		} else {

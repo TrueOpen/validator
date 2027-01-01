@@ -188,6 +188,9 @@ func (k Keeper) taskCleanupBlocked(ctx context.Context, taskKey types.TaskKey) (
 	} else if needed, err := k.anchorRowsStillNeeded(ctx, taskKey, height); err != nil || needed {
 		return needed, err
 	}
+	if needed, err := k.freezeKeepsTask(ctx, taskKey); err != nil || needed {
+		return needed, err
+	}
 	// A member of a Worker batch keeps its rows, the audit among them, until
 	// the batch is paid or forfeited.
 	if _, batch, _, found, err := k.workerBatchOfTask(ctx, taskKey); err != nil {
@@ -539,6 +542,9 @@ func (k Keeper) cleanupReceiptDetails(ctx context.Context, taskKey types.TaskKey
 		return taskCleanupStepResult{}, err
 	} else if visited > 0 {
 		return taskCleanupStepResult{visited: visited}, nil
+	}
+	if removed, err := k.cleanupHeldPay(ctx, taskKey); err != nil || removed {
+		return taskCleanupStepResult{visited: boolCount(removed)}, err
 	}
 	advanceTaskCleanupPhase(cursor)
 	return taskCleanupStepResult{}, nil

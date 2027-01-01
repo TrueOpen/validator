@@ -117,10 +117,18 @@ func (gs GenesisState) Validate() error {
 	if err := validateExtendedGenesisRows(gs, cores, assignments, verifierAssignments); err != nil {
 		return err
 	}
+	if gs.FaultPauses != nil {
+		if err := gs.FaultPauses.Validate(); err != nil {
+			return err
+		}
+	}
 	if gs.PenaltyRules != nil {
 		if err := gs.PenaltyRules.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := ValidateFreezeGenesis(gs); err != nil {
+		return err
 	}
 	return validateFeeRule5Genesis(gs)
 }

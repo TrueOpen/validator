@@ -11,7 +11,7 @@ func (g PenaltyRulesGenesisState) IsEmpty() bool { return g.Size() == 0 }
 
 // Validate checks the rows of the penalty rules.
 func (g PenaltyRulesGenesisState) Validate() error {
-	if len(g.EmissionRevocations)+len(g.RevocationAnchors)+len(g.GatewayFaultPayClaims)+len(g.QuotaOvercharges)+len(g.MaterialPauses) != 0 {
+	if len(g.EmissionRevocations)+len(g.RevocationAnchors)+len(g.GatewayFaultPayClaims)+len(g.QuotaOvercharges) != 0 {
 		return fmt.Errorf("penalty_rules has rows of a rule that is not supported")
 	}
 	for i, row := range g.DayStartHeights {
@@ -38,6 +38,24 @@ func (g PenaltyRulesGenesisState) Validate() error {
 	for i, row := range g.PenaltyHoldCounts {
 		if _, err := shared.CanonicalBech32Address("authority_address", row.AuthorityAddress); err != nil || row.ExpiredTotal == 0 {
 			return fmt.Errorf("penalty_hold_counts[%d] is invalid", i)
+		}
+	}
+	for i, row := range g.MaterialPauses {
+		if _, err := shared.CanonicalBech32Address("worker_address", row.WorkerAddress); err != nil {
+			return fmt.Errorf("material_pauses[%d]: %w", i, err)
+		}
+		if row.LastPauseBlocks == 0 || row.LastPauseBlocks > materialPauseMaximum || !shared.IsBlockHeightV1(row.RepeatUntilHeight) || row.PausedUntilHeight > row.RepeatUntilHeight {
+			return fmt.Errorf("material_pauses[%d] is invalid", i)
+		}
+		// Only if it began under freeze_rule 1 or with fault_pause_rules, and gone once the stop was undone.
+		if len(row.TaskId) == 0 {
+			if row.PausedHeight != 0 || row.PreviousPauseBlocks != 0 || row.PreviousRepeatUntilHeight != 0 {
+				return fmt.Errorf("material_pauses[%d] names no order", i)
+			}
+		} else if len(row.TaskId) != Hash32Len || row.PausedHeight == 0 || row.PausedHeight >= row.RepeatUntilHeight ||
+			row.PreviousPauseBlocks > materialPauseMaximum || (row.PreviousPauseBlocks == 0) != (row.PreviousRepeatUntilHeight == 0) ||
+			(row.PreviousRepeatUntilHeight != 0 && !shared.IsBlockHeightV1(row.PreviousRepeatUntilHeight)) {
+			return fmt.Errorf("material_pauses[%d] has a malformed stop", i)
 		}
 	}
 	return nil

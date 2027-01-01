@@ -50,6 +50,11 @@ func (k Keeper) v1ForgetAuditOfTask(ctx context.Context, taskKey types.TaskKey) 
 	if err := k.v1ForgetOpenAudit(ctx, meta.Worker, taskKey); err != nil {
 		return err
 	}
+	if meta.Watched {
+		if err := k.unwatchTask(ctx, taskKey); err != nil {
+			return err
+		}
+	}
 	if err := k.v1ForgetRecheckOrder(ctx, taskKey, meta); err != nil {
 		return err
 	}
@@ -161,7 +166,7 @@ func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKe
 	if !unconcluded {
 		return nil
 	}
-	if meta.TriggerKind == types.AuditTriggerKindV1_AUDIT_TRIGGER_KIND_V1_ESCALATION && meta.EscalationId != 0 && meta.Worker != "" {
+	if meta.EscalationId != 0 && meta.Worker != "" {
 		workerKey, err := k.v1WorkerKey(meta.Worker)
 		if err != nil {
 			return err
@@ -175,7 +180,12 @@ func (k Keeper) v1ForceCloseStuckAudit(ctx context.Context, taskKey types.TaskKe
 			if err != nil {
 				return err
 			}
-			if err := k.v1EscalationUnverified(ctx, workerKey, escalation, params, height); err != nil {
+			if freezeRuleEscalation(escalation) {
+				err = k.returnFreezeSlot(ctx, workerKey, escalation, height)
+			} else {
+				err = k.v1EscalationUnverified(ctx, workerKey, escalation, params, height)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -215,6 +225,20 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			return err
 		}
 		key := collections.Join(due.K2(), due.K3())
+		advanced := false
+		if params.Verification.FreezeOn() {
+			var err error
+			if advanced, err = k.advancesInUse(ctx, key.K1(), key.K2()); err != nil {
+				return err
+			}
+		}
+		lookLater := func() error {
+			later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
+			if overflow {
+				return nil
+			}
+			return k.V1C2.BatchPruneDue.Set(ctx, collections.Join3(later, key.K1(), key.K2()))
+		}
 		batch, err := k.WorkerBatch.Get(ctx, key)
 		if err != nil && !errIsNotFound(err) {
 			return err
@@ -232,16 +256,15 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			if err != nil {
 				return err
 			}
-			if !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 ||
-				batch.RecheckHeldCount != 0 || batch.RecheckSelectingCount != 0 || hasMembers || pending {
-				later, overflow := checkedHeightAdd(height, max(params.Verification.BatchSettlementPeriodBlocks, 1))
-				if overflow {
-					return nil
-				}
-				if err := k.V1C2.BatchPruneDue.Set(ctx, collections.Join3(later, key.K1(), key.K2())); err != nil {
+			holds := false
+			if freezeRuleBatch(batch) {
+				if holds, err = batchHoldsFunds(batch); err != nil {
 					return err
 				}
-				return nil
+			}
+			if holds || !workerBatchEnded(batch.Status) || batch.OpenTaskCount != 0 || batch.PendingCheatHoldCount != 0 ||
+				batch.RecheckHeldCount != 0 || batch.RecheckSelectingCount != 0 || hasMembers || pending || advanced {
+				return lookLater()
 			}
 			if batch.PublicationEndHeight != 0 {
 				if err := k.V1C2.BatchPubDue.Remove(ctx, collections.Join3(batch.PublicationEndHeight, key.K1(), key.K2())); err != nil {
@@ -254,6 +277,9 @@ func (k Keeper) v1PruneBatches(ctx context.Context, height uint64, limit int, pa
 			if err := k.WorkerOpenBatchIndex.Remove(ctx, key); err != nil {
 				return err
 			}
+		}
+		if advanced {
+			return lookLater()
 		}
 		if err := k.V1C2.AuditSubsidy.Remove(ctx, key); err != nil {
 			return err

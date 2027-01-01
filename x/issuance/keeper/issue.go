@@ -4,7 +4,11 @@ import (
 	"context"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
+	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/issuance/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
 )
@@ -45,7 +49,7 @@ func (k Keeper) CheckMint(ctx context.Context, recipient string, amount uint64, 
 	if amount > left {
 		return types.ErrDailyLimit.Wrapf("%d is above %d, what is left of today", amount, left)
 	}
-	minted, err := k.MintByDeposit.Has(ctx, depositReference)
+	minted, err := k.MintByDeposit.Has(ctx, types.DepositKey(depositReference))
 	if err != nil {
 		return err
 	}
@@ -56,7 +60,8 @@ func (k Keeper) CheckMint(ctx context.Context, recipient string, amount uint64, 
 }
 
 // CheckRemint does the same for a burn whose payment failed, and returns its amount.
-// Neither limit refuses it, or a larger burn could never be put right: see RemintWaits.
+// Neither limit refuses it, or a larger burn could never be put right. Instead x/custody
+// lets every remint wait.
 func (k Keeper) CheckRemint(ctx context.Context, burnSequence uint64) (amount uint64, err error) {
 	if err := k.checkOpen(ctx); err != nil {
 		return 0, err
@@ -100,21 +105,23 @@ func (k Keeper) checkNoBridge(ctx context.Context) error {
 	return nil
 }
 
+// treasury is the one module account that a mint may name. x/hub keeps books of it, so
+// create enters the amount there too.
+var treasury = authtypes.NewModuleAddress(hubtypes.TreasuryModuleName)
+
+// The bank does not block these two accounts of modules. Coins minted to them are lost.
+var govAccount, mintAccount = authtypes.NewModuleAddress(govtypes.ModuleName), authtypes.NewModuleAddress(minttypes.ModuleName)
+
 func (k Keeper) recipient(value string) (sdk.AccAddress, error) {
 	address, err := types.ParseAddress("recipient_address", value)
 	if err != nil {
 		return nil, types.ErrInvalidMint.Wrap(err.Error())
 	}
-	if k.deps.Bank.BlockedAddr(address) {
+	blocked := k.deps.Bank.BlockedAddr(address) || address.Equals(govAccount) || address.Equals(mintAccount)
+	if blocked && !address.Equals(treasury) {
 		return nil, types.ErrRecipient.Wrap(value)
 	}
 	return address, nil
-}
-
-// RemintWaits reports whether a remint of amount now would go above the limit of the day.
-func (k Keeper) RemintWaits(ctx context.Context, amount uint64) (bool, error) {
-	left, err := k.leftToday(ctx)
-	return amount > left, err
 }
 
 // leftToday is what mints and remints may still create on this UTC day. A remint that
@@ -221,10 +228,20 @@ func (k Keeper) create(ctx context.Context, recipient string, amount uint64, tot
 	if err := k.deps.Bank.MintCoins(ctx, types.ModuleName, coins); err != nil {
 		return 0, err
 	}
-	if err := k.deps.Bank.SendCoinsFromModuleToAccount(ctx, types.ModuleName, to, coins); err != nil {
+	if err := k.payOut(ctx, to, amount, coins); err != nil {
 		return 0, err
 	}
 	return seconds, k.CheckSupply(ctx)
+}
+
+func (k Keeper) payOut(ctx context.Context, to sdk.AccAddress, amount uint64, coins sdk.Coins) error {
+	if !to.Equals(treasury) {
+		return k.deps.Bank.SendCoinsFromModuleToAccount(ctx, types.ModuleName, to, coins)
+	}
+	if err := k.deps.Bank.SendCoinsFromModuleToModule(ctx, types.ModuleName, hubtypes.TreasuryModuleName, coins); err != nil {
+		return err
+	}
+	return k.deps.Hub.CreditTreasuryMint(ctx, amount)
 }
 
 // PauseFor stops every mint and remint. Doing it twice keeps the first member and reason.
@@ -278,6 +295,15 @@ func (k Keeper) CheckParams(ctx context.Context, expectedVersion uint64, params 
 		return types.ErrParamsVersion.Wrapf("the version is %d, not %d", meta.ParamsVersion, expectedVersion)
 	}
 	return nil
+}
+
+// TightensParams reports whether params lower what can be minted now and raise nothing.
+func (k Keeper) TightensParams(ctx context.Context, params types.IssuanceParamsV1) (bool, error) {
+	current, err := k.Params.Get(ctx)
+	if err != nil {
+		return false, err
+	}
+	return current.Tightens(params)
 }
 
 // SetParamsFor replaces the limits.

@@ -81,20 +81,22 @@ func TestAMintAboveTheLimitOfTheDayIsRefused(t *testing.T) {
 	require.Equal(t, executed, f.get(p.Id).Status)
 }
 
-func TestARemintAboveTheLimitOfTheDayWaits(t *testing.T) {
+func TestEveryRemintWaits(t *testing.T) {
 	f := newFixture(t)
-	now := f.pass(f.proposeRemint(f.members[0]))
-	require.Equal(t, executed, now.Status, "below the limit")
-	f.host.calls, f.host.waits = nil, true
 	p := f.pass(f.proposeRemint(f.members[0]))
-	require.Equal(t, waiting, p.Status)
+	require.Equal(t, waiting, p.Status, "although it is below the limit of the day")
 	require.GreaterOrEqual(t, p.ExecutableTime, uint64(f.ctx.BlockTime().Unix())+48*60*60)
+	wrong := f.pass(f.proposeRemint(f.members[1]))
+	status, err := f.cancel(f.members[4], wrong.Id)
+	require.NoError(t, err)
+	require.Equal(t, cancelled, status, "one member who finds that the bank paid is enough")
+	f.host.waits = true
 	f.at(delaySeconds - 1)
 	f.endBlock()
 	require.Empty(t, f.host.calls)
 	f.at(delaySeconds)
 	f.endBlock()
-	require.Equal(t, []string{fmt.Sprintf("remint %d 9", p.Id)}, f.host.calls, "it runs although the limit is still used up")
+	require.Equal(t, []string{fmt.Sprintf("remint %d 9", p.Id)}, f.host.calls, "it runs although the limit is used up")
 	require.Equal(t, executed, f.get(p.Id).Status)
 }
 
@@ -102,10 +104,8 @@ func TestAPauseHoldsForWhatWaits(t *testing.T) {
 	f := newFixture(t)
 	late, err := f.proposeMint(f.members[0], 1)
 	require.NoError(t, err)
-	f.host.waits = true
 	early := f.pass(f.proposeRemint(f.members[0]))
 	require.Equal(t, waiting, early.Status)
-	f.host.waits = false
 
 	status, err := f.pauseIssuance(f.members[4], 1, "a key is lost")
 	require.NoError(t, err, "one member is enough")
@@ -171,12 +171,12 @@ func TestToResumeNeedsThreeMembers(t *testing.T) {
 	require.False(t, f.host.paused)
 }
 
-func TestNewIssuanceLimitsAlwaysWait(t *testing.T) {
+func TestHigherIssuanceLimitsWait(t *testing.T) {
 	f := newFixture(t)
 	propose := func(version uint64) (*types.MsgCustodySetIssuanceParamsResponse, error) {
 		return f.msg.CustodySetIssuanceParams(f.ctx, &types.MsgCustodySetIssuanceParams{
 			MemberAddress: f.members[0], CustodyId: 1, ExpectedVersion: version,
-			MintLimit: shared.NewAmount(1), DailyMintLimit: shared.NewAmount(2), MinBurnAmount: shared.NewAmount(3),
+			MintLimit: shared.NewAmount(11), DailyMintLimit: shared.NewAmount(20), MinBurnAmount: shared.NewAmount(3),
 		})
 	}
 	_, err := propose(2)
@@ -188,5 +188,106 @@ func TestNewIssuanceLimitsAlwaysWait(t *testing.T) {
 	require.GreaterOrEqual(t, p.ExecutableTime, uint64(f.ctx.BlockTime().Unix())+48*60*60)
 	f.at(delaySeconds)
 	f.endBlock()
-	require.Equal(t, []string{fmt.Sprintf("params %d 1 1 2 3", p.Id)}, f.host.calls)
+	require.Equal(t, []string{fmt.Sprintf("params %d 1 11 20 3", p.Id)}, f.host.calls)
+}
+
+func TestLowerIssuanceLimitsDoNotWait(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mint, daily, burn uint64
+		waits             bool
+	}{
+		"both lower":        {1, 2, 3, false},
+		"no more mints":     {0, 0, 3, false},
+		"one lower":         {10, 19, 3, false},
+		"the same":          {10, 20, 3, true},
+		"one higher":        {1, 21, 3, true},
+		"a higher burn":     {1, 2, 4, true},
+		"a lower burn":      {1, 2, 2, true},
+		"a higher one mint": {11, 2, 3, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			response, err := f.msg.CustodySetIssuanceParams(f.ctx, &types.MsgCustodySetIssuanceParams{
+				MemberAddress: f.members[0], CustodyId: 1, ExpectedVersion: 1,
+				MintLimit: shared.NewAmount(tc.mint), DailyMintLimit: shared.NewAmount(tc.daily), MinBurnAmount: shared.NewAmount(tc.burn),
+			})
+			require.NoError(t, err)
+			p := f.get(response.ProposalId)
+			if tc.waits {
+				require.Equal(t, waiting, f.pass(p).Status)
+				status, err := f.cancel(f.members[4], p.Id)
+				require.NoError(t, err)
+				require.Equal(t, cancelled, status, "one member stops a loosening")
+				return
+			}
+			status, err := f.cancel(f.members[4], p.Id)
+			require.NoError(t, err)
+			require.Equal(t, open, status, "one member cannot stop a tightening")
+			require.Equal(t, executed, f.pass(p).Status)
+			require.Len(t, f.host.calls, 1)
+		})
+	}
+}
+
+func TestAResumeEndsOnlyTheStopItWasWrittenFor(t *testing.T) {
+	f := newFixture(t)
+	stop := func(member int, want shared.MutationStatusV1) {
+		t.Helper()
+		status, err := f.pauseIssuance(f.members[member], 1, "stop")
+		require.NoError(t, err)
+		require.Equal(t, want, status)
+	}
+	const applied, noop = shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, shared.MutationStatusV1_MUTATION_STATUS_V1_NOOP
+	stop(4, applied)
+	old, err := f.proposeResume(f.members[0])
+	require.NoError(t, err)
+	_, err = f.approve(f.members[1], old)
+	require.NoError(t, err)
+	stop(4, noop)
+	require.Equal(t, open, f.get(old.Id).Status, "a member cannot hold off the resume by stopping again")
+	used, err := f.proposeResume(f.members[2])
+	require.NoError(t, err)
+	require.Equal(t, executed, f.pass(used).Status)
+
+	stop(4, applied)
+	_, err = f.approve(f.members[2], old)
+	require.ErrorIs(t, err, types.ErrProposalClosed)
+	require.True(t, f.host.paused)
+	require.Equal(t, cancelled, f.get(old.Id).Status)
+
+	// So it is after an import, and the row is closed when it expires.
+	fresh, err := f.proposeResume(f.members[0])
+	require.NoError(t, err)
+	gs, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	target := emptyFixture(t)
+	require.NoError(t, target.k.InitGenesis(target.ctx, *gs))
+	require.Equal(t, cancelled, target.get(old.Id).Status)
+	require.Equal(t, open, target.get(fresh.Id).Status)
+	require.Equal(t, executed, f.pass(fresh).Status)
+	require.False(t, f.host.paused)
+	f.at(lifetimeSeconds)
+	f.endBlock()
+	stored, err := f.k.Proposals.Get(f.ctx, old.Id)
+	require.NoError(t, err)
+	require.Equal(t, cancelled, stored.Status)
+	require.NotZero(t, stored.FinishedHeight)
+}
+
+func TestAnyMemberClearsLimitsWrittenForOthers(t *testing.T) {
+	f := newFixture(t)
+	response, err := f.msg.CustodySetIssuanceParams(f.ctx, &types.MsgCustodySetIssuanceParams{
+		MemberAddress: f.members[0], CustodyId: 1, ExpectedVersion: 1,
+		MintLimit: shared.NewAmount(1), DailyMintLimit: shared.NewAmount(2), MinBurnAmount: shared.NewAmount(3),
+	})
+	require.NoError(t, err)
+	f.host.version = 2
+	p := f.get(response.ProposalId)
+	_, err = f.approve(f.members[1], p)
+	require.NoError(t, err)
+	_, err = f.approve(f.members[2], p)
+	require.ErrorIs(t, err, issuancetypes.ErrParamsVersion)
+	status, err := f.cancel(f.members[4], p.Id)
+	require.NoError(t, err)
+	require.Equal(t, cancelled, status)
 }

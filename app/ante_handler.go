@@ -35,6 +35,7 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewValidateBasicDecorator(),
 		pathGate,
 		newNextBlockTimeoutDecorator(),
+		custodySignatureExpiryDecorator{},
 		ante.NewValidateMemoDecorator(app.AuthKeeper),
 		ante.NewConsumeGasForTxSizeDecorator(app.AuthKeeper),
 		// The transaction policy decides whether the transaction pays, right

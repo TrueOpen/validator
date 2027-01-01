@@ -58,6 +58,7 @@ func newMainnetGenesis() mainnetGenesis {
 	params.Beacon.VrfRequiredFromHeight = 1
 	economics := proposedEconomics()
 	params.SchemaVersion, params.Economics = hubtypes.HubParamsSchemaVersionV4, &economics
+	params.MaxEndBlockStepFailureSeconds = 432_000
 	params.Service.WorkerQuotaPeriodValueBpsOfBond = 0
 	params.Service.ServiceUnbondingPeriodBlocks, params.Service.RecordRetentionBlocks = 3_628_800, 3_628_800
 	params.Service.StopDispatchOnUnbondRequest, params.Service.UnbondRequiresNoOpenTasks, params.Service.MinValidatorSeparation = true, true, true
@@ -70,12 +71,12 @@ func newMainnetGenesis() mainnetGenesis {
 	g.task.Params = g.task.Params.WithV1Recommended(2)
 	g.task.Params.Verification.AnchorAuditMode, g.task.Params.Verification.AnchorPanelSize, g.task.Params.Verification.AnchorPanelThreshold = 2, 3, 2
 	g.task.Params.Verification.AnchorPanelVoteWindowBlocks, g.task.Params.Verification.AnchorPublicationWindowBlocks = 1_200, 1_200
-	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 216_000
+	g.task.Params.Evidence.MaxEvidenceRetentionBlocks = 259_200
 	g.task.Params.Dispatch.DispatchChallengeWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchChallengeResponseBlocks = 1_800
 	g.task.Params.Verification.BatchSettlementPeriodBlocks = 216_000
-	g.task.Params = g.task.Params.WithRecommendedMaterialLock()
-	g.task.Params.Verification.CheatRollingWindowBlocks = 6_480_000
+	g.task.Params = g.task.Params.WithRecommendedMaterialLock().WithTimeoutFaultsRecorded()
+	setWindows(g.task)
 	g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks = 7_200
 	g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks = 1_800
 	g.timelock.Params.CancellerAddress = custodytypes.CustodyAddress(1).String()
@@ -100,6 +101,14 @@ func newMainnetGenesis() mainnetGenesis {
 	g.gov.Params.MinDeposit = sdk.NewCoins(sdk.NewInt64Coin(hubtypes.DefaultBusinessDenom, 1_000_000))
 	g.gov.Params.ExpeditedMinDeposit = sdk.NewCoins(sdk.NewCoin(hubtypes.DefaultBusinessDenom, sdkmath.NewIntFromUint64(math.MaxUint64).AddRaw(1)))
 	return g
+}
+
+func setWindows(task *tasktypes.GenesisState) {
+	v := &task.Params.Verification
+	v.BatchPublicationWindowBlocks, v.ProbeRefusalWindowBlocks = 259_200, 259_200
+	v.CheatRollingWindowBlocks, v.GrayWatchBlocks, v.VerifierMissWindowBlocks = 7_776_000, 7_776_000, 7_776_000
+	v.VerifierWrongVoteWindowBlocks = 23_328_000
+	v.ReferenceWindowBlocks, v.MaxAuditLifecycleBlocks, v.RecheckHoldMaxBlocks, v.RecheckMaxOrderAgeBlocks = 2_400, 200_000, 200_000, 675_200
 }
 
 func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage {
@@ -206,6 +215,10 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 	}
 	same := func(*mainnetGenesis) {}
 	require.NoError(t, check("trueopen-1", same))
+	require.NoError(t, check("trueopen-1", func(g *mainnetGenesis) {
+		v := &g.task.Params.Verification
+		v.MaterialPauseBlocks, v.MaterialPauseWindowBlocks, v.MaterialPauseMaxBlocks = 0, 0, 0
+	}), "late material need not stop a Worker")
 	for name := range newMainnetGenesis().sections(cdc) {
 		if name != hubtypes.ModuleName {
 			require.ErrorContains(t, check("trueopen-1", same, name), "has no "+name+" section")
@@ -244,12 +257,16 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"fee rule 5 needs the native token":        func(g *mainnetGenesis) { g.task.Params = g.task.Params.WithFeeRuleV5() },
 		"model_revenue_bps must be 0, got 1 and 0": func(g *mainnetGenesis) { g.task.Params.Fee.RoutingFeeBps = 1 },
 		"model_revenue_bps must be 0, got 0 and 1": func(g *mainnetGenesis) { g.task.Params.Fee.ModelRevenueBps = 1 },
-		"got 7199 and 1800":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
-		"got 7200 and 1799":                        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
-		"batch_settlement_period_blocks":           func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
-		"native_token_enabled must be false":       func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
-		"with the economics group":                 func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
-		"worker_quota_period_value_bps_of_bond":    func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
+		"timeout_fault_rule must be": func(g *mainnetGenesis) {
+			v := &g.task.Params.Verification
+			v.TimeoutFaultRule, v.MaterialPauseBlocks, v.MaterialPauseWindowBlocks, v.MaterialPauseMaxBlocks = 0, 0, 0, 0
+		},
+		"got 7199 and 1800":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeWindowBlocks-- },
+		"got 7200 and 1799":                     func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchChallengeResponseBlocks-- },
+		"batch_settlement_period_blocks":        func(g *mainnetGenesis) { g.task.Params.Verification.BatchSettlementPeriodBlocks-- },
+		"native_token_enabled must be false":    func(g *mainnetGenesis) { g.hub.Params.Phase0.NativeTokenEnabled = true },
+		"with the economics group":              func(g *mainnetGenesis) { g.hub.Params.SchemaVersion, g.hub.Params.Economics = 3, nil },
+		"worker_quota_period_value_bps_of_bond": func(g *mainnetGenesis) { g.hub.Params.Service.WorkerQuotaPeriodValueBpsOfBond = 1 },
 		"infer_timeout_pause fields must be zero": func(g *mainnetGenesis) {
 			v := &g.task.Params.Verification
 			v.InferTimeoutPauseFree, v.InferTimeoutPauseWindowBlocks, v.InferTimeoutPauseBlocks = 2, 9_000, 1_500
@@ -258,6 +275,9 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"penalty_rules must be empty": func(g *mainnetGenesis) {
 			g.task.PenaltyRules = &tasktypes.PenaltyRulesGenesisState{DayStartHeights: []tasktypes.DayStartHeightState{{Day: 1, Height: 1}}}
 		},
+		"fault_pauses must be empty": func(g *mainnetGenesis) {
+			g.task.FaultPauses = &tasktypes.FaultPauseGenesisState{Pauses: []tasktypes.FaultPauseState{{}}}
+		},
 		"slash_fraction_double_sign": func(g *mainnetGenesis) {
 			g.slashing.Params.SlashFractionDoubleSign = sdkmath.LegacyNewDecWithPrec(199, 3)
 		},
@@ -265,6 +285,8 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"min_distinct_vrf_proposers must be 2": func(g *mainnetGenesis) { g.task.Params.Verification.MinDistinctVrfProposers = 1 },
 		"nobody checks an image":               func(g *mainnetGenesis) { g.task.Params.Verification.AnchorAuditMode = 1 },
 		"shield_paused must be true":           func(g *mainnetGenesis) { g.shield.Params.ShieldPaused = false },
+		"seconds must be at least 432000":      func(g *mainnetGenesis) { g.hub.Params.MaxEndBlockStepFailureSeconds = 0 },
+		"fix it, got 431999":                   func(g *mainnetGenesis) { g.hub.Params.MaxEndBlockStepFailureSeconds-- },
 		"business_denom must be uusdc":         func(g *mainnetGenesis) { g.hub.Params.Phase0.BusinessDenom = "uto1" },
 		"the gas price must be 1/200, got 21/4": func(g *mainnetGenesis) {
 			g.hub.TxPolicy.Params.MinGasPriceNumerator, g.hub.TxPolicy.Params.MinGasPriceDenominator = 21, 4
@@ -292,8 +314,17 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"must be allowed to CUSTODY_ACTION_KIND_REVIEW_PENALTIES": func(g *mainnetGenesis) {
 			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 		},
+		"custody 3 must be allowed to CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW)
+		},
+		"custody 3 must be allowed to CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW)
+		},
+		"custody 3 must be allowed to CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE": func(g *mainnetGenesis) {
+			disallow(g, 3, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE)
+		},
 		"custody 2: threshold must be at least 3 for 5 members": func(g *mainnetGenesis) { custodyOf(g, 2).Threshold = 2 },
-		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES], got 1": func(g *mainnetGenesis) {
+		"verification.cheat_review_authority: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_REVIEW_PENALTIES CUSTODY_ACTION_KIND_RESOLVE_CONVICTION_REVIEW CUSTODY_ACTION_KIND_DISMISS_FREEZE_CAUSE CUSTODY_ACTION_KIND_RESOLVE_SETTLEMENT_REVIEW], got 1": func(g *mainnetGenesis) {
 			disallow(g, 1, custodytypes.CustodyActionKind_CUSTODY_ACTION_KIND_REVIEW_PENALTIES)
 		},
 		"timelock canceller_address: at least two custody accounts must be allowed to [CUSTODY_ACTION_KIND_CANCEL_TIMELOCKED CUSTODY_ACTION_KIND_VETO_EMERGENCY CUSTODY_ACTION_KIND_ACCEPT_CANCELLER], got 1": func(g *mainnetGenesis) {
@@ -302,15 +333,15 @@ func TestCheckMainnetGenesisOfTheModules(t *testing.T) {
 		"custody 3: an account needs at least 5 members": func(g *mainnetGenesis) {
 			custodyOf(g, 3).MemberAddresses = custodyOf(g, 3).MemberAddresses[:4]
 		},
-		"v1_protocol_enabled must be true":        func(g *mainnetGenesis) { g.task.Params.Verification.V1ProtocolEnabled = false },
-		"task schema_version must be at least 3":  func(g *mainnetGenesis) { g.task.Params.SchemaVersion = 2 },
-		"max_evidence_retention_blocks must be 2": func(g *mainnetGenesis) { g.task.Params.Evidence.MaxEvidenceRetentionBlocks-- },
-		"material_lock_rule must be 1":            func(g *mainnetGenesis) { g.task.Params.Verification.MaterialLockRule = 0 },
-		"must be [500 2000 10000], got [500 1999": func(g *mainnetGenesis) { g.task.Params.Verification.TransitionCheatSlashTier2Bps-- },
-		"builder_fault_retention_blocks must be":  func(g *mainnetGenesis) { g.hub.Params.Builder.BuilderFaultRetentionBlocks-- },
-		"cheat_rolling_window_blocks must be 648": func(g *mainnetGenesis) { g.task.Params.Verification.CheatRollingWindowBlocks-- },
-		"a compensation needs 7200 blocks":        func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks-- },
-		"and 1800 to object":                      func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks-- },
+		"v1_protocol_enabled must be true":                 func(g *mainnetGenesis) { g.task.Params.Verification.V1ProtocolEnabled = false },
+		"task schema_version must be at least 3":           func(g *mainnetGenesis) { g.task.Params.SchemaVersion = 2 },
+		"max_evidence_retention_blocks must be at least 2": func(g *mainnetGenesis) { g.task.Params.Evidence.MaxEvidenceRetentionBlocks-- },
+		"material_lock_rule must be 1":                     func(g *mainnetGenesis) { g.task.Params.Verification.MaterialLockRule = 0 },
+		"must be [500 2000 10000], got [500 1999":          func(g *mainnetGenesis) { g.task.Params.Verification.TransitionCheatSlashTier2Bps-- },
+		"builder_fault_retention_blocks must be":           func(g *mainnetGenesis) { g.hub.Params.Builder.BuilderFaultRetentionBlocks-- },
+		"cheat_rolling_window_blocks must be at least 777": func(g *mainnetGenesis) { g.task.Params.Verification.CheatRollingWindowBlocks-- },
+		"a compensation needs 7200 blocks":                 func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationClaimWindowBlocks-- },
+		"and 1800 to object":                               func(g *mainnetGenesis) { g.task.Params.Dispatch.DispatchCompensationRebuttalBlocks-- },
 		"pays nothing for tier 3": func(g *mainnetGenesis) {
 			g.task.Params.Dispatch.PrefillCompensationByModelTier[2].Amount = shared.NewAmount(0)
 		},
@@ -473,15 +504,97 @@ func TestNoMainnetGenesisWithATestnetCustodyKey(t *testing.T) {
 	}
 }
 
-func TestNoMainnetWaivesTheBondBeforeTheRulesOnUnpaidOrders(t *testing.T) {
-	require.False(t, waivedBondReady, "set it only together with those rules")
+// A mainnet starts with the rule on frozen pay whole or not at all, and without the rule no
+// GPU node gets in without a bond.
+func TestMainnetFreezeRuleIsWholeOrOff(t *testing.T) {
 	cdc := newTestApp(t).appCodec
-	genesis := newMainnetGenesis()
-	genesis.hub.Params.NoBond = &hubtypes.NoBondParamsV1{WaivedBond: shared.NewAmount(1_000_000_000)}
-	raw, err := json.Marshal(genesis.sections(cdc))
-	require.NoError(t, err)
-	require.ErrorContains(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw), "no_bond must be left out")
-	waivedBondReady = true
-	t.Cleanup(func() { waivedBondReady = false })
-	require.NoError(t, CheckMainnetGenesis(cdc, "trueopen-1", 1, raw))
+	waive := func(g *mainnetGenesis) {
+		g.hub.Params.NoBond = &hubtypes.NoBondParamsV1{WaivedBond: shared.NewAmount(1_000_000_000)}
+	}
+	check := func(freeze bool, change func(*mainnetGenesis, *tasktypes.VerificationParamsV1)) error {
+		g := newMainnetGenesis()
+		if freeze {
+			g.task.Params = MainnetFreezeParams(g.task.Params)
+		}
+		change(&g, &g.task.Params.Verification)
+		raw, err := json.Marshal(g.sections(cdc))
+		require.NoError(t, err)
+		return CheckMainnetGenesis(cdc, "trueopen-1", 1, raw)
+	}
+	require.NoError(t, check(false, func(*mainnetGenesis, *tasktypes.VerificationParamsV1) {}))
+	require.NoError(t, check(true, func(*mainnetGenesis, *tasktypes.VerificationParamsV1) {}))
+	require.NoError(t, check(true, func(g *mainnetGenesis, _ *tasktypes.VerificationParamsV1) { waive(g) }))
+	require.ErrorContains(t, check(false, func(g *mainnetGenesis, _ *tasktypes.VerificationParamsV1) { waive(g) }), "no_bond must be left out")
+	require.ErrorContains(t, check(true, func(g *mainnetGenesis, v *tasktypes.VerificationParamsV1) { waive(g); v.CheatTombstoneAt = 2 }), "no_bond must be left out")
+	for want, change := range map[string]func(*tasktypes.VerificationParamsV1){
+		"freeze_min_seconds":                func(v *tasktypes.VerificationParamsV1) { v.FreezeMinSeconds-- },
+		"freeze_max_seconds":                func(v *tasktypes.VerificationParamsV1) { v.FreezeMaxSeconds++ },
+		"freeze_stop_dispatch_lead_seconds": func(v *tasktypes.VerificationParamsV1) { v.FreezeStopDispatchLeadSeconds-- },
+		"freeze_block_gap_max_seconds":      func(v *tasktypes.VerificationParamsV1) { v.FreezeBlockGapMaxSeconds++ },
+		"freeze_outage_credit_max_seconds":  func(v *tasktypes.VerificationParamsV1) { v.FreezeOutageCreditMaxSeconds-- },
+		"settlement_review_seconds":         func(v *tasktypes.VerificationParamsV1) { v.SettlementReviewSeconds++ },
+		"settlement_review_warning_seconds": func(v *tasktypes.VerificationParamsV1) {
+			v.SettlementReviewWarningSeconds = v.SettlementReviewWarningSeconds[:1]
+		},
+		"withdraw_hold_max_blocks": func(v *tasktypes.VerificationParamsV1) { v.WithdrawHoldMaxBlocks-- },
+		"penalty_lock_max_blocks":  func(v *tasktypes.VerificationParamsV1) { v.PenaltyLockMaxBlocks-- },
+		"settlement_review_authority": func(v *tasktypes.VerificationParamsV1) {
+			v.SettlementReviewAuthority = custodytypes.CustodyAddress(2).String()
+		},
+	} {
+		require.ErrorContains(t, check(true, func(_ *mainnetGenesis, v *tasktypes.VerificationParamsV1) { change(v) }), want)
+	}
+}
+
+// A mainnet pauses after every kind of repeated fault or after none, and never after orders
+// that were not finished.
+func TestMainnetFaultPausesAreWholeOrOff(t *testing.T) {
+	params := MainnetTaskParams(tasktypes.DefaultTaskParams()).WithTimeoutFaultsRecorded()
+	params.Verification.FaultPauseRules = tasktypes.RecommendedFaultPauseRules()
+	require.NoError(t, params.Validate())
+	require.NoError(t, checkMainnetTaskParams(params))
+	infer := &tasktypes.FaultPauseRuleV1{Kind: tasktypes.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_INFER_TIMEOUT, WindowBlocks: 1, BaseBlocks: 1, MaxBlocks: 1}
+	for name, rules := range map[string][]*tasktypes.FaultPauseRuleV1{
+		"one is missing":     params.Verification.FaultPauseRules[1:],
+		"unfinished orders":  append([]*tasktypes.FaultPauseRuleV1{infer}, params.Verification.FaultPauseRules...),
+		"instead of another": append([]*tasktypes.FaultPauseRuleV1{infer}, params.Verification.FaultPauseRules[1:]...),
+	} {
+		changed := params
+		changed.Verification.FaultPauseRules = rules
+		require.NoError(t, changed.Validate(), name)
+		require.ErrorContains(t, checkMainnetTaskParams(changed), "fault_pause_rules", name)
+	}
+	params.Verification.FaultPauseRules = nil
+	require.NoError(t, checkMainnetTaskParams(params))
+}
+
+// The times that the rules need are at least as long as the blocks they are given in at
+// three blocks a second.
+func TestMainnetWindowsAreNotTooShort(t *testing.T) {
+	params := MainnetTaskParams(tasktypes.DefaultTaskParams()).WithTimeoutFaultsRecorded()
+	require.NoError(t, params.Validate())
+	require.NoError(t, checkMainnetTaskParams(params))
+	require.NoError(t, MainnetFreezeParams(params).Validate())
+	require.NoError(t, checkMainnetTaskParams(MainnetFreezeParams(params)))
+	v := params.Verification
+	require.Equal(t, []uint64{675_200, 200_000, 200_000, 2_400}, []uint64{v.RecheckMaxOrderAgeBlocks, v.RecheckHoldMaxBlocks, v.MaxAuditLifecycleBlocks, v.ReferenceWindowBlocks})
+	for name, field := range map[string]func(*tasktypes.TaskParamsV1) *uint64{
+		"max_evidence_retention_blocks":     func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Evidence.MaxEvidenceRetentionBlocks },
+		"batch_publication_window_blocks":   func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.BatchPublicationWindowBlocks },
+		"probe_refusal_window_blocks":       func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.ProbeRefusalWindowBlocks },
+		"cheat_rolling_window_blocks":       func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.CheatRollingWindowBlocks },
+		"gray_watch_blocks":                 func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.GrayWatchBlocks },
+		"verifier_miss_window_blocks":       func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.VerifierMissWindowBlocks },
+		"verifier_wrong_vote_window_blocks": func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.VerifierWrongVoteWindowBlocks },
+		"reference_window_blocks":           func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.ReferenceWindowBlocks },
+		"max_audit_lifecycle_blocks":        func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.MaxAuditLifecycleBlocks },
+		"recheck_hold_max_blocks":           func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.RecheckHoldMaxBlocks },
+		"recheck_max_order_age_blocks":      func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.RecheckMaxOrderAgeBlocks },
+	} {
+		changed := params
+		*field(&changed)++
+		require.NoError(t, checkMainnetTaskParams(changed), name)
+		*field(&changed) -= 2
+		require.ErrorContains(t, checkMainnetTaskParams(changed), name)
+	}
 }

@@ -15,8 +15,11 @@
   are `issuance.params` in the genesis, or `economics.issuance_params` in a seed.
   **The amounts for a mainnet are not decided.** The program proposes none, and the check
   of a mainnet genesis refuses `mint_limit` or `daily_mint_limit` at 0. A mint above
-  either is refused; only a remint above the limit of the day waits. A burn names its
-  withdrawal by a random UUID in lower case.
+  either is refused, and every remint waits. A burn names its withdrawal by a random
+  UUID in lower case.
+- The treasury of a new mainnet is empty. The members fund it with a mint whose recipient
+  is the account `hub_treasury`; `noded query auth module-account hub_treasury` prints
+  its address. Such a mint counts for both limits.
 - Validators have one vote each. On a mainnet a proposal also needs a yes from more
   than half of all validators.
 

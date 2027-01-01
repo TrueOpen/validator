@@ -50,6 +50,19 @@ func TestUrgentFor(t *testing.T) {
 	for _, msg := range emergency {
 		require.True(t, urgent(msg), sdk.MsgTypeURL(msg))
 	}
+	reviews := []sdk.Msg{
+		&types.MsgCustodyResolveSettlementReview{MemberAddress: f.members[0], CustodyId: 1},
+		&types.MsgCustodyResolveConvictionReview{MemberAddress: f.members[0], CustodyId: 1},
+		&types.MsgCustodyDismissFreezeCause{MemberAddress: f.members[0], CustodyId: 1},
+	}
+	for _, msg := range reviews {
+		require.True(t, urgent(msg), sdk.MsgTypeURL(msg))
+	}
+	for _, name := range []string{"settlement review", "conviction review", "dismiss cause"} {
+		p, err := f.send(actionCases(f)[name].content)
+		require.NoError(t, err)
+		require.True(t, urgent(&types.MsgCustodyApprove{MemberAddress: f.members[1], CustodyId: 1, ProposalId: p.Id, ActionHash: p.ActionHash}), name)
+	}
 	require.False(t, urgent(&types.MsgCustodyExpediteUpgrade{MemberAddress: f.members[0], CustodyId: 1}), "retired")
 	require.False(t, urgent(&types.MsgCustodyReviewPenalties{MemberAddress: addressOf(0x99), CustodyId: 1}), "not a member")
 	require.False(t, urgent(&types.MsgCustodyReviewPenalties{MemberAddress: f.members[0], CustodyId: 2}), "no such account")
@@ -94,7 +107,7 @@ func TestUrgentFor(t *testing.T) {
 	require.False(t, urgent(veto), "an account that may not cancel")
 	require.False(t, urgent(pause), "an account that may not mint")
 	require.False(t, urgent(resume), "an account that may not resume")
-	for _, msg := range emergency {
+	for _, msg := range append(emergency, reviews...) {
 		require.False(t, urgent(msg), "an account that has no part in it: %s", sdk.MsgTypeURL(msg))
 	}
 }

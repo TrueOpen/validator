@@ -110,6 +110,10 @@ func v1SetLadderStep(effect *types.PendingCheatEffectState, v types.Verification
 	default:
 		effect.SlashBps, effect.JailBlocks, effect.Tier = v.TransitionCheatSlashTier1Bps, v.TransitionCheatJailTier1Blocks, 1
 	}
+	if v.FreezeOn() && step >= v.CheatTombstoneAt {
+		// How often a Worker can cheat is set apart from what it costs.
+		effect.Tombstone, effect.JailBlocks = true, 0
+	}
 }
 
 // v1CountedBefore drops the faults with evidence of their own that a cheat with
@@ -324,7 +328,8 @@ func (k Keeper) notePenaltyDay(ctx context.Context, params types.TaskParamsV1, h
 // a Worker that has too many of them. They have to come from two gateways at least.
 func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1, core types.TaskCoreState, operator string, height uint64) error {
 	v := params.Verification
-	if v.InferTimeoutPauseBlocks == 0 {
+	rule := v.FaultPauseRule(types.FaultPauseKindV1_FAULT_PAUSE_KIND_V1_INFER_TIMEOUT)
+	if v.InferTimeoutPauseBlocks == 0 && rule == nil {
 		return nil
 	}
 	recorded, err := k.v1RecordHeight(ctx, types.NewTaskKey(core.TaskId))
@@ -344,6 +349,9 @@ func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1,
 	gateway, err := k.sessionAddressFromStore("builder_address", record.BuilderAddress)
 	if err != nil {
 		return err
+	}
+	if rule != nil {
+		return k.noteFault(ctx, rule.Kind, operator, types.FaultPauseEntryV1{Height: height, TaskId: v1CloneBytes(core.TaskId), GatewayAddress: gateway}, nil)
 	}
 	worker, err := k.v1WorkerKey(operator)
 	if err != nil {
@@ -403,6 +411,12 @@ func (k Keeper) noteInferTimeout(ctx context.Context, params types.TaskParamsV1,
 // not lift another.
 func (k Keeper) refreshTimeoutPause(ctx context.Context, worker string, workerKey types.AddrKey, height uint64) error {
 	paused, err := k.inferTimeoutPaused(withoutGas(ctx), workerKey, height)
+	if err == nil && !paused {
+		paused, err = k.materialPaused(withoutGas(ctx), workerKey, height)
+	}
+	if err == nil && !paused {
+		paused, err = k.faultPaused(ctx, workerKey, false, height)
+	}
 	if err != nil {
 		return err
 	}

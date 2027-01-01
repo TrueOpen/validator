@@ -72,6 +72,9 @@ func (k Keeper) v1StartReceiptWait(ctx context.Context, taskKey types.TaskKey, m
 		return err
 	}
 	// The Worker's other earnings of the period do not wait with it.
+	if params.Verification.FreezeOn() {
+		return k.detachOpenOrder(ctx, taskKey, height)
+	}
 	return k.closeWorkerBatchTask(ctx, taskKey, 0, false,
 		types.WorkerBatchStatusV1_WORKER_BATCH_STATUS_V1_UNSPECIFIED, false, height)
 }

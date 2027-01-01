@@ -83,6 +83,9 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	if err != nil {
 		return err
 	}
+	if err := k.sortIfDue(ctx, taskKey); err != nil {
+		return err
+	}
 	meta, err := k.V1.AuditMeta.Get(ctx, taskKey)
 	if err != nil {
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task has no V1 audit record")
@@ -153,15 +156,27 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 	if outcome.Conclusion != types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNSELECTED_PASS && !meta.Sampled {
 		return errorsmod.Wrap(types.ErrInvalidAuditConclusion, "task was not sampled")
 	}
+	equivocal, err := k.orderIsEquivocal(ctx, taskKey, meta.Worker, params)
+	if err != nil {
+		return err
+	}
+	if equivocal {
+		pay, hold = false, false
+	}
+	if err := k.unwatchOrder(ctx, &meta); err != nil {
+		return err
+	}
 	meta.Conclusion, meta.UnavailableReason = outcome.Conclusion, outcome.UnavailableReason
-	if !v1ConclusionPaysWorker(outcome.Conclusion) {
+	// A review case decides where the money goes, and does what follows from that.
+	inReview := meta.ReviewCaseId != 0
+	if !inReview && (equivocal || !v1ConclusionPaysWorker(outcome.Conclusion)) {
 		// C4: the Worker's material self-rescue gas is paid by the user only
 		// when the Worker is paid; otherwise it goes back to the user.
 		if err := k.v1ReverseSelfRescueGas(ctx, taskKey); err != nil {
 			return err
 		}
 	}
-	if hold {
+	if hold && !inReview {
 		expire, overflow := checkedHeightAdd(height, params.Verification.BillingAttestMaxHoldBlocks)
 		if overflow {
 			return errorsmod.Wrap(types.ErrInvariantBroken, "billing hold expiry overflows")
@@ -180,32 +195,76 @@ func (k Keeper) v1ApplyConclusion(ctx context.Context, taskKey types.TaskKey, ou
 		}
 		return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, 0)
 	}
-	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, outcome.Fees, height); err != nil {
-		return err
-	}
-	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil {
-		return err
-	}
 	// C2: what the pool paid for this audit beyond the user's verify share is
 	// the period's subsidy, which a later cheat slash pays back. A waived share
 	// did not reach the pool.
-	verifyIn := uint64(0)
-	if pay && units > 0 && !v1WaivesVerifyShare(meta) {
-		payable, err := v1PayableUnits(core.TaskType, budget, infer.GeneratedTokenCount, units)
-		if err != nil {
-			return err
+	recordSubsidy := func() error {
+		verifyIn := uint64(0)
+		if pay && units > 0 && !v1WaivesVerifyShare(meta) {
+			share, err := v1VerifyShareOf(core.TaskType, budget, infer.GeneratedTokenCount, units)
+			if err != nil {
+				return err
+			}
+			verifyIn = share
 		}
-		gross, err := v1ReceiptGross(payable, budget)
-		if err != nil {
-			return err
-		}
-		share, ok := mulDivFloorRound(gross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
-		if !ok {
-			return errorsmod.Wrap(types.ErrInvariantBroken, "verify share overflows")
-		}
-		verifyIn = share
+		return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, verifyIn)
 	}
-	return k.v1RecordAuditSubsidy(ctx, meta, outcome.Fees, verifyIn)
+	// An order that is forfeited pays it back itself, so it is recorded first.
+	recorded := inReview // concludeReviewed does
+	if !inReview {
+		if recorded, err = k.auditedOrderForfeited(ctx, meta); err != nil {
+			return err
+		}
+		if recorded {
+			if err := recordSubsidy(); err != nil {
+				return err
+			}
+		}
+	}
+	if err := k.v1SettleConcluded(ctx, taskKey, &meta, pay, units, outcome.Fees, height); err != nil {
+		return err
+	}
+	if err := k.v1PoolPayFees(ctx, taskKey, core.SessionId, outcome.Fees, feeMaintenanceBps, height); err != nil || recorded {
+		return err
+	}
+	return recordSubsidy()
+}
+
+// v1VerifyShareOf is what the user of a task that is billed for units pays towards its
+// verification.
+func v1VerifyShareOf(taskType shared.TaskType, budget types.TaskBudgetState, generated, units uint64) (uint64, error) {
+	payable, err := v1PayableUnits(taskType, budget, generated, units)
+	if err != nil {
+		return 0, err
+	}
+	gross, err := v1ReceiptGross(payable, budget)
+	if err != nil {
+		return 0, err
+	}
+	share, ok := mulDivFloorRound(gross, uint64(budget.VerifyRatioBpsSnapshot), uint64(types.BasisPointsMaximum))
+	if !ok {
+		return 0, errorsmod.Wrap(types.ErrInvariantBroken, "verify share overflows")
+	}
+	return share, nil
+}
+
+func (k Keeper) v1VerifyShare(ctx context.Context, taskKey types.TaskKey, units uint64) (uint64, error) {
+	if units == 0 {
+		return 0, nil
+	}
+	core, err := k.TaskCore.Get(ctx, taskKey)
+	if err != nil {
+		return 0, err
+	}
+	budget, err := k.TaskBudget.Get(ctx, taskKey)
+	if err != nil {
+		return 0, err
+	}
+	infer, err := k.ReadInferReceipt(ctx, taskKey)
+	if err != nil {
+		return 0, err
+	}
+	return v1VerifyShareOf(core.TaskType, budget, infer.GeneratedTokenCount, units)
 }
 
 // v1RecordAuditSubsidy adds max(0, fees paid - verify share in) to the
@@ -237,6 +296,9 @@ func (k Keeper) v1RecordAuditSubsidy(ctx context.Context, meta types.TaskAuditMe
 		return err
 	}
 	subsidy.PoolSubsidyPaid = shared.NewAmount(v1SaturatingAdd(before, paid-verifyIn))
+	if err := k.reopenAdvance(ctx, worker, meta.DispatchPeriod); err != nil {
+		return err
+	}
 	return k.V1C2.AuditSubsidy.Set(ctx, key, subsidy)
 }
 
@@ -250,7 +312,11 @@ func v1WaivesVerifyShare(meta types.TaskAuditMetaState) bool {
 // v1SettleConcluded closes round 1 on the conclusion, settles the task in
 // this block, finishes the audit record and hands the conclusion to the hooks.
 func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
-	if err := k.v1SettleTask(ctx, taskKey, meta, pay, units, fees, height); err != nil {
+	if meta.ReviewCaseId != 0 {
+		if err := k.concludeReviewed(ctx, taskKey, meta, pay, units, fees, height); err != nil {
+			return err
+		}
+	} else if err := k.v1SettleTask(ctx, taskKey, meta, pay, units, fees, height, nil); err != nil {
 		return err
 	}
 	if err := emitTypedEvent(ctx, &types.EventTaskAuditConcluded{
@@ -267,8 +333,12 @@ func (k Keeper) v1SettleConcluded(ctx context.Context, taskKey types.TaskKey, me
 //
 // units is the task's billing quantity (milliseconds for a speech task); the
 // round and the settlement carry the payable units v1CloseRoundOne derives
-// from it, and SettledUnits keeps the billing quantity.
-func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64) error {
+// from it, and SettledUnits keeps the billing quantity. to is where the pay of an order
+// of a review case goes.
+func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *types.TaskAuditMetaState, pay bool, units uint64, fees []V1VerifierFee, height uint64, to *settledTo) error {
+	if err := k.unwatchOrder(ctx, meta); err != nil {
+		return err
+	}
 	payable, err := k.v1CloseRoundOne(ctx, taskKey, *meta, pay, units, height)
 	if err != nil {
 		return err
@@ -277,7 +347,11 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 	if err != nil {
 		return err
 	}
-	inputs.CheckerFees = fees
+	covered, err := k.auditedOrderForfeited(ctx, *meta)
+	if err != nil {
+		return err
+	}
+	inputs.CheckerFees, inputs.SettleTo, inputs.Forfeits = fees, to, to.forfeits() || covered
 	inputs.WaiveVerifyShare = pay && v1WaivesVerifyShare(*meta)
 	if _, err := k.executeLoadedTaskSettlement(ctx, inputs, height); err != nil {
 		return err
@@ -292,14 +366,16 @@ func (k Keeper) v1SettleTask(ctx context.Context, taskKey types.TaskKey, meta *t
 			}
 		}
 	}
-	meta.ConclusionHeight = height
+	if meta.ConclusionHeight == 0 {
+		meta.ConclusionHeight = height
+	}
 	meta.SettlementHeldForBilling = false
 	if pay {
 		meta.SettledUnits = units
 	}
 	if meta.Conclusion == types.AuditConclusionV1_AUDIT_CONCLUSION_V1_UNVERIFIED_TIMEOUT {
 		err = k.v1TakeBackRevenue(ctx, meta)
-	} else if pay {
+	} else if pay && !inputs.Forfeits {
 		err = k.v1BackfillRevenue(ctx, meta, inputs.Budget, payable)
 	}
 	if err != nil {
@@ -543,6 +619,18 @@ func (k Keeper) v1ReleaseBillingHold(ctx context.Context, taskKey types.TaskKey,
 	// A late check may release a hold whose expiry was quarantined.
 	if err := k.v1LeaveTaskQueue(ctx, taskKey, meta, types.V1QueueKindV1_V1_QUEUE_KIND_V1_BILLING_HOLD); err != nil {
 		return err
+	}
+	params, err := k.ParamsForTask(withoutGas(ctx), taskKey)
+	if err != nil {
+		return err
+	}
+	if equivocal, err := k.orderIsEquivocal(ctx, taskKey, meta.Worker, params); err != nil {
+		return err
+	} else if equivocal {
+		units = 0
+		if err := k.v1ReverseSelfRescueGas(ctx, taskKey); err != nil {
+			return err
+		}
 	}
 	// The Verifiers are paid. Their fees count for emission only with an order that is
 	// billed; a failure to list them does not hold up the settlement.

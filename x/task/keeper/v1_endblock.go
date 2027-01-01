@@ -32,20 +32,29 @@ func (k Keeper) v1Step(ctx context.Context, name string, step func(context.Conte
 //	arrears payouts         max_arrears_payouts_per_block
 //	revoked order flows     revocationsPerBlock
 //	pruned tree nodes       max_fenwick_prune_nodes_per_block
+//	review cases, freezes   V1DueItemsPerBlock each
+//	orders sorted, decisions of a review carried out   freeze_sweep_orders_per_block, a quarter of it per Worker
+//	either tried again      sortRetriesPerBlock each
+//	refunds owed            refundsOwedPerBlock
+//	Workers paid            batch_settlement_max_workers_per_block batches, or 8 single orders each
 func (k Keeper) v1EndBlock(ctx context.Context) error {
 	found := false
 	k.v1Step(ctx, "clock", func(c context.Context) (err error) {
 		_, found, err = k.v1Clock(c)
 		return err
 	})
-	if !found {
-		return nil
-	}
 	height, err := currentBlockHeight(ctx)
 	if err != nil {
 		return err
 	}
 	params, err := k.Params.Get(ctx)
+	if !found {
+		// A Worker can be frozen before the first order is recorded.
+		if err == nil {
+			k.freezeEndBlock(ctx, height, params)
+		}
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -82,5 +91,29 @@ func (k Keeper) v1EndBlock(ctx context.Context) error {
 	k.v1C2EndBlock(ctx, height, params)
 	k.v1C3EndBlock(ctx, height)
 	k.v1RecheckEndBlock(ctx, height, params)
+	// Last: what this block concluded holds the pay of this block.
+	k.freezeEndBlock(ctx, height, params)
 	return nil
+}
+
+func (k Keeper) freezeEndBlock(ctx context.Context, height uint64, params types.TaskParamsV1) {
+	if !params.Verification.FreezeOn() {
+		return
+	}
+	// Before the time limits of the cases: a penalty takes them over.
+	k.v1Step(ctx, "penalty_waits", func(c context.Context) error { return k.endPenaltyWaits(c, params, height, types.V1C2DueItemsPerBlock) })
+	k.v1Step(ctx, "c2_pending_effects", func(c context.Context) error {
+		return k.v1ProcessPendingEffects(c, height, types.V1MaxPendingEffectsPerBlock)
+	})
+	k.v1Step(ctx, "review_wake", func(c context.Context) error { return k.wakeReviews(c, height, types.V1DueItemsPerBlock) })
+	k.v1Step(ctx, "freeze_wake", func(c context.Context) error { return k.wakeFreezes(c, height, types.V1DueItemsPerBlock) })
+	k.v1Step(ctx, "freeze_retries", func(c context.Context) error { return k.retrySorting(c, height, sortRetriesPerBlock) })
+	k.v1Step(ctx, "review_retries", func(c context.Context) error { return k.retryReviewed(c, height, sortRetriesPerBlock) })
+	k.v1Step(ctx, "freeze_sweep", func(c context.Context) error {
+		return k.sweepFrozenOrders(c, height, int(params.Verification.FreezeSweepOrdersPerBlock))
+	})
+	k.v1Step(ctx, "refunds_owed", func(c context.Context) error { return k.payRefundsOwed(c, height) })
+	k.v1Step(ctx, "worker_pay", func(c context.Context) error {
+		return k.processWorkerPay(c, height, workerBatchPaymentsPerBlock(params))
+	})
 }

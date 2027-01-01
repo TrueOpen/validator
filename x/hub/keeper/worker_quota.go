@@ -239,6 +239,25 @@ func (k Keeper) requireNoOpenWorkerObligations(ctx context.Context, operatorAddr
 	return nil
 }
 
+// requireExitAllowed refuses to let bond of an operator go while a fault of it is not
+// resolved, and all of its own (leaves) while it has unpaid or unfinished orders.
+func (k Keeper) requireExitAllowed(ctx context.Context, operatorAddress string, leaves bool) error {
+	view, ok := k.workerSettlement.(interface {
+		WorkerExitBlocked(ctx context.Context, operator string, leaves bool) (string, error)
+	})
+	if !ok {
+		return nil
+	}
+	reason, err := view.WorkerExitBlocked(ctx, operatorAddress, leaves)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return errorsmod.Wrapf(types.ErrPendingResponsibility, "the operator cannot leave: %s", reason)
+	}
+	return nil
+}
+
 // workerWithdrawalLock is what the pending penalties of an operator keep of its own
 // bond, or blocked when none of it can leave.
 func (k Keeper) workerWithdrawalLock(ctx context.Context, operatorAddress string) (uint64, bool, error) {

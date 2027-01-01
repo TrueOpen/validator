@@ -55,10 +55,10 @@ func (gs GenesisState) Validate() error {
 		if err := mint.validate(uint64(i) + 1); err != nil {
 			return fmt.Errorf("mints[%d]: %w", i, err)
 		}
-		if _, ok := deposits[mint.DepositReference]; ok {
+		if _, ok := deposits[DepositKey(mint.DepositReference)]; ok {
 			return fmt.Errorf("mints[%d]: deposit_reference %s is there twice", i, mint.DepositReference)
 		}
-		deposits[mint.DepositReference] = struct{}{}
+		deposits[DepositKey(mint.DepositReference)] = struct{}{}
 		if err := create(&totals.Minted, mint.Amount, mint.Time); err != nil {
 			return fmt.Errorf("mints[%d]: %w", i, err)
 		}

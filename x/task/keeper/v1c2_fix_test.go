@@ -95,7 +95,7 @@ func TestV1C2ConsumedIncidentIsNotCountedAgain(t *testing.T) {
 	params.Verification.AnchorBrakeMinCases = 100
 	require.NoError(t, f.keeper.Params.Set(f.ctx, params))
 	record := func(incident, height uint64) {
-		require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(height)), params, f.worker, incident, bytes32(byte(incident)), 1, f.modelID, height))
+		require.NoError(t, f.keeper.v1RecordSporadicHit(f.at(int64(height)), params, f.worker, types.SporadicHitEntryV1{IncidentId: incident, OriginTaskId: bytes32(byte(incident)), TriggerPeriod: 1, ModelId: f.modelID}, height))
 	}
 	record(1, 100)
 	record(2, 200)

@@ -62,6 +62,24 @@ func TestAMintThatIsRefused(t *testing.T) {
 	require.NoError(t, f.mint(f.alice, mintLimit, "IN-1"), "the limit itself")
 }
 
+// TestAMintToTheTreasuryIsEnteredInItsBooks mints to the one module account that has
+// books. The rules of every other mint hold.
+func TestAMintToTheTreasuryIsEnteredInItsBooks(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, f.mint(treasury.String(), mintLimit, "IN-1"))
+	require.Equal(t, mintLimit, f.balance(treasury.String()))
+	require.Equal(t, mintLimit, f.host.credited)
+	require.Equal(t, shared.NewAmount(mintLimit), f.totals().Minted)
+	require.ErrorIs(t, f.mint(treasury.String(), 1, "IN-1"), types.ErrDepositMinted)
+	require.ErrorIs(t, f.mint(treasury.String(), mintLimit+1, "IN-2"), types.ErrMintLimit)
+	f.mustMint(f.alice, mintLimit, "IN-2")
+	require.ErrorIs(t, f.mint(treasury.String(), dailyLimit-2*mintLimit+1, "IN-3"), types.ErrDailyLimit)
+	require.Equal(t, mintLimit, f.host.credited, "only what went to the treasury")
+	_, err := f.k.PauseFor(f.ctx, f.bob, "a payment is in doubt")
+	require.NoError(t, err)
+	require.ErrorIs(t, f.mint(treasury.String(), 1, "IN-3"), types.ErrPaused)
+}
+
 func TestWithoutLimitsNothingIsMinted(t *testing.T) {
 	f := emptyFixture(t)
 	require.NoError(t, f.k.InitGenesis(f.ctx, *types.DefaultGenesis()))
@@ -79,11 +97,6 @@ func TestTheLimitOfTheDay(t *testing.T) {
 		require.ErrorIs(t, f.k.CheckMint(f.ctx, f.alice, amount+1, "IN-9"), types.ErrDailyLimit)
 		require.ErrorIs(t, f.mint(f.alice, amount+1, "IN-9"), types.ErrDailyLimit, "also when it runs")
 		require.ErrorIs(t, f.mint(f.alice, math.MaxUint64, "IN-9"), types.ErrDailyLimit, "no overflow")
-		for more, want := range map[uint64]bool{0: false, 1: true} {
-			waits, err := f.k.RemintWaits(f.ctx, amount+more)
-			require.NoError(t, err)
-			require.Equal(t, want, waits)
-		}
 	}
 	left(dailyLimit)
 	f.at(day - 1)
@@ -99,9 +112,6 @@ func TestTheLimitOfTheDay(t *testing.T) {
 	_, _, err = f.k.RemintFor(f.ctx, 3, f.mustBurn(f.alice, 90, out(2)))
 	require.NoError(t, err)
 	require.ErrorIs(t, f.mint(f.alice, 1, "IN-9"), types.ErrDailyLimit)
-	waits, err := f.k.RemintWaits(f.ctx, 1)
-	require.NoError(t, err)
-	require.True(t, waits)
 	f.at(day)
 	left(dailyLimit) // A new UTC day.
 }
@@ -218,4 +228,20 @@ func TestTheSupplyMustBeWhatTheRecordsSay(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, status.Balanced)
 	}
+}
+
+func TestADepositIsMintedOnceHoweverItIsSpelled(t *testing.T) {
+	f := newFixture(t)
+	f.mustMint(f.alice, 1, "INV-1001")
+	for _, reference := range []string{"INV-1001", "INV.1001", "INV_1001", "INV1001", "-INV--1001."} {
+		require.ErrorIs(t, f.mint(f.alice, 1, reference), types.ErrDepositMinted, reference)
+		found, err := f.query.Mint(f.ctx, &types.QueryMintRequest{DepositReference: reference})
+		require.NoError(t, err)
+		require.Equal(t, "INV-1001", found.Mint.DepositReference)
+	}
+	require.NoError(t, f.mint(f.alice, 1, "INV-1002"))
+	gs, err := f.k.ExportGenesis(f.ctx)
+	require.NoError(t, err)
+	gs.Mints[1].DepositReference = "INV.1001"
+	require.ErrorContains(t, gs.Validate(), "is there twice")
 }
