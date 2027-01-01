@@ -47,7 +47,8 @@ type Keeper struct {
 	Mints      collections.Map[uint64, types.MintRecord]
 	Burns      collections.Map[uint64, types.BurnRecord]
 
-	// Derived from the records and rebuilt by InitGenesis.
+	// Derived from the records and rebuilt by InitGenesis. MintByDeposit has the
+	// DepositKey of a reference.
 	MintByDeposit    collections.Map[string, uint64]
 	BurnsByAddress   collections.KeySet[addressKey]
 	BurnsByDay       collections.KeySet[dayKey]
@@ -243,7 +244,7 @@ func (k Keeper) storeMint(ctx context.Context, mint types.MintRecord) error {
 	if err := k.Mints.Set(ctx, mint.Sequence, mint); err != nil {
 		return err
 	}
-	return k.MintByDeposit.Set(ctx, mint.DepositReference, mint.Sequence)
+	return k.MintByDeposit.Set(ctx, types.DepositKey(mint.DepositReference), mint.Sequence)
 }
 
 func (k Keeper) storeBurn(ctx context.Context, burn types.BurnRecord) error {
