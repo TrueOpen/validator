@@ -111,6 +111,32 @@ func (q *queryServer) V1VerifierCover(ctx context.Context, req *types.QueryV1Ver
 	return response, nil
 }
 
+// V1PanelDrawRound returns the open draw round of (model, environment class),
+// if any.
+func (q *queryServer) V1PanelDrawRound(ctx context.Context, req *types.QueryV1PanelDrawRoundRequest) (*types.QueryV1PanelDrawRoundResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	if len(req.ModelId) != types.Hash32Len {
+		return nil, status.Error(codes.InvalidArgument, "model_id must be Hash32")
+	}
+	if req.EnvClassId == "" || len(req.EnvClassId) > types.V1MaxEnvClassIDBytes {
+		return nil, status.Error(codes.InvalidArgument, "env_class_id must be non-empty and within V1MaxEnvClassIDBytes")
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	round, err := q.k.V1C3.DrawRound.Get(ctx, types.V1PanelPairID(req.ModelId, req.EnvClassId))
+	if errIsNotFound(err) {
+		return &types.QueryV1PanelDrawRoundResponse{Height: height}, nil
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryV1PanelDrawRoundResponse{Found: true, Round: round, Height: height}, nil
+}
+
 // V1DispatchPauses lists the V1 dispatch pauses in force (CHAINFIX1): a
 // (model, environment class) paused for its reference backlog (reason 1)
 // and one that lost its reference coverage (reason 2), each with the height

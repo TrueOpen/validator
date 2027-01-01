@@ -2,11 +2,25 @@
 
 ## Unreleased
 
+- **Consensus-breaking: draw Verifier panels in rounds once audit material is locked.**
+  With `verification.force_reference_majority` off, a sampled task enters the draw queue of
+  its (model, environment class) only once its audit material is locked; until then it
+  holds no seat and no wait deadline of its own. Each pair with a queued task opens a draw
+  round fixing the eligible independent Verifiers with a free slot at its anchor height,
+  waits for non-degraded block randomness (`A + 2` on, voiding and reopening without a draw
+  if randomness degrades), and draws in queue order from behind the task the previous round
+  ended on, taking candidates from the task's own pool snapshot and checking free slots
+  against the round's list so Verifiers freed after dispatch can be drawn. `Query/V1PanelDrawRound`
+  reads the open round of a pair. Chains keeping `force_reference_majority` on keep
+  `draw_rule` 0 and their rules. All validators change versions at the same height, on
+  such a chain as well, and the new version cannot replay blocks the earlier one produced:
+  the gas a transaction uses is part of the state and it changes.
 - **Consensus-breaking: a panel of independent Verifiers.**
   `verification.force_reference_majority` may be false, and
   `verification.min_independent_verifiers_pure` may be as low as 4 (it was 7). Both keep
   their recommended values, true and 7, and a chain that keeps the reference majority
-  keeps its rules, states and parameter hashes. With the reference majority off:
+  keeps its rules. It changes versions at one height all the same, and the new version
+  cannot replay blocks the earlier one produced. With the reference majority off:
   - A (model, environment class) takes orders while at least
     `min_independent_verifiers_pure` entities are eligible Verifiers of it, whether
     they have a free slot or not. Identities that share an address are one entity.

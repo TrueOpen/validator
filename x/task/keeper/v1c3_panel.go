@@ -110,6 +110,10 @@ func (k Keeper) v1PanelOnMaterialLocked(ctx context.Context, taskKey types.TaskK
 		if _, hasFrozen, err := k.v1FrozenTaskEnv(ctx, taskKey); err != nil || !hasFrozen {
 			return err
 		}
+		if panel.DrawRule == types.V1PanelDrawRuleRounds {
+			// It enters the draw queue of its pair; a round draws its panel.
+			return k.v1RoundEnqueue(ctx, panel, params, height)
+		}
 		if panel.ReferenceRequestedHeight != 0 {
 			// It waits for free seats and keeps its place in the queue.
 			return k.v1PanelWait(ctx, taskKey, panel, params, height)
@@ -405,6 +409,9 @@ func (k Keeper) v1PanelClose(ctx context.Context, taskKey types.TaskKey) error {
 		}
 	}
 	if err := k.V1C3.AssignQueue.Remove(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
+		return err
+	}
+	if err := k.v1RoundForget(ctx, panel); err != nil {
 		return err
 	}
 	if err := k.v1BacklogPanelClosed(ctx, panel, params, height); err != nil {

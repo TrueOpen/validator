@@ -28,6 +28,9 @@ var (
 	V1C3EnvClassKey           = MustVersionedStorePrefix("v1_operator_env_class", CurrentStoreSchemaVersion)
 	V1C3EnvPoolKey            = MustVersionedStorePrefix("v1_env_verifier_pool", CurrentStoreSchemaVersion)
 	V1C3TaskEnvKey            = MustVersionedStorePrefix("v1_task_env_class", CurrentStoreSchemaVersion)
+	V1C3DrawQueueKey          = MustVersionedStorePrefix("v1_panel_draw_queue", CurrentStoreSchemaVersion)
+	V1C3DrawRoundKey          = MustVersionedStorePrefix("v1_panel_draw_round", CurrentStoreSchemaVersion)
+	V1C3UnseatedKey           = MustVersionedStorePrefix("v1_panel_unseated", CurrentStoreSchemaVersion)
 	V1C3PoolSnapshotKey       = MustVersionedStorePrefix("v1_pool_snapshot", CurrentStoreSchemaVersion)
 )
 
@@ -60,8 +63,35 @@ type V1PanelQueueKey = collections.Triple[Hash32Key, uint64, Hash32Key]
 
 // NewV1PanelQueueKey is the queue row of a panel that has no seats yet.
 func NewV1PanelQueueKey(panel V1PanelAssignmentState) V1PanelQueueKey {
-	pair := sha256.Sum256(append(append([]byte(nil), panel.ModelId...), V1EnvClassHash(panel.RequiredEnvClassId)...))
-	return collections.Join3(Hash32Key(pair[:]), panel.SampledHeight, Hash32Key(panel.TaskId))
+	return collections.Join3(V1PanelPairID(panel.ModelId, panel.RequiredEnvClassId), panel.SampledHeight, Hash32Key(panel.TaskId))
+}
+
+// The values of V1PanelAssignmentState.draw_rule.
+const (
+	// V1PanelDrawRuleSampled: the panel is drawn in the block that samples
+	// the task.
+	V1PanelDrawRuleSampled = uint32(0)
+	// V1PanelDrawRuleRounds: the panel is drawn in rounds, once the material
+	// of the task is locked.
+	V1PanelDrawRuleRounds = uint32(1)
+)
+
+// V1PanelPairID is the id of a (model, environment class) in the panel queues.
+func V1PanelPairID(modelID []byte, env string) Hash32Key {
+	pair := sha256.Sum256(append(append([]byte(nil), modelID...), V1EnvClassHash(env)...))
+	return Hash32Key(pair[:])
+}
+
+// NewV1DrawQueueKey is the row of a task in the draw queue of its pair, in the
+// order the material of the tasks was locked.
+func NewV1DrawQueueKey(panel V1PanelAssignmentState) V1PanelQueueKey {
+	return collections.Join3(V1PanelPairID(panel.ModelId, panel.RequiredEnvClassId), panel.QueuedHeight, Hash32Key(panel.TaskId))
+}
+
+// NewV1UnseatedKey is the row of a task under V1PanelDrawRuleRounds that has
+// no panel yet, in the order the tasks of its pair were sampled.
+func NewV1UnseatedKey(panel V1PanelAssignmentState) V1PanelQueueKey {
+	return collections.Join3(V1PanelPairID(panel.ModelId, panel.RequiredEnvClassId), panel.SampledHeight, Hash32Key(panel.TaskId))
 }
 
 var (

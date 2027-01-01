@@ -8,6 +8,7 @@ import "fmt"
 // rebuilt at import and are not part of the genesis.
 func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 	panels := map[string]V1PanelAssignmentState{}
+	queuedPairs := map[string]bool{}
 	for _, panel := range gs.Panels {
 		if len(panel.TaskId) != Hash32Len || len(panel.ModelId) != Hash32Len || panel.Worker == "" {
 			return fmt.Errorf("V1 panel task_id, model_id and worker are required")
@@ -32,6 +33,27 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 			}
 		} else if len(panel.StepSeed) != Hash32Len || panel.StepSeedHeight == 0 {
 			return fmt.Errorf("V1 panel step seed must be Hash32 with its anchor height")
+		}
+		switch panel.DrawRule {
+		case V1PanelDrawRuleSampled:
+			if panel.QueuedHeight != 0 || panel.DrawCount != 0 || panel.RetryAtHeight != 0 {
+				return fmt.Errorf("V1 panel drawn when sampled carries round draw fields")
+			}
+		case V1PanelDrawRuleRounds:
+			if panel.Stage != V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT {
+				if panel.QueuedHeight != 0 || panel.RetryAtHeight != 0 {
+					return fmt.Errorf("seated V1 panel carries draw queue fields")
+				}
+			} else if panel.QueuedHeight == 0 {
+				if panel.DrawCount != 0 || panel.RetryAtHeight != 0 || panel.ReferenceRequestedHeight != 0 ||
+					panel.ReferenceArbDeadlineHeight != 0 || panel.NextDueHeight != 0 {
+					return fmt.Errorf("unqueued V1 panel carries draw wait fields")
+				}
+			} else {
+				queuedPairs[string(V1PanelPairID(panel.ModelId, panel.RequiredEnvClassId))] = true
+			}
+		default:
+			return fmt.Errorf("V1 panel draw_rule %d is invalid", panel.DrawRule)
 		}
 		panels[string(panel.TaskId)] = panel
 	}
@@ -140,6 +162,32 @@ func ValidateV1C3Genesis(gs V1PanelGenesisState) error {
 			if entry.OperatorAddress == "" || entry.Capacity == 0 {
 				return fmt.Errorf("V1 pool snapshot entry is invalid")
 			}
+		}
+	}
+	seenRound := map[string]bool{}
+	for _, round := range gs.DrawRounds {
+		if len(round.ModelId) != Hash32Len || round.EnvClassId == "" || len(round.EnvClassId) > V1MaxEnvClassIDBytes || round.AnchorHeight == 0 ||
+			len(round.Entries) > V1MaxVerifiersPerEnvClass {
+			return fmt.Errorf("V1 panel draw round is invalid")
+		}
+		pair := string(V1PanelPairID(round.ModelId, round.EnvClassId))
+		if seenRound[pair] {
+			return fmt.Errorf("V1 panel draw round pair is repeated")
+		}
+		seenRound[pair] = true
+		if !queuedPairs[pair] {
+			return fmt.Errorf("V1 panel draw round has no queued panel")
+		}
+		if (len(round.ResumeAfterTaskId) == 0) != (round.ResumeAfterQueuedHeight == 0) ||
+			(len(round.ResumeAfterTaskId) != 0 && len(round.ResumeAfterTaskId) != Hash32Len) {
+			return fmt.Errorf("V1 panel draw round resume cursor is invalid")
+		}
+		seenEntry := map[string]bool{}
+		for _, entry := range round.Entries {
+			if entry.OperatorAddress == "" || entry.Capacity == 0 || !entry.Idle || seenEntry[entry.OperatorAddress] {
+				return fmt.Errorf("V1 panel draw round entry is invalid")
+			}
+			seenEntry[entry.OperatorAddress] = true
 		}
 	}
 	return nil

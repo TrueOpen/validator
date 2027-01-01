@@ -10722,6 +10722,24 @@
       },
       "type": "object"
     },
+    "task.v1.QueryV1PanelDrawRoundResponse": {
+      "description": "QueryV1PanelDrawRoundResponse returns the open draw round of the pair.",
+      "properties": {
+        "found": {
+          "description": "False when the pair has no open round; round is then empty.",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "Height of the state the answer was read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "round": {
+          "$ref": "#/definitions/task.v1.V1PanelDrawRoundState"
+        }
+      },
+      "type": "object"
+    },
     "task.v1.QueryV1PanelVoteResponse": {
       "description": "QueryV1PanelVoteResponse returns the seat row (commit_hash, commit_height,\nrevealed, missed and the rest); found is false when the Verifier holds no\nseat of the task, or the panel is concluded and released.",
       "properties": {
@@ -10753,6 +10771,49 @@
           "description": "The order's work units W: TaskBudgetState.max_output_tokens (a speech\ntask's receipt states milliseconds; its price is in these units).",
           "format": "uint64",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.QueryV1VerifierCoverResponse": {
+      "description": "QueryV1VerifierCoverResponse is what the admission of a dispatch record to\nthe Worker would find. The entities are those of the latest pool snapshot\nof the pair, taken at most every 64 blocks while orders are admitted; none\nis taken for the query, so a pair without an order so far has none.",
+      "properties": {
+        "entities": {
+          "description": "Independent Verifier entities of the snapshot.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "entities_apart_from_worker": {
+          "description": "Those that share no address with the Worker, directly or through others.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "env_class_id": {
+          "description": "The environment class the Worker declared; empty if none.",
+          "type": "string"
+        },
+        "force_reference_majority": {
+          "description": "verification.force_reference_majority. The counts decide nothing while\nit is on.",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "Height of the state the answer was read at.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "required_entities": {
+          "description": "verification.min_independent_verifiers_pure.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "snapshot_height": {
+          "description": "Height of the snapshot; 0 if the pair has none.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "worker_refused": {
+          "description": "A record to this Worker would be refused with WORKER_VERIFIERS_LINKED:\nentities \u003e= required_entities \u003e entities_apart_from_worker, with\nforce_reference_majority off.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -14409,6 +14470,16 @@
           "description": "Reference-group substitute (reference-majority panel only).",
           "type": "string"
         },
+        "draw_count": {
+          "description": "draw_rule 1: how many rounds have drawn for this task. It enters the seed\nof each draw.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "draw_rule": {
+          "description": "How the panel of this task is drawn, fixed when the task is sampled and\nnever changed: 0, in the block that samples it; 1, in rounds, once its\nmaterial is locked (V1PanelDrawRoundState). The parameters frozen for\nthe task decide: 0 when verification.force_reference_majority is on in\nthem, 1 when it is off. The parameters current when the task is sampled\ndo not.",
+          "format": "int64",
+          "type": "integer"
+        },
         "early_reveal_open": {
           "description": "Every current seat has committed: reveals are open.",
           "type": "boolean"
@@ -14457,6 +14528,11 @@
           },
           "type": "array"
         },
+        "queued_height": {
+          "description": "draw_rule 1: height the task entered the draw queue, which is the height\nits material was locked; 0 while it is not queued. The queue is in the\norder of (queued_height, task_id).",
+          "format": "uint64",
+          "type": "string"
+        },
         "reference_arb_deadline_height": {
           "format": "uint64",
           "type": "string"
@@ -14470,6 +14546,11 @@
           "type": "string"
         },
         "required_env_class_id": {
+          "type": "string"
+        },
+        "retry_at_height": {
+          "description": "draw_rule 1: the earliest round anchor height that takes the task again\nafter a draw that seated no panel; 0 before the first draw. It does not\nchange the task's place in the queue.",
+          "format": "uint64",
           "type": "string"
         },
         "reveal_open_height": {
@@ -14531,6 +14612,47 @@
           "type": "string"
         },
         "worker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1PanelDrawRoundState": {
+      "description": "V1PanelDrawRoundState is the open draw round of a (model, environment\nclass): at most one per pair, and none while no task of the pair waits in\nthe draw queue. A round fixes its list of Verifiers at anchor_height, waits\nfor the block randomness of later heights, and then draws, in queue order,\nfor the tasks whose material was locked at or below anchor_height. The\ncandidates of a task are the entries of its own pool snapshot that are also\nin the round's list. A task that gets no panel stays queued for a later\nround, which has a new list and new randomness. A round whose randomness\ndoes not arrive draws nothing and is replaced by a new one.",
+      "properties": {
+        "anchor_height": {
+          "description": "Height the list was fixed.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "entries": {
+          "description": "The eligible Verifiers with a free seat at anchor_height, each filled as\nin a pool snapshot: capacity is the Verifier's whole concurrency bound,\nnot what is free of it, and idle is true.",
+          "items": {
+            "$ref": "#/definitions/task.v1.V1PoolSnapshotEntryV1",
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "env_class_id": {
+          "type": "string"
+        },
+        "model_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "resume_after_queued_height": {
+          "description": "Queue position, (queued_height, task_id), of the last task the previous\nround of the pair drew for; this round starts behind it and wraps. Zero\nand empty when the pair had no round before.",
+          "format": "uint64",
+          "type": "string"
+        },
+        "resume_after_task_id": {
+          "format": "trueopen-hash32",
+          "maxLength": 66,
+          "minLength": 66,
+          "pattern": "^0x[0-9a-f]{64}$",
           "type": "string"
         }
       },
@@ -14628,6 +14750,28 @@
           "type": "string"
         },
         "verifier": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "task.v1.V1PoolSnapshotEntryV1": {
+      "description": "V1PoolSnapshotEntryV1 is one independent Verifier of a pool snapshot: its\naddress set, in-flight cap and whether it had a free slot.",
+      "properties": {
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "capacity": {
+          "format": "uint64",
+          "type": "string"
+        },
+        "idle": {
+          "type": "boolean"
+        },
+        "operator_address": {
           "type": "string"
         }
       },
@@ -15032,7 +15176,7 @@
           "type": "array"
         },
         "force_reference_majority": {
-          "description": "Every panel is reference-majority (no purely random panel). It stays on\nuntil the persistent entity graph is in place.",
+          "description": "Every panel is reference-majority. Off, a panel is three independent\nVerifiers of different entities, and a (model, environment class) is\ncovered by min_independent_verifiers_pure of them instead of a reference\nVerifier.",
           "type": "boolean"
         },
         "freeze_block_gap_max_seconds": {
@@ -15255,7 +15399,7 @@
           "type": "integer"
         },
         "min_independent_verifiers_pure": {
-          "description": "V1 protocol, C3: Verifier panel, reference group and Verifier faults.\nIndependent Verifier entities a (model, environment class) pool needs,\nidle, for a purely random panel; below it the reference group takes the\nmajority of the panel.",
+          "description": "V1 protocol, C3: Verifier panel, reference group and Verifier faults.\nIndependent Verifier entities a (model, environment class) needs for a\npanel without reference Verifiers, 4 to 64. They need not have a free slot;\nthree of them do for a panel. With force_reference_majority off a pair\nbelow it takes no order.",
           "format": "int64",
           "type": "integer"
         },
@@ -22232,6 +22376,88 @@
           }
         },
         "summary": "V1OutageClock returns the global V1 outage clock (C4).",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_panel_draw_round/{model_id}/{env_class_id}": {
+      "get": {
+        "operationId": "Query_V1PanelDrawRound",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "path",
+            "name": "env_class_id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1PanelDrawRoundResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1PanelDrawRound returns the open draw round of a (model, environment\nclass), if it has one.",
+        "tags": [
+          "Query"
+        ]
+      }
+    },
+    "/TrueOpen/task/v1/v1_verifier_cover/{model_id}/{worker_address}": {
+      "get": {
+        "operationId": "Query_V1VerifierCover",
+        "parameters": [
+          {
+            "format": "trueopen-hash32",
+            "in": "path",
+            "maxLength": 66,
+            "minLength": 66,
+            "name": "model_id",
+            "pattern": "^0x[0-9a-f]{64}$",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "in": "path",
+            "name": "worker_address",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/task.v1.QueryV1VerifierCoverResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/google.rpc.Status"
+            }
+          }
+        },
+        "summary": "V1VerifierCover counts the independent Verifier entities of a (model,\nenvironment class), and those apart from one Worker, as the admission of\na dispatch record does.",
         "tags": [
           "Query"
         ]

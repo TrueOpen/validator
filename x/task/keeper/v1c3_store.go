@@ -50,6 +50,15 @@ type v1C3Stores struct {
 	// PoolSnapshot is the independent Verifier pool of (model, SHA-256 of the
 	// environment class) at a height (H2).
 	PoolSnapshot collections.Map[collections.Triple[types.Hash32Key, types.Hash32Key, uint64], types.V1PoolSnapshotState]
+	// Tasks under V1PanelDrawRuleRounds. DrawQueue holds those whose material is
+	// locked and that have no panel yet, by (pair, queued_height, task);
+	// DrawRound is the open round of a pair that has a row in DrawQueue;
+	// Unseated lists every such task without a panel, queued or not, by (pair,
+	// sampled_height, task). DrawQueue and Unseated are rebuilt from Panel at
+	// genesis.
+	DrawQueue collections.KeySet[types.V1PanelQueueKey]
+	DrawRound collections.Map[types.Hash32Key, types.V1PanelDrawRoundState]
+	Unseated  collections.KeySet[types.V1PanelQueueKey]
 }
 
 func newV1C3Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C3Stores {
@@ -74,5 +83,8 @@ func newV1C3Stores(sb *collections.SchemaBuilder, cdc codec.Codec) v1C3Stores {
 		TaskEnv:            collections.NewMap(sb, types.V1C3TaskEnvKey, "v1_task_env_class", types.Hash32KeyCodec, codec.CollValue[types.V1TaskEnvClassState](cdc)),
 		PoolSnapshot: collections.NewMap(sb, types.V1C3PoolSnapshotKey, "v1_pool_snapshot",
 			collections.TripleKeyCodec(types.Hash32KeyCodec, types.Hash32KeyCodec, collections.Uint64Key), codec.CollValue[types.V1PoolSnapshotState](cdc)),
+		DrawQueue: collections.NewKeySet(sb, types.V1C3DrawQueueKey, "v1_panel_draw_queue", collections.TripleKeyCodec(types.Hash32KeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
+		DrawRound: collections.NewMap(sb, types.V1C3DrawRoundKey, "v1_panel_draw_round", types.Hash32KeyCodec, codec.CollValue[types.V1PanelDrawRoundState](cdc)),
+		Unseated:  collections.NewKeySet(sb, types.V1C3UnseatedKey, "v1_panel_unseated", collections.TripleKeyCodec(types.Hash32KeyCodec, collections.Uint64Key, types.Hash32KeyCodec)),
 	}
 }

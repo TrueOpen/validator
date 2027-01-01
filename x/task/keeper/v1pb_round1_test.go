@@ -272,6 +272,7 @@ func TestV1PBR1AServiceAddressReportsForItsOperator(t *testing.T) {
 	f.dispatch(t, 5)
 	f.sample(t)
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
+	f.drawRound(t, 15)
 	seat := f.panel(t).PrimaryVerifiers[0]
 	_, _, err := f.pbReport(20, seat, pbUnavailable)
 	pbCode(t, err, codes.PermissionDenied)

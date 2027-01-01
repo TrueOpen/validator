@@ -332,6 +332,18 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "operator_address"}},
 				},
 				{
+					RpcMethod:      "V1VerifierCover",
+					Use:            "v1-verifier-cover [model-id] [worker-address]",
+					Short:          "Shows the independent Verifier coverage of a Worker's (model, environment class)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "model_id"}, {ProtoField: "worker_address"}},
+				},
+				{
+					RpcMethod:      "V1PanelDrawRound",
+					Use:            "v1-panel-draw-round [model-id] [env-class-id]",
+					Short:          "Shows the open panel draw round of a (model, environment class)",
+					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "model_id"}, {ProtoField: "env_class_id"}},
+				},
+				{
 					RpcMethod: "V1DispatchPauses",
 					Use:       "v1-dispatch-pauses",
 					Short:     "Lists the V1 (model, environment class) dispatch pauses in force (--model-id to restrict)",

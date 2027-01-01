@@ -277,6 +277,18 @@ func (f *v1C3Fixture) requirePanelGone(t *testing.T, operators ...string) {
 	require.NoError(t, err)
 	require.False(t, queued.Valid())
 	require.NoError(t, queued.Close())
+	drawQueued, err := f.keeper.V1C3.DrawQueue.Iterate(f.ctx, nil)
+	require.NoError(t, err)
+	require.False(t, drawQueued.Valid())
+	require.NoError(t, drawQueued.Close())
+	unseated, err := f.keeper.V1C3.Unseated.Iterate(f.ctx, nil)
+	require.NoError(t, err)
+	require.False(t, unseated.Valid())
+	require.NoError(t, unseated.Close())
+	rounds, err := f.keeper.V1C3.DrawRound.Iterate(f.ctx, nil)
+	require.NoError(t, err)
+	require.False(t, rounds.Valid())
+	require.NoError(t, rounds.Close())
 }
 
 // Every number of votes the first reveals can leave, with the substitutes voting or

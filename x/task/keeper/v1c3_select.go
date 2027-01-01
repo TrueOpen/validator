@@ -75,6 +75,11 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	if err := k.v1SetBacklog(ctx, backlog); err != nil {
 		return err
 	}
+	if !params.Verification.ForceReferenceMajority {
+		// The parameters frozen for the task decide, not those current now.
+		panel.DrawRule = types.V1PanelDrawRuleRounds
+		return k.v1RoundOnSampled(ctx, taskKey, panel, params, height)
+	}
 	if err := k.V1C3.AssignQueue.Set(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
 		return err
 	}
@@ -348,6 +353,11 @@ func (k Keeper) v1PrunePoolSnapshots(ctx context.Context, modelID []byte, env st
 	if first, found, err := k.v1QueueNext(ctx, pair, nil, height); err != nil {
 		return err
 	} else if found {
+		sampled = first.K2()
+	}
+	if first, found, err := k.v1UnseatedFirst(ctx, pair); err != nil {
+		return err
+	} else if found && first.K2() < sampled {
 		sampled = first.K2()
 	}
 	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, v1PoolSnapshotRange(modelID, env, height))
@@ -991,6 +1001,17 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 	if err := k.v1PanelWaitOver(ctx, &panel, params, height); err != nil {
 		return err
 	}
+	return k.v1SeatPanel(ctx, taskKey, panel, plan, params, height, oldDue, 0)
+}
+
+// v1SeatPanel gives a task the panel of a plan: it opens the seats, binds the
+// substitutes and, when the material is locked already, opens the verify
+// window or the wait for the step seed. oldDue is the panel's due height
+// before the draw; roundAnchor is the anchor of the draw round, 0 for a panel
+// drawn in the block that sampled its task.
+func (k Keeper) v1SeatPanel(ctx context.Context, taskKey types.TaskKey, panel types.V1PanelAssignmentState, plan v1PanelPlan,
+	params types.TaskParamsV1, height, oldDue, roundAnchor uint64,
+) error {
 	panel.PrimaryVerifiers, panel.PrimaryIsReference = plan.primaries, plan.primaryRef
 	panel.SeatOccupants = append([]string(nil), plan.primaries...)
 	panel.SeatIsReference = append([]bool(nil), plan.primaryRef...)
@@ -1011,7 +1032,7 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 	}
 	if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker,
 		EnvClassId: panel.RequiredEnvClassId, PrimaryVerifiers: append([]string(nil), plan.primaries...),
-		IsReferenceMajority: plan.refMajority}); err != nil {
+		IsReferenceMajority: plan.refMajority, DrawCount: panel.DrawCount, RoundAnchorHeight: roundAnchor}); err != nil {
 		return err
 	}
 	if lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey); err == nil && lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
@@ -1021,6 +1042,9 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 			return errorsmod.Wrap(types.ErrInvariantBroken, "verify window overflows")
 		}
 		panel.MaterialLockedHeight = height
+		if panel.DrawRule == types.V1PanelDrawRuleRounds && lock.LockedHeight != 0 {
+			panel.MaterialLockedHeight = lock.LockedHeight
+		}
 		v1AnchorStepSeed(&panel, height)
 		if v1StepSeedPending(panel) {
 			// The commit window opens with the step seed (v1PanelSeedDue).

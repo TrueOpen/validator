@@ -54,35 +54,97 @@ type v1QueuedPair struct {
 	blocked bool
 }
 
-// v1RunAssignQueue draws the queued panels, one row of each (model, environment class)
-// in turn, so that the tasks of one pair do not keep those of another from their seats.
-// Another pair begins in every block. Within a pair the tasks go in the order they were
-// sampled: once one finds too few free seats, the later ones wait behind it without a
-// draw.
+// v1RunAssignQueue draws the queued panels, both those drawn when sampled and
+// those drawn in rounds once their material is locked, sharing the block's
+// V1PanelQueuePerBlock reads and V1PanelAssignPerBlock draws. One row of each
+// (model, environment class) is taken in turn, and when both queues have work
+// they alternate turns and flip which queue goes first by height parity so
+// neither can starve the other.
 func (k Keeper) v1RunAssignQueue(ctx context.Context, height uint64) error {
 	pairs, err := k.v1QueuedPairs(ctx, height)
 	if err != nil {
 		return err
 	}
-	reads, draws := 0, 0
-	for len(pairs) > 0 {
-		var left []*v1QueuedPair
-		for _, pair := range pairs {
-			if reads == types.V1PanelQueuePerBlock {
-				return nil
-			}
-			reads++
-			more, err := k.v1QueueTurn(ctx, pair, &draws, height)
-			if err != nil {
-				return err
-			}
-			if more {
-				left = append(left, pair)
-			}
-		}
-		pairs = left
+	drawing, roundParams, err := k.v1PrepareDrawRounds(ctx, height)
+	if err != nil {
+		return err
 	}
-	return nil
+	reads, draws, roundCursor := 0, 0, 0
+	if len(drawing) == 0 {
+		for len(pairs) > 0 {
+			var left []*v1QueuedPair
+			for _, pair := range pairs {
+				if reads == types.V1PanelQueuePerBlock {
+					return nil
+				}
+				reads++
+				more, err := k.v1QueueTurn(ctx, pair, &draws, height)
+				if err != nil {
+					return err
+				}
+				if more {
+					left = append(left, pair)
+				}
+			}
+			pairs = left
+		}
+		return nil
+	}
+
+	assignIdx := 0
+	stepAssign := func() (bool, error) {
+		if len(pairs) == 0 || reads >= types.V1PanelQueuePerBlock {
+			return false, nil
+		}
+		if assignIdx >= len(pairs) {
+			assignIdx = 0
+		}
+		pair := pairs[assignIdx]
+		reads++
+		more, err := k.v1QueueTurn(ctx, pair, &draws, height)
+		if err != nil {
+			return false, err
+		}
+		if more {
+			assignIdx++
+		} else {
+			pairs = append(pairs[:assignIdx], pairs[assignIdx+1:]...)
+		}
+		return true, nil
+	}
+	roundsOpen := true
+	stepRounds := func() (bool, error) {
+		if !roundsOpen {
+			return false, nil
+		}
+		progressed, err := k.v1DrawRoundStep(ctx, drawing, &roundCursor, &reads, &draws, height)
+		if err != nil {
+			return false, err
+		}
+		if !progressed {
+			roundsOpen = false
+		}
+		return progressed, nil
+	}
+
+	for reads < types.V1PanelQueuePerBlock && (len(pairs) > 0 || roundsOpen) {
+		first, second := stepAssign, stepRounds
+		if height%2 == 1 {
+			first, second = stepRounds, stepAssign
+		}
+		p1, err := first()
+		if err != nil {
+			return err
+		}
+		p2, err := second()
+		if err != nil {
+			return err
+		}
+		if !p1 && !p2 {
+			break
+		}
+	}
+	return k.v1FinishDrawRounds(ctx, drawing, roundParams, height)
 }
 
 // v1QueueTurn takes the next row of a pair and reports whether the pair has more to do
