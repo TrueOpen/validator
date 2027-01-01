@@ -496,9 +496,7 @@ func (k Keeper) v1AdmitDispatch(ctx context.Context, taskKey types.TaskKey, work
 			return err
 		}
 		if cover.refused {
-			return rejectDispatch(types.DispatchRejectCodeV1_DISPATCH_REJECT_CODE_V1_WORKER_VERIFIERS_LINKED,
-				fmt.Errorf("%d of the %d Verifier entities of the model and environment class are apart from the Worker, %d are needed",
-					cover.apart, cover.entities, params.Verification.MinIndependentVerifiersPure))
+			return &workerLinkedError{apart: cover.apart, entities: cover.entities, required: params.Verification.MinIndependentVerifiersPure}
 		}
 	}
 	return k.v1FreezeDispatch(ctx, hub, taskKey, worker, modelID, env, params, height)

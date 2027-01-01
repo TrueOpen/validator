@@ -38,7 +38,11 @@
     at their deadlines and no panel closed.
   - A dispatch record to a Worker is refused with `WORKER_VERIFIERS_LINKED` if the
     pair has enough entities and fewer than the threshold are apart from the Worker,
-    with which the others share an address. The pair is not paused.
+    with which the others share an address. The pair is not paused. The ticket of such
+    a record carries no dispatch compensation, and neither does the ticket of an order
+    to that Worker that is refused for the one before it: the chain keeps the exclusion
+    receipt of a stopped winner (`PAUSED`), which is not a fault and not a performance
+    count.
     `Query/V1VerifierCover` answers by the same rule: when the pool snapshot of the
     pair is 64 blocks old, or there is none, it judges the Worker by the snapshot the
     admission would take at the height of the answer, stores nothing, and gives that
