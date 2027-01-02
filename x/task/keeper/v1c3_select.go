@@ -188,7 +188,8 @@ func v1VerifierCapacity(bond hubtypes.ServiceBondState, exists bool, params type
 }
 
 // v1VerifierEligible checks one independent Verifier of the pool against the
-// task's model: an active bond of at least the Hub's minimum, the VERIFIER
+// task's model: a live bond (REGISTERED, as it is from the registration on, or
+// ACTIVE) of its own of at least the Hub's minimum, the VERIFIER
 // role, neither paused (by itself or after faults) nor suspended, neither jailed nor tombstoned, an
 // active service key, the model's verification (or effective audit)
 // capability with fresh support, and separation from block production
@@ -198,7 +199,7 @@ func (k Keeper) v1VerifierEligible(ctx context.Context, hub V1PanelHubKeeper, op
 	minBond uint64, epoch uint64, params types.TaskParamsV1,
 ) (v1Candidate, bool) {
 	bond, exists, err := hub.V1VerifierBond(ctx, operator)
-	if err != nil || !exists || bond.Status != hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE ||
+	if err != nil || !exists || !hubtypes.IsLiveServiceBondStatus(bond.Status) ||
 		bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER ||
 		bond.VerifierPaused || bond.VerifierAutoSuspended || bond.EffectiveActiveBond == 0 || bond.EffectiveActiveBond < minBond {
 		return v1Candidate{}, false

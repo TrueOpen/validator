@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	hubtypes "github.com/TrueOpen/node/x/hub/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -108,6 +109,30 @@ func TestTooFewVerifiersMakeNoPanel(t *testing.T) {
 	require.True(t, c3Plan(c3Pool(6, 0, 0), seven, c3Seed(1)).noPanel)
 	require.True(t, c3Plan(c3Pool(3, 4, 0), seven, c3Seed(1)).noPanel, "three free of seven is below the share of 50%")
 	require.False(t, c3Plan(c3Pool(4, 3, 0), seven, c3Seed(1)).noPanel, "seven eligible entities, four of them free")
+}
+
+// A Verifier that registered, locked its role and declared its class has a seat from the
+// moment its bond is in force: its bond is REGISTERED then, and no verification makes it
+// ACTIVE. A bond that is jailed, leaving or gone has none.
+func TestARegisteredBondHasASeat(t *testing.T) {
+	for status, seat := range map[hubtypes.ServiceBondStatus]bool{
+		hubtypes.ServiceBondStatusRegistered: true, hubtypes.ServiceBondStatusActive: true,
+		hubtypes.ServiceBondStatusJailed: false, hubtypes.ServiceBondStatusUnbonding: false,
+		hubtypes.ServiceBondStatusExited: false, hubtypes.ServiceBondStatusTombstoned: false,
+		hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_UNSPECIFIED: false,
+	} {
+		f := newV1C3Fixture(t)
+		f.independentOnly(t)
+		verifier := c3Addr(0xb1)
+		f.addVerifier(t, verifier)
+		row := f.c3.rows[verifier]
+		row.Status = status
+		f.c3.rows[verifier] = row
+		check, err := f.keeper.v1PoolEligibilityAt(f.ctx, 10)
+		require.NoError(t, err)
+		_, ok := f.keeper.v1VerifierEligible(f.ctx, check.hub, verifier, f.modelID, check.minBond, check.epoch, f.v1Params)
+		require.Equal(t, seat, ok, status.String())
+	}
 }
 
 // Identities that share an address are one entity: four of them that are two

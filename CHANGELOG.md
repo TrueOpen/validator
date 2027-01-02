@@ -30,6 +30,9 @@
   - A (model, environment class) takes orders while at least
     `min_independent_verifiers_pure` entities are eligible Verifiers of it, whether
     they have a free slot or not. Identities that share an address are one entity.
+    The bond of an eligible Verifier is REGISTERED or ACTIVE, as for a Worker and a
+    reference Verifier; it was ACTIVE only, which no message makes of a new one, so a
+    chain whose nodes all joined by message could not take its first order.
     The chain counts them for every pair once in 64 blocks, and at the first order of
     a pair. A pair that falls below stops with `MODEL_ENV_UNCOVERED` and the events and
     the grace of a pair that lost its reference Verifiers, and resumes when it is back.
