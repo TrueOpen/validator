@@ -1,7 +1,6 @@
 package keeper
 
 import (
-	"context"
 	"testing"
 
 	"cosmossdk.io/collections"
@@ -826,24 +825,4 @@ func TestV1PanelDrawRoundQueryContract(t *testing.T) {
 	resp, err = q.V1PanelDrawRound(f.at(18), &types.QueryV1PanelDrawRoundRequest{ModelId: f.modelID, EnvClassId: c3Env})
 	require.NoError(t, err)
 	require.False(t, resp.Found, "round is removed once the last queued panel is seated")
-}
-
-// v1RunDrawRounds runs the rounds step on its own when tests invoke it
-// directly.
-func (k Keeper) v1RunDrawRounds(ctx context.Context, height uint64, draws *int) error {
-	drawing, params, err := k.v1PrepareDrawRounds(ctx, height)
-	if err != nil || len(drawing) == 0 {
-		return err
-	}
-	cursor, reads := 0, 0
-	for {
-		progressed, err := k.v1DrawRoundStep(ctx, drawing, &cursor, &reads, draws, height)
-		if err != nil {
-			return err
-		}
-		if !progressed {
-			break
-		}
-	}
-	return k.v1FinishDrawRounds(ctx, drawing, params, height)
 }
