@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 
 	"cosmossdk.io/core/address"
+	sdkmath "cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -47,7 +50,8 @@ import (
 //     signers of custody accounts are counted apart, against a total of their own,
 //     and what is urgent for one of these accounts against a total of that account;
 //   - a compensation claim, or a request to stop or resume the orders of a Worker, is alone
-//     in the transaction and would change something in the next block (freeOnlyWhenDue).
+//     in the transaction and would change something in the next block (freeOnlyWhenDue), and
+//     so is the renewal or withdrawal of a node's model support (upkeepDecorator).
 //
 // A near miss is never an error: the transaction is simply not exempt and the
 // ordinary fee rule applies (a zero-fee transaction is then refused in CheckTx
@@ -73,6 +77,8 @@ const (
 var v1FeeExemptRoles = map[string]v1FeeRole{
 	// Worker
 	"/hub.v1.MsgRequestAdmissionCheck":        v1FeeRoleWorker,
+	"/hub.v1.MsgBatchConfirmModelSupport":     v1FeeRoleWorker | v1FeeRoleVerifier,
+	"/hub.v1.MsgWithdrawModelSupport":         v1FeeRoleWorker | v1FeeRoleVerifier,
 	"/task.v1.MsgClaimDispatchCompensation":   v1FeeRoleWorker,
 	"/task.v1.MsgSubmitSignedMaterialReceipt": v1FeeRoleWorker,
 	"/task.v1.MsgRegisterAuditMaterial":       v1FeeRoleWorker,
@@ -126,6 +132,7 @@ var v1FeeExemptRoles = map[string]v1FeeRole{
 type v1FeeExemptionState interface {
 	V1FeeBypassParams(ctx context.Context) ([]string, uint64, error)
 	V1FeeExemptCortexRole(ctx context.Context, serviceAddress string) (hubtypes.ServiceRoleLockV1, bool)
+	nodeUpkeepState
 }
 
 // v1BuilderServiceState answers whether an address is a current Task Builder
@@ -214,6 +221,7 @@ type v1FeeExemptCandidate struct {
 	signer         string
 	builder        bool
 	custody        bool
+	upkeep         bool
 	urgentFor      uint64
 	gasWanted      uint64
 	zeroFee        bool
@@ -317,6 +325,9 @@ func (d *v1FeeExemptionDecorator) evaluate(ctx sdk.Context, tx sdk.Tx) (v1FeeExe
 	if !freeOnlyWhenDue(policyContext(ctx), d.builder, tx) {
 		return none, false
 	}
+	if candidate.upkeep = slices.ContainsFunc(msgs, isUpkeepMsg); candidate.upkeep && (len(msgs) != 1 || candidate.gasWanted < minFreeClaimGas) {
+		return none, false
+	}
 	return candidate, true
 }
 
@@ -404,6 +415,15 @@ func (d *v1FeeExemptionDecorator) release(ctx sdk.Context, c v1FeeExemptCandidat
 	}
 }
 
+// feeRequiredAt is the SDK's refusal of a transaction without a fee.
+func feeRequiredAt(prices sdk.DecCoins, gas uint64) error {
+	required := make(sdk.Coins, len(prices))
+	for i, price := range prices {
+		required[i] = sdk.NewCoin(price.Denom, price.Amount.MulInt(sdkmath.NewIntFromUint64(gas)).Ceil().RoundInt())
+	}
+	return sdkerrors.ErrInsufficientFee.Wrapf("insufficient fees; got: %s required: %s", sdk.Coins{}, required)
+}
+
 func (d *v1FeeExemptionDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	candidate, eligible := d.evaluate(ctx, tx)
 	// Only an exempt CheckTx/ReCheckTx changes anything: no other mode reads the
@@ -419,7 +439,12 @@ func (d *v1FeeExemptionDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulat
 			"signer", candidate.signer, "gas_wanted", candidate.gasWanted)
 		return next(ctx, tx, simulate)
 	}
-	newCtx, err := next(ctx.WithMinGasPrices(sdk.DecCoins{}), tx, simulate)
+	exempt := ctx.WithMinGasPrices(sdk.DecCoins{})
+	if candidate.upkeep {
+		// upkeepDecorator decides the rest after the signatures.
+		exempt = withUpkeepCheck(exempt, upkeepCheck{node: d.hub, windows: d.builder, holder: candidate.signer, refusal: feeRequiredAt(ctx.MinGasPrices(), candidate.gasWanted)})
+	}
+	newCtx, err := next(exempt, tx, simulate)
 	if err != nil {
 		d.release(ctx, candidate)
 		return newCtx, err

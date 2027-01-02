@@ -215,7 +215,19 @@ func (m msgServer) ReactivateVerifier(ctx context.Context, req *types.MsgReactiv
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, fmt.Sprintf("the suspension runs until height %d", bond.VerifierSuspendedUntilHeight))
 	}
 	bond.VerifierAutoSuspended, bond.VerifierSuspendedUntilHeight = false, 0
-	return &types.MsgReactivateVerifierResponse{}, m.k.WriteServiceBondValue(ctx, types.NewServiceBondKey(bond.OperatorAddress), bond)
+	if err := m.k.WriteServiceBondValue(ctx, types.NewServiceBondKey(bond.OperatorAddress), bond); err != nil {
+		return nil, err
+	}
+	shared.NoteTxMutation(ctx, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED)
+	return &types.MsgReactivateVerifierResponse{}, nil
+}
+
+// VerifierReactivationDue reports whether the request would end a suspension now. Only such a
+// request goes without a fee, so there is at most one for each suspension. It writes nothing.
+func (k Keeper) VerifierReactivationDue(ctx context.Context, windows types.TaskSafetyWindowProvider, req *types.MsgReactivateVerifier) bool {
+	cacheCtx, _ := sdk.UnwrapSDKContext(ctx).CacheContext()
+	_, err := msgServer{k: k, taskSafetyWindows: windows}.ReactivateVerifier(cacheCtx, req)
+	return err == nil
 }
 
 // SwitchServiceRoleLock sets the operator's one-way role. It is refused

@@ -236,3 +236,51 @@ func TestBatchConfirmModelSupportRejectsUnsignedConfirmation(t *testing.T) {
 	)
 	require.Error(t, err, "an unauthorised confirmation still rejects the batch")
 }
+
+// TestModelSupportRenewalDue: only a node's own confirmation that extends the support of a
+// model now is due, and asking writes nothing.
+func TestModelSupportRenewalDue(t *testing.T) {
+	f := initBatchFixture(t)
+	operator, identity := hubAddress(t, 0x11), hubIdentity(t, 0x31)
+	other, otherIdentity := hubAddress(t, 0x22), hubIdentity(t, 0x32)
+	registerSupportOperatorForTest(t, f, operator, identity)
+	registerSupportOperatorForTest(t, f, other, otherIdentity)
+	active := declaredSupportForTest(t, f, operator, "model-active", 1)
+	idle := declaredSupportForTest(t, f, operator, "model-idle", 1)
+	activateSupportForTest(t, f, operator, active, 1, "renewal")
+
+	own := supportConfirmationForTest(t, f, operator, identity, [][]byte{active})
+	foreign := supportConfirmationForTest(t, f, other, otherIdentity, [][]byte{active})
+	message := func(submitter string, confirmations ...types.ModelSupportConfirmationV1) *types.MsgBatchConfirmModelSupport {
+		return &types.MsgBatchConfirmModelSupport{EpochIndex: batchTestEpoch, SubmitterAddress: submitter, Confirmations: confirmations}
+	}
+	ctx := batchConfirmCtxForTest(f)
+	before, err := f.keeper.GetModelSupportState(ctx, operator, active)
+	require.NoError(t, err)
+	require.True(t, f.keeper.ModelSupportRenewalDue(ctx, message(operator, own)), "from the operator")
+	require.True(t, f.keeper.ModelSupportRenewalDue(ctx, message(identity.Address, own)), "from the service address")
+	after, err := f.keeper.GetModelSupportState(ctx, operator, active)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+
+	wrongSignature := own
+	wrongSignature.ServiceSignature = supportConfirmationForTest(t, f, operator, otherIdentity, [][]byte{active}).ServiceSignature
+	nextEpoch := message(operator, own)
+	nextEpoch.EpochIndex++
+	for name, msg := range map[string]*types.MsgBatchConfirmModelSupport{
+		"nil":                         nil,
+		"empty":                       message(operator),
+		"somebody else sends it":      message(other, own),
+		"another node's confirmation": message(operator, foreign),
+		"two confirmations":           message(operator, own, foreign),
+		"wrong signature":             message(operator, wrongSignature),
+		"another epoch":               nextEpoch,
+		"extends nothing":             message(operator, supportConfirmationForTest(t, f, operator, identity, [][]byte{idle})),
+	} {
+		require.False(t, f.keeper.ModelSupportRenewalDue(ctx, msg), name)
+	}
+
+	_, err = keeper.NewMsgServerImpl(f.keeper).BatchConfirmModelSupport(ctx, message(operator, own))
+	require.NoError(t, err)
+	require.False(t, f.keeper.ModelSupportRenewalDue(ctx, message(operator, own)), "once in an epoch")
+}

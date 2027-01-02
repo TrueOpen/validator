@@ -48,6 +48,7 @@ func (app *App) installBridgeAnteHandler() error {
 		ante.NewValidateSigCountDecorator(app.AuthKeeper),
 		ante.NewSigGasConsumeDecorator(app.AuthKeeper, trueopenSignatureGasConsumer),
 		strictVerifier,
+		upkeepDecorator{pool: app.txPolicy.pool},
 		ante.NewIncrementSequenceDecorator(app.AuthKeeper),
 		// Runs inside SetUpContextDecorator's OutOfGas recovery scope so all
 		// store lookups remain accounted in transaction and block gas.

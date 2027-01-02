@@ -10,6 +10,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/hub/types"
 	shared "github.com/TrueOpen/node/x/shared/types"
@@ -20,6 +21,51 @@ type modelSupportBatchResult struct {
 	RefreshedModels       uint32
 	BatchDigest           []byte
 	Status                shared.MutationStatusV1
+}
+
+// confirmModelSupport carries out the message in a cache. The caller commits it.
+func (k Keeper) confirmModelSupport(ctx context.Context, req *types.MsgBatchConfirmModelSupport) (modelSupportBatchResult, func(), error) {
+	if req == nil {
+		return modelSupportBatchResult{}, nil, errorsmod.Wrap(types.ErrInvalidSupportBatch, "nil request")
+	}
+	if _, _, err := k.requireCanonicalAddress("submitter_address", req.SubmitterAddress); err != nil {
+		return modelSupportBatchResult{}, nil, err
+	}
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	height := sdkContextHeight(sdkCtx)
+	epochLength, err := k.epochLengthBlocks(ctx)
+	if err != nil {
+		return modelSupportBatchResult{}, nil, err
+	}
+	currentEpoch := epochForHeight(height, epochLength)
+	if req.EpochIndex != currentEpoch {
+		return modelSupportBatchResult{}, nil, errorsmod.Wrapf(types.ErrInvalidSupportBatch, "epoch_index %d does not match current epoch %d", req.EpochIndex, currentEpoch)
+	}
+	cacheCtx, commit := sdkCtx.CacheContext()
+	result, err := k.processModelSupportBatch(sdk.WrapSDKContext(cacheCtx), sdkCtx.ChainID(), req.EpochIndex, req.Confirmations, height, uint64(req.Size()))
+	return result, commit, err
+}
+
+// ModelSupportRenewalDue reports whether the message is a GPU node's own renewal, sent by its
+// operator or current service address, and would extend the support of a model now. Only such
+// a message goes without a fee. The chain takes one confirmation of a node per epoch, so there
+// is at most one in an epoch. It reads what the message would and writes nothing.
+func (k Keeper) ModelSupportRenewalDue(ctx context.Context, req *types.MsgBatchConfirmModelSupport) bool {
+	if req == nil || len(req.Confirmations) != 1 {
+		return false
+	}
+	operator := req.Confirmations[0].OperatorAddress
+	if operator != req.SubmitterAddress {
+		key, err := k.GetCurrentServiceKey(ctx, shared.ParticipantTypeCortexNode, operator)
+		if err != nil || key.Status != types.ServiceKeyStatusActive || key.ServiceAddress != req.SubmitterAddress {
+			return false
+		}
+	}
+	if confirmed, err := k.DailySupport.Has(ctx, types.NewDailySupportKey(req.EpochIndex, operator)); err != nil || confirmed {
+		return false
+	}
+	result, _, err := k.confirmModelSupport(ctx, req)
+	return err == nil && result.RefreshedModels > 0
 }
 
 func (k Keeper) processModelSupportBatch(

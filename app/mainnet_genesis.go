@@ -161,7 +161,7 @@ func CheckMainnetGenesis(cdc codec.JSONCodec, chainID string, initialHeight int6
 }
 
 // What one block of a new mainnet may hold. In one block the exempt transactions of
-// gateways and GPU nodes ask for up to 100 million gas and those of custody members
+// gateways and GPU nodes ask for up to 120 million gas and those of custody members
 // for 30 million, so less gas would keep out what they owe the chain. No load test has
 // covered blocks above the upper values; without a limit a few heavy transactions hold
 // up the blocks.

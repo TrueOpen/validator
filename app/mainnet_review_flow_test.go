@@ -254,7 +254,7 @@ func TestStoppingAHotKeyFitsTheExemptGas(t *testing.T) {
 // urgent operations.
 func urgentGasUsed(t *testing.T, app *App, ctx sdk.Context, member string) uint64 {
 	t.Helper()
-	holder, ok := app.txPolicy.urgentHolder(member)
+	holder, ok := app.txPolicy.derivedHolder("urgent-custody", member)
 	require.True(t, ok)
 	row, err := app.HubKeeper.ProtocolQuota.Get(ctx, collections.Join(uint32(custodyQuota), holder))
 	require.NoError(t, err)

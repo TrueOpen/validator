@@ -42,6 +42,12 @@ const (
 	poolPerCustodyMember = 2
 	poolChallengeGas     = 40_000_000
 	poolCustodyGas       = 40_000_000
+	// poolUpkeepGas is apart from the challenges, so that nodes that renew their support
+	// at the same time do not keep them out. It has room for the largest of these messages.
+	poolUpkeepGas = 20_000_000
+	// poolRefusedUpkeep is how many messages without effect a node may send for its own
+	// standing before it has to wait for the next block.
+	poolRefusedUpkeep = 2
 	// Each member of a custody account has one urgent operation waiting, and an
 	// account as many as its members must send together. Neither the other custody
 	// messages nor a single member can keep them out.
@@ -95,6 +101,10 @@ type txPolicyPool struct {
 	byHolder map[poolHolder]int
 	// gasByKind is the gas of the challenges and of the custody messages.
 	gasByKind map[hubtypes.ProtocolQuotaBucketKind]uint64
+	// upkeepGas is the gas of what nodes keep their own standing with.
+	upkeepGas uint64
+	// refusedUpkeep counts what nodes sent for their own standing without effect.
+	refusedUpkeep map[string]int
 	// urgentByCustody counts the urgent operations of a custody account.
 	urgentByCustody map[uint64]uint32
 
@@ -115,8 +125,8 @@ func (p *txPolicyPool) reset(height int64) {
 	p.paidBySigner, p.paidSeen = map[string]int{}, map[[sha256.Size]byte]struct{}{}
 	p.byDuty, p.byHolder = map[string]int{}, map[poolHolder]int{}
 	p.gasByKind = map[hubtypes.ProtocolQuotaBucketKind]uint64{}
-	p.urgentByCustody = map[uint64]uint32{}
-	p.paidGas, p.paidBytes, p.paidTxs = 0, 0, 0
+	p.urgentByCustody, p.refusedUpkeep = map[uint64]uint32{}, map[string]int{}
+	p.paidGas, p.paidBytes, p.paidTxs, p.upkeepGas = 0, 0, 0, 0
 	for duty, failed := range p.failedDuties {
 		if height-failed >= poolDutyRetryInterval {
 			delete(p.failedDuties, duty)
@@ -245,6 +255,45 @@ func (p *txPolicyPool) admitQuota(ctx sdk.Context, kind hubtypes.ProtocolQuotaBu
 		p.byHolder[key]--
 		p.gasByKind[kind] -= gas
 	}), nil
+}
+
+// admitUpkeep books a message a node keeps its own standing with.
+func (p *txPolicyPool) admitUpkeep(ctx sdk.Context, holder string, gas uint64) (func(), error) {
+	key := poolHolder{kind: challengeQuota, holder: holder}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.startBlock(ctx.BlockHeight())
+	if p.byHolder[key] >= poolPerChallenger {
+		return nil, poolBusy("%d messages of this node for its own standing are waiting for a block", p.byHolder[key])
+	}
+	if gas > poolUpkeepGas-min(p.upkeepGas, poolUpkeepGas) {
+		return nil, poolBusy("transactions of this kind with %d gas are waiting for a block", p.upkeepGas)
+	}
+	p.upkeepGas += gas
+	p.byHolder[key]++
+	return p.undo(p.height, func() {
+		p.byHolder[key]--
+		p.upkeepGas -= gas
+	}), nil
+}
+
+// upkeepAllowed tells whether the node may have another message for its own standing looked at in
+// this block, and upkeepRefused notes one that had no effect. The signature is valid by then.
+func (p *txPolicyPool) upkeepAllowed(ctx sdk.Context, holder string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.startBlock(ctx.BlockHeight())
+	if refused := p.refusedUpkeep[holder]; refused >= poolRefusedUpkeep {
+		return poolBusy("%d messages of this node for its own standing had no effect", refused)
+	}
+	return nil
+}
+
+func (p *txPolicyPool) upkeepRefused(ctx sdk.Context, holder string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.startBlock(ctx.BlockHeight())
+	p.refusedUpkeep[holder]++
 }
 
 // admitUrgent books urgent operations of a custody account.

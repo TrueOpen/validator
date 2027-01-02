@@ -63,6 +63,19 @@
   wait. A refresh removes at most eight of them, and an admission reads one snapshot row
   instead of all of the pair. No new parameter and no state field. All validators change
   versions at the same height.
+- **Consensus-breaking: a GPU node renews and withdraws its model support, and a Checker
+  returns after a suspension, without a fee.** `MsgBatchConfirmModelSupport`,
+  `MsgWithdrawModelSupport` and `MsgReactivateVerifier` need no fee when the message is
+  alone in a transaction with at least 100,000 gas, concerns only the node itself and
+  would change something now: the renewal extends the support of a model, which the chain
+  takes once per epoch; the model is still declared; the suspension has run out. With the
+  transaction policy on, the three share an allowance of their own for each node. It has the
+  size, the refill and the largest transaction of `challenge_quota`, and neither takes from the
+  other. When it is used up the ordinary fee is due. A gateway sends batches from its own
+  allowance as before. A node's mempool holds at most 20,000,000 gas of these messages.
+  Declaring a model has a fee as before. No new parameter. While the policy is off, a chain
+  that lists `fee_bypass_type_urls` needs the first two in it, a node may request
+  1,000,000 gas at most, and `MsgReactivateVerifier` has a fee.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:
