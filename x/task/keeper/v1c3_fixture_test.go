@@ -202,7 +202,8 @@ var _ addresscodec.Codec = bech32codec.Bech32Codec{}
 
 // addRow gives the operator a bond row and a bond.
 func (f *v1C3Fixture) addRow(operator string, role hubtypes.ServiceRoleLockV1, bond uint64) {
-	f.c3.rows[operator] = hubtypes.ServiceBondState{OperatorAddress: operator, Status: hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE,
+	// REGISTERED is what the bond of a node that joined by message is and stays.
+	f.c3.rows[operator] = hubtypes.ServiceBondState{OperatorAddress: operator, Status: hubtypes.ServiceBondStatusRegistered,
 		RoleLock: role, BondVersion: 1}
 	f.bond(operator, bond)
 }

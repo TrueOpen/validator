@@ -32,8 +32,9 @@ func (c *v1Chain) bondStatus(operator realOperator) hubtypes.ServiceBondStatus {
 }
 
 // join registers a new node with the bond of its role and declares what it does, each
-// step by the message the node sends. The bond counts from the next epoch on.
-func (c *v1Chain) join(index int, role hubtypes.ServiceRoleLockV1, bond uint64) realOperator {
+// step by the message the node sends. The bond counts from the next epoch on. classFirst
+// has it declare its environment class before it locks its role.
+func (c *v1Chain) join(index int, role hubtypes.ServiceRoleLockV1, bond uint64, classFirst bool) realOperator {
 	t := c.t
 	t.Helper()
 	node := newRealOperator(index)
@@ -51,10 +52,18 @@ func (c *v1Chain) join(index int, role hubtypes.ServiceRoleLockV1, bond uint64) 
 	c.mustExec(&hubtypes.MsgStakeService{OperatorAddress: node.address, Action: hubtypes.ServiceStakeActionV1{Action: &hubtypes.ServiceStakeActionV1_Register{
 		Register: &hubtypes.RegisterServiceV1{ServicePubkey: pubkey, ServiceKeyProof: c.sign(node, digest), Amount: shared.NewAmount(bond)},
 	}}}, nil)
-	c.mustExec(&hubtypes.MsgSwitchServiceRoleLock{OperatorAddress: node.address, NewRole: role}, nil)
+	lock := func() {
+		c.mustExec(&hubtypes.MsgSwitchServiceRoleLock{OperatorAddress: node.address, NewRole: role}, nil)
+	}
+	if !classFirst {
+		lock()
+	}
 	worker := role == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER
 	c.mustExec(&hubtypes.MsgDeclareModelSupport{OperatorAddress: node.address, ModelId: c.modelID, InferenceCapability: worker, AuditCapability: !worker}, nil)
 	c.mustExec(&tasktypes.MsgDeclareOperatorEnvClass{OperatorAddress: node.address, EnvClassId: v1cEnv, ModelId: c.modelID}, nil)
+	if classFirst {
+		lock()
+	}
 	return node
 }
 
@@ -79,10 +88,11 @@ func TestV1ChainVerifiesItsFirstOrderWithNodesThatJoinedByMessage(t *testing.T) 
 	minimum, err := shared.ParseAmount(hubParams.Service.ServiceBondMinInitial)
 	require.NoError(t, err)
 
-	worker := c.join(600, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER, 0)
+	worker := c.join(600, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER, 0, false)
 	var verifiers []realOperator
+	// Four are needed: without those that declared their class first the pair is short.
 	for i := 0; i < 6; i++ {
-		verifiers = append(verifiers, c.join(610+i, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER, minimum))
+		verifiers = append(verifiers, c.join(610+i, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER, minimum, i%2 == 1))
 	}
 	joined := map[string]bool{}
 	for _, verifier := range verifiers {

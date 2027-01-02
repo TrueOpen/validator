@@ -233,7 +233,8 @@ func (k Keeper) VerifierReactivationDue(ctx context.Context, windows types.TaskS
 // SwitchServiceRoleLock sets the operator's one-way role. It is refused
 // while the operator has any open Worker or Verifier obligation (an active
 // task, an unsettled batch, a V1 audit or penalty, an open panel seat or a
-// suspension in force).
+// suspension in force), or while the pool of its environment class is full for a new
+// Verifier.
 func (m msgServer) SwitchServiceRoleLock(ctx context.Context, req *types.MsgSwitchServiceRoleLock) (*types.MsgSwitchServiceRoleLockResponse, error) {
 	if req == nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "request is required")
@@ -262,6 +263,15 @@ func (m msgServer) SwitchServiceRoleLock(ctx context.Context, req *types.MsgSwit
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "the operator has open obligations; settle them before switching role")
 	}
 	bond.RoleLock = req.NewRole
+	// The Task module keeps the Verifiers of each environment class. A class declared
+	// before the role counts from here on.
+	if hook, ok := m.k.workerSettlement.(interface {
+		V1ServiceRoleSwitched(ctx context.Context, operator string, role types.ServiceRoleLockV1) error
+	}); ok {
+		if err := hook.V1ServiceRoleSwitched(ctx, bond.OperatorAddress, req.NewRole); err != nil {
+			return nil, err
+		}
+	}
 	return &types.MsgSwitchServiceRoleLockResponse{}, m.k.WriteServiceBondValue(ctx, types.NewServiceBondKey(bond.OperatorAddress), bond)
 }
 

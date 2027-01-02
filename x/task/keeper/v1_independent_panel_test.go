@@ -3,6 +3,7 @@ package keeper
 import (
 	"testing"
 
+	"cosmossdk.io/collections"
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
@@ -133,6 +134,58 @@ func TestARegisteredBondHasASeat(t *testing.T) {
 		_, ok := f.keeper.v1VerifierEligible(f.ctx, check.hub, verifier, f.modelID, check.minBond, check.epoch, f.v1Params)
 		require.Equal(t, seat, ok, status.String())
 	}
+}
+
+// A Verifier is in the pool of its class whichever it did first, declare the class or lock
+// the role, and a node that turns Worker leaves the pool.
+func TestTheRoleLockMovesADeclaredNodeIntoThePoolOfItsClass(t *testing.T) {
+	const worker, verifier = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+	f := newV1C3Fixture(t)
+	f.independentOnly(t)
+	node := c3Addr(0xb1)
+	check := func(in bool) {
+		t.Helper()
+		pool, err := f.keeper.v1ClassPool(f.ctx, c3Env)
+		require.NoError(t, err)
+		if in {
+			require.Equal(t, []string{node}, pool)
+		} else {
+			require.Empty(t, pool)
+		}
+	}
+	switchRole := func(role hubtypes.ServiceRoleLockV1) {
+		t.Helper()
+		row := f.c3.rows[node]
+		row.RoleLock = role
+		f.c3.rows[node] = row
+		require.NoError(t, f.keeper.V1ServiceRoleSwitched(f.ctx, node, role))
+	}
+	f.addRow(node, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_UNSPECIFIED, 1_000)
+	require.NoError(t, f.keeper.V1ServiceRoleSwitched(f.ctx, node, verifier), "without a class there is nothing to join")
+	check(false)
+	f.declareEnv(t, node, c3Env)
+	check(false)
+	switchRole(verifier)
+	check(true)
+	require.NoError(t, f.keeper.V1ServiceRoleSwitched(f.ctx, node, verifier))
+	check(true)
+	switchRole(worker)
+	check(false)
+}
+
+// The lock of the Verifier role fails while the pool of the declared class is full: the node
+// hears of it.
+func TestTheRoleLockSaysThatThePoolIsFull(t *testing.T) {
+	f := newV1C3Fixture(t)
+	node := c3Addr(0xb1)
+	f.addRow(node, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_UNSPECIFIED, 1_000)
+	f.declareEnv(t, node, c3Env)
+	for i := 0; i < types.V1MaxVerifiersPerEnvClass; i++ {
+		raw := make([]byte, 20)
+		raw[0], raw[1] = 0xee, byte(i)
+		require.NoError(t, f.keeper.V1C3.EnvPool.Set(f.ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(c3Env)), types.AddrKey(raw))))
+	}
+	require.ErrorContains(t, f.keeper.V1ServiceRoleSwitched(f.ctx, node, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER), "holds at most")
 }
 
 // Identities that share an address are one entity: four of them that are two

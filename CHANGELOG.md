@@ -33,6 +33,10 @@
     The bond of an eligible Verifier is REGISTERED or ACTIVE, as for a Worker and a
     reference Verifier; it was ACTIVE only, which no message makes of a new one, so a
     chain whose nodes all joined by message could not take its first order.
+  - `MsgSwitchServiceRoleLock` puts a node that declared its environment class before it
+    locked the Verifier role into the pool of the class, and takes one that turns Worker
+    out. Until now only a declaration after the lock did, and the node was in no panel
+    without hearing of it. The lock fails while the pool is full.
     The chain counts them for every pair once in 64 blocks, and at the first order of
     a pair. A pair that falls below stops with `MODEL_ENV_UNCOVERED` and the events and
     the grace of a pair that lost its reference Verifiers, and resumes when it is back.

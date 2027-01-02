@@ -424,26 +424,6 @@ func (k Keeper) v1FinishDrawRounds(ctx context.Context, drawing []*v1DrawingRoun
 	return nil
 }
 
-// v1RunDrawRounds runs the rounds step on its own when tests invoke it
-// directly.
-func (k Keeper) v1RunDrawRounds(ctx context.Context, height uint64, draws *int) error {
-	drawing, params, err := k.v1PrepareDrawRounds(ctx, height)
-	if err != nil || len(drawing) == 0 {
-		return err
-	}
-	cursor, reads := 0, 0
-	for {
-		progressed, err := k.v1DrawRoundStep(ctx, drawing, &cursor, &reads, draws, height)
-		if err != nil {
-			return err
-		}
-		if !progressed {
-			break
-		}
-	}
-	return k.v1FinishDrawRounds(ctx, drawing, params, height)
-}
-
 // v1RoundTurn draws for one queued task, in a cache of its own: a failing task
 // is put off by v1C3RetryBlocks and keeps neither the round nor the block.
 func (k Keeper) v1RoundTurn(ctx context.Context, r *v1DrawingRound, key types.V1PanelQueueKey, draws *int, height uint64) error {

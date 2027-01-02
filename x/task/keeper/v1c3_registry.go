@@ -210,7 +210,8 @@ func (m msgServer) SetOperatorExemptValidators(ctx context.Context, req *types.M
 // DeclareOperatorEnvClass records a node's environment class. The class must
 // be allowed by the model named in the request (S1). A node locked to the
 // Verifier role joins the class's panel pool (at most
-// V1MaxVerifiersPerEnvClass operators); a node that changes class leaves the
+// V1MaxVerifiersPerEnvClass operators), and one that locks it later joins then
+// (V1ServiceRoleSwitched); a node that changes class leaves the
 // old pool. A node with open Worker obligations (an active task, an
 // unsettled batch, a V1 audit, a late submission) keeps its class: the class
 // of each task is frozen at dispatch, and this keeps the record the same as
@@ -286,28 +287,64 @@ func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDe
 	}
 	inPool := bond.RoleLock == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
 	if inPool {
-		key := collections.Join(types.Hash32Key(types.V1EnvClassHash(req.EnvClassId)), types.AddrKey(raw))
-		has, err := m.k.V1C3.EnvPool.Has(ctx, key)
-		if err != nil {
+		if err := m.k.v1JoinEnvPool(ctx, raw, req.EnvClassId); err != nil {
 			return nil, err
-		}
-		if !has {
-			count, err := m.k.v1EnvPoolCount(ctx, req.EnvClassId)
-			if err != nil {
-				return nil, err
-			}
-			if count >= types.V1MaxVerifiersPerEnvClass {
-				return nil, errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "the environment class pool holds at most %d Verifiers", types.V1MaxVerifiersPerEnvClass)
-			}
-			if err := m.k.V1C3.EnvPool.Set(ctx, key); err != nil {
-				return nil, err
-			}
 		}
 	}
 	if err := m.k.V1C3.EnvClass.Set(ctx, raw, types.OperatorEnvClassState{OperatorAddress: operator, EnvClassId: req.EnvClassId, DeclaredHeight: height, InPool: inPool}); err != nil {
 		return nil, err
 	}
 	return &types.MsgDeclareOperatorEnvClassResponse{}, nil
+}
+
+// v1JoinEnvPool puts a Verifier into the pool of its environment class. One that is in it
+// stays; a full pool takes nobody.
+func (k Keeper) v1JoinEnvPool(ctx context.Context, raw []byte, env string) error {
+	key := collections.Join(types.Hash32Key(types.V1EnvClassHash(env)), types.AddrKey(raw))
+	has, err := k.V1C3.EnvPool.Has(ctx, key)
+	if err != nil || has {
+		return err
+	}
+	count, err := k.v1EnvPoolCount(ctx, env)
+	if err != nil {
+		return err
+	}
+	if count >= types.V1MaxVerifiersPerEnvClass {
+		return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "the environment class pool holds at most %d Verifiers", types.V1MaxVerifiersPerEnvClass)
+	}
+	return k.V1C3.EnvPool.Set(ctx, key)
+}
+
+// V1ServiceRoleSwitched follows the role lock of a node that declared its environment
+// class: it joins the pool of the class as it becomes a Verifier and leaves it as it
+// becomes a Worker, as if it had declared the class after the switch. A node without a
+// class joins with its declaration.
+func (k Keeper) V1ServiceRoleSwitched(ctx context.Context, operator string, role hubtypes.ServiceRoleLockV1) error {
+	raw, err := k.addressCodec.StringToBytes(operator)
+	if err != nil {
+		return err
+	}
+	state, err := k.V1C3.EnvClass.Get(ctx, raw)
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	inPool := role == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+	if inPool == state.InPool {
+		return nil
+	}
+	if inPool {
+		err = k.v1JoinEnvPool(ctx, raw, state.EnvClassId)
+	} else {
+		err = k.V1C3.EnvPool.Remove(ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(state.EnvClassId)), types.AddrKey(raw)))
+	}
+	if err != nil {
+		return err
+	}
+	state.InPool = inPool
+	return k.V1C3.EnvClass.Set(ctx, raw, state)
 }
 
 func (k Keeper) v1EnvPoolCount(ctx context.Context, env string) (int, error) {
