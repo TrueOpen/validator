@@ -45,6 +45,7 @@ type c3Slash struct {
 func (s v1HubStub) V1VerifierBond(context.Context, string) (hubtypes.ServiceBondState, bool, error) {
 	return hubtypes.ServiceBondState{}, false, nil
 }
+func (s v1HubStub) V1VerifierOwnBond(context.Context, string) (uint64, error)      { return 0, nil }
 func (s v1HubStub) SuspendV1Verifier(context.Context, string, uint64) error        { return nil }
 func (s v1HubStub) LiftV1VerifierSuspension(context.Context, string, uint64) error { return nil }
 func (s v1HubStub) ApplyV1VerifierPenalty(context.Context, string, []byte, []byte, uint64, uint64) (uint64, bool, error) {
@@ -70,6 +71,10 @@ func (s c3HubStub) V1VerifierBond(_ context.Context, operator string) (hubtypes.
 		row.ActiveBond = s.st.c2.bonds[operator] - s.c3.bootstrap[operator]
 	}
 	return row, ok, nil
+}
+
+func (s c3HubStub) V1VerifierOwnBond(_ context.Context, operator string) (uint64, error) {
+	return s.st.c2.bonds[operator], nil
 }
 
 func (s c3HubStub) SuspendV1Verifier(_ context.Context, operator string, until uint64) error {
@@ -202,7 +207,8 @@ var _ addresscodec.Codec = bech32codec.Bech32Codec{}
 
 // addRow gives the operator a bond row and a bond.
 func (f *v1C3Fixture) addRow(operator string, role hubtypes.ServiceRoleLockV1, bond uint64) {
-	f.c3.rows[operator] = hubtypes.ServiceBondState{OperatorAddress: operator, Status: hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE,
+	// REGISTERED is what the bond of a node that joined by message is and stays.
+	f.c3.rows[operator] = hubtypes.ServiceBondState{OperatorAddress: operator, Status: hubtypes.ServiceBondStatusRegistered,
 		RoleLock: role, BondVersion: 1}
 	f.bond(operator, bond)
 }
@@ -354,14 +360,28 @@ func (f *v1C3Fixture) reveal(t *testing.T, operator string, r c3Result, height u
 	return err
 }
 
-// sampleAndLock samples the task at 13 (panel drawn in the draw block) and
-// locks its material at 15.
+// drawRound runs the draw round opened at lockHeight (beacons at lockHeight+2
+// and lockHeight+3 from distinct proposers) so a V1PanelDrawRuleRounds panel
+// is seated at lockHeight+3.
+func (f *v1C3Fixture) drawRound(t *testing.T, lockHeight uint64) {
+	t.Helper()
+	if f.panel(t).DrawRule != types.V1PanelDrawRuleRounds {
+		return
+	}
+	f.setBeacon(lockHeight+2, "valcons-a", bytes32(byte(lockHeight+2)))
+	f.setBeacon(lockHeight+3, "valcons-b", bytes32(byte(lockHeight+3)))
+	f.quietBlocks(t, lockHeight, lockHeight+3)
+}
+
+// sampleAndLock samples the task at 13, locks its material at 15, and seats
+// its panel (at 18 when drawn in rounds).
 func (f *v1C3Fixture) sampleAndLock(t *testing.T) {
 	t.Helper()
 	f.dispatch(t, 5)
 	f.sample(t)
 	f.compareLogprob()
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
+	f.drawRound(t, 15)
 }
 
 // compareLogprob makes the frozen profile compare the capped mean logprob

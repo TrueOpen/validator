@@ -389,7 +389,78 @@ func (k Keeper) v1PanelConclude(ctx context.Context, panel types.V1PanelAssignme
 	}); err != nil {
 		return err
 	}
-	return k.ApplyV1AuditConclusion(ctx, panel.TaskId, V1AuditOutcome{Conclusion: conclusion, VerifiedUnits: units, Fees: fees})
+	if err := k.ApplyV1AuditConclusion(ctx, panel.TaskId, V1AuditOutcome{Conclusion: conclusion, VerifiedUnits: units, Fees: fees}); err != nil {
+		return err
+	}
+	// When settlement is held for a missing billing check, OnAuditClosed waits
+	// for the hold to end (heldCheckerFees may still read the panel and its
+	// revealed votes). Release any in-flight slots, standing substitutes,
+	// queues and due entries now so the held panel takes no more work.
+	taskKey := types.NewTaskKey(panel.TaskId)
+	stillOpen, err := k.V1C3.Panel.Get(ctx, taskKey)
+	if errIsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return k.v1QuietenHeldPanel(ctx, taskKey, stillOpen)
+}
+
+func (k Keeper) v1QuietenHeldPanel(ctx context.Context, taskKey types.TaskKey, panel types.V1PanelAssignmentState) error {
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return err
+	}
+	params, _, err := k.v1C3TaskParams(ctx, taskKey)
+	if err != nil {
+		return err
+	}
+	votes, err := k.v1PanelVotes(ctx, panel.TaskId)
+	if err != nil {
+		return err
+	}
+	for _, vote := range votes {
+		if vote.HoldsInflight {
+			if err := k.v1ReleaseSeat(ctx, &vote); err != nil {
+				return err
+			}
+			if err := k.v1SetVote(ctx, vote); err != nil {
+				return err
+			}
+		}
+	}
+	for _, substitute := range v1PanelSubstitutes(panel) {
+		if err := k.v1UnindexSubstitute(ctx, panel.TaskId, substitute); err != nil {
+			return err
+		}
+	}
+	if err := k.V1C3.AssignQueue.Remove(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
+		return err
+	}
+	if err := k.v1RoundForget(ctx, panel); err != nil {
+		return err
+	}
+	oldDue := panel.NextDueHeight
+	if panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_REFERENCE || panel.ReferenceRequestedHeight != 0 {
+		backlog, err := k.v1Backlog(ctx, panel.ModelId, panel.RequiredEnvClassId)
+		if err != nil {
+			return err
+		}
+		if err := k.v1BacklogReferenceLeave(ctx, &backlog, true, params, height); err != nil {
+			return err
+		}
+		if err := k.v1SetBacklog(ctx, backlog); err != nil {
+			return err
+		}
+	}
+	panel.Stage = types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_MATERIAL
+	panel.AwaitingReferenceArb = false
+	panel.ReferenceRequestedHeight, panel.ReferenceArbDeadlineHeight, panel.NextDueHeight = 0, 0, 0
+	panel.QueuedHeight, panel.RetryAtHeight = 0, 0
+	panel.BackupReferenceVerifier, panel.BackupRefActivated = "", false
+	panel.BackupIndependentVerifiers, panel.BackupIndActivated = nil, nil
+	return k.v1SavePanel(ctx, panel, oldDue)
 }
 
 // v1VerifierFee is one seat or arbitration fee, paid to the operator's

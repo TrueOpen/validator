@@ -26,7 +26,7 @@ func dispatchBatchDependency(rejected map[string]uint64, order types.TaskOrderV3
 // wrote. It takes one of the rules that know such refusals, or a Worker that stopped its
 // orders; otherwise nothing is counted.
 func (k Keeper) refusalBehindRejected(ctx context.Context, entry *types.DispatchEntryV1, authority hubtypes.DispatchBuilderAuthority, params types.TaskParamsV1, height uint64, identity [32]byte) (refusal, err error) {
-	if !params.Dispatch.UnbondingClaimExclusionOn(height) && !params.Verification.TimeoutFaultsRecordedOnly() && !params.Verification.FreezeOn() && !k.stoppedByItself(ctx, entry) {
+	if !params.Dispatch.UnbondingClaimExclusionOn(height) && !params.Verification.TimeoutFaultsRecordedOnly() && !params.Verification.FreezeOn() && !linkedRefusalOn(params) && !k.stoppedByItself(ctx, entry) {
 		return nil, nil
 	}
 	_, _, _, err = k.planDispatchRecord(ctx, entry, authority, params, height, identity, true)
@@ -36,6 +36,9 @@ func (k Keeper) refusalBehindRejected(ctx context.Context, entry *types.Dispatch
 			return nil, keyErr
 		}
 		_, err = k.watchDispatch(ctx, worker, entry.WinnerTicket.Target.OperatorAddress, params)
+	}
+	if err == nil && linkedRefusalOn(params) {
+		return k.linkedBehindRejected(ctx, entry, params, height)
 	}
 	if err == nil || excludedWithoutFault(err) {
 		return err, nil
@@ -60,11 +63,11 @@ func (k Keeper) stoppedByItself(ctx context.Context, entry *types.DispatchEntryV
 	return found && pausedByItself(bond)
 }
 
-// excludedWithoutFault reports a refusal for a stop of the Worker, its own unbonding or
-// the orders it has open during a freeze.
+// excludedWithoutFault reports a refusal for a stop of the Worker, its own unbonding,
+// the orders it has open during a freeze or its link to the Verifiers of the pair.
 func excludedWithoutFault(err error) bool {
 	var limit *freezeLimitError
-	if errors.As(err, &limit) {
+	if errors.As(err, &limit) || refusedForLink(err) {
 		return true
 	}
 	var ineligible *dispatchWinnerIneligibleError

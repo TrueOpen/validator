@@ -70,7 +70,25 @@ func (h *feeExemptTestHub) V1FeeExemptCortexRole(ctx context.Context, serviceAdd
 	return role, ok
 }
 
+// ModelSupportRenewalDue: the test takes a message with one confirmation for a renewal that is due.
+func (h *feeExemptTestHub) ModelSupportRenewalDue(_ context.Context, msg *hubtypes.MsgBatchConfirmModelSupport) bool {
+	return len(msg.Confirmations) == 1
+}
+
+// ModelSupportWithdrawalDue: the test takes a withdrawal that names a model for one that is due.
+func (h *feeExemptTestHub) ModelSupportWithdrawalDue(_ context.Context, _ hubtypes.TaskSafetyWindowProvider, msg *hubtypes.MsgWithdrawModelSupport) bool {
+	return len(msg.ModelId) != 0
+}
+
+func (h *feeExemptTestHub) VerifierReactivationDue(context.Context, hubtypes.TaskSafetyWindowProvider, *hubtypes.MsgReactivateVerifier) bool {
+	return true
+}
+
 type feeExemptTestBuilders map[string]bool
+
+func (b feeExemptTestBuilders) GetTaskSafetyWindows(context.Context) (hubtypes.TaskSafetyWindows, error) {
+	return hubtypes.TaskSafetyWindows{}, nil
+}
 
 func (b feeExemptTestBuilders) IsActiveTaskBuilderService(ctx context.Context, submitter string) bool {
 	sdk.UnwrapSDKContext(ctx).GasMeter().ConsumeGas(feeExemptTestReadGas, "builder")
@@ -183,7 +201,13 @@ func sdkFeeCheck(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error)
 }
 
 func (f *feeExemptFixture) run(ctx sdk.Context, tx sdk.Tx, simulate bool) error {
-	_, err := f.dec.AnteHandle(ctx, tx, simulate, sdkFeeCheck)
+	_, err := f.dec.AnteHandle(ctx, tx, simulate, func(ctx sdk.Context, tx sdk.Tx, simulate bool) (sdk.Context, error) {
+		if ctx, err := sdkFeeCheck(ctx, tx, simulate); err != nil {
+			return ctx, err
+		}
+		pool := newTxPolicyPool(nil, nil, nil) // no limit here
+		return upkeepDecorator{pool: pool}.AnteHandle(ctx, tx, simulate, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) { return ctx, nil })
+	})
 	return err
 }
 
@@ -284,6 +308,41 @@ func TestV1FeeExemptionProtocolTransactionsPayNothing(t *testing.T) {
 		"another role":    zeroFeeTx(f.verifier, 300_000, stop),
 	} {
 		require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+	}
+	// The renewal of model support is free for either role of a node.
+	for _, node := range [][]byte{f.worker, f.verifier} {
+		address, err := feeExemptTestCodec.BytesToString(node)
+		require.NoError(t, err)
+		renewal := &hubtypes.MsgBatchConfirmModelSupport{SubmitterAddress: address, Confirmations: []hubtypes.ModelSupportConfirmationV1{{SupportedModels: make([][]byte, 1)}}}
+		require.NoError(t, f.run(ctx, zeroFeeTx(node, 300_000, renewal), false))
+		require.NoError(t, f.run(ctx, zeroFeeTx(node, 450_000, renewal), false))
+		for name, tx := range map[string]feeExemptTestTx{
+			"not due":      zeroFeeTx(node, 300_000, &hubtypes.MsgBatchConfirmModelSupport{SubmitterAddress: address}),
+			"two renewals": zeroFeeTx(node, 300_000, renewal, renewal),
+			"too few gas":  zeroFeeTx(node, minFreeClaimGas-1, renewal),
+			"too much gas": zeroFeeTx(node, 1_000_001, renewal),
+			"another role": zeroFeeTx(f.builder, 300_000, renewal),
+			"no role":      zeroFeeTx(f.stranger, 300_000, renewal),
+		} {
+			require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+		}
+	}
+	// So is the withdrawal of model support.
+	for _, node := range [][]byte{f.worker, f.verifier} {
+		address, err := feeExemptTestCodec.BytesToString(node)
+		require.NoError(t, err)
+		withdrawal := &hubtypes.MsgWithdrawModelSupport{SubmitterAddress: address, OperatorAddress: address, ModelId: make([]byte, 32)}
+		require.NoError(t, f.run(ctx, zeroFeeTx(node, 300_000, withdrawal), false))
+		for name, tx := range map[string]feeExemptTestTx{
+			"not due":         zeroFeeTx(node, 300_000, &hubtypes.MsgWithdrawModelSupport{SubmitterAddress: address, OperatorAddress: address}),
+			"two withdrawals": zeroFeeTx(node, 300_000, withdrawal, withdrawal),
+			"too few gas":     zeroFeeTx(node, minFreeClaimGas-1, withdrawal),
+			"too much gas":    zeroFeeTx(node, 1_000_001, withdrawal),
+			"another role":    zeroFeeTx(f.builder, 300_000, withdrawal),
+			"no role":         zeroFeeTx(f.stranger, 300_000, withdrawal),
+		} {
+			require.ErrorIs(t, f.run(ctx, tx, false), sdkerrors.ErrInsufficientFee, name)
+		}
 	}
 	// The Worker/Builder message admits either role.
 	infer := func(signer []byte) sdk.Msg {

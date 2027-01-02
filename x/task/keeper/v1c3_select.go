@@ -75,6 +75,11 @@ func (k Keeper) v1PanelOnSampled(ctx context.Context, meta types.TaskAuditMetaSt
 	if err := k.v1SetBacklog(ctx, backlog); err != nil {
 		return err
 	}
+	if !params.Verification.ForceReferenceMajority {
+		// The parameters frozen for the task decide, not those current now.
+		panel.DrawRule = types.V1PanelDrawRuleRounds
+		return k.v1RoundOnSampled(ctx, taskKey, panel, params, height)
+	}
 	if err := k.V1C3.AssignQueue.Set(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
 		return err
 	}
@@ -183,7 +188,8 @@ func v1VerifierCapacity(bond hubtypes.ServiceBondState, exists bool, params type
 }
 
 // v1VerifierEligible checks one independent Verifier of the pool against the
-// task's model: an active bond of at least the Hub's minimum, the VERIFIER
+// task's model: a live bond (REGISTERED, as it is from the registration on, or
+// ACTIVE) of its own of at least the Hub's minimum, the VERIFIER
 // role, neither paused (by itself or after faults) nor suspended, neither jailed nor tombstoned, an
 // active service key, the model's verification (or effective audit)
 // capability with fresh support, and separation from block production
@@ -193,7 +199,7 @@ func (k Keeper) v1VerifierEligible(ctx context.Context, hub V1PanelHubKeeper, op
 	minBond uint64, epoch uint64, params types.TaskParamsV1,
 ) (v1Candidate, bool) {
 	bond, exists, err := hub.V1VerifierBond(ctx, operator)
-	if err != nil || !exists || bond.Status != hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE ||
+	if err != nil || !exists || !hubtypes.IsLiveServiceBondStatus(bond.Status) ||
 		bond.RoleLock != hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER ||
 		bond.VerifierPaused || bond.VerifierAutoSuspended || bond.EffectiveActiveBond == 0 || bond.EffectiveActiveBond < minBond {
 		return v1Candidate{}, false
@@ -315,24 +321,87 @@ func v1PoolSnapshotKey(modelID []byte, env string, height uint64) collections.Tr
 	return collections.Join3(types.Hash32Key(modelID), types.Hash32Key(types.V1EnvClassHash(env)), height)
 }
 
-// v1PoolSnapshotHeights lists the heights of a pair's pool snapshots in
-// ascending order (keys only; a pair holds a handful).
-func (k Keeper) v1PoolSnapshotHeights(ctx context.Context, modelID []byte, env string) ([]uint64, error) {
-	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, collections.NewSuperPrefixedTripleRange[types.Hash32Key, types.Hash32Key, uint64](
-		types.Hash32Key(modelID), types.Hash32Key(types.V1EnvClassHash(env))))
+// v1PoolSnapshotRange covers a pair's pool snapshots up to a height.
+func v1PoolSnapshotRange(modelID []byte, env string, to uint64) *collections.Range[collections.Triple[types.Hash32Key, types.Hash32Key, uint64]] {
+	return new(collections.Range[collections.Triple[types.Hash32Key, types.Hash32Key, uint64]]).
+		StartInclusive(v1PoolSnapshotKey(modelID, env, 0)).EndInclusive(v1PoolSnapshotKey(modelID, env, to))
+}
+
+// v1PoolSnapshotLatest is the height of the pair's latest pool snapshot at or below a
+// height. It reads one row, however many the pair holds.
+func (k Keeper) v1PoolSnapshotLatest(ctx context.Context, modelID []byte, env string, at uint64) (uint64, bool, error) {
+	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, v1PoolSnapshotRange(modelID, env, at).Descending())
 	if err != nil {
-		return nil, err
+		return 0, false, err
 	}
 	defer iter.Close()
+	if !iter.Valid() {
+		return 0, false, nil
+	}
+	key, err := iter.Key()
+	return key.K3(), err == nil, err
+}
+
+// v1PrunePoolSnapshots removes the pair's superseded pool snapshots that no task can
+// need any more, oldest first, at most V1PoolSnapshotPrunePerRefresh of them. A task is
+// sampled within V1PoolSnapshotRetainBlocks of its anchor. The panel queue holds the
+// tasks without seats in the order they were sampled, so the first of them, or height if
+// there is none, bounds the anchors that are still to be drawn. This holds for however
+// long a task waits: for its material, for free seats or through an outage.
+func (k Keeper) v1PrunePoolSnapshots(ctx context.Context, modelID []byte, env string, retain, height uint64) error {
+	sampled := height
+	pair := types.NewV1PanelQueueKey(types.V1PanelAssignmentState{ModelId: modelID, RequiredEnvClassId: env}).K1()
+	if first, found, err := k.v1QueueNext(ctx, pair, nil, height); err != nil {
+		return err
+	} else if found {
+		sampled = first.K2()
+	}
+	if first, found, err := k.v1UnseatedFirst(ctx, pair); err != nil {
+		return err
+	} else if found && first.K2() < sampled {
+		sampled = first.K2()
+	}
+	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, v1PoolSnapshotRange(modelID, env, height))
+	if err != nil {
+		return err
+	}
 	var heights []uint64
-	for ; iter.Valid(); iter.Next() {
+	for ; iter.Valid() && len(heights) <= types.V1PoolSnapshotPrunePerRefresh; iter.Next() {
 		key, err := iter.Key()
 		if err != nil {
-			return nil, err
+			_ = iter.Close()
+			return err
 		}
 		heights = append(heights, key.K3())
+		if key.K3()+retain > sampled {
+			break
+		}
 	}
-	return heights, nil
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	for i := 1; i < len(heights) && heights[i]+retain <= sampled; i++ {
+		if err := k.V1C3.PoolSnapshot.Remove(ctx, v1PoolSnapshotKey(modelID, env, heights[i-1])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// v1LatestPoolSnapshot is the newest pool snapshot of a pair, found by one seek
+// from the end.
+func (k Keeper) v1LatestPoolSnapshot(ctx context.Context, modelID []byte, env string) (types.V1PoolSnapshotState, bool, error) {
+	iter, err := k.V1C3.PoolSnapshot.Iterate(ctx, collections.NewSuperPrefixedTripleRangeReversed[types.Hash32Key, types.Hash32Key, uint64](
+		types.Hash32Key(modelID), types.Hash32Key(types.V1EnvClassHash(env))))
+	if err != nil {
+		return types.V1PoolSnapshotState{}, false, err
+	}
+	defer iter.Close()
+	if !iter.Valid() {
+		return types.V1PoolSnapshotState{}, false, nil
+	}
+	snapshot, err := iter.Value()
+	return snapshot, err == nil, err
 }
 
 // v1RefreshPoolSnapshot takes a pool snapshot of (model, environment class)
@@ -341,25 +410,47 @@ func (k Keeper) v1PoolSnapshotHeights(ctx context.Context, modelID []byte, env s
 // the tasks dispatched after it. A snapshot lists every operator of the
 // class pool (at most V1MaxVerifiersPerEnvClass) that is an eligible
 // independent Verifier of the model now, with its address set, cap and idle
-// state. Superseded snapshots older than V1PoolSnapshotRetainBlocks are
-// pruned.
+// state. Superseded snapshots that no task can need any more are pruned
+// (v1PrunePoolSnapshots).
 func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) error {
-	heights, err := k.v1PoolSnapshotHeights(ctx, modelID, env)
+	due, err := k.v1PoolSnapshotDue(ctx, modelID, env, height)
+	if err != nil || !due {
+		return err
+	}
+	snapshot, err := k.v1PoolSnapshotAt(ctx, modelID, env, params, height)
 	if err != nil {
 		return err
 	}
-	if n := len(heights); n > 0 && height < heights[n-1]+types.V1PoolSnapshotIntervalBlocks {
-		return nil
+	if err := k.V1C3.PoolSnapshot.Set(ctx, v1PoolSnapshotKey(modelID, env, height), snapshot); err != nil {
+		return err
 	}
+	return k.v1PrunePoolSnapshots(ctx, modelID, env, params.Verification.V1PoolSnapshotRetainBlocks(), height)
+}
+
+// v1PoolSnapshotDue reports whether the admission of a dispatch record at height
+// takes a new pool snapshot of the pair: it has none, or its latest one is
+// V1PoolSnapshotIntervalBlocks old or older.
+func (k Keeper) v1PoolSnapshotDue(ctx context.Context, modelID []byte, env string, height uint64) (bool, error) {
+	latest, found, err := k.v1PoolSnapshotLatest(ctx, modelID, env, height)
+	if err != nil {
+		return false, err
+	}
+	return !found || height >= latest+types.V1PoolSnapshotIntervalBlocks, nil
+}
+
+// v1PoolSnapshotAt is the pool snapshot of the pair as of height. It only reads:
+// v1RefreshPoolSnapshot stores it, and Query/V1VerifierCover judges a Worker by it
+// when the stored one is due.
+func (k Keeper) v1PoolSnapshotAt(ctx context.Context, modelID []byte, env string, params types.TaskParamsV1, height uint64) (types.V1PoolSnapshotState, error) {
+	snapshot := types.V1PoolSnapshotState{ModelId: v1CloneBytes(modelID), EnvClassId: env, Height: height}
 	check, err := k.v1PoolEligibilityAt(ctx, height)
 	if err != nil {
-		return err
+		return snapshot, err
 	}
 	operators, err := k.v1ClassPool(ctx, env)
 	if err != nil {
-		return err
+		return snapshot, err
 	}
-	snapshot := types.V1PoolSnapshotState{ModelId: v1CloneBytes(modelID), EnvClassId: env, Height: height}
 	for _, operator := range operators {
 		if raw, err := k.addressCodec.StringToBytes(operator); err == nil {
 			if isRef, _ := k.V1C3.Reference.Has(ctx, raw); isRef {
@@ -374,23 +465,7 @@ func (k Keeper) v1RefreshPoolSnapshot(ctx context.Context, modelID []byte, env s
 			OperatorAddress: operator, Addresses: candidate.addresses, Capacity: candidate.capacity, Idle: candidate.idle,
 		})
 	}
-	if err := k.V1C3.PoolSnapshot.Set(ctx, v1PoolSnapshotKey(modelID, env, height), snapshot); err != nil {
-		return err
-	}
-	retain := params.Verification.V1PoolSnapshotRetainBlocks()
-	for i, at := range heights {
-		successor := height
-		if i+1 < len(heights) {
-			successor = heights[i+1]
-		}
-		if successor+retain > height {
-			break
-		}
-		if err := k.V1C3.PoolSnapshot.Remove(ctx, v1PoolSnapshotKey(modelID, env, at)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return snapshot, nil
 }
 
 // v1ClassPool lists the operators of an environment class, at most
@@ -419,17 +494,12 @@ func (k Keeper) v1ClassPool(ctx context.Context, env string) ([]string, error) {
 // v1PoolSnapshotFor returns the latest pool snapshot of the pair at or below
 // anchor, if one is kept.
 func (k Keeper) v1PoolSnapshotFor(ctx context.Context, modelID []byte, env string, anchor uint64) (types.V1PoolSnapshotState, bool, error) {
-	heights, err := k.v1PoolSnapshotHeights(ctx, modelID, env)
-	if err != nil {
+	at, found, err := k.v1PoolSnapshotLatest(ctx, modelID, env, anchor)
+	if err != nil || !found {
 		return types.V1PoolSnapshotState{}, false, err
 	}
-	for i := len(heights) - 1; i >= 0; i-- {
-		if heights[i] <= anchor {
-			snapshot, err := k.V1C3.PoolSnapshot.Get(ctx, v1PoolSnapshotKey(modelID, env, heights[i]))
-			return snapshot, err == nil, err
-		}
-	}
-	return types.V1PoolSnapshotState{}, false, nil
+	snapshot, err := k.V1C3.PoolSnapshot.Get(ctx, v1PoolSnapshotKey(modelID, env, at))
+	return snapshot, err == nil, err
 }
 
 // v1BuildPool is the panel pool of a task (H2): the entities of the latest
@@ -792,13 +862,19 @@ type v1PanelPlan struct {
 	noPanel bool
 }
 
-// v1PlanPanel applies §3.1 第 3 条 to the live entities (alive reports a
-// snapshot candidate live at the draw):
+// v1PlanPanel applies §3.1 第 3 条 to the entities of the pool. alive reports
+// a snapshot candidate that is an eligible Verifier with a free slot at the
+// draw, eligible one that is an eligible Verifier, free or not. An entity is
+// eligible (M_eligible) if one of its nodes is, and free (M_avail) if one of
+// them is alive.
 //
-//	A: only with force_reference_majority off (M4): M_avail >=
-//	   min_independent_verifiers_pure and M_avail * 10000 >= M_total *
-//	   min_avail_entity_share_bps_pure -> 3 primaries and
-//	   backup_verifier_count substitutes, one node per entity;
+//	A: only with force_reference_majority off: M_eligible >=
+//	   min_independent_verifiers_pure, M_avail >= 3 and M_avail * 10000 >=
+//	   M_eligible * min_avail_entity_share_bps_pure -> 3 primaries, the first
+//	   free entities of the ranking, and backup_verifier_count substitutes,
+//	   the next eligible ones, one node per entity. A substitute need not be
+//	   free: it is woken only if a seat falls empty, and is passed over if it
+//	   is full then;
 //	B: otherwise, with M_avail >= 1 and two idle references -> 2 references
 //	   and 1 independent, a reference and an independent substitute; with
 //	   M_avail == 0 and three idle references -> 3 references. References make
@@ -808,20 +884,13 @@ type v1PanelPlan struct {
 // A reference substitute need not be idle: it is woken only if a seat falls
 // empty, and a full reference group must not cost the panel its substitutes.
 //
-// With force_reference_majority on (the default; it stays on until the
-// persistent entity graph is in place) only the first two live entities of
-// the ranking are checked.
-func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive func(v1Candidate) bool) v1PanelPlan {
+// With force_reference_majority on (the recommended value) only the first two
+// live entities of the ranking are checked.
+func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive, eligible func(v1Candidate) bool) v1PanelPlan {
 	v := params.Verification
 	ranked := v1RankEntities(pool.entities, seed)
 	if !v.ForceReferenceMajority {
-		want := types.V1PanelPrimarySeats + int(v.BackupVerifierCount)
-		picked, idle := v1PickEntities(ranked, seed, want, true, alive)
-		total := uint64(len(pool.entities))
-		if uint64(idle) >= uint64(v.MinIndependentVerifiersPure) && idle >= types.V1PanelPrimarySeats &&
-			uint64(idle)*uint64(types.BasisPointsMaximum) >= total*uint64(v.MinAvailEntityShareBpsPure) {
-			plan := v1PanelPlan{primaries: picked[:types.V1PanelPrimarySeats], primaryRef: []bool{false, false, false}}
-			plan.backups = append([]string(nil), picked[types.V1PanelPrimarySeats:]...)
+		if plan, ok := v1PlanPurePanel(ranked, params, seed, alive, eligible); ok {
 			return plan
 		}
 	}
@@ -851,6 +920,42 @@ func v1PlanPanel(pool v1Pool, params types.TaskParamsV1, seed []byte, alive func
 		}
 	}
 	return plan
+}
+
+// v1PlanPurePanel is case A of v1PlanPanel over the ranked entities.
+func v1PlanPurePanel(ranked []v1Entity, params types.TaskParamsV1, seed []byte, alive, eligible func(v1Candidate) bool) (v1PanelPlan, bool) {
+	v := params.Verification
+	plan := v1PanelPlan{primaryRef: []bool{false, false, false}}
+	// The entities that hold no seat, in the order of the ranking, each with
+	// the node that would stand in for it.
+	var standing []string
+	qualified, free := 0, 0
+	for _, entity := range ranked {
+		seat := v1PickNode(entity, seed, alive)
+		if seat != "" {
+			free++
+			qualified++
+			if len(plan.primaries) < types.V1PanelPrimarySeats {
+				plan.primaries = append(plan.primaries, seat)
+				continue
+			}
+			standing = append(standing, seat)
+			continue
+		}
+		if substitute := v1PickNode(entity, seed, eligible); substitute != "" {
+			qualified++
+			standing = append(standing, substitute)
+		}
+	}
+	if uint64(qualified) < uint64(v.MinIndependentVerifiersPure) || free < types.V1PanelPrimarySeats ||
+		uint64(free)*uint64(types.BasisPointsMaximum) < uint64(qualified)*uint64(v.MinAvailEntityShareBpsPure) {
+		return v1PanelPlan{}, false
+	}
+	if len(standing) > int(v.BackupVerifierCount) {
+		standing = standing[:v.BackupVerifierCount]
+	}
+	plan.backups = standing
+	return plan, true
 }
 
 // v1Without returns the operators that are not among drawn, in order.
@@ -901,7 +1006,11 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 		return err
 	}
 	alive := func(candidate v1Candidate) bool { return k.v1NodeAlive(ctx, check, candidate, panel.ModelId, params) }
-	plan := v1PlanPanel(pool, params, meta.DrawSeed, alive)
+	eligible := func(candidate v1Candidate) bool {
+		_, ok := k.v1VerifierEligible(ctx, check.hub, candidate.operator, panel.ModelId, check.minBond, check.epoch, params)
+		return ok
+	}
+	plan := v1PlanPanel(pool, params, meta.DrawSeed, alive, eligible)
 	if plan.noPanel {
 		return k.v1PanelWait(ctx, taskKey, panel, params, height)
 	}
@@ -912,6 +1021,17 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 	if err := k.v1PanelWaitOver(ctx, &panel, params, height); err != nil {
 		return err
 	}
+	return k.v1SeatPanel(ctx, taskKey, panel, plan, params, height, oldDue, 0)
+}
+
+// v1SeatPanel gives a task the panel of a plan: it opens the seats, binds the
+// substitutes and, when the material is locked already, opens the verify
+// window or the wait for the step seed. oldDue is the panel's due height
+// before the draw; roundAnchor is the anchor of the draw round, 0 for a panel
+// drawn in the block that sampled its task.
+func (k Keeper) v1SeatPanel(ctx context.Context, taskKey types.TaskKey, panel types.V1PanelAssignmentState, plan v1PanelPlan,
+	params types.TaskParamsV1, height, oldDue, roundAnchor uint64,
+) error {
 	panel.PrimaryVerifiers, panel.PrimaryIsReference = plan.primaries, plan.primaryRef
 	panel.SeatOccupants = append([]string(nil), plan.primaries...)
 	panel.SeatIsReference = append([]bool(nil), plan.primaryRef...)
@@ -932,7 +1052,7 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 	}
 	if err := emitTypedEvent(ctx, &types.EventV1PanelAssigned{TaskId: v1CloneBytes(panel.TaskId), Worker: panel.Worker,
 		EnvClassId: panel.RequiredEnvClassId, PrimaryVerifiers: append([]string(nil), plan.primaries...),
-		IsReferenceMajority: plan.refMajority}); err != nil {
+		IsReferenceMajority: plan.refMajority, DrawCount: panel.DrawCount, RoundAnchorHeight: roundAnchor}); err != nil {
 		return err
 	}
 	if lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey); err == nil && lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED {
@@ -942,6 +1062,9 @@ func (k Keeper) v1PanelAssign(ctx context.Context, taskKey types.TaskKey, height
 			return errorsmod.Wrap(types.ErrInvariantBroken, "verify window overflows")
 		}
 		panel.MaterialLockedHeight = height
+		if panel.DrawRule == types.V1PanelDrawRuleRounds && lock.LockedHeight != 0 {
+			panel.MaterialLockedHeight = lock.LockedHeight
+		}
 		v1AnchorStepSeed(&panel, height)
 		if v1StepSeedPending(panel) {
 			// The commit window opens with the step seed (v1PanelSeedDue).

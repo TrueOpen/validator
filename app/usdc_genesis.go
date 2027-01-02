@@ -24,6 +24,22 @@ import (
 // 5, in uusdc. The amounts are proposals. A mainnet genesis may have others.
 var proposedWorkerBonds = [mainnetWorkerTiers]uint64{114_285_715, 171_428_572, 238_095_239, 285_714_286, 285_714_286}
 
+// proposedBacklogPauseFloor is the number of tasks waiting for free seats at which a
+// (model, environment class) stops taking orders, while the slots of its Verifiers are
+// fewer. A task waits at most verification.reference_window_blocks for its seats. The
+// floor goes with that window: the floor times the blocks one order of the slowest model
+// takes is within it, so the last task of a full queue has its turn in time. It is one
+// number for every model.
+//
+// proposedSlowestBlocksPerOrder is that time for video, the slowest model. It is an
+// estimate from the measured time of one check, with one check at a time on a card; no
+// load test has measured it. With other numbers of Verifiers or slots it has to be worked
+// out again. The amounts are proposals. A mainnet genesis may have others.
+const (
+	proposedBacklogPauseFloor     = uint32(500)
+	proposedSlowestBlocksPerOrder = uint64(77)
+)
+
 // proposedEconomics are the values an upgrade puts in force. The amounts, in uusdc, are
 // proposals and still need a decision.
 func proposedEconomics() hubtypes.EconomicsParamsV1 {
@@ -71,8 +87,9 @@ func MainnetTaskParams(params tasktypes.TaskParamsV1) tasktypes.TaskParamsV1 {
 	verification.BatchPublicationWindowBlocks, verification.ProbeRefusalWindowBlocks = mainnetDayBlocks, mainnetDayBlocks
 	verification.CheatRollingWindowBlocks, verification.GrayWatchBlocks, verification.VerifierMissWindowBlocks = mainnetMonthBlocks, mainnetMonthBlocks, mainnetMonthBlocks
 	verification.VerifierWrongVoteWindowBlocks = mainnetWrongVoteWindowBlocks
-	verification.ReferenceWindowBlocks, verification.MinRefBacklogPauseFloor = mainnetReferenceWindowBlocks, 8
+	verification.ReferenceWindowBlocks, verification.MinRefBacklogPauseFloor = mainnetReferenceWindowBlocks, proposedBacklogPauseFloor
 	verification.MaxAuditLifecycleBlocks = mainnetAuditLifecycleBlocks
+	params.Cleanup.TaskTerminalSummaryRetentionBlocks = max(params.Cleanup.TaskTerminalSummaryRetentionBlocks, mainnetSummaryRetentionBlocks)
 	if verification.RecheckOn() {
 		// An order can be rechecked as long as its batch may be unpaid.
 		verification.RecheckMaxOrderAgeBlocks = mainnetMinSettlementBlocks + mainnetDayBlocks + mainnetAuditLifecycleBlocks

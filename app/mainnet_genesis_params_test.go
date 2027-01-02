@@ -108,7 +108,8 @@ func setWindows(task *tasktypes.GenesisState) {
 	v.BatchPublicationWindowBlocks, v.ProbeRefusalWindowBlocks = 259_200, 259_200
 	v.CheatRollingWindowBlocks, v.GrayWatchBlocks, v.VerifierMissWindowBlocks = 7_776_000, 7_776_000, 7_776_000
 	v.VerifierWrongVoteWindowBlocks = 23_328_000
-	v.ReferenceWindowBlocks, v.MaxAuditLifecycleBlocks, v.RecheckHoldMaxBlocks, v.RecheckMaxOrderAgeBlocks = 2_400, 200_000, 200_000, 675_200
+	v.ReferenceWindowBlocks, v.MaxAuditLifecycleBlocks, v.RecheckHoldMaxBlocks, v.RecheckMaxOrderAgeBlocks = 76_000, 275_000, 275_000, 750_200
+	task.Params.Cleanup.TaskTerminalSummaryRetentionBlocks = 300_000
 }
 
 func (g mainnetGenesis) sections(cdc codec.JSONCodec) map[string]json.RawMessage {
@@ -577,7 +578,23 @@ func TestMainnetWindowsAreNotTooShort(t *testing.T) {
 	require.NoError(t, MainnetFreezeParams(params).Validate())
 	require.NoError(t, checkMainnetTaskParams(MainnetFreezeParams(params)))
 	v := params.Verification
-	require.Equal(t, []uint64{675_200, 200_000, 200_000, 2_400}, []uint64{v.RecheckMaxOrderAgeBlocks, v.RecheckHoldMaxBlocks, v.MaxAuditLifecycleBlocks, v.ReferenceWindowBlocks})
+	require.Equal(t, []uint64{750_200, 275_000, 275_000, 76_000}, []uint64{v.RecheckMaxOrderAgeBlocks, v.RecheckHoldMaxBlocks, v.MaxAuditLifecycleBlocks, v.ReferenceWindowBlocks})
+	require.Equal(t, uint64(300_000), params.Cleanup.TaskTerminalSummaryRetentionBlocks)
+	// The wait for seats is part of the longest audit: the cap covers it, with the
+	// commit window that material locked by the Worker adds.
+	floor, ok := v.V1AuditLifecycleFloor()
+	require.True(t, ok)
+	require.LessOrEqual(t, floor+v.PrimaryCommitWindowBlocks, v.MaxAuditLifecycleBlocks)
+	// The values before the wait was made longer do not hold it.
+	short := params
+	short.Verification.MaxAuditLifecycleBlocks = 200_000
+	require.Error(t, short.Validate(), "a cap of 200,000 blocks is below the longest audit")
+	short = params
+	short.Cleanup.TaskTerminalSummaryRetentionBlocks = 259_200
+	require.Error(t, short.Validate(), "a summary kept for 259,200 blocks is gone before the longest audit ends")
+	short = params
+	short.Verification.RecheckHoldMaxBlocks = 200_000
+	require.Error(t, short.Validate(), "a recheck may hold an order for a whole audit")
 	for name, field := range map[string]func(*tasktypes.TaskParamsV1) *uint64{
 		"max_evidence_retention_blocks":     func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Evidence.MaxEvidenceRetentionBlocks },
 		"batch_publication_window_blocks":   func(p *tasktypes.TaskParamsV1) *uint64 { return &p.Verification.BatchPublicationWindowBlocks },

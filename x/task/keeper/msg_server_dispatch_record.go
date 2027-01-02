@@ -138,6 +138,14 @@ func (m msgServer) RecordDispatch(ctx context.Context, req *types.MsgRecordDispa
 					return nil, err
 				}
 			}
+			// The chain takes no order of a Worker that is linked to the Verifiers of the
+			// pair: the receipt says so, and no more than that.
+			if branch, ok := entry.Entry.(*types.DispatchRecordEntryV1_Dispatch); ok && refusedForLink(refusal) {
+				if _, _, err := m.k.excludeDispatchTicket(sdk.WrapSDKContext(batchCtx), branch.Dispatch,
+					types.DispatchWinnerIneligibleReasonV1_DISPATCH_WINNER_INELIGIBLE_REASON_V1_PAUSED, height); err != nil {
+					return nil, err
+				}
+			}
 			code, business := dispatchRejectionCode(err)
 			if !business {
 				return nil, err

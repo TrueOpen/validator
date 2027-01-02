@@ -938,9 +938,10 @@ type VerificationParamsV1 struct {
 	// Probe refusals inside the window that count as one late submission.
 	ProbeRefusalThreshold uint32 `protobuf:"varint,85,opt,name=probe_refusal_threshold,json=probeRefusalThreshold,proto3" json:"probe_refusal_threshold,omitempty"`
 	// V1 protocol, C3: Verifier panel, reference group and Verifier faults.
-	// Independent Verifier entities a (model, environment class) pool needs,
-	// idle, for a purely random panel; below it the reference group takes the
-	// majority of the panel.
+	// Independent Verifier entities a (model, environment class) needs for a
+	// panel without reference Verifiers, 4 to 64. They need not have a free slot;
+	// three of them do for a panel. With force_reference_majority off a pair
+	// below it takes no order.
 	MinIndependentVerifiersPure uint32 `protobuf:"varint,86,opt,name=min_independent_verifiers_pure,json=minIndependentVerifiersPure,proto3" json:"min_independent_verifiers_pure,omitempty"`
 	// Substitute Verifiers drawn with a purely random panel.
 	BackupVerifierCount uint32 `protobuf:"varint,87,opt,name=backup_verifier_count,json=backupVerifierCount,proto3" json:"backup_verifier_count,omitempty"`
@@ -1020,8 +1021,10 @@ type VerificationParamsV1 struct {
 	MinAvailEntityShareBpsPure uint32 `protobuf:"varint,190,opt,name=min_avail_entity_share_bps_pure,json=minAvailEntityShareBpsPure,proto3" json:"min_avail_entity_share_bps_pure,omitempty"`
 	// In-flight verification cap of a Verifier that declared none.
 	DefaultVerifierMaxConcurrent uint32 `protobuf:"varint,191,opt,name=default_verifier_max_concurrent,json=defaultVerifierMaxConcurrent,proto3" json:"default_verifier_max_concurrent,omitempty"`
-	// Every panel is reference-majority (no purely random panel). It stays on
-	// until the persistent entity graph is in place.
+	// Every panel is reference-majority. Off, a panel is three independent
+	// Verifiers of different entities, and a (model, environment class) is
+	// covered by min_independent_verifiers_pure of them instead of a reference
+	// Verifier.
 	ForceReferenceMajority bool `protobuf:"varint,192,opt,name=force_reference_majority,json=forceReferenceMajority,proto3" json:"force_reference_majority,omitempty"`
 	// V1 protocol, C2: rule for audit material that is submitted late or not at
 	// all. Fields 193-198 are framed in the params hash only when at least one of

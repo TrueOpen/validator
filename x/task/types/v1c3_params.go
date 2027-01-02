@@ -34,7 +34,7 @@ const (
 	RecommendedMinAvailEntityShareBpsPure     = uint32(5_000)
 	RecommendedDefaultVerifierMaxConcurrent   = uint32(8)
 	RecommendedForceReferenceMajority         = true
-	v1C3MinIndependentVerifiersPureMinimum    = uint32(7)
+	v1C3MinIndependentVerifiersPureMinimum    = uint32(4)
 	v1C3MinIndependentVerifiersPureMaximum    = uint32(64)
 	v1C3BackupVerifierCountMaximum            = uint32(2)
 	v1C3UploadWindowMinimum                   = uint64(10)
@@ -71,11 +71,20 @@ const (
 	// environment class) whose latest pool snapshot is at least this old
 	// takes a new one (H2).
 	V1PoolSnapshotIntervalBlocks = uint64(64)
+	// V1CoverageIntervalBlocks is how often the independent Verifiers of a
+	// (model, environment class) are counted on a chain with
+	// force_reference_majority off. It divides 256.
+	V1CoverageIntervalBlocks = uint64(64)
 	// V1PoolSnapshotLagBlocks bounds, beyond max_vrf_wait_blocks + 2, how long
 	// after its anchor a task's panel may still be drawn from a superseded
-	// snapshot; older superseded snapshots are pruned (the task then goes to
-	// the reference group alone).
+	// snapshot; older superseded snapshots are pruned (the task is then drawn
+	// from the reference Verifiers alone). A task in the panel queue keeps its
+	// snapshot for as long as it waits.
 	V1PoolSnapshotLagBlocks = uint64(256)
+	// V1PoolSnapshotPrunePerRefresh bounds the superseded snapshots one refresh
+	// removes. A refresh adds one, so a line of them left by a long wait goes
+	// over the next refreshes.
+	V1PoolSnapshotPrunePerRefresh = 8
 	// V1VerifierPenaltyMaxAttempts is how many executions of a pending
 	// Verifier penalty may fail before it is held for governance (L1).
 	V1VerifierPenaltyMaxAttempts                = uint32(16)
@@ -158,7 +167,9 @@ func (p TaskParamsV1) v1C3FieldsUnset() bool {
 
 // V1PoolSnapshotRetainBlocks is how long a superseded pool snapshot is kept:
 // a task anchored before its successor is drawn within max_vrf_wait_blocks +
-// 2 of its anchor and assigned within V1PoolSnapshotLagBlocks after that.
+// 2 of its anchor and assigned within V1PoolSnapshotLagBlocks after that. While
+// tasks of the pair wait for seats it counts back from the height the first of
+// them was sampled.
 func (v VerificationParamsV1) V1PoolSnapshotRetainBlocks() uint64 {
 	return v.MaxVrfWaitBlocks + 2 + V1PoolSnapshotLagBlocks
 }
@@ -295,11 +306,10 @@ func (p TaskParamsV1) validateV1C3Params() error {
 			return check
 		}
 	}
-	// LEAD_DECISIONS 3 / M4: every panel is reference-majority until the
-	// persistent entity graph is in place.
-	if !v.ForceReferenceMajority {
-		return fmt.Errorf("verification.force_reference_majority must stay true until the persistent entity graph is in place")
-	}
+	// force_reference_majority may be off: a panel is then three independent
+	// Verifiers of different entities, and min_independent_verifiers_pure is
+	// the least number of entities a (model, environment class) needs to take
+	// orders (three seats and one substitute at the lowest value).
 	// R3-01: an escalated unrevealed commit costs exactly the first
 	// wrong-vote tier, through the existing parameter.
 	if v.ResultRevealMissingSlashBps != v.VerifierWrongVoteSlashTier1Bps {

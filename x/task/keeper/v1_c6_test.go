@@ -98,6 +98,9 @@ func (h *tc601RealSettlementHub) V1VerifierBond(_ context.Context, operator stri
 	return hubtypes.ServiceBondState{OperatorAddress: operator, Status: hubtypes.ServiceBondStatus_SERVICE_BOND_STATUS_ACTIVE,
 		RoleLock: hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER, BondVersion: 1}, true, nil
 }
+func (h *tc601RealSettlementHub) V1VerifierOwnBond(context.Context, string) (uint64, error) {
+	return 0, nil
+}
 func (h *tc601RealSettlementHub) SuspendV1Verifier(context.Context, string, uint64) error { return nil }
 func (h *tc601RealSettlementHub) LiftV1VerifierSuspension(context.Context, string, uint64) error {
 	return nil

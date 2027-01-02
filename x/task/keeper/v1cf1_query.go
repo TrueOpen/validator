@@ -65,6 +65,80 @@ func (q *queryServer) OperatorEnvClass(ctx context.Context, req *types.QueryOper
 	return response, nil
 }
 
+// V1VerifierCover answers what the admission of a dispatch record to the Worker
+// would find of the Verifiers of its (model, environment class), by the same rule
+// (v1WorkerCover). It reads the Worker's rows and one pool snapshot: the stored one,
+// or, when the admission would take a new one, that one, which is not stored
+// (v1WorkerCoverAt). snapshot_height is then the height of the answer.
+func (q *queryServer) V1VerifierCover(ctx context.Context, req *types.QueryV1VerifierCoverRequest) (*types.QueryV1VerifierCoverResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	if len(req.ModelId) != types.Hash32Len {
+		return nil, status.Error(codes.InvalidArgument, "model_id must be Hash32")
+	}
+	_, worker, err := q.k.canonicalAddress("worker_address", req.WorkerAddress)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	params, err := q.k.v1C2Params(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	env, err := q.k.v1OperatorEnvClass(ctx, worker)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	response := &types.QueryV1VerifierCoverResponse{
+		EnvClassId: env, ForceReferenceMajority: params.Verification.ForceReferenceMajority,
+		RequiredEntities: params.Verification.MinIndependentVerifiersPure, Height: height,
+	}
+	if env == "" {
+		return response, nil
+	}
+	hub, err := q.k.v1C3Hub()
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	cover, err := q.k.v1WorkerCoverAt(ctx, req.ModelId, env, worker, q.k.v1WorkerAddresses(ctx, hub, worker), params, height)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	response.Entities, response.EntitiesApartFromWorker = cover.entities, cover.apart
+	response.WorkerRefused, response.SnapshotHeight = cover.refused, cover.snapshotHeight
+	return response, nil
+}
+
+// V1PanelDrawRound returns the open draw round of (model, environment class),
+// if any.
+func (q *queryServer) V1PanelDrawRound(ctx context.Context, req *types.QueryV1PanelDrawRoundRequest) (*types.QueryV1PanelDrawRoundResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	if len(req.ModelId) != types.Hash32Len {
+		return nil, status.Error(codes.InvalidArgument, "model_id must be Hash32")
+	}
+	if req.EnvClassId == "" || len(req.EnvClassId) > types.V1MaxEnvClassIDBytes {
+		return nil, status.Error(codes.InvalidArgument, "env_class_id must be non-empty and within V1MaxEnvClassIDBytes")
+	}
+	height, err := currentBlockHeight(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	round, err := q.k.V1C3.DrawRound.Get(ctx, types.V1PanelPairID(req.ModelId, req.EnvClassId))
+	if errIsNotFound(err) {
+		return &types.QueryV1PanelDrawRoundResponse{Height: height}, nil
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryV1PanelDrawRoundResponse{Found: true, Round: round, Height: height}, nil
+}
+
 // V1DispatchPauses lists the V1 dispatch pauses in force (CHAINFIX1): a
 // (model, environment class) paused for its reference backlog (reason 1)
 // and one that lost its reference coverage (reason 2), each with the height

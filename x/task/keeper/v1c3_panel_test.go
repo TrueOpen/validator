@@ -61,8 +61,8 @@ func TestV1C3EndToEndPanelConcludesPassAndPaysTheSeats(t *testing.T) {
 		require.NotEqual(t, f.worker, verifier)
 		require.Equal(t, uint64(1), f.inflight(t, verifier))
 	}
-	require.Equal(t, uint64(15+types.RecommendedPrimaryCommitWindowBlocks), panel.PrimaryCommitDeadlineHeight)
-	require.Equal(t, uint64(15+types.RecommendedVerifyWindowBlocks), panel.VerifyDeadlineHeight)
+	require.Equal(t, uint64(18+types.RecommendedPrimaryCommitWindowBlocks), panel.PrimaryCommitDeadlineHeight)
+	require.Equal(t, uint64(18+types.RecommendedVerifyWindowBlocks), panel.VerifyDeadlineHeight)
 
 	// A Verifier outside the panel cannot commit; the panel can.
 	require.Error(t, f.commit(t, c3Addr(0xc9), c3Pass(), 20))

@@ -2,6 +2,92 @@
 
 ## Unreleased
 
+- **The values of a mainnet genesis stop new orders for a backlog at 500 waiting tasks, not
+  8, and let a task wait 76,000 blocks for its seats.** `MainnetTaskParams` writes
+  `verification.min_ref_backlog_pause_floor` 500 with `reference_window_blocks` 76,000 and
+  the bounds that follow it. The two go together: the last task of a queue of 500 is still
+  checked within the window at the estimated 77 blocks an order of the slowest model takes.
+  No default and no recommended value changes, and a running chain keeps the values it has.
+- **Consensus-breaking: draw Verifier panels in rounds once audit material is locked.**
+  With `verification.force_reference_majority` off, a sampled task enters the draw queue of
+  its (model, environment class) only once its audit material is locked; until then it
+  holds no seat and no wait deadline of its own. Each pair with a queued task opens a draw
+  round fixing the eligible independent Verifiers with a free slot at its anchor height,
+  waits for non-degraded block randomness (`A + 2` on, voiding and reopening without a draw
+  if randomness degrades), and draws in queue order from behind the task the previous round
+  ended on, taking candidates from the task's own pool snapshot and checking free slots
+  against the round's list so Verifiers freed after dispatch can be drawn. `Query/V1PanelDrawRound`
+  reads the open round of a pair. Chains keeping `force_reference_majority` on keep
+  `draw_rule` 0 and their rules. All validators change versions at the same height, on
+  such a chain as well, and the new version cannot replay blocks the earlier one produced:
+  the gas a transaction uses is part of the state and it changes.
+- **Consensus-breaking: a panel of independent Verifiers.**
+  `verification.force_reference_majority` may be false, and
+  `verification.min_independent_verifiers_pure` may be as low as 4 (it was 7). Both keep
+  their recommended values, true and 7, and a chain that keeps the reference majority
+  keeps its rules. It changes versions at one height all the same, and the new version
+  cannot replay blocks the earlier one produced. With the reference majority off:
+  - A (model, environment class) takes orders while at least
+    `min_independent_verifiers_pure` entities are eligible Verifiers of it, whether
+    they have a free slot or not. Identities that share an address are one entity.
+    The bond of an eligible Verifier is REGISTERED or ACTIVE, as for a Worker and a
+    reference Verifier; it was ACTIVE only, which no message makes of a new one, so a
+    chain whose nodes all joined by message could not take its first order.
+  - `MsgSwitchServiceRoleLock` puts a node that declared its environment class before it
+    locked the Verifier role into the pool of the class, and takes one that turns Worker
+    out. Until now only a declaration after the lock did, and the node was in no panel
+    without hearing of it. The lock fails while the pool is full.
+  - A member of the pool of an environment class holds a bond of its own, bootstrap funds
+    included and the waived bond not, of at least `service_bond_min_initial`. The
+    declaration of a Verifier and the lock of the role fail below it; the bond need not be
+    in force yet. `MsgPruneEnvPoolMember` takes out a member that has come to have less,
+    by unbonding, a penalty or a higher minimum. It declares its class again to come back.
+    The chain counts them for every pair once in 64 blocks, and at the first order of
+    a pair. A pair that falls below stops with `MODEL_ENV_UNCOVERED` and the events and
+    the grace of a pair that lost its reference Verifiers, and resumes when it is back.
+  - A panel is three Verifiers of different entities with a free slot, if at least
+    three entities have one and they are no less than
+    `min_avail_entity_share_bps_pure` of the eligible ones. The substitutes are the
+    next eligible entities of the ranking; one that is full when it is woken is passed
+    over, as before. Otherwise the task waits for free seats.
+  - The line at which a backlog pauses new dispatch counts the slots of the
+    independent Verifiers of the pair's latest pool snapshot. The pause is also lifted
+    when the chain counts the pair, so it ends when the tasks that were held up ended
+    at their deadlines and no panel closed.
+  - A dispatch record to a Worker is refused with `WORKER_VERIFIERS_LINKED` if the
+    pair has enough entities and fewer than the threshold are apart from the Worker,
+    with which the others share an address. The pair is not paused. The ticket of such
+    a record carries no dispatch compensation, and neither does the ticket of an order
+    to that Worker that is refused for the one before it: the chain keeps the exclusion
+    receipt of a stopped winner (`PAUSED`), which is not a fault and not a performance
+    count.
+    `Query/V1VerifierCover` answers by the same rule: when the pool snapshot of the
+    pair is 64 blocks old, or there is none, it judges the Worker by the snapshot the
+    admission would take at the height of the answer, stores nothing, and gives that
+    height as `snapshot_height`. A refused record leaves no snapshot behind, so the
+    stored one says nothing of the refusal.
+  No new parameter and no state field. All validators change versions at the same
+  height.
+- **Consensus-breaking: a task that waits for free seats keeps its pool snapshot.** The
+  superseded snapshots of a (model, environment class) are pruned by the age of its
+  first waiting task, not by the current height, so that a task whose model has fewer
+  than three reference Verifiers can still be given an independent one at the end of its
+  wait. A refresh removes at most eight of them, and an admission reads one snapshot row
+  instead of all of the pair. No new parameter and no state field. All validators change
+  versions at the same height.
+- **Consensus-breaking: a GPU node renews and withdraws its model support, and a Checker
+  returns after a suspension, without a fee.** `MsgBatchConfirmModelSupport`,
+  `MsgWithdrawModelSupport` and `MsgReactivateVerifier` need no fee when the message is
+  alone in a transaction with at least 100,000 gas, concerns only the node itself and
+  would change something now: the renewal extends the support of a model, which the chain
+  takes once per epoch; the model is still declared; the suspension has run out. With the
+  transaction policy on, the three share an allowance of their own for each node. It has the
+  size, the refill and the largest transaction of `challenge_quota`, and neither takes from the
+  other. When it is used up the ordinary fee is due. A gateway sends batches from its own
+  allowance as before. A node's mempool holds at most 20,000,000 gas of these messages.
+  Declaring a model has a fee as before. No new parameter. While the policy is off, a chain
+  that lists `fee_bypass_type_urls` needs the first two in it, a node may request
+  1,000,000 gas at most, and `MsgReactivateVerifier` has a fee.
 - **Consensus-breaking: hold all unpaid orders of a Worker while a fault is looked
   into.** `verification.freeze_rule` is 0 by default, which keeps the current rules,
   states and parameter hashes. At 1:

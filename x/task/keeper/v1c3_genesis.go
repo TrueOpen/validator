@@ -2,8 +2,10 @@ package keeper
 
 import (
 	"context"
+	"fmt"
 
 	"cosmossdk.io/collections"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/TrueOpen/node/x/task/types"
 )
@@ -98,6 +100,13 @@ func (k Keeper) exportV1C3Genesis(ctx context.Context, genesis *types.GenesisSta
 		return err
 	}
 	walk(len(out.PoolSnapshots))
+	if err := k.V1C3.DrawRound.Walk(ctx, nil, func(_ types.Hash32Key, v types.V1PanelDrawRoundState) (bool, error) {
+		out.DrawRounds = append(out.DrawRounds, v)
+		return false, nil
+	}); err != nil {
+		return err
+	}
+	walk(len(out.DrawRounds))
 	if empty {
 		return nil
 	}
@@ -121,16 +130,65 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 	if err := types.ValidateV1C3Genesis(*in); err != nil {
 		return err
 	}
+	stateHeight := uint64(max(sdk.UnwrapSDKContext(ctx).BlockHeight(), 0))
+	if stateHeight > 0 {
+		stateHeight--
+	}
 	if err := k.V1C3.Seq.Set(ctx, in.Seq); err != nil {
 		return err
 	}
+	for _, frozen := range in.TaskEnvClasses {
+		if err := k.V1C3.TaskEnv.Set(ctx, types.NewTaskKey(frozen.TaskId), frozen); err != nil {
+			return err
+		}
+	}
+	checkFrozenParams := genesis.Params.Verification.V1ProtocolEnabled || len(genesis.TaskCores) > 0
 	for _, panel := range in.Panels {
+		taskKey := types.NewTaskKey(panel.TaskId)
+		if checkFrozenParams {
+			if hasCore, err := k.TaskCore.Has(ctx, taskKey); err != nil {
+				return err
+			} else if hasCore {
+				frozenParams, err := k.ParamsForTask(ctx, taskKey)
+				if err != nil {
+					return err
+				}
+				if frozenParams.Verification.ForceReferenceMajority && panel.DrawRule != types.V1PanelDrawRuleSampled {
+					return fmt.Errorf("V1 panel of task %x uses draw_rule %d under force_reference_majority", panel.TaskId, panel.DrawRule)
+				}
+			}
+		}
 		if err := k.v1SavePanel(ctx, panel, 0); err != nil {
 			return err
 		}
 		if panel.Stage == types.V1PanelStageV1_V1_PANEL_STAGE_V1_AWAITING_ASSIGNMENT {
-			if err := k.V1C3.AssignQueue.Set(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
-				return err
+			if panel.DrawRule == types.V1PanelDrawRuleRounds {
+				lock, err := k.V1C2.MaterialLock.Get(ctx, taskKey)
+				if err != nil && !errIsNotFound(err) {
+					return err
+				}
+				if err == nil {
+					_, hasFrozen, ferr := k.v1FrozenTaskEnv(ctx, taskKey)
+					if ferr != nil {
+						return ferr
+					}
+					wantQueued := hasFrozen && lock.Phase == types.V1MaterialPhaseV1_V1_MATERIAL_PHASE_V1_LOCKED
+					if (panel.QueuedHeight != 0) != wantQueued {
+						return fmt.Errorf("V1 panel of task %x draw queue state disagrees with its material lock", panel.TaskId)
+					}
+				}
+				if err := k.V1C3.Unseated.Set(ctx, types.NewV1UnseatedKey(panel)); err != nil {
+					return err
+				}
+				if panel.QueuedHeight != 0 {
+					if err := k.V1C3.DrawQueue.Set(ctx, types.NewV1DrawQueueKey(panel)); err != nil {
+						return err
+					}
+				}
+			} else {
+				if err := k.V1C3.AssignQueue.Set(ctx, types.NewV1PanelQueueKey(panel)); err != nil {
+					return err
+				}
 			}
 		}
 		// A standing substitute the panel may still wake is an open
@@ -140,6 +198,14 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 			if err := k.v1SyncSubstituteIndex(ctx, panel); err != nil {
 				return err
 			}
+		}
+	}
+	for _, round := range in.DrawRounds {
+		if stateHeight > 0 && round.AnchorHeight > stateHeight {
+			return fmt.Errorf("V1 panel draw round anchor height %d exceeds genesis state height %d", round.AnchorHeight, stateHeight)
+		}
+		if err := k.V1C3.DrawRound.Set(ctx, types.V1PanelPairID(round.ModelId, round.EnvClassId), round); err != nil {
+			return err
 		}
 	}
 	for _, vote := range in.Votes {
@@ -221,11 +287,6 @@ func (k Keeper) initV1C3Genesis(ctx context.Context, genesis types.GenesisState)
 			if err := k.V1C3.EnvPool.Set(ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(env.EnvClassId)), raw)); err != nil {
 				return err
 			}
-		}
-	}
-	for _, frozen := range in.TaskEnvClasses {
-		if err := k.V1C3.TaskEnv.Set(ctx, types.NewTaskKey(frozen.TaskId), frozen); err != nil {
-			return err
 		}
 	}
 	for _, snapshot := range in.PoolSnapshots {

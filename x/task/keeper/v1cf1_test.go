@@ -258,17 +258,17 @@ func cf1StepSampled(f *v1C3Fixture) {
 	f.st.configs[string(f.modelID)] = config
 }
 
-// cf1StepPanel stages a sampled step-sampled task with a purely random panel
-// (eight independent Verifiers and one reference) and locks its material at
-// 15; it returns the panel.
+// cf1StepPanel stages a sampled step-sampled task drawn at sampling (eight
+// independent Verifiers and two references) and locks its material at 15; it
+// returns the panel.
 func cf1StepPanel(t *testing.T, f *v1C3Fixture) types.V1PanelAssignmentState {
 	t.Helper()
 	cf1StepSampled(f)
-	f.allowPurePanels(t)
 	for tag := byte(0xb1); tag <= 0xb8; tag++ {
 		f.addVerifier(t, c3Addr(tag))
 	}
 	f.addReference(t, c3Addr(0xe1))
+	f.addReference(t, c3Addr(0xe2))
 	f.dispatch(t, 5)
 	f.sample(t)
 	require.True(t, v1StepSampled(f.panel(t)), "the frozen judge is step-sampled")
@@ -583,6 +583,7 @@ func cf1CluePanel(t *testing.T, f *v1C3Fixture, results [3]c3Result, suspected b
 	require.True(t, f.meta(t).Sampled)
 	f.compareLogprob()
 	require.Equal(t, shared.MutationStatusV1_MUTATION_STATUS_V1_APPLIED, f.attest(t, 15, 0xa1, false))
+	f.drawRound(t, 15)
 	primaries := f.panel(t).PrimaryVerifiers
 	for i, verifier := range primaries {
 		require.NoError(t, f.commit(t, verifier, results[i], uint64(20+i)))

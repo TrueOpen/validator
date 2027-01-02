@@ -64,10 +64,17 @@ const (
 	mainnetWithdrawHoldBlocks = uint64(1_814_400)
 	mainnetPenaltyLockBlocks  = mainnetMonthBlocks
 
-	// mainnetAuditLifecycleBlocks is the longest an audit takes, with the reference window
-	// of mainnetReferenceWindowBlocks. A recheck holds an order no longer than that.
-	mainnetAuditLifecycleBlocks  = uint64(200_000)
-	mainnetReferenceWindowBlocks = uint64(2_400)
+	// mainnetReferenceWindowBlocks is how long a sampled order waits for free seats at
+	// most: six hours, and more on a chain slower than three and a half blocks a second.
+	//
+	// mainnetAuditLifecycleBlocks is the longest an audit takes with that wait: the
+	// worst path is 270,495 blocks. A recheck holds an order no longer than that.
+	//
+	// mainnetSummaryRetentionBlocks keeps the summary of a finished task longer than
+	// any audit of it can last.
+	mainnetAuditLifecycleBlocks   = uint64(275_000)
+	mainnetReferenceWindowBlocks  = uint64(76_000)
+	mainnetSummaryRetentionBlocks = uint64(300_000)
 	// A GPU node has mainnetCompensationClaimBlocks to ask for the compensation of a
 	// dispatch without a record, and the gateway mainnetCompensationRebuttalBlocks to
 	// object: forty and ten minutes at three blocks a second.
@@ -272,6 +279,7 @@ func checkMainnetTaskParams(params tasktypes.TaskParamsV1) error {
 		{"verification.max_audit_lifecycle_blocks", verification.MaxAuditLifecycleBlocks, mainnetAuditLifecycleBlocks},
 		{"verification.recheck_hold_max_blocks", verification.RecheckHoldMaxBlocks, mainnetAuditLifecycleBlocks},
 		{"verification.recheck_max_order_age_blocks", verification.RecheckMaxOrderAgeBlocks, mainnetMinSettlementBlocks + mainnetDayBlocks + mainnetAuditLifecycleBlocks},
+		{"cleanup.task_terminal_summary_retention_blocks", params.Cleanup.TaskTerminalSummaryRetentionBlocks, mainnetSummaryRetentionBlocks},
 	} {
 		if window.blocks < window.min {
 			return fmt.Errorf("%s must be at least %d, got %d", window.name, window.min, window.blocks)

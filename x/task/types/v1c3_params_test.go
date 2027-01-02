@@ -53,7 +53,7 @@ func TestV1AuditLifecycleFloorCountsTheSupplementaryRound(t *testing.T) {
 
 func TestV1C3ParamRanges(t *testing.T) {
 	cases := map[string]func(*TaskParamsV1){
-		"pure threshold below 7":              func(p *TaskParamsV1) { p.Verification.MinIndependentVerifiersPure = 6 },
+		"pure threshold below 4":              func(p *TaskParamsV1) { p.Verification.MinIndependentVerifiersPure = 3 },
 		"no backups":                          func(p *TaskParamsV1) { p.Verification.BackupVerifierCount = 0 },
 		"three backups":                       func(p *TaskParamsV1) { p.Verification.BackupVerifierCount = 3 },
 		"upload window 9":                     func(p *TaskParamsV1) { p.Verification.UploadWindowBlocks = 9 },
@@ -87,7 +87,7 @@ func TestV1C3ParamRanges(t *testing.T) {
 	// range-checked), and a schema 2 body may not carry any C3 field.
 	off := DefaultTaskParams().WithV1Recommended(2)
 	off.Verification.V1ProtocolEnabled = false
-	off.Verification.MinIndependentVerifiersPure = 6
+	off.Verification.MinIndependentVerifiersPure = 3
 	require.NoError(t, off.Validate())
 	legacy := DefaultTaskParams()
 	legacy.Verification.UploadWindowBlocks = 225

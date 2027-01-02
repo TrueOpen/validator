@@ -189,6 +189,7 @@ func TestV1PBOnlyTheHolderRulesAndOnlyOnAnOpenReportOfTheReporter(t *testing.T) 
 	holder, other := f.builders[1], f.builders[0]
 	f.pbAttestAs(t, holder, 15, 0xa1)
 	require.Equal(t, holder, f.lock(t).HolderBuilder)
+	f.drawRound(t, 15)
 	primaries := f.panel(t).PrimaryVerifiers
 	reporter, silent := primaries[0], primaries[1]
 

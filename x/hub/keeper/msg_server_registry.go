@@ -230,24 +230,7 @@ func (m msgServer) DeclareModelSupport(ctx context.Context, req *types.MsgDeclar
 }
 
 func (m msgServer) BatchConfirmModelSupport(ctx context.Context, req *types.MsgBatchConfirmModelSupport) (*types.MsgBatchConfirmModelSupportResponse, error) {
-	if req == nil {
-		return nil, errorsmod.Wrap(types.ErrInvalidSupportBatch, "nil request")
-	}
-	if _, _, err := m.k.requireCanonicalAddress("submitter_address", req.SubmitterAddress); err != nil {
-		return nil, err
-	}
-	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	height := sdkContextHeight(sdkCtx)
-	epochLength, err := m.k.epochLengthBlocks(ctx)
-	if err != nil {
-		return nil, err
-	}
-	currentEpoch := epochForHeight(height, epochLength)
-	if req.EpochIndex != currentEpoch {
-		return nil, errorsmod.Wrapf(types.ErrInvalidSupportBatch, "epoch_index %d does not match current epoch %d", req.EpochIndex, currentEpoch)
-	}
-	cacheCtx, commit := sdkCtx.CacheContext()
-	result, err := m.k.processModelSupportBatch(sdk.WrapSDKContext(cacheCtx), sdkCtx.ChainID(), req.EpochIndex, req.Confirmations, height, uint64(req.Size()))
+	result, commit, err := m.k.confirmModelSupport(ctx, req)
 	if err != nil {
 		return nil, err
 	}

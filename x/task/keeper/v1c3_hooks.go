@@ -28,6 +28,7 @@ import (
 // by type assertion, like V1AuditHubKeeper.
 type V1PanelHubKeeper interface {
 	V1VerifierBond(ctx context.Context, operatorAddress string) (hubtypes.ServiceBondState, bool, error)
+	V1VerifierOwnBond(ctx context.Context, operatorAddress string) (uint64, error)
 	SuspendV1Verifier(ctx context.Context, operatorAddress string, untilHeight uint64) error
 	LiftV1VerifierSuspension(ctx context.Context, operatorAddress string, untilHeight uint64) error
 	ApplyV1VerifierPenalty(ctx context.Context, operatorAddress string, taskID, sourceID []byte, requested, height uint64) (uint64, bool, error)
