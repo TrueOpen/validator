@@ -167,3 +167,69 @@ func TestV1ChainVerifiesItsFirstOrderWithNodesThatJoinedByMessage(t *testing.T) 
 	require.Greater(t, c.earned(fourth.address)+uint64(c.arrearsCount()), before, "the deciding seat is paid or owed its fee")
 	c.requireConserved(session)
 }
+
+// The pool of an environment class and the bond of its members, on the whole chain: who
+// joins, who can be taken out after a partial unstake, and that an export keeps both.
+func TestV1ChainPoolMembersHoldTheMinimumBond(t *testing.T) {
+	c, err := bootV1ChainWith(t, withIndependentVerifiers)
+	require.NoError(t, err)
+	c.run(1)
+	c.mustExec(&hubtypes.MsgSetModelAuditConfig{Authority: c.authority, Config: hubtypes.ModelAuditConfigState{
+		ModelId: c.modelID, OverrideFloorTier: true, FloorTierAmount: shared.NewAmount(0), PanelVerifyRatioBps: v1cPanelRatio,
+		V1AuditMaterialSupported: true, AllowedEnvClassIds: []string{v1cEnv},
+		DeviationConfig: &hubtypes.VerifierDeviationConfigV1{TolMeanLogprobDiffFp_1E6: v1cDeviationTolLog, TolRankDeltaRateFp_1E6: 50_000,
+			TolTopkJaccardMeanFp_1E6: 50_000},
+	}}, nil)
+	hubParams, err := c.app.HubKeeper.V1HubParams(c.ctx())
+	require.NoError(t, err)
+	minimum, err := shared.ParseAmount(hubParams.Service.ServiceBondMinInitial)
+	require.NoError(t, err)
+	const verifier = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+	declare := func(node realOperator) error {
+		_, err := c.exec(&tasktypes.MsgDeclareOperatorEnvClass{OperatorAddress: node.address, EnvClassId: v1cEnv, ModelId: c.modelID})
+		return err
+	}
+	prune := func(node realOperator) error {
+		_, err := c.exec(&tasktypes.MsgPruneEnvPoolMember{OperatorAddress: node.address, SubmitterAddress: c.users[0].address})
+		return err
+	}
+	member := func(node realOperator) bool {
+		t.Helper()
+		state, err := c.app.TaskKeeper.V1C3.EnvClass.Get(c.ctx(), tasktypes.AddrKey(sdk.MustAccAddressFromBech32(node.address)))
+		require.NoError(t, err)
+		return state.InPool
+	}
+
+	// Its own bond has just been paid and is not in force yet: it joins all the same.
+	paid := c.join(630, verifier, minimum+1, true)
+	require.True(t, member(paid))
+	require.ErrorContains(t, prune(paid), "can still serve")
+	// The waived bond alone is no bond of its own.
+	waived := c.join(631, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_WORKER, 0, false)
+	_, err = c.exec(&hubtypes.MsgSwitchServiceRoleLock{OperatorAddress: waived.address, NewRole: verifier})
+	require.ErrorContains(t, err, "needs a bond of its own")
+	require.False(t, member(waived))
+
+	c.toEpoch(2)
+	c.mustExec(&hubtypes.MsgBeginServiceUnstake{OperatorAddress: paid.address, Amount: shared.NewAmount(1)}, nil)
+	require.ErrorContains(t, prune(paid), "can still serve", "the minimum itself is enough")
+	c.mustExec(&hubtypes.MsgBeginServiceUnstake{OperatorAddress: paid.address, Amount: shared.NewAmount(1)}, nil)
+	c.run(1)
+	c.restart()
+	require.True(t, member(paid), "an import takes the members as they are")
+	require.NoError(t, prune(paid))
+	require.False(t, member(paid))
+	c.run(1)
+	c.restart()
+	require.ErrorContains(t, declare(paid), "needs a bond of its own")
+	c.must(func(ctx sdk.Context) error {
+		return c.app.BankKeeper.SendCoins(ctx, c.user, sdk.MustAccAddressFromBech32(paid.address), sdk.NewCoins(sdk.NewCoin(realDenom, sdkmath.NewInt(1))))
+	})
+	c.mustExec(&hubtypes.MsgStakeService{OperatorAddress: paid.address, Action: hubtypes.ServiceStakeActionV1{Action: &hubtypes.ServiceStakeActionV1_TopUp{
+		TopUp: &hubtypes.TopUpServiceV1{Amount: shared.NewAmount(1)}}}}, nil)
+	require.False(t, member(paid), "it comes back by declaring its class")
+	require.NoError(t, declare(paid))
+	require.True(t, member(paid))
+	c.run(1)
+	c.requireSound()
+}

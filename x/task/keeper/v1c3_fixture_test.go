@@ -45,6 +45,7 @@ type c3Slash struct {
 func (s v1HubStub) V1VerifierBond(context.Context, string) (hubtypes.ServiceBondState, bool, error) {
 	return hubtypes.ServiceBondState{}, false, nil
 }
+func (s v1HubStub) V1VerifierOwnBond(context.Context, string) (uint64, error)      { return 0, nil }
 func (s v1HubStub) SuspendV1Verifier(context.Context, string, uint64) error        { return nil }
 func (s v1HubStub) LiftV1VerifierSuspension(context.Context, string, uint64) error { return nil }
 func (s v1HubStub) ApplyV1VerifierPenalty(context.Context, string, []byte, []byte, uint64, uint64) (uint64, bool, error) {
@@ -70,6 +71,10 @@ func (s c3HubStub) V1VerifierBond(_ context.Context, operator string) (hubtypes.
 		row.ActiveBond = s.st.c2.bonds[operator] - s.c3.bootstrap[operator]
 	}
 	return row, ok, nil
+}
+
+func (s c3HubStub) V1VerifierOwnBond(_ context.Context, operator string) (uint64, error) {
+	return s.st.c2.bonds[operator], nil
 }
 
 func (s c3HubStub) SuspendV1Verifier(_ context.Context, operator string, until uint64) error {

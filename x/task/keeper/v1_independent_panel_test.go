@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hubtypes "github.com/TrueOpen/node/x/hub/types"
+	shared "github.com/TrueOpen/node/x/shared/types"
 	"github.com/TrueOpen/node/x/task/types"
 )
 
@@ -186,6 +187,99 @@ func TestTheRoleLockSaysThatThePoolIsFull(t *testing.T) {
 		require.NoError(t, f.keeper.V1C3.EnvPool.Set(f.ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(c3Env)), types.AddrKey(raw))))
 	}
 	require.ErrorContains(t, f.keeper.V1ServiceRoleSwitched(f.ctx, node, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER), "holds at most")
+}
+
+// A member of the pool of a class holds the minimum bond of its own: a Verifier with less
+// does not join, by either message, and one that came to have less can be taken out. Having
+// the minimum again, it declares its class again.
+func TestAMemberOfThePoolHoldsTheMinimumBond(t *testing.T) {
+	const least = uint64(500)
+	f := newV1C3Fixture(t)
+	f.independentOnly(t)
+	f.c3.params.Service.ServiceBondMinInitial = shared.NewAmount(least)
+	members := func() int {
+		t.Helper()
+		pool, err := f.keeper.v1ClassPool(f.ctx, c3Env)
+		require.NoError(t, err)
+		return len(pool)
+	}
+	declare := func(node string) error {
+		_, err := f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: node, EnvClassId: c3Env, ModelId: f.modelID})
+		return err
+	}
+	lock := func(node string) error {
+		row := f.c3.rows[node]
+		row.RoleLock = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
+		f.c3.rows[node] = row
+		return f.keeper.V1ServiceRoleSwitched(f.ctx, node, row.RoleLock)
+	}
+	prune := func(node string) error {
+		_, err := f.server.PruneEnvPoolMember(f.at(10), &types.MsgPruneEnvPoolMember{OperatorAddress: node, SubmitterAddress: c3Addr(0x5f)})
+		return err
+	}
+	const open = hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_UNSPECIFIED
+
+	below, other, exact := c3Addr(0xb1), c3Addr(0xb2), c3Addr(0xb3)
+	f.addRow(below, open, least-1)
+	require.NoError(t, lock(below), "without a class there is nothing to join")
+	require.ErrorContains(t, declare(below), "at least 500, it has 499")
+	f.addRow(other, open, 0)
+	require.NoError(t, declare(other))
+	require.ErrorContains(t, lock(other), "at least 500, it has 0")
+	require.Zero(t, members())
+
+	f.addRow(exact, open, least)
+	require.NoError(t, lock(exact))
+	require.NoError(t, declare(exact))
+	require.Equal(t, 1, members())
+	require.ErrorContains(t, prune(exact), "can still serve")
+
+	// The bond falls below the minimum.
+	f.st.c2.bonds[exact]--
+	require.NoError(t, prune(exact))
+	require.Zero(t, members())
+	require.ErrorContains(t, declare(exact), "at least 500, it has 499")
+	f.st.c2.bonds[exact]++
+	require.Zero(t, members())
+	require.NoError(t, declare(exact))
+	require.Equal(t, 1, members())
+
+	// The minimum rises above the bond.
+	f.c3.params.Service.ServiceBondMinInitial = shared.NewAmount(least + 1)
+	require.NoError(t, declare(exact), "a member stays one until it is taken out")
+	require.Equal(t, 1, members())
+	require.NoError(t, prune(exact))
+	require.Zero(t, members())
+	require.ErrorContains(t, prune(exact), "in no environment class pool")
+}
+
+// A full pool has a place again once a member below the minimum is taken out.
+func TestAFullPoolHasAPlaceOnceAMemberBelowTheMinimumIsOut(t *testing.T) {
+	f := newV1C3Fixture(t)
+	f.independentOnly(t)
+	f.c3.params.Service.ServiceBondMinInitial = shared.NewAmount(500)
+	address := func(i int) string {
+		raw := make([]byte, 20)
+		raw[0], raw[1] = 0xee, byte(i)
+		node, err := f.keeper.addressCodec.BytesToString(raw)
+		require.NoError(t, err)
+		return node
+	}
+	for i := 0; i < types.V1MaxVerifiersPerEnvClass; i++ {
+		f.addRow(address(i), hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER, 500)
+		f.declareEnv(t, address(i), c3Env)
+	}
+	next := address(200)
+	f.addRow(next, hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER, 500)
+	join := func() error {
+		_, err := f.server.DeclareOperatorEnvClass(f.at(4), &types.MsgDeclareOperatorEnvClass{OperatorAddress: next, EnvClassId: c3Env, ModelId: f.modelID})
+		return err
+	}
+	require.ErrorContains(t, join(), "holds at most")
+	f.st.c2.bonds[address(7)] = 499
+	_, err := f.server.PruneEnvPoolMember(f.at(10), &types.MsgPruneEnvPoolMember{OperatorAddress: address(7), SubmitterAddress: c3Addr(0x5f)})
+	require.NoError(t, err)
+	require.NoError(t, join())
 }
 
 // Identities that share an address are one entity: four of them that are two

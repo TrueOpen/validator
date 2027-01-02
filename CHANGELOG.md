@@ -37,6 +37,11 @@
     locked the Verifier role into the pool of the class, and takes one that turns Worker
     out. Until now only a declaration after the lock did, and the node was in no panel
     without hearing of it. The lock fails while the pool is full.
+  - A member of the pool of an environment class holds a bond of its own, bootstrap funds
+    included and the waived bond not, of at least `service_bond_min_initial`. The
+    declaration of a Verifier and the lock of the role fail below it; the bond need not be
+    in force yet. `MsgPruneEnvPoolMember` takes out a member that has come to have less,
+    by unbonding, a penalty or a higher minimum. It declares its class again to come back.
     The chain counts them for every pair once in 64 blocks, and at the first order of
     a pair. A pair that falls below stops with `MODEL_ENV_UNCOVERED` and the events and
     the grace of a pair that lost its reference Verifiers, and resumes when it is back.

@@ -210,7 +210,7 @@ func (m msgServer) SetOperatorExemptValidators(ctx context.Context, req *types.M
 // DeclareOperatorEnvClass records a node's environment class. The class must
 // be allowed by the model named in the request (S1). A node locked to the
 // Verifier role joins the class's panel pool (at most
-// V1MaxVerifiersPerEnvClass operators), and one that locks it later joins then
+// V1MaxVerifiersPerEnvClass operators, each with the minimum bond of its own), and one that locks it later joins then
 // (V1ServiceRoleSwitched); a node that changes class leaves the
 // old pool. A node with open Worker obligations (an active task, an
 // unsettled batch, a V1 audit, a late submission) keeps its class: the class
@@ -287,7 +287,7 @@ func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDe
 	}
 	inPool := bond.RoleLock == hubtypes.ServiceRoleLockV1_SERVICE_ROLE_LOCK_V1_VERIFIER
 	if inPool {
-		if err := m.k.v1JoinEnvPool(ctx, raw, req.EnvClassId); err != nil {
+		if err := m.k.v1JoinEnvPool(ctx, raw, operator, req.EnvClassId); err != nil {
 			return nil, err
 		}
 	}
@@ -297,13 +297,39 @@ func (m msgServer) DeclareOperatorEnvClass(ctx context.Context, req *types.MsgDe
 	return &types.MsgDeclareOperatorEnvClassResponse{}, nil
 }
 
-// v1JoinEnvPool puts a Verifier into the pool of its environment class. One that is in it
-// stays; a full pool takes nobody.
-func (k Keeper) v1JoinEnvPool(ctx context.Context, raw []byte, env string) error {
+// v1VerifierBondShort tells by how much the operator's own bond is below
+// service_bond_min_initial, the least a member of an environment class pool holds.
+func (k Keeper) v1VerifierBondShort(ctx context.Context, hub V1PanelHubKeeper, operator string) (own, least uint64, short bool, err error) {
+	params, err := hub.V1HubParams(ctx)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if least, err = shared.ParseAmount(params.Service.ServiceBondMinInitial); err != nil {
+		return 0, 0, false, err
+	}
+	own, err = hub.V1VerifierOwnBond(ctx, operator)
+	return own, least, own < least, err
+}
+
+// v1JoinEnvPool puts a Verifier into the pool of its environment class. Its own bond has to
+// be at least service_bond_min_initial; it may come into force later. One that is in the
+// pool stays; a full pool takes nobody.
+func (k Keeper) v1JoinEnvPool(ctx context.Context, raw []byte, operator, env string) error {
 	key := collections.Join(types.Hash32Key(types.V1EnvClassHash(env)), types.AddrKey(raw))
 	has, err := k.V1C3.EnvPool.Has(ctx, key)
 	if err != nil || has {
 		return err
+	}
+	hub, err := k.v1C3Hub()
+	if err != nil {
+		return err
+	}
+	own, least, short, err := k.v1VerifierBondShort(ctx, hub, operator)
+	if err != nil {
+		return err
+	}
+	if short {
+		return errorsmod.Wrapf(types.ErrInvalidV1PanelRegistry, "a Verifier of an environment class needs a bond of its own of at least %d, it has %d", least, own)
 	}
 	count, err := k.v1EnvPoolCount(ctx, env)
 	if err != nil {
@@ -336,7 +362,7 @@ func (k Keeper) V1ServiceRoleSwitched(ctx context.Context, operator string, role
 		return nil
 	}
 	if inPool {
-		err = k.v1JoinEnvPool(ctx, raw, state.EnvClassId)
+		err = k.v1JoinEnvPool(ctx, raw, operator, state.EnvClassId)
 	} else {
 		err = k.V1C3.EnvPool.Remove(ctx, collections.Join(types.Hash32Key(types.V1EnvClassHash(state.EnvClassId)), types.AddrKey(raw)))
 	}

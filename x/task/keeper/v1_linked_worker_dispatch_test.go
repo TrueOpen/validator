@@ -31,6 +31,10 @@ func (h *linkedHub) V1VerifierBond(_ context.Context, operator string) (hubtypes
 	return row, ok, nil
 }
 
+func (h *linkedHub) V1VerifierOwnBond(_ context.Context, operator string) (uint64, error) {
+	return h.rows[operator].ActiveBond, nil
+}
+
 func (h *linkedHub) V1HubParams(context.Context) (hubtypes.HubParamsV2, error) {
 	params := hubtypes.DefaultHubParams().WithV1C3Recommended()
 	params.Service.EnforceThirdPartyValidatorMinerSep = false

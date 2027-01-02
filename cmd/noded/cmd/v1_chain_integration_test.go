@@ -320,6 +320,8 @@ var v1Signers = map[string]func(sdk.Msg) string{
 	"/task.v1.MsgDeclareProbeBatch":           func(m sdk.Msg) string { return m.(*tasktypes.MsgDeclareProbeBatch).SubmitterAddress },
 	"/hub.v1.MsgSwitchServiceRoleLock":        func(m sdk.Msg) string { return m.(*hubtypes.MsgSwitchServiceRoleLock).OperatorAddress },
 	"/hub.v1.MsgStakeService":                 func(m sdk.Msg) string { return m.(*hubtypes.MsgStakeService).OperatorAddress },
+	"/hub.v1.MsgBeginServiceUnstake":          func(m sdk.Msg) string { return m.(*hubtypes.MsgBeginServiceUnstake).OperatorAddress },
+	"/task.v1.MsgPruneEnvPoolMember":          func(m sdk.Msg) string { return m.(*tasktypes.MsgPruneEnvPoolMember).SubmitterAddress },
 	"/hub.v1.MsgDeclareModelSupport":          func(m sdk.Msg) string { return m.(*hubtypes.MsgDeclareModelSupport).OperatorAddress },
 	"/hub.v1.MsgRequestAdmissionCheck":        func(m sdk.Msg) string { return m.(*hubtypes.MsgRequestAdmissionCheck).SubmitterAddress },
 	"/hub.v1.MsgSetModelAuditConfig":          func(m sdk.Msg) string { return m.(*hubtypes.MsgSetModelAuditConfig).Authority },

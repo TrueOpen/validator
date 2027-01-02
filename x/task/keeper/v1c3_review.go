@@ -264,8 +264,9 @@ func (k Keeper) v1ResumeBacklog(ctx context.Context, backlog *types.ModelEnvVeri
 
 // PruneEnvPoolMember removes from its class pool an operator that can no
 // longer serve as an independent Verifier: no bond row, a bond that is
-// unbonding, exited or tombstoned, a tombstoned node, or a role other than
-// VERIFIER (M3). Anyone may submit it.
+// unbonding, exited or tombstoned, a tombstoned node, a role other than
+// VERIFIER (M3), or a bond of its own below service_bond_min_initial. Anyone may submit
+// it. The operator comes back by declaring its class again.
 func (m msgServer) PruneEnvPoolMember(ctx context.Context, req *types.MsgPruneEnvPoolMember) (*types.MsgPruneEnvPoolMemberResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")
@@ -300,6 +301,11 @@ func (m msgServer) PruneEnvPoolMember(ctx context.Context, req *types.MsgPruneEn
 	}
 	if m.k.hubKeeper.GetNodeTombstone(sdk.UnwrapSDKContext(ctx), sdk.AccAddress(raw)) {
 		gone = true
+	}
+	if !gone {
+		if _, _, gone, err = m.k.v1VerifierBondShort(ctx, hub, operator); err != nil {
+			return nil, err
+		}
 	}
 	if !gone {
 		return nil, errorsmod.Wrap(types.ErrInvalidV1PanelRegistry, "the operator can still serve as an independent Verifier")

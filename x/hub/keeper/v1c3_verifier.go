@@ -39,6 +39,18 @@ func (k Keeper) V1VerifierBond(ctx context.Context, operatorAddress string) (typ
 	return bond, true, nil
 }
 
+// V1VerifierOwnBond is the bond that stands behind the operator as a Verifier, whether it
+// is in force yet or not: what it deposited and the usable bootstrap funds, less what is
+// unbonding. The waived bond is not part of it, as in V1VerifierBond.
+func (k Keeper) V1VerifierOwnBond(ctx context.Context, operatorAddress string) (uint64, error) {
+	bond, exists, err := k.loadServiceBond(ctx, operatorAddress)
+	if err != nil || !exists {
+		return 0, err
+	}
+	bootstrap, err := k.usableBootstrap(ctx, operatorAddress)
+	return saturatingAdd(bond.ActiveBond, bootstrap), err
+}
+
 // V1HubParams returns the Hub parameters in force.
 func (k Keeper) V1HubParams(ctx context.Context) (types.HubParamsV2, error) {
 	return k.Params.Get(ctx)
@@ -233,8 +245,8 @@ func (k Keeper) VerifierReactivationDue(ctx context.Context, windows types.TaskS
 // SwitchServiceRoleLock sets the operator's one-way role. It is refused
 // while the operator has any open Worker or Verifier obligation (an active
 // task, an unsettled batch, a V1 audit or penalty, an open panel seat or a
-// suspension in force), or while the pool of its environment class is full for a new
-// Verifier.
+// suspension in force), or for a new Verifier that declared its environment class while
+// the pool of the class does not take it (its bond is below the minimum, or the pool full).
 func (m msgServer) SwitchServiceRoleLock(ctx context.Context, req *types.MsgSwitchServiceRoleLock) (*types.MsgSwitchServiceRoleLockResponse, error) {
 	if req == nil {
 		return nil, errorsmod.Wrap(types.ErrInvalidServiceBond, "request is required")
